@@ -72,6 +72,12 @@ void AudioVoice::Update(const AudioEmitter& emitter, float volume, float pitch)
         m_device->Place(m_voice, m_clip->channels, emitter, volume, pitch);
 }
 
+void AudioVoice::UpdateHeadLocked(float volume, float pitch)
+{
+    if (m_voice)
+        m_device->PlaceHeadLocked(m_voice, m_clip->channels, volume, pitch);
+}
+
 void AudioVoice::SetRunning(bool running)
 {
     if (!m_voice || running == m_running)
@@ -254,6 +260,24 @@ void AudioDevice::Place(IXAudio2SourceVoice* voice, uint16_t channels, const Aud
     voice->SetOutputMatrix(m_master, channels, m_outputChannels, m_matrix.data(), k_operationSet);
     voice->SetFrequencyRatio(std::clamp(pitch * dsp.DopplerFactor, XAUDIO2_MIN_FREQ_RATIO, k_maxPitch),
                              k_operationSet);
+    voice->SetVolume((std::max)(volume, 0.0f), k_operationSet);
+}
+
+void AudioDevice::PlaceHeadLocked(IXAudio2SourceVoice* voice, uint16_t channels, float volume, float pitch)
+{
+    // Mono feeds both front channels at the constant-power centre gain X3DAudio
+    // gives a source straight ahead; stereo maps left/right straight through.
+    std::fill(m_matrix.begin(), m_matrix.end(), 0.0f);
+    const uint32_t front = (std::min)(m_outputChannels, 2u);
+    for (uint32_t d = 0; d < front; ++d)
+    {
+        if (channels == 1)
+            m_matrix[d] = front == 2 ? 0.70710678f : 1.0f;
+        else
+            m_matrix[d * channels + d] = 1.0f;
+    }
+    voice->SetOutputMatrix(m_master, channels, m_outputChannels, m_matrix.data(), k_operationSet);
+    voice->SetFrequencyRatio(std::clamp(pitch, XAUDIO2_MIN_FREQ_RATIO, k_maxPitch), k_operationSet);
     voice->SetVolume((std::max)(volume, 0.0f), k_operationSet);
 }
 
