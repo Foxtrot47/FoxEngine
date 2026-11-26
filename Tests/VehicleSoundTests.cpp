@@ -64,7 +64,7 @@ void TestLoading()
     VehicleSoundDesc desc;
     std::string error;
     const std::string good = WriteTemp("fox_sound_good.json", R"({
-        "format": "FoxVehicleSound", "version": 1,
+        "format": "FoxVehicleSound", "version": 2,
         "banks": {
             "outside": { "volume": 0.9, "engine": [
                 { "sample": "idle.wav", "loopStart": 12, "cone": [160, 250, 0],
@@ -73,7 +73,9 @@ void TestLoading()
                 "transmission": [ { "sample": "whine.wav", "gear": -1,
                   "volume": [ { "key": "transmissionTorque", "points": [[-40, 1, 0], [0, 0, 0]] } ],
                   "pitch": [ { "key": "transmissionRpm", "points": [[0, 0, 0], [4200, 2, 0]] } ] } ] },
-            "inside": { "refDistance": 1, "shiftUp": [ { "sample": "up.wav" } ] } } })");
+            "inside": { "refDistance": 1, "shiftUp": [
+                { "options": [ { "sample": "up.wav" } ] },
+                { "options": [ { "sample": "pump.wav" } ], "silent": 3 } ] } } })");
     Require(LoadVehicleSoundDesc(good, desc, &error), error.c_str());
     const VehicleSoundBank& outside = desc.banks[VehicleSoundDesc::Outside];
     Require(outside.loops.size() == 2 && outside.loops[0].loopStart == 12 && outside.loops[0].cone &&
@@ -85,23 +87,26 @@ void TestLoading()
                 outside.loops[1].pitch[0].key == SoundKey::TransmissionRpm,
             "transmission loop parsed after the engine loops with its gear and keys");
     Require(Near(outside.refDistance, VehicleSoundBank::k_defaultRefDistance), "refDistance defaults");
-    Require(desc.banks[VehicleSoundDesc::Inside].shiftUp.size() == 1, "inside shiftUp parsed");
+    const VehicleSoundBank& inside = desc.banks[VehicleSoundDesc::Inside];
+    Require(inside.shiftUp.size() == 2 && inside.shiftUp[0].silent == 0 && inside.shiftUp[1].silent == 3 &&
+                inside.shiftUp[1].options.size() == 1,
+            "inside shiftUp choices parsed with their silent outcomes");
 
     const std::string badKey = WriteTemp("fox_sound_badkey.json", R"({
-        "format": "FoxVehicleSound", "version": 1,
+        "format": "FoxVehicleSound", "version": 2,
         "banks": { "outside": { "engine": [ { "sample": "a.wav",
             "volume": [ { "key": "gear", "points": [[0, 1, 0]] } ] } ] } } })");
     Require(!LoadVehicleSoundDesc(badKey, desc, &error) && error.find("key") != std::string::npos,
             "an unknown curve key is rejected and named");
 
     const std::string unsorted = WriteTemp("fox_sound_unsorted.json", R"({
-        "format": "FoxVehicleSound", "version": 1,
+        "format": "FoxVehicleSound", "version": 2,
         "banks": { "outside": { "engine": [ { "sample": "a.wav",
             "volume": [ { "key": "rpm", "points": [[2000, 1, 0], [1000, 0, 0]] } ] } ] } } })");
     Require(!LoadVehicleSoundDesc(unsorted, desc, &error), "decreasing knots are rejected");
 
     const std::string noOutside = WriteTemp("fox_sound_nooutside.json", R"({
-        "format": "FoxVehicleSound", "version": 1, "banks": { "inside": {} } })");
+        "format": "FoxVehicleSound", "version": 2, "banks": { "inside": {} } })");
     Require(!LoadVehicleSoundDesc(noOutside, desc, &error), "banks.outside is required");
 }
 } // namespace

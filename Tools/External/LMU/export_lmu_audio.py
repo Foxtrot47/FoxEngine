@@ -2,13 +2,15 @@
 
 Usage:
     python Tools/External/LMU/export_lmu_audio.py <raw_dir> --snd <file-snd.json>
-        --out <vehicle dir>
+        --out <vehicle dir> [--shared <dir>...]
 
 <raw_dir> holds files extracted from the car's .mas archives: the rFactor 2
-sound-engine document (`<car>-snd.json`) and the WAV samples it names. Writes
-<out>/Audio/audio.json (FoxVehicleSound 1) plus each referenced sample under
-<out>/Audio/ with the basename and extension it has on disk, and prints a
-per-bank summary.
+sound-engine document (`<car>-snd.json`) and the WAV samples it names; each
+`--shared` directory holds samples of the game's shared sound archives (the
+outside shift sound is in the encrypted `Core/Sounds/Default.mas`), searched
+after <raw_dir>. Writes <out>/Audio/audio.json (FoxVehicleSound 2) plus each
+referenced sample under <out>/Audio/ with the basename and extension it has on
+disk, and prints a per-bank summary.
 
 The document's top-level `events` lists one entry per bank (`inside`, `outside`),
 each a tree of sound events. Only five named events per bank are exported:
@@ -23,7 +25,11 @@ negative on the overrun); any other key is an error. Event `template` nodes are
 expanded into one copy of their `event` per `replace` value, with `find`
 substituted in strings. A `multibank` keyed by `gear` (the GT3 R's straight-cut
 gear whine: one loop per gear) gives each child the gear its name spells (`R`
--> -1, `N` -> 0, digits); any other bank key is an error.
+-> -1, `N` -> 0, digits); any other bank key is an error. In one-shot events a
+`random` node plays one of its children: it becomes a choice whose options are
+its bursts, with one silent outcome per option without a sample (LMU leaves
+most pump-sound options empty to play the pump on some shifts only); every
+other leaf is a choice of its own, and all choices of an event play together.
 
 Choices:
     - `refDistance` is only written when LMU sets it; the engine picks its own
@@ -37,7 +43,8 @@ Choices:
       is unverified. `cone` is copied verbatim.
     - Samples are resolved case-insensitively, with or without the `.wav`
       extension (one LMU entry omits it). A missing sample is dropped with a
-      warning; stale WAVs in <out>/Audio are deleted.
+      warning (inside a `random`, kept as a silent outcome); stale WAVs in
+      <out>/Audio are deleted.
 """
 
 import argparse
@@ -174,7 +181,7 @@ def gear_of(name, path):
 
 
 def flatten(node, node_type, path, state, bank, output, expected):
-    volume, pitch, position, direction, cone, gear = state
+    volume, pitch, position, direction, cone, gear, group = state
     if "volume" in node:
         volume = volume + [factor(node["volume"], path)]
     if "pitch" in node:
@@ -187,6 +194,16 @@ def flatten(node, node_type, path, state, bank, output, expected):
     if "cone" in node:
         cone = node["cone"]
 
+    if node_type == "random":
+        if group is not None:
+            raise SystemExit(f"{path}: nested random events are not supported")
+        if expected == "loop":
+            raise SystemExit(f"{path}: random events are not supported among loops")
+        group = path
+        for child in node.get("events", []):
+            if next(iter(child), None) not in ("burst", "template"):
+                raise SystemExit(f"{path}: random event options must be bursts, got {sorted(child)}")
+
     if node_type == "template":
         for replacement, copy in expand_template(node, path):
             if len(copy) != 1:
@@ -194,7 +211,7 @@ def flatten(node, node_type, path, state, bank, output, expected):
                                  f"got {sorted(copy)}")
             (copy_type, copy_body) = next(iter(copy.items()))
             flatten(copy_body, copy_type, f"{path}[{replacement}]",
-                    (volume, pitch, position, direction, cone, gear),
+                    (volume, pitch, position, direction, cone, gear, group),
                     bank, output, expected)
         return
 
@@ -209,7 +226,7 @@ def flatten(node, node_type, path, state, bank, output, expected):
             child_path = f"{path}/{child_body.get('name') or child_type}"
             child_gear = gear_of(child_body.get("name"), child_path) if node_type == "multibank" else gear
             flatten(child_body, child_type, child_path,
-                    (volume, pitch, position, direction, cone, child_gear),
+                    (volume, pitch, position, direction, cone, child_gear, group),
                     bank, output, expected)
         return
 
@@ -220,11 +237,11 @@ def flatten(node, node_type, path, state, bank, output, expected):
     if node_type != expected:
         raise SystemExit(f"{path}: expected a {expected} event, got {node_type}")
     sample = node.get("sample")
-    if sample is None:
-        return
-    if not isinstance(sample, str):
+    if sample is not None and not isinstance(sample, str):
         raise SystemExit(f"{path}: unsupported sample {sample!r}")
-    if sample == "" or sample.endswith(("\\", "/")):
+    if not sample or sample.endswith(("\\", "/")):
+        if group is not None:  # a deliberately silent option of a random event
+            bank.records[output].append({"path": path, "sample": None, "group": group})
         return
 
     loop_start = node.get("loopSample", 0)
@@ -240,6 +257,7 @@ def flatten(node, node_type, path, state, bank, output, expected):
         "volume": volume,
         "pitch": pitch,
         "gear": gear,
+        "group": group,
     })
 
 
@@ -253,7 +271,7 @@ def collect(bank):
             if name != event_name:
                 continue
             flatten(body, node_type, f"{bank.name}/{event_name}",
-                    ([], [], [0.0, 0.0, 0.0], None, None, None),
+                    ([], [], [0.0, 0.0, 0.0], None, None, None, None),
                     bank, output, expected)
 
 
@@ -283,37 +301,58 @@ def resolve_sample(sample, files):
     return files.get(basename.lower()) or files.get((basename + ".wav").lower())
 
 
+def clip_entry(record, source, frames, output_name, loop_gains):
+    if record["loopStart"] is not None and not 0 <= record["loopStart"] < frames:
+        raise SystemExit(f"{record['path']}: loopStart {record['loopStart']} is outside "
+                         f"{source.name} ({frames} frames)")
+    entry = {"sample": source.name}
+    if record["loopStart"] is not None:
+        entry["loopStart"] = record["loopStart"]
+    entry["position"] = record["position"]
+    if record["direction"] is not None:
+        entry["direction"] = record["direction"]
+    if record["cone"] is not None:
+        entry["cone"] = record["cone"]
+    entry["volume"] = record["volume"]
+    if output_name == "engine" and source.name.lower() in loop_gains:
+        entry["volume"] = entry["volume"] + [loop_gains[source.name.lower()]]
+    entry["pitch"] = record["pitch"]
+    if record["gear"] is not None:
+        entry["gear"] = record["gear"]
+    return entry
+
+
 def bank_json(bank, files, wav_cache, loop_gains):
+    """Loops become a flat list; each one-shot event a list of choices, one per
+    `random` (or per leaf outside one): its options, plus a silent outcome for
+    every option without a sample."""
     payload = {"volume": bank.body.get("volume", 1)}
     if "refDistance" in bank.body:
         payload["refDistance"] = bank.body["refDistance"]
-    for _lmu_name, output_name, _kind in EXPORTED_EVENTS:
+    for _lmu_name, output_name, kind in EXPORTED_EVENTS:
         entries = []
+        choices = {}
         for record in bank.records[output_name]:
-            source = resolve_sample(record["sample"], files)
+            choice = choices.setdefault(record["group"] or record["path"], {"options": [], "silent": 0})
+            source = resolve_sample(record["sample"], files) if record["sample"] is not None else None
             if source is None:
-                bank.warn(f"{record['path']}: sample '{record['sample']}' not found")
+                if record["sample"] is not None:
+                    bank.warn(f"{record['path']}: sample '{record['sample']}' not found"
+                              + (" (kept as a silent option)" if record["group"] else ""))
+                choice["silent"] += 1
                 continue
-            frames = wav_frames(source, wav_cache)
-            if record["loopStart"] is not None and not 0 <= record["loopStart"] < frames:
-                raise SystemExit(f"{record['path']}: loopStart {record['loopStart']} is outside "
-                                 f"{source.name} ({frames} frames)")
-            entry = {"sample": source.name}
-            if record["loopStart"] is not None:
-                entry["loopStart"] = record["loopStart"]
-            entry["position"] = record["position"]
-            if record["direction"] is not None:
-                entry["direction"] = record["direction"]
-            if record["cone"] is not None:
-                entry["cone"] = record["cone"]
-            entry["volume"] = record["volume"]
-            if output_name == "engine" and source.name.lower() in loop_gains:
-                entry["volume"] = entry["volume"] + [loop_gains[source.name.lower()]]
-            entry["pitch"] = record["pitch"]
-            if record["gear"] is not None:
-                entry["gear"] = record["gear"]
+            entry = clip_entry(record, source, wav_frames(source, wav_cache), output_name, loop_gains)
+            choice["options"].append(entry)
             entries.append((source, entry))
-        payload[output_name] = [entry for _source, entry in entries]
+        if kind == "loop":
+            payload[output_name] = [entry for _source, entry in entries]
+        else:
+            payload[output_name] = []
+            for key, choice in choices.items():
+                if not choice["options"]:
+                    bank.warn(f"{key}: no sample found, event part dropped")
+                    continue
+                payload[output_name].append(choice if choice["silent"] else {"options": choice["options"]})
         bank.records[output_name] = entries
     return payload
 
@@ -376,6 +415,8 @@ def main():
     parser.add_argument("--loop-gain", action="append", default=[], metavar="BANK:SAMPLE:DB",
                         help="extra constant volume factor (dB) on every engine loop of BANK playing SAMPLE, "
                              "a correction measured against a game recording (repeatable)")
+    parser.add_argument("--shared", action="append", type=Path, default=[], metavar="DIR",
+                        help="directory of decrypted samples from a shared sound archive (repeatable)")
     args = parser.parse_args()
     loop_gains = parse_loop_gains(args.loop_gain)
 
@@ -386,7 +427,11 @@ def main():
     if not raw_dir.is_dir():
         raise SystemExit(f"{raw_dir}: not a directory")
 
-    files = {path.name.lower(): path for path in raw_dir.iterdir() if path.is_file()}
+    files = {}
+    for directory in reversed([raw_dir] + args.shared):
+        if not directory.is_dir():
+            raise SystemExit(f"{directory}: not a directory")
+        files.update({path.name.lower(): path for path in directory.iterdir() if path.is_file()})
     audio_dir = args.out / "Audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
 
@@ -417,7 +462,7 @@ def main():
 
     document = {
         "format": "FoxVehicleSound",
-        "version": 1,
+        "version": 2,
         "source": snd_path.name,
         "banks": payloads,
     }
