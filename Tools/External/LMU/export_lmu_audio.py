@@ -13,9 +13,10 @@ referenced sample under <out>/Audio/ with the basename and extension it has on
 disk, and prints a per-bank summary.
 
 The document's top-level `events` lists one entry per bank (`inside`, `outside`),
-each a tree of sound events. Only five named events per bank are exported:
-`engine` and `transmission` (every loop below each), `starting`, `shiftUp` and
-`shiftDown` (every burst below each). A leaf inherits the volume and pitch
+each a tree of sound events. Only six named events per bank are exported:
+`engine`, `ignition` (the cockpit's constant ignition hum, written with the
+engine loops) and `transmission` (every loop below each), `starting`, `shiftUp`
+and `shiftDown` (every burst below each). A leaf inherits the volume and pitch
 factors of all its ancestors from the named event down; positions add up;
 direction and cone come from the nearest ancestor that sets one. Curves are
 sorted by knot and keyed `engineRPM` -> rpm, `filteredThrottle`/`throttle` ->
@@ -34,8 +35,8 @@ other leaf is a choice of its own, and all choices of an event play together.
 Choices:
     - `refDistance` is only written when LMU sets it; the engine picks its own
       default otherwise.
-    - Effects and filters (reverb, lowpass, ...), wind, road, ignition and
-      every other event are not exported.
+    - Effects and filters (reverb, lowpass, ...), wind, road and every other
+      event are not exported.
     - rF2 vehicle space maps to engine space as (-x, y, -z); a loop's
       `loopSample` becomes `loopStart` in frames. `direction` is a
       yaw/pitch/roll triple and only yaw is kept (unit vector, 0 deg = engine
@@ -58,6 +59,7 @@ from pathlib import Path
 BANKS = ("outside", "inside")
 EXPORTED_EVENTS = (
     ("engine", "engine", "loop"),
+    ("ignition", "engine", "loop"),
     ("transmission", "transmission", "loop"),
     ("starting", "starter", "burst"),
     ("shiftUp", "shiftUp", "burst"),
@@ -329,7 +331,7 @@ def bank_json(bank, files, wav_cache, loop_gains):
     payload = {"volume": bank.body.get("volume", 1)}
     if "refDistance" in bank.body:
         payload["refDistance"] = bank.body["refDistance"]
-    for _lmu_name, output_name, kind in EXPORTED_EVENTS:
+    for output_name, kind in dict.fromkeys((output, kind) for _lmu, output, kind in EXPORTED_EVENTS):
         entries = []
         choices = {}
         for record in bank.records[output_name]:
