@@ -146,6 +146,17 @@ def frame_inputs(segments, speed):
             yield start + (end - start) * (b + 0.5) / blocks, throttle, speed
 
 
+def trace_inputs(path, speed):
+    """Yield (rpm, throttle, speed) per block from a `time,rpm,throttle` CSV (header row), linearly interpolated."""
+    data = np.loadtxt(path, delimiter=",", skiprows=1, ndmin=2)
+    if data.shape[1] < 3 or len(data) < 2:
+        raise SystemExit(f"--trace {path}: expected a header and time,rpm,throttle rows")
+    times, rpms, throttles = data[:, 0], data[:, 1], data[:, 2]
+    for b in range(int(times[-1] / BLOCK_SECONDS)):
+        t = (b + 0.5) * BLOCK_SECONDS
+        yield float(np.interp(t, times, rpms)), float(np.interp(t, times, throttles)), speed
+
+
 def print_mix_table(clips, bank, spec, throttle, speed):
     lo, hi, step = (float(p) for p in spec.split(":"))
     print(f"mix table: {bank['name']} bank volume {bank['volume']}, throttle {throttle}, speed {speed}")
@@ -164,6 +175,9 @@ def main():
     parser.add_argument("--bank", choices=("outside", "inside"), default="outside")
     parser.add_argument("--segment", action="append", default=[], metavar="START:END:SECONDS[:THROTTLE]",
                         help="rpm ramp (repeatable, played in order); default 1000:9400:20")
+    parser.add_argument("--trace", metavar="CSV",
+                        help="time,rpm,throttle CSV to follow instead of --segment "
+                             "(compare_vehicle_audio.py --track-rpm writes one from a recording)")
     parser.add_argument("--speed", type=float, default=0.0, help="m/s for `speed` curves (default 0)")
     parser.add_argument("--listener", default="0,0.5,5", help="x,y,z in vehicle space (default 0,0.5,5)")
     parser.add_argument("--no-spatial", action="store_true", help="skip distance and cone gain")
@@ -188,6 +202,7 @@ def main():
         return
 
     segments = [parse_segment(s) for s in args.segment] or [(1000.0, 9400.0, 20.0, 1.0)]
+    inputs_per_block = trace_inputs(args.trace, args.speed) if args.trace else frame_inputs(segments, args.speed)
     listener = [float(v) for v in args.listener.split(",")]
     if len(listener) != 3:
         raise SystemExit("--listener expects x,y,z")
@@ -200,7 +215,7 @@ def main():
     filtered = None
     chunks = []
     k = 1.0 - math.exp(-BLOCK_SECONDS / THROTTLE_FILTER_SECONDS)
-    for rpm, throttle, speed in frame_inputs(segments, args.speed):
+    for rpm, throttle, speed in inputs_per_block:
         filtered = throttle if filtered is None else filtered + (throttle - filtered) * k
         inputs = {"rpm": rpm, "throttle": filtered, "speed": speed}
         mixed = np.zeros(block, dtype=np.float32)
