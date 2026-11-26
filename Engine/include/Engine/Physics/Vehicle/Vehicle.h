@@ -41,6 +41,8 @@ struct VehicleTelemetry
     int   gear       = 1;    // -1 = reverse, 0 = neutral, 1..n forward
     float clutch     = 0.0f; // engagement 0..1
     float throttle   = 0.0f; // effective (after limiter/idle control)
+    float transmissionRpm    = 0.0f; // gearbox output shaft: driven wheels' mean speed x final drive
+    float transmissionTorque = 0.0f; // N·m through the clutch: > 0 driving, < 0 engine braking
     bool  shifting   = false;
     bool  tractionControlActive = false;
     bool  absActive  = false;
@@ -215,6 +217,7 @@ private:
     float m_shiftTimer  = 0.0f;
     float m_autoShiftHold = 0.0f;
     float m_engineOmega = 0.0f;
+    float m_clutchTorque = 0.0f; // N·m at the crank, mean over the last step's sub-steps
     bool  m_limiterCut  = false;
     bool  m_tractionControl = true;
     bool  m_abs         = true;

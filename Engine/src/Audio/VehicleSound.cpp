@@ -86,8 +86,13 @@ struct Reader
             f.key = SoundKey::Throttle;
         else if (key == "speed")
             f.key = SoundKey::Speed;
+        else if (key == "transmissionRpm")
+            f.key = SoundKey::TransmissionRpm;
+        else if (key == "transmissionTorque")
+            f.key = SoundKey::TransmissionTorque;
         else
-            Error(at + ".key", "expected \"rpm\", \"throttle\" or \"speed\"");
+            Error(at + ".key", "expected \"rpm\", \"throttle\", \"speed\", \"transmissionRpm\" or "
+                               "\"transmissionTorque\"");
         const json& points = v.contains("points") ? v.at("points") : json();
         if (!points.is_array() || points.empty())
         {
@@ -135,7 +140,7 @@ struct Reader
         {
             const json& c = list[i];
             const std::string cat = at + "." + key + "[" + std::to_string(i) + "]";
-            if (loop ? !Keys(c, cat, { "sample", "loopStart", "position", "direction", "cone", "volume", "pitch" })
+            if (loop ? !Keys(c, cat, { "sample", "loopStart", "position", "direction", "cone", "volume", "pitch", "gear" })
                      : !Keys(c, cat, { "sample", "position", "direction", "cone", "volume", "pitch" }))
                 return;
             VehicleSoundClip clip;
@@ -162,6 +167,13 @@ struct Reader
                 clip.cone = true;
                 clip.coneParams = Vec3(c.at("cone"), cat + ".cone");
             }
+            if (c.contains("gear"))
+            {
+                if (!c.at("gear").is_number_integer())
+                    Error(cat + ".gear", "expected a gear number (-1 reverse)");
+                else
+                    clip.gear = c.at("gear").get<int>();
+            }
             clip.volume = Factors(c, "volume", cat);
             clip.pitch  = Factors(c, "pitch", cat);
             out.push_back(std::move(clip));
@@ -170,7 +182,7 @@ struct Reader
 
     void Bank(const json& b, const std::string& at, const fs::path& dir, VehicleSoundBank& out)
     {
-        if (!Keys(b, at, { "volume", "refDistance", "engine", "starter", "shiftUp", "shiftDown" }))
+        if (!Keys(b, at, { "volume", "refDistance", "engine", "transmission", "starter", "shiftUp", "shiftDown" }))
             return;
         if (b.contains("volume"))
             out.volume = Number(b.at("volume"), at + ".volume");
@@ -180,7 +192,8 @@ struct Reader
             if (out.refDistance <= 0.0f)
                 Error(at + ".refDistance", "must be greater than 0");
         }
-        Clips(b, "engine", at, dir, true, out.engine);
+        Clips(b, "engine", at, dir, true, out.loops);
+        Clips(b, "transmission", at, dir, true, out.loops);
         Clips(b, "starter", at, dir, false, out.starter);
         Clips(b, "shiftUp", at, dir, false, out.shiftUp);
         Clips(b, "shiftDown", at, dir, false, out.shiftDown);
@@ -222,7 +235,15 @@ float EvaluateSoundFactors(const std::vector<SoundFactor>& factors, const SoundI
             value *= f.constant;
             continue;
         }
-        const float x = f.key == SoundKey::Rpm ? inputs.rpm : f.key == SoundKey::Throttle ? inputs.throttle : inputs.speed;
+        float x = inputs.rpm;
+        switch (f.key)
+        {
+        case SoundKey::Rpm:                x = inputs.rpm; break;
+        case SoundKey::Throttle:           x = inputs.throttle; break;
+        case SoundKey::Speed:              x = inputs.speed; break;
+        case SoundKey::TransmissionRpm:    x = inputs.transmissionRpm; break;
+        case SoundKey::TransmissionTorque: x = inputs.transmissionTorque; break;
+        }
         value *= EvaluateSoundCurve(f.points, x);
     }
     return value;
@@ -264,7 +285,7 @@ bool VehicleSound::Init(AudioDevice& device, const VehicleSoundDesc& desc, std::
     for (int b = 0; b < VehicleSoundDesc::BankCount; ++b)
     {
         const VehicleSoundBank& bank = m_desc.banks[b];
-        for (const VehicleSoundClip& clip : bank.engine)
+        for (const VehicleSoundClip& clip : bank.loops)
         {
             std::shared_ptr<const AudioClip> samples = device.LoadClip(clip.sample, error);
             if (!samples)
@@ -275,7 +296,7 @@ bool VehicleSound::Init(AudioDevice& device, const VehicleSoundDesc& desc, std::
             AudioVoice voice = device.CreateVoice(std::move(samples), true, clip.loopStart);
             if (!voice)
                 return Fail(error, clip.sample + ": no audio voice");
-            m_engine[b].push_back(std::move(voice));
+            m_loops[b].push_back(std::move(voice));
         }
         for (const auto* list : { &bank.starter, &bank.shiftUp, &bank.shiftDown })
             for (const VehicleSoundClip& clip : *list)
@@ -339,7 +360,7 @@ void VehicleSound::Update(const Frame& frame)
         return;
     if (frame.paused)
     {
-        for (auto& bank : m_engine)
+        for (auto& bank : m_loops)
             for (AudioVoice& voice : bank)
                 voice.SetRunning(false);
         for (OneShot& shot : m_oneShots)
@@ -349,8 +370,9 @@ void VehicleSound::Update(const Frame& frame)
 
     const VehicleTelemetry& telemetry = *frame.telemetry;
     m_throttle += (telemetry.throttle - m_throttle) * (1.0f - expf(-frame.dt / k_throttleFilterSeconds));
-    const SoundInputs inputs = { telemetry.engineRpm, m_throttle, fabsf(telemetry.speed) };
-    const bool hasInside = !m_desc.banks[VehicleSoundDesc::Inside].engine.empty();
+    const SoundInputs inputs = { telemetry.engineRpm, m_throttle, fabsf(telemetry.speed),
+                                 telemetry.transmissionRpm, telemetry.transmissionTorque, telemetry.gear };
+    const bool hasInside = !m_desc.banks[VehicleSoundDesc::Inside].loops.empty();
     m_bank = hasInside && frame.onboard ? VehicleSoundDesc::Inside : VehicleSoundDesc::Outside;
     const VehicleSoundBank& bank = m_desc.banks[m_bank];
 
@@ -368,12 +390,14 @@ void VehicleSound::Update(const Frame& frame)
 
     for (int b = 0; b < VehicleSoundDesc::BankCount; ++b)
     {
-        const std::vector<VehicleSoundClip>& clips = m_desc.banks[b].engine;
+        const std::vector<VehicleSoundClip>& clips = m_desc.banks[b].loops;
         for (size_t i = 0; i < clips.size(); ++i)
         {
-            const float volume = b == m_bank ? bank.volume * EvaluateSoundFactors(clips[i].volume, inputs) : 0.0f;
-            Place(m_engine[b][i], clips[i], b, frame, volume, EvaluateSoundFactors(clips[i].pitch, inputs));
-            m_engine[b][i].SetRunning(true);
+            const VehicleSoundClip& clip = clips[i];
+            const bool audible = b == m_bank && (!clip.gear || *clip.gear == inputs.gear);
+            const float volume = audible ? bank.volume * EvaluateSoundFactors(clip.volume, inputs) : 0.0f;
+            Place(m_loops[b][i], clip, b, frame, volume, EvaluateSoundFactors(clip.pitch, inputs));
+            m_loops[b][i].SetRunning(true);
         }
     }
 

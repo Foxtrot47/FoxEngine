@@ -11,20 +11,24 @@ sound-engine document (`<car>-snd.json`) and the WAV samples it names. Writes
 per-bank summary.
 
 The document's top-level `events` lists one entry per bank (`inside`, `outside`),
-each a tree of sound events. Only four named events per bank are exported:
-`engine` (every loop below it), `starting`, `shiftUp` and `shiftDown` (every
-burst below each). A leaf inherits the volume and pitch factors of all its
-ancestors from the named event down; positions add up; direction and cone come
-from the nearest ancestor that sets one. Curves are sorted by knot and keyed
-`engineRPM` -> rpm, `filteredThrottle`/`throttle` -> throttle and `velocity` ->
-speed (m/s); any other key is an error. Event `template` nodes are expanded into
-one copy of their `event` per `replace` value, with `find` substituted in
-strings.
+each a tree of sound events. Only five named events per bank are exported:
+`engine` and `transmission` (every loop below each), `starting`, `shiftUp` and
+`shiftDown` (every burst below each). A leaf inherits the volume and pitch
+factors of all its ancestors from the named event down; positions add up;
+direction and cone come from the nearest ancestor that sets one. Curves are
+sorted by knot and keyed `engineRPM` -> rpm, `filteredThrottle`/`throttle` ->
+throttle, `velocity` -> speed (m/s), `transmissionRPM` -> transmissionRpm
+(gearbox output shaft) and `transmissionTorque` -> transmissionTorque (N·m,
+negative on the overrun); any other key is an error. Event `template` nodes are
+expanded into one copy of their `event` per `replace` value, with `find`
+substituted in strings. A `multibank` keyed by `gear` (the GT3 R's straight-cut
+gear whine: one loop per gear) gives each child the gear its name spells (`R`
+-> -1, `N` -> 0, digits); any other bank key is an error.
 
 Choices:
     - `refDistance` is only written when LMU sets it; the engine picks its own
       default otherwise.
-    - Effects and filters (reverb, lowpass, ...), transmission, wind, road and
+    - Effects and filters (reverb, lowpass, ...), wind, road, ignition and
       every other event are not exported.
     - rF2 vehicle space maps to engine space as (-x, y, -z); a loop's
       `loopSample` becomes `loopStart` in frames. `direction` is a
@@ -47,12 +51,14 @@ from pathlib import Path
 BANKS = ("outside", "inside")
 EXPORTED_EVENTS = (
     ("engine", "engine", "loop"),
+    ("transmission", "transmission", "loop"),
     ("starting", "starter", "burst"),
     ("shiftUp", "shiftUp", "burst"),
     ("shiftDown", "shiftDown", "burst"),
 )
 CURVE_KEYS = {"engineRPM": "rpm", "filteredThrottle": "throttle", "throttle": "throttle",
-              "velocity": "speed"}
+              "velocity": "speed", "transmissionRPM": "transmissionRpm",
+              "transmissionTorque": "transmissionTorque"}
 
 
 # --------------------------------------------------------------------------- document
@@ -157,8 +163,18 @@ def expand_template(node, path):
     return copies
 
 
+def gear_of(name, path):
+    if name == "R":
+        return -1
+    if name == "N":
+        return 0
+    if isinstance(name, str) and name.isdigit():
+        return int(name)
+    raise SystemExit(f"{path}: gear multibank entry needs a gear name (R, N or a number), got {name!r}")
+
+
 def flatten(node, node_type, path, state, bank, output, expected):
-    volume, pitch, position, direction, cone = state
+    volume, pitch, position, direction, cone, gear = state
     if "volume" in node:
         volume = volume + [factor(node["volume"], path)]
     if "pitch" in node:
@@ -178,19 +194,22 @@ def flatten(node, node_type, path, state, bank, output, expected):
                                  f"got {sorted(copy)}")
             (copy_type, copy_body) = next(iter(copy.items()))
             flatten(copy_body, copy_type, f"{path}[{replacement}]",
-                    (volume, pitch, position, direction, cone),
+                    (volume, pitch, position, direction, cone, gear),
                     bank, output, expected)
         return
 
     children = node.get("events")
     if isinstance(children, list) and children:
+        if node_type == "multibank" and node.get("bankKey") != "gear":
+            raise SystemExit(f"{path}: unsupported multibank key {node.get('bankKey')!r}")
         for child in children:
             if len(child) != 1:
                 raise SystemExit(f"{path}: expected a single event type, got {sorted(child)}")
             (child_type, child_body) = next(iter(child.items()))
             child_path = f"{path}/{child_body.get('name') or child_type}"
+            child_gear = gear_of(child_body.get("name"), child_path) if node_type == "multibank" else gear
             flatten(child_body, child_type, child_path,
-                    (volume, pitch, position, direction, cone),
+                    (volume, pitch, position, direction, cone, child_gear),
                     bank, output, expected)
         return
 
@@ -220,6 +239,7 @@ def flatten(node, node_type, path, state, bank, output, expected):
         "cone": cone,
         "volume": volume,
         "pitch": pitch,
+        "gear": gear,
     })
 
 
@@ -233,7 +253,7 @@ def collect(bank):
             if name != event_name:
                 continue
             flatten(body, node_type, f"{bank.name}/{event_name}",
-                    ([], [], [0.0, 0.0, 0.0], None, None),
+                    ([], [], [0.0, 0.0, 0.0], None, None, None),
                     bank, output, expected)
 
 
@@ -290,6 +310,8 @@ def bank_json(bank, files, wav_cache, loop_gains):
             if output_name == "engine" and source.name.lower() in loop_gains:
                 entry["volume"] = entry["volume"] + [loop_gains[source.name.lower()]]
             entry["pitch"] = record["pitch"]
+            if record["gear"] is not None:
+                entry["gear"] = record["gear"]
             entries.append((source, entry))
         payload[output_name] = [entry for _source, entry in entries]
         bank.records[output_name] = entries
@@ -326,6 +348,7 @@ def copy_samples(banks, audio_dir):
 def print_summary(bank, copied):
     bytes_copied = sum(copied[source] for source in bank.sources)
     print(f"{bank.name}: {len(bank.records['engine'])} loops, "
+          f"transmission {len(bank.records['transmission'])}, "
           f"starter {len(bank.records['starter'])}, "
           f"shiftUp {len(bank.records['shiftUp'])}, "
           f"shiftDown {len(bank.records['shiftDown'])}, "

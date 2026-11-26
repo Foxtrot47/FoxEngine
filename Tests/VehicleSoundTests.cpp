@@ -69,14 +69,21 @@ void TestLoading()
             "outside": { "volume": 0.9, "engine": [
                 { "sample": "idle.wav", "loopStart": 12, "cone": [160, 250, 0],
                   "volume": [ 0.5, { "key": "speed", "points": [[0, 1, 0], [50, 0, 0.2]] } ],
-                  "pitch": [ { "key": "rpm", "points": [[0, 0, 0], [2000, 1, 0]] } ] } ] },
+                  "pitch": [ { "key": "rpm", "points": [[0, 0, 0], [2000, 1, 0]] } ] } ],
+                "transmission": [ { "sample": "whine.wav", "gear": -1,
+                  "volume": [ { "key": "transmissionTorque", "points": [[-40, 1, 0], [0, 0, 0]] } ],
+                  "pitch": [ { "key": "transmissionRpm", "points": [[0, 0, 0], [4200, 2, 0]] } ] } ] },
             "inside": { "refDistance": 1, "shiftUp": [ { "sample": "up.wav" } ] } } })");
     Require(LoadVehicleSoundDesc(good, desc, &error), error.c_str());
     const VehicleSoundBank& outside = desc.banks[VehicleSoundDesc::Outside];
-    Require(outside.engine.size() == 1 && outside.engine[0].loopStart == 12 && outside.engine[0].cone,
-            "outside engine loop parsed");
-    Require(outside.engine[0].volume.size() == 2 && outside.engine[0].volume[1].key == SoundKey::Speed,
+    Require(outside.loops.size() == 2 && outside.loops[0].loopStart == 12 && outside.loops[0].cone &&
+                !outside.loops[0].gear,
+            "outside engine loop parsed first, for every gear");
+    Require(outside.loops[0].volume.size() == 2 && outside.loops[0].volume[1].key == SoundKey::Speed,
             "speed key parsed");
+    Require(outside.loops[1].gear == -1 && outside.loops[1].volume[0].key == SoundKey::TransmissionTorque &&
+                outside.loops[1].pitch[0].key == SoundKey::TransmissionRpm,
+            "transmission loop parsed after the engine loops with its gear and keys");
     Require(Near(outside.refDistance, VehicleSoundBank::k_defaultRefDistance), "refDistance defaults");
     Require(desc.banks[VehicleSoundDesc::Inside].shiftUp.size() == 1, "inside shiftUp parsed");
 

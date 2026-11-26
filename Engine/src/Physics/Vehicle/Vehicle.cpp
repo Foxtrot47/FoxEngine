@@ -469,6 +469,7 @@ void Vehicle::SolveWheelDynamics(float dt, const StepState& step)
     m_fySum.fill(0.0f);
     const float h = dt / k_subSteps;
     float engineOmega = m_engineOmega;
+    m_clutchTorque = 0.0f;
     for (int substep = 0; substep < k_subSteps; ++substep)
         engineOmega = IntegrateSubstep(h, step, engineOmega);
     m_engineOmega = engineOmega;
@@ -579,6 +580,7 @@ float Vehicle::IntegrateSubstep(float h, const StepState& step, float engineOmeg
     engineOmega = (std::max)(engineOmega + h * (engineTorque - clutchTorque) / m_desc.engine.inertia,
                              0.0f);
     DistributeDifferential(h, step, clutchTorque);
+    m_clutchTorque += clutchTorque / k_subSteps;
     IntegrateWheelSpeeds(h);
     return engineOmega;
 }
@@ -680,6 +682,9 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
     t.gear      = step.shifting ? m_pendingGear : m_gear;
     t.clutch    = step.clutch;
     t.throttle  = step.throttle;
+    const float carrier = 0.5f * (m_wheels[step.drivenLeft].omega + m_wheels[step.drivenRight].omega);
+    t.transmissionRpm    = fabsf(carrier) * m_desc.gearbox.finalDrive * k_rpmPerRad;
+    t.transmissionTorque = m_clutchTorque;
     t.shifting  = step.shifting;
     t.tractionControlActive = m_tcFactor < 0.95f && m_input.throttle > 0.0f;
     const float minAbs = (std::min)((std::min)(m_absFactor[0], m_absFactor[1]),
