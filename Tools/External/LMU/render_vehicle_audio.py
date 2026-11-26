@@ -8,7 +8,8 @@ each at the volume and pitch its curves give for the current rpm, throttle and
 speed, with the 80 ms throttle filter. Loops start at frame 0 and wrap to their
 `loopStart`.
 
-Spatial model (same as AudioDevice/X3DAudio): gain 1 up to the bank's
+Spatial model (same as VehicleSound/AudioDevice): the inside bank is head-locked
+(gain 1, `--listener` ignored); the outside bank has gain 1 up to the bank's
 `refDistance`, 1/d beyond, and the emitter cone blending from full volume inside
 the inner angle to the outer gain outside the outer angle. The listener is a
 fixed point in vehicle space (`--listener x,y,z`, +Z forward, default 5 m ahead
@@ -208,7 +209,8 @@ def main():
         raise SystemExit("--listener expects x,y,z")
     ref_distance = bank.get("refDistance", DEFAULT_REF_DISTANCE)
     voices = [Voice(c, path.parent) for c in clips]
-    gains = [1.0 if args.no_spatial else spatial_gain(c, listener, ref_distance) for c in clips]
+    head_locked = args.bank == "inside"  # VehicleSound plays the onboard bank from the listener's head
+    gains = [1.0 if args.no_spatial or head_locked else spatial_gain(c, listener, ref_distance) for c in clips]
     master = bank["volume"] * 10.0 ** (args.gain_db / 20.0)
 
     block = round(BLOCK_SECONDS * args.rate)

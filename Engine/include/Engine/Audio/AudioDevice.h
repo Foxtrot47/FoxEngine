@@ -57,6 +57,8 @@ public:
 
     // pitch is the playback rate before Doppler (1 = recorded pitch).
     void Update(const AudioEmitter& emitter, float volume, float pitch);
+    // Plays from the listener's head: no distance, panning or Doppler.
+    void UpdateHeadLocked(float volume, float pitch);
     void SetRunning(bool running);
     // A one-shot voice that has played to its end.
     bool IsFinished() const;
@@ -103,6 +105,7 @@ private:
     friend class AudioVoice;
     void Place(IXAudio2SourceVoice* voice, uint16_t channels, const AudioEmitter& emitter, float volume,
                float pitch);
+    void PlaceHeadLocked(IXAudio2SourceVoice* voice, uint16_t channels, float volume, float pitch);
 
     Microsoft::WRL::ComPtr<IXAudio2> m_xaudio;
     IXAudio2MasteringVoice*          m_master = nullptr;

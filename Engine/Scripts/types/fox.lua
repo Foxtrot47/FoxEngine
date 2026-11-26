@@ -889,6 +889,7 @@ fox.lighting = {}
 ---@field automatic boolean Automatic gearbox (on by default).
 ---@field traction_control boolean Traction control (on by default).
 ---@field abs boolean Anti-lock brakes (on by default).
+---@field onboard_sound boolean True while the camera rides one of the car's camera mounts (driver, bumper): the engine plays its inside sound bank head-locked, as LMU's onboard cameras do. False (default) for every other camera, which hears the outside bank in 3D.
 fox.Vehicle = {}
 
 ---Driver controls for the next physics step: pedals 0..1, steer -1..1

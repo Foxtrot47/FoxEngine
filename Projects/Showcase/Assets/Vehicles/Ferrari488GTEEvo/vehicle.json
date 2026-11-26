@@ -22,7 +22,6 @@
   "aero": "aero.json",
   "audio": "Audio/audio.json",
   "cameras": { "driver": [-0.36, 0.95, -0.15], "bumper": [0.0, 0.5, 2.4] },
-  "cabin": { "min": [-0.85, 0.25, -0.9], "max": [0.85, 1.4, 0.8] },
   "front": {
     "suspension": {
       "springRate": 280000, "bumpDamping": 7600, "reboundDamping": 12700,

@@ -256,12 +256,10 @@ bool LoadVehicleSoundDesc(const std::string& path, VehicleSoundDesc& out, std::s
 
 // --- VehicleSound -----------------------------------------------------------------
 
-bool VehicleSound::Init(AudioDevice& device, const VehicleSoundDesc& desc, const SoundCabin& cabin,
-                        std::string* error)
+bool VehicleSound::Init(AudioDevice& device, const VehicleSoundDesc& desc, std::string* error)
 {
     m_device = &device;
     m_desc = desc;
-    m_cabin = cabin;
 
     for (int b = 0; b < VehicleSoundDesc::BankCount; ++b)
     {
@@ -291,21 +289,14 @@ bool VehicleSound::Init(AudioDevice& device, const VehicleSoundDesc& desc, const
     return true;
 }
 
-bool VehicleSound::ListenerInside(const Frame& frame) const
+void VehicleSound::Place(AudioVoice& voice, const VehicleSoundClip& clip, int bank, const Frame& frame,
+                         float volume, float pitch) const
 {
-    if (!m_cabin.defined)
-        return false;
-    const XMMATRIX world = XMLoadFloat4x4(&frame.world);
-    XMVECTOR det;
-    XMFLOAT3 local;
-    XMStoreFloat3(&local, XMVector3Transform(LoadPoint(frame.listener), XMMatrixInverse(&det, world)));
-    return local.x >= m_cabin.min.x && local.x <= m_cabin.max.x && local.y >= m_cabin.min.y &&
-           local.y <= m_cabin.max.y && local.z >= m_cabin.min.z && local.z <= m_cabin.max.z;
-}
-
-void VehicleSound::Place(AudioVoice& voice, const VehicleSoundClip& clip, const Frame& frame, float volume,
-                         float pitch) const
-{
+    if (bank == VehicleSoundDesc::Inside)
+    {
+        voice.UpdateHeadLocked(volume, pitch);
+        return;
+    }
     const XMMATRIX world = XMLoadFloat4x4(&frame.world);
     AudioEmitter emitter;
     XMStoreFloat3(&emitter.position, XMVector3Transform(LoadPoint(clip.position), world));
@@ -316,7 +307,7 @@ void VehicleSound::Place(AudioVoice& voice, const VehicleSoundClip& clip, const 
     emitter.coneInnerDeg  = clip.coneParams.x;
     emitter.coneOuterDeg  = clip.coneParams.y;
     emitter.coneOuterGain = clip.coneParams.z;
-    emitter.refDistance   = m_desc.banks[m_bank].refDistance;
+    emitter.refDistance   = m_desc.banks[bank].refDistance;
     voice.Update(emitter, volume, pitch);
 }
 
@@ -334,9 +325,10 @@ void VehicleSound::PlayOneShot(const std::vector<VehicleSoundClip>& clips, const
     if (!shot.voice)
         return;
     shot.clip   = &clip;
+    shot.bank   = m_bank;
     shot.volume = m_desc.banks[m_bank].volume * EvaluateSoundFactors(clip.volume, inputs);
     shot.pitch  = EvaluateSoundFactors(clip.pitch, inputs);
-    Place(shot.voice, clip, frame, shot.volume, shot.pitch);
+    Place(shot.voice, clip, shot.bank, frame, shot.volume, shot.pitch);
     shot.voice.SetRunning(true);
     m_oneShots.push_back(std::move(shot));
 }
@@ -359,7 +351,7 @@ void VehicleSound::Update(const Frame& frame)
     m_throttle += (telemetry.throttle - m_throttle) * (1.0f - expf(-frame.dt / k_throttleFilterSeconds));
     const SoundInputs inputs = { telemetry.engineRpm, m_throttle, fabsf(telemetry.speed) };
     const bool hasInside = !m_desc.banks[VehicleSoundDesc::Inside].engine.empty();
-    m_bank = hasInside && ListenerInside(frame) ? VehicleSoundDesc::Inside : VehicleSoundDesc::Outside;
+    m_bank = hasInside && frame.onboard ? VehicleSoundDesc::Inside : VehicleSoundDesc::Outside;
     const VehicleSoundBank& bank = m_desc.banks[m_bank];
 
     if (!m_started)
@@ -380,7 +372,7 @@ void VehicleSound::Update(const Frame& frame)
         for (size_t i = 0; i < clips.size(); ++i)
         {
             const float volume = b == m_bank ? bank.volume * EvaluateSoundFactors(clips[i].volume, inputs) : 0.0f;
-            Place(m_engine[b][i], clips[i], frame, volume, EvaluateSoundFactors(clips[i].pitch, inputs));
+            Place(m_engine[b][i], clips[i], b, frame, volume, EvaluateSoundFactors(clips[i].pitch, inputs));
             m_engine[b][i].SetRunning(true);
         }
     }
@@ -390,7 +382,7 @@ void VehicleSound::Update(const Frame& frame)
                      m_oneShots.end());
     for (OneShot& shot : m_oneShots)
     {
-        Place(shot.voice, *shot.clip, frame, shot.volume, shot.pitch);
+        Place(shot.voice, *shot.clip, shot.bank, frame, shot.volume, shot.pitch);
         shot.voice.SetRunning(true);
     }
 }

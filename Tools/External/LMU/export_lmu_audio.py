@@ -263,7 +263,7 @@ def resolve_sample(sample, files):
     return files.get(basename.lower()) or files.get((basename + ".wav").lower())
 
 
-def bank_json(bank, files, wav_cache):
+def bank_json(bank, files, wav_cache, loop_gains):
     payload = {"volume": bank.body.get("volume", 1)}
     if "refDistance" in bank.body:
         payload["refDistance"] = bank.body["refDistance"]
@@ -287,6 +287,8 @@ def bank_json(bank, files, wav_cache):
             if record["cone"] is not None:
                 entry["cone"] = record["cone"]
             entry["volume"] = record["volume"]
+            if output_name == "engine" and source.name.lower() in loop_gains:
+                entry["volume"] = entry["volume"] + [loop_gains[source.name.lower()]]
             entry["pitch"] = record["pitch"]
             entries.append((source, entry))
         payload[output_name] = [entry for _source, entry in entries]
@@ -331,12 +333,28 @@ def print_summary(bank, copied):
           f"{len(bank.warnings)} warnings")
 
 
+def parse_loop_gains(specs):
+    """{bank: {sample (lowercase): linear gain}} from BANK:SAMPLE:DB arguments."""
+    gains = {name: {} for name in BANKS}
+    for spec in specs:
+        parts = spec.rsplit(":", 1)
+        bank, _, sample = parts[0].partition(":")
+        if len(parts) != 2 or bank not in BANKS or not sample:
+            raise SystemExit(f"--loop-gain {spec!r}: expected BANK:SAMPLE:DB with BANK one of {', '.join(BANKS)}")
+        gains[bank][sample.lower()] = round(10.0 ** (float(parts[1]) / 20.0), 4)
+    return gains
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("raw_dir", type=Path, help="directory of files extracted from the car's .mas")
     parser.add_argument("--snd", required=True, help="the car's <car>-snd.json file name inside raw_dir")
     parser.add_argument("--out", type=Path, required=True, help="vehicle directory to write Audio/ into")
+    parser.add_argument("--loop-gain", action="append", default=[], metavar="BANK:SAMPLE:DB",
+                        help="extra constant volume factor (dB) on every engine loop of BANK playing SAMPLE, "
+                             "a correction measured against a game recording (repeatable)")
     args = parser.parse_args()
+    loop_gains = parse_loop_gains(args.loop_gain)
 
     raw_dir = args.raw_dir
     snd_path = raw_dir / args.snd
@@ -366,7 +384,12 @@ def main():
     wav_cache = {}
     for name in BANKS:
         collect(ordered[name])
-    payloads = {name: bank_json(ordered[name], files, wav_cache) for name in BANKS}
+    payloads = {name: bank_json(ordered[name], files, wav_cache, loop_gains[name]) for name in BANKS}
+    for name in BANKS:
+        used = {entry["sample"].lower() for _source, entry in ordered[name].records["engine"]}
+        for sample in loop_gains[name]:
+            if sample not in used:
+                raise SystemExit(f"--loop-gain: bank '{name}' has no engine loop playing '{sample}'")
     copied = copy_samples([ordered[name] for name in BANKS], audio_dir)
 
     document = {

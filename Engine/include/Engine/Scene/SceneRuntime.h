@@ -232,6 +232,7 @@ public:
         std::unique_ptr<Vehicle> vehicle;
         std::unique_ptr<VehicleSound> sound; // null without audio or a sound definition
         std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // vehicle space; "driver", "bumper"
+        bool                     onboardListener = false; // the camera rides a mount: inside sound bank
         TransformComponent*      transform = nullptr; // vehicle origin, physics-driven
         VehiclePart              body;
         std::array<VehiclePart, VehicleDesc::WheelCount> wheels;   // suspension, steering, spin
@@ -599,7 +600,6 @@ private:
         uint32_t          id = 0;
         VehicleDesc       desc;
         VehicleSoundDesc  sound;
-        SoundCabin        cabin;
         std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts;
         bool              hasSound = false;
         DirectX::XMFLOAT3 groundPosition = {};

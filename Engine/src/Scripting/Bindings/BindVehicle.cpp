@@ -173,6 +173,17 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             [&ctx](const ScriptVehicle& self, bool value) {
                 RequireVehicle(ctx, self, "fox.Vehicle.abs").vehicle->SetAbs(value);
             })
+        .Property("onboard_sound", "boolean",
+            "True while the camera rides one of the car's camera mounts (driver,\n"
+            "bumper): the engine plays its inside sound bank head-locked, as LMU's\n"
+            "onboard cameras do. False (default) for every other camera, which hears\n"
+            "the outside bank in 3D.",
+            [&ctx](const ScriptVehicle& self) {
+                return RequireVehicle(ctx, self, "fox.Vehicle.onboard_sound").onboardListener;
+            },
+            [&ctx](const ScriptVehicle& self, bool value) {
+                RequireVehicle(ctx, self, "fox.Vehicle.onboard_sound").onboardListener = value;
+            })
         .Method("set_input", "(throttle: number, brake: number, steer: number, handbrake?: number) -> nil",
             "Driver controls for the next physics step: pedals 0..1, steer -1..1\n"
             "(+ = right). Held until changed.",

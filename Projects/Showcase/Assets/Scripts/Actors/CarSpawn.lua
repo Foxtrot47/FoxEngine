@@ -266,6 +266,7 @@ function CarSpawn:update_camera(dt, car)
         self.base_fov = fox.camera.fov
     end
     local mode = k_cameraModes[self.camera_mode]
+    car.onboard_sound = mode.mount ~= nil
     if mode.mount then
         self:update_mounted_camera(car, mode)
     elseif mode.spot then
@@ -275,8 +276,8 @@ function CarSpawn:update_camera(dt, car)
     end
 end
 
--- Bumper and driver cameras ride the chassis and pitch with it. The driver eye
--- sits inside the hull, which selects the interior sound bank.
+-- Bumper and driver cameras ride the chassis and pitch with it; both hear the
+-- inside sound bank (onboard_sound), as in LMU.
 function CarSpawn:update_mounted_camera(car, mode)
     local position, forward = car:camera_mount(mode.mount)
     fox.camera.position = position

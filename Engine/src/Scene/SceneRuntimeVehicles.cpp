@@ -21,7 +21,6 @@ struct VehicleVisual
     std::array<std::string, VehicleDesc::WheelCount> wheelMeshes;   // modelled around the wheel center
     std::array<std::string, VehicleDesc::WheelCount> spindleMeshes; // same origin; empty when absent
     std::string                                      sound;         // FoxVehicleSound file; empty when absent
-    SoundCabin                                       cabin;         // optional "cabin" box: where the inside sound bank plays
     std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // optional "cameras" block, vehicle space
 };
 
@@ -51,19 +50,6 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
                 out.spindleMeshes[w] = resolve(visual.at("spindles").at(k_wheelKeys[w]));
         if (j.contains("audio"))
             out.sound = resolve(j.at("audio"));
-        if (j.contains("cabin"))
-        {
-            const nlohmann::json& cabin = j.at("cabin");
-            const nlohmann::json& lo = cabin.at("min");
-            const nlohmann::json& hi = cabin.at("max");
-            if (!lo.is_array() || lo.size() != 3 || !hi.is_array() || hi.size() != 3)
-            {
-                error = path + ": \"cabin\" needs \"min\" and \"max\" as [x, y, z] in vehicle space";
-                return false;
-            }
-            out.cabin = { { lo[0].get<float>(), lo[1].get<float>(), lo[2].get<float>() },
-                          { hi[0].get<float>(), hi[1].get<float>(), hi[2].get<float>() }, true };
-        }
         if (j.contains("cameras"))
             for (const auto& [name, point] : j.at("cameras").items())
             {
@@ -139,7 +125,6 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
     pending->groundPosition = groundPosition;
     pending->yawDeg = yawDeg;
     pending->cameraMounts = std::move(visual.cameraMounts);
-    pending->cabin = visual.cabin;
     if (m_audio && m_audio->IsAvailable() && !visual.sound.empty())
         pending->hasSound = LoadVehicleSound(vehiclePath, visual.sound, pending->sound);
 
@@ -260,7 +245,7 @@ void SceneRuntime::PumpVehicleSpawn()
     {
         std::string soundError;
         auto sound = std::make_unique<VehicleSound>();
-        if (sound->Init(*m_audio, pending.sound, pending.cabin, &soundError))
+        if (sound->Init(*m_audio, pending.sound, &soundError))
             instance->sound = std::move(sound);
         else
             SE_LOG_ERROR("Vehicle %s has no sound: %s", pending.desc.name.c_str(), soundError.c_str());
@@ -310,9 +295,9 @@ void SceneRuntime::UpdateAudio(float frameDt)
         frame.telemetry = &instance->vehicle->GetTelemetry();
         XMStoreFloat4x4(&frame.world, instance->transform->GetWorldMatrix());
         frame.velocity = physicsWorld.GetBodyState(instance->vehicle->GetBody()).linearVelocity;
-        frame.listener = camera->eye;
         frame.dt       = frameDt;
         frame.paused   = paused;
+        frame.onboard  = instance->onboardListener;
         instance->sound->Update(frame);
     }
     m_audio->CommitChanges();
