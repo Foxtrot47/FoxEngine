@@ -348,8 +348,9 @@ private:
     AssetHandle<Texture2D> m_defaultBlack;
     AssetHandle<Texture2D> m_defaultNormal;
 
-    Microsoft::WRL::ComPtr<ID3D11BlendState>      m_alphaBlend;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState>  m_noCullRS;
+    Microsoft::WRL::ComPtr<ID3D11BlendState>        m_alphaBlend;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> m_transparentDepthState;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState>   m_noCullRS;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState>  m_wireframeRS;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState>  m_wireOverlayRS;
 

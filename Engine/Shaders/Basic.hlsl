@@ -508,7 +508,7 @@ void SampleTerrain(PSIn i, out float4 albedo, out float3 normalTS)
 }
 #endif
 
-PSOut PS_Main(PSIn input)
+PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
 {
     PSOut o;
     o.velocity = ComputeVelocity(input.CurrClip, input.PrevClip);
@@ -556,7 +556,10 @@ PSOut PS_Main(PSIn input)
         }
     }
 #endif
-    float3 N      = normalize(mul(tbn_n, TBN));
+    // Flip normals on double-sided backfaces so Fresnel/IBL/lighting shade the inside properly.
+    // Billboards already compute a camera-facing normal in the VS.
+    float  faceSign = (isFrontFace || BillboardParams.x > 0.5f) ? 1.0f : -1.0f;
+    float3 N        = normalize(mul(tbn_n, TBN)) * faceSign;
 
     float3 V        = normalize(CameraPos - input.WorldPos);
 #if !FOX_TERRAIN
@@ -652,7 +655,7 @@ PSOut PS_Main(PSIn input)
 
     // Clearcoat (KHR_materials_clearcoat): dielectric coat over the base PBR lobe using the
     // interpolated vertex normal. Branching on Clearcoat.x > 0 is uniform across the draw call.
-    float3 Nv        = normalize(input.N);
+    float3 Nv        = normalize(input.N) * faceSign;
     float  coat      = 0.0f;
     float  coatRough = 0.04f;
     float  baseAtten = 1.0f;
@@ -696,7 +699,7 @@ PSOut PS_Main(PSIn input)
 
         // Normal-offset receiver bias: push the sample point along the surface
         // normal by ~1 shadow texel so large cascades stop self-shadowing.
-        float3 gN     = normalize(input.N);
+        float3 gN     = normalize(input.N) * faceSign;
         float  NdotLs = saturate(dot(gN, normalize(LightDir)));
         float  offset = CascadeTexel[cascade] * (2.0f - NdotLs);
         float3 samplePos = input.WorldPos + gN * offset;

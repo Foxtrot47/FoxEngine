@@ -21,7 +21,7 @@
   },
   "aero": "aero.json",
   "audio": "Audio/audio.json",
-  "cameras": { "driver": [-0.36, 0.95, -0.15], "bumper": [0.0, 0.5, 2.4] },
+  "cameras": { "driver": [-0.345, 0.88, 0.14], "bumper": [0.0, 0.5, 2.4] },
   "front": {
     "suspension": {
       "springRate": 280000, "bumpDamping": 7600, "reboundDamping": 12700,

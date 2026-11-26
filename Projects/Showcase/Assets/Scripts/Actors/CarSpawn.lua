@@ -116,7 +116,7 @@ end
 local k_cameraModes = {
     { label = "Chase" },
     { label = "Bumper", mount = "bumper", fov = 70 },
-    { label = "Driver", mount = "driver", fov = 75 },
+    { label = "Driver", mount = "driver", fov = 65 },
     { label = "Trackside", fov = 35,
       spot = { ahead = 90, side = 12, height = 1.6, pass = 45, max = 260 } },
     { label = "Far trackside", fov = 16,

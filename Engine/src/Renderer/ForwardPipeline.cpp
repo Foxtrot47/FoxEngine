@@ -176,9 +176,12 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
     m_defaultBlack  = assets.GetDefaultBlack();
     m_defaultNormal = assets.GetDefaultNormal();
 
-    // Alpha blend state for transparent materials
+    // Alpha blend state for transparent materials: blend only HDR color (RT0) and
+    // leave normal/roughness (RT1) and velocity (RT2) owned by the opaque scene
+    // behind the glass so SSAO, TAA/FSR and motion blur see through it.
     {
         D3D11_BLEND_DESC bd = {};
+        bd.IndependentBlendEnable                = TRUE;
         bd.RenderTarget[0].BlendEnable           = TRUE;
         bd.RenderTarget[0].SrcBlend              = D3D11_BLEND_SRC_ALPHA;
         bd.RenderTarget[0].DestBlend             = D3D11_BLEND_INV_SRC_ALPHA;
@@ -187,7 +190,19 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
         bd.RenderTarget[0].DestBlendAlpha        = D3D11_BLEND_ZERO;
         bd.RenderTarget[0].BlendOpAlpha          = D3D11_BLEND_OP_ADD;
         bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        bd.RenderTarget[1].RenderTargetWriteMask = 0;
+        bd.RenderTarget[2].RenderTargetWriteMask = 0;
         SE_HR(device->CreateBlendState(&bd, m_alphaBlend.GetAddressOf()));
+    }
+
+    // Depth-test without depth writes for transparent materials so post-process
+    // passes (SSAO, volumetric fog, TAA/FSR, motion blur) read opaque depth behind them.
+    {
+        D3D11_DEPTH_STENCIL_DESC dsd = {};
+        dsd.DepthEnable    = TRUE;
+        dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+        dsd.DepthFunc      = D3D11_COMPARISON_LESS;
+        SE_HR(device->CreateDepthStencilState(&dsd, m_transparentDepthState.GetAddressOf()));
     }
 
     // Two-sided rasterizer for cutout/transparent foliage
@@ -411,14 +426,17 @@ void ForwardPipeline::ApplyAlphaModeState(ID3D11DeviceContext* ctx, AlphaMode mo
     {
     case AlphaMode::Opaque:
         ctx->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFF);
+        ctx->OMSetDepthStencilState(nullptr, 0);
         ctx->RSSetState(nullptr);
         break;
     case AlphaMode::Cutout:
         ctx->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFF);
+        ctx->OMSetDepthStencilState(nullptr, 0);
         ctx->RSSetState(m_noCullRS.Get());
         break;
     case AlphaMode::Transparent:
         ctx->OMSetBlendState(m_alphaBlend.Get(), blendFactor, 0xFFFFFFFF);
+        ctx->OMSetDepthStencilState(m_transparentDepthState.Get(), 0);
         ctx->RSSetState(m_noCullRS.Get());
         break;
     }
