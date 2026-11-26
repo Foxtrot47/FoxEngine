@@ -8,6 +8,7 @@
 #include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Input/InputManager.h"
 #include "Engine/Assets/AssetManager.h"
+#include "Engine/Audio/AudioDevice.h"
 
 namespace SE {
 
@@ -29,6 +30,7 @@ public:
     const InputManager&  GetInput()    const { return m_input; }
     AssetManager&        GetAssets()         { return m_assets; }
     ShaderLibrary&       GetShaders()        { return m_shaders; }
+    AudioDevice&         GetAudio()          { return m_audio; }
 
     // Leading part of the window title. The run loop appends frame timings
     // unless SetTitleStats(false) (published games keep a clean title).
@@ -55,6 +57,7 @@ private:
     InputManager  m_input;
     AssetManager  m_assets;
     ShaderLibrary m_shaders;
+    AudioDevice   m_audio;
 };
 
 } // namespace SE

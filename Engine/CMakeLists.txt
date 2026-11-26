@@ -24,6 +24,7 @@ find_path(CGLTF_INCLUDE_DIR cgltf.h REQUIRED)
 target_link_libraries(FoxEngine PUBLIC
     d3d11.lib
     dxgi.lib
+    xaudio2.lib
     d3dcompiler.lib
     dxguid.lib
     assimp::assimp

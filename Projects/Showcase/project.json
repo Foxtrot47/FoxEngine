@@ -38,7 +38,8 @@
     "drive_shift_up": ["E", "Gamepad.RightShoulder"],
     "drive_shift_down": ["Q", "Gamepad.LeftShoulder"],
     "drive_tc": ["T"],
-    "drive_abs": ["B"]
+    "drive_abs": ["B"],
+    "drive_camera": ["C", "Gamepad.RightThumb"]
   },
   "window": {
     "width": 1280,

@@ -11,6 +11,8 @@
 -- drive_abs toggle the driver aids. A gamepad uses the left stick to steer,
 -- the triggers for pedals, the right stick to orbit the chase camera and the
 -- shoulders to shift.
+-- drive_camera (C, right stick click) cycles chase, bumper, driver and two
+-- track-side cameras.
 
 local k_steerRefSpeed  = 18.0  -- m/s where the assisted lock halves
 local k_steerRatePad   = 6.0   -- full-lock fractions per second
@@ -83,6 +85,44 @@ function CarSpawn.wants_forward(gear, stopped, throttle, brake)
     return throttle > 0.2 and brake < 0.05
 end
 
+-- Next entry after `current` (wrapping) for which usable(index) is true;
+-- `current` itself when none is.
+function CarSpawn.next_camera_mode(current, count, usable)
+    for step = 1, count do
+        local index = (current - 1 + step) % count + 1
+        if usable(index) then
+            return index
+        end
+    end
+    return current
+end
+
+-- Where a track-side camera stands for a car: `ahead` m along its heading and
+-- `side` m to its right, at the car's height.
+function CarSpawn.trackside_spot(car_position, car_forward, spec)
+    local right = CarSpawn.rotate_y(car_forward, 90)
+    return car_position + car_forward * spec.ahead + right * spec.side
+end
+
+-- The car has driven past the camera by spec.pass m, or is spec.max m away.
+function CarSpawn.trackside_expired(spot, car_position, car_forward, spec)
+    local offset = spot - car_position
+    return offset:dot(car_forward) < -spec.pass or offset:length() > spec.max
+end
+
+-- Camera modes, cycled with drive_camera. `mount` modes follow a camera mount
+-- of the vehicle definition; `spot` modes are fixed track-side cameras (long
+-- lenses, to judge the sound over distance and the fly-by Doppler).
+local k_cameraModes = {
+    { label = "Chase" },
+    { label = "Bumper", mount = "bumper", fov = 70 },
+    { label = "Driver", mount = "driver", fov = 75 },
+    { label = "Trackside", fov = 35,
+      spot = { ahead = 90, side = 12, height = 1.6, pass = 45, max = 260 } },
+    { label = "Far trackside", fov = 16,
+      spot = { ahead = 260, side = 30, height = 3.0, pass = 120, max = 450 } },
+}
+
 local k_driverActions = {
     { action = "drive_toggle_auto", apply = function(car) car.automatic = not car.automatic end },
     { action = "drive_shift_up",    apply = function(car) car:shift_up() end },
@@ -115,6 +155,9 @@ function CarSpawn:on_start()
     self.orbit_yaw = 0
     self.reverse_timer = 0
     self.camera_dir = nil
+    self.camera_mode = 1
+    self.camera_spot = nil
+    self.mounts = {}
     self.car = fox.vehicle.spawn(self.vehicle, self.spawn_position, self.spawn_yaw)
 end
 
@@ -145,6 +188,28 @@ function CarSpawn:handle_driver_actions(car)
             binding.apply(car)
         end
     end
+    if fox.input.action_pressed("drive_camera") then
+        self:cycle_camera(car)
+    end
+end
+
+-- Switches to the next usable camera mode (a vehicle definition may omit the
+-- driver or bumper mount).
+function CarSpawn:cycle_camera(car)
+    local mode = CarSpawn.next_camera_mode(self.camera_mode, #k_cameraModes, function(index)
+        local mount = k_cameraModes[index].mount
+        if not mount then
+            return true
+        end
+        if self.mounts[mount] == nil then
+            self.mounts[mount] = (pcall(car.camera_mount, car, mount))
+        end
+        return self.mounts[mount]
+    end)
+    self.camera_mode = mode
+    self.camera_spot = nil
+    self.camera_dir = nil
+    fox.camera.fov = k_cameraModes[mode].fov or self.base_fov or fox.camera.fov
 end
 
 -- Steering assist: progressive stick curve and reduced lock with speed
@@ -193,7 +258,45 @@ function CarSpawn:on_late_update(dt)
     if not car or not car.ready or dt <= 0 then
         return
     end
-    self:update_chase_camera(dt, car)
+    self:update_camera(dt, car)
+end
+
+function CarSpawn:update_camera(dt, car)
+    if not self.base_fov then
+        self.base_fov = fox.camera.fov
+    end
+    local mode = k_cameraModes[self.camera_mode]
+    if mode.mount then
+        self:update_mounted_camera(car, mode)
+    elseif mode.spot then
+        self:update_trackside_camera(car, mode.spot)
+    else
+        self:update_chase_camera(dt, car)
+    end
+end
+
+-- Bumper and driver cameras ride the chassis and pitch with it. The driver eye
+-- sits inside the hull, which selects the interior sound bank.
+function CarSpawn:update_mounted_camera(car, mode)
+    local position, forward = car:camera_mount(mode.mount)
+    fox.camera.position = position
+    fox.camera.look_at(position + forward * 20)
+end
+
+-- Fixed track-side camera: it waits beside the road ahead of the car, follows
+-- it with a long lens and hops to a new spot once the car has passed.
+function CarSpawn:update_trackside_camera(car, spec)
+    local car_position = car.position
+    local spot = self.camera_spot
+    if not spot or CarSpawn.trackside_expired(spot, car_position, car.forward, spec) then
+        spot = CarSpawn.trackside_spot(car_position, car.forward, spec)
+        -- Stand on the ground there: whatever static geometry is below the spot.
+        local hit = fox.physics.raycast(spot + vec3(0, 60, 0), vec3(0, -1, 0), 150)
+        spot = vec3(spot.x, (hit and hit.position.y or car_position.y) + spec.height, spot.z)
+        self.camera_spot = spot
+    end
+    fox.camera.position = spot
+    fox.camera.look_at(car_position + vec3(0, 0.6, 0))
 end
 
 function CarSpawn:update_chase_camera(dt, car)
@@ -233,6 +336,8 @@ function CarSpawn:on_gui()
         return
     end
     CarSpawn.draw_dashboard(car, width, height)
+    fox.ui.draw_text(24, 24, "Camera: " .. k_cameraModes[self.camera_mode].label .. "  (C to switch)",
+                     fox.ui.rgba(1, 1, 1, 0.85))
 end
 
 function CarSpawn.draw_dashboard(car, width, height)

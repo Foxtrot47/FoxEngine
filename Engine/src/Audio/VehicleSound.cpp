@@ -1,0 +1,398 @@
+#include "Engine/Audio/VehicleSound.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <nlohmann/json.hpp>
+#include "Engine/Physics/Vehicle/Vehicle.h"
+
+namespace SE {
+
+using namespace DirectX;
+using json = nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr float k_throttleFilterSeconds = 0.08f;
+
+bool Fail(std::string* error, const std::string& message)
+{
+    if (error)
+        *error = message;
+    return false;
+}
+
+// Keeps the first failure, naming the JSON path.
+struct Reader
+{
+    std::string file;
+    std::string error;
+
+    bool Failed() const { return !error.empty(); }
+    void Error(const std::string& at, const std::string& message)
+    {
+        if (error.empty())
+            error = file + ": " + at + ": " + message;
+    }
+    bool Keys(const json& o, const std::string& at, std::initializer_list<const char*> keys)
+    {
+        if (!o.is_object())
+        {
+            Error(at, "expected an object");
+            return false;
+        }
+        for (const auto& item : o.items())
+            if (std::none_of(keys.begin(), keys.end(), [&](const char* k) { return item.key() == k; }))
+                Error(at, "unknown key \"" + item.key() + "\"");
+        return !Failed();
+    }
+    float Number(const json& v, const std::string& at)
+    {
+        if (!v.is_number())
+        {
+            Error(at, "expected a number");
+            return 0.0f;
+        }
+        return v.get<float>();
+    }
+    XMFLOAT3 Vec3(const json& v, const std::string& at)
+    {
+        if (!v.is_array() || v.size() != 3)
+        {
+            Error(at, "expected [x, y, z]");
+            return {};
+        }
+        return { Number(v[0], at), Number(v[1], at), Number(v[2], at) };
+    }
+
+    SoundFactor Factor(const json& v, const std::string& at)
+    {
+        SoundFactor f;
+        if (v.is_number())
+        {
+            f.constant = v.get<float>();
+            return f;
+        }
+        if (!Keys(v, at, { "key", "points" }))
+            return f;
+        f.curve = true;
+        const std::string key = v.value("key", "");
+        if (key == "rpm")
+            f.key = SoundKey::Rpm;
+        else if (key == "throttle")
+            f.key = SoundKey::Throttle;
+        else if (key == "speed")
+            f.key = SoundKey::Speed;
+        else
+            Error(at + ".key", "expected \"rpm\", \"throttle\" or \"speed\"");
+        const json& points = v.contains("points") ? v.at("points") : json();
+        if (!points.is_array() || points.empty())
+        {
+            Error(at + ".points", "expected a non-empty array of [x, y, shape]");
+            return f;
+        }
+        for (size_t i = 0; i < points.size(); ++i)
+        {
+            const XMFLOAT3 p = Vec3(points[i], at + ".points[" + std::to_string(i) + "]");
+            if (!f.points.empty() && p.x < f.points.back().x)
+                Error(at + ".points", "x must not decrease");
+            f.points.push_back({ p.x, p.y, p.z });
+        }
+        return f;
+    }
+
+    std::vector<SoundFactor> Factors(const json& clip, const char* key, const std::string& at)
+    {
+        std::vector<SoundFactor> factors;
+        if (!clip.contains(key))
+            return factors;
+        const json& list = clip.at(key);
+        if (!list.is_array())
+        {
+            Error(at + "." + key, "expected an array of factors");
+            return factors;
+        }
+        for (size_t i = 0; i < list.size(); ++i)
+            factors.push_back(Factor(list[i], at + "." + key + "[" + std::to_string(i) + "]"));
+        return factors;
+    }
+
+    void Clips(const json& bank, const char* key, const std::string& at, const fs::path& dir, bool loop,
+               std::vector<VehicleSoundClip>& out)
+    {
+        if (!bank.contains(key))
+            return;
+        const json& list = bank.at(key);
+        if (!list.is_array())
+        {
+            Error(at + "." + key, "expected an array");
+            return;
+        }
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            const json& c = list[i];
+            const std::string cat = at + "." + key + "[" + std::to_string(i) + "]";
+            if (loop ? !Keys(c, cat, { "sample", "loopStart", "position", "direction", "cone", "volume", "pitch" })
+                     : !Keys(c, cat, { "sample", "position", "direction", "cone", "volume", "pitch" }))
+                return;
+            VehicleSoundClip clip;
+            if (!c.contains("sample") || !c.at("sample").is_string())
+            {
+                Error(cat + ".sample", "expected a file name relative to the sound definition");
+                return;
+            }
+            clip.sample = (dir / c.at("sample").get<std::string>()).generic_string();
+            if (c.contains("loopStart"))
+            {
+                const json& v = c.at("loopStart");
+                if (!v.is_number_unsigned())
+                    Error(cat + ".loopStart", "expected a frame index");
+                else
+                    clip.loopStart = v.get<uint32_t>();
+            }
+            if (c.contains("position"))
+                clip.position = Vec3(c.at("position"), cat + ".position");
+            if (c.contains("direction"))
+                clip.direction = Vec3(c.at("direction"), cat + ".direction");
+            if (c.contains("cone"))
+            {
+                clip.cone = true;
+                clip.coneParams = Vec3(c.at("cone"), cat + ".cone");
+            }
+            clip.volume = Factors(c, "volume", cat);
+            clip.pitch  = Factors(c, "pitch", cat);
+            out.push_back(std::move(clip));
+        }
+    }
+
+    void Bank(const json& b, const std::string& at, const fs::path& dir, VehicleSoundBank& out)
+    {
+        if (!Keys(b, at, { "volume", "refDistance", "engine", "starter", "shiftUp", "shiftDown" }))
+            return;
+        if (b.contains("volume"))
+            out.volume = Number(b.at("volume"), at + ".volume");
+        if (b.contains("refDistance"))
+        {
+            out.refDistance = Number(b.at("refDistance"), at + ".refDistance");
+            if (out.refDistance <= 0.0f)
+                Error(at + ".refDistance", "must be greater than 0");
+        }
+        Clips(b, "engine", at, dir, true, out.engine);
+        Clips(b, "starter", at, dir, false, out.starter);
+        Clips(b, "shiftUp", at, dir, false, out.shiftUp);
+        Clips(b, "shiftDown", at, dir, false, out.shiftDown);
+    }
+};
+
+XMVECTOR LoadPoint(const XMFLOAT3& p) { return XMVectorSet(p.x, p.y, p.z, 1.0f); }
+
+} // namespace
+
+float EvaluateSoundCurve(const std::vector<SoundCurvePoint>& points, float x)
+{
+    if (points.empty())
+        return 1.0f;
+    if (x <= points.front().x)
+        return points.front().y;
+    if (x >= points.back().x)
+        return points.back().y;
+    size_t i = 1;
+    while (x >= points[i].x)
+        ++i;
+    const SoundCurvePoint& a = points[i - 1];
+    const SoundCurvePoint& b = points[i];
+    const float t = (x - a.x) / (b.x - a.x);
+    // Exponent 4^-shape: shape 1 -> t^0.25, -1 -> t^4. Mirrored on falling
+    // segments so a positive shape always bulges above the straight line.
+    const float exponent = powf(4.0f, -std::clamp(b.shape, -1.0f, 1.0f));
+    const float h = b.y >= a.y ? powf(t, exponent) : 1.0f - powf(1.0f - t, exponent);
+    return a.y + (b.y - a.y) * h;
+}
+
+float EvaluateSoundFactors(const std::vector<SoundFactor>& factors, const SoundInputs& inputs)
+{
+    float value = 1.0f;
+    for (const SoundFactor& f : factors)
+    {
+        if (!f.curve)
+        {
+            value *= f.constant;
+            continue;
+        }
+        const float x = f.key == SoundKey::Rpm ? inputs.rpm : f.key == SoundKey::Throttle ? inputs.throttle : inputs.speed;
+        value *= EvaluateSoundCurve(f.points, x);
+    }
+    return value;
+}
+
+bool LoadVehicleSoundDesc(const std::string& path, VehicleSoundDesc& out, std::string* error)
+{
+    std::ifstream file(path);
+    const json j = json::parse(file, nullptr, false);
+    if (!file || j.is_discarded())
+        return Fail(error, "Cannot read " + path);
+
+    Reader r{ path, {} };
+    out = VehicleSoundDesc{};
+    if (!r.Keys(j, "root", { "format", "version", "source", "banks" }))
+        return Fail(error, r.error);
+    if (j.value("format", "") != "FoxVehicleSound" || j.value("version", 0) != 1)
+        return Fail(error, path + ": expected \"format\": \"FoxVehicleSound\", \"version\": 1");
+    const json& banks = j.contains("banks") ? j.at("banks") : json();
+    if (!r.Keys(banks, "banks", { "outside", "inside" }) || !banks.contains("outside"))
+        return Fail(error, r.Failed() ? r.error : path + ": banks.outside is required");
+
+    const fs::path dir = fs::path(path).parent_path();
+    r.Bank(banks.at("outside"), "banks.outside", dir, out.banks[VehicleSoundDesc::Outside]);
+    if (banks.contains("inside"))
+        r.Bank(banks.at("inside"), "banks.inside", dir, out.banks[VehicleSoundDesc::Inside]);
+    if (r.Failed())
+        return Fail(error, r.error);
+    return true;
+}
+
+// --- VehicleSound -----------------------------------------------------------------
+
+bool VehicleSound::Init(AudioDevice& device, const VehicleSoundDesc& desc, const SoundCabin& cabin,
+                        std::string* error)
+{
+    m_device = &device;
+    m_desc = desc;
+    m_cabin = cabin;
+
+    for (int b = 0; b < VehicleSoundDesc::BankCount; ++b)
+    {
+        const VehicleSoundBank& bank = m_desc.banks[b];
+        for (const VehicleSoundClip& clip : bank.engine)
+        {
+            std::shared_ptr<const AudioClip> samples = device.LoadClip(clip.sample, error);
+            if (!samples)
+                return false;
+            if (clip.loopStart >= samples->FrameCount())
+                return Fail(error, clip.sample + ": loopStart " + std::to_string(clip.loopStart) +
+                                       " is past the last frame");
+            AudioVoice voice = device.CreateVoice(std::move(samples), true, clip.loopStart);
+            if (!voice)
+                return Fail(error, clip.sample + ": no audio voice");
+            m_engine[b].push_back(std::move(voice));
+        }
+        for (const auto* list : { &bank.starter, &bank.shiftUp, &bank.shiftDown })
+            for (const VehicleSoundClip& clip : *list)
+            {
+                std::shared_ptr<const AudioClip> samples = device.LoadClip(clip.sample, error);
+                if (!samples)
+                    return false;
+                m_clips.push_back(std::move(samples));
+            }
+    }
+    return true;
+}
+
+bool VehicleSound::ListenerInside(const Frame& frame) const
+{
+    if (!m_cabin.defined)
+        return false;
+    const XMMATRIX world = XMLoadFloat4x4(&frame.world);
+    XMVECTOR det;
+    XMFLOAT3 local;
+    XMStoreFloat3(&local, XMVector3Transform(LoadPoint(frame.listener), XMMatrixInverse(&det, world)));
+    return local.x >= m_cabin.min.x && local.x <= m_cabin.max.x && local.y >= m_cabin.min.y &&
+           local.y <= m_cabin.max.y && local.z >= m_cabin.min.z && local.z <= m_cabin.max.z;
+}
+
+void VehicleSound::Place(AudioVoice& voice, const VehicleSoundClip& clip, const Frame& frame, float volume,
+                         float pitch) const
+{
+    const XMMATRIX world = XMLoadFloat4x4(&frame.world);
+    AudioEmitter emitter;
+    XMStoreFloat3(&emitter.position, XMVector3Transform(LoadPoint(clip.position), world));
+    XMStoreFloat3(&emitter.forward, XMVector3TransformNormal(XMLoadFloat3(&clip.direction), world));
+    XMStoreFloat3(&emitter.up, XMVector3TransformNormal(XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), world));
+    emitter.velocity      = frame.velocity;
+    emitter.cone          = clip.cone;
+    emitter.coneInnerDeg  = clip.coneParams.x;
+    emitter.coneOuterDeg  = clip.coneParams.y;
+    emitter.coneOuterGain = clip.coneParams.z;
+    emitter.refDistance   = m_desc.banks[m_bank].refDistance;
+    voice.Update(emitter, volume, pitch);
+}
+
+void VehicleSound::PlayOneShot(const std::vector<VehicleSoundClip>& clips, const Frame& frame,
+                               const SoundInputs& inputs)
+{
+    if (clips.empty())
+        return;
+    m_random ^= m_random << 13;
+    m_random ^= m_random >> 17;
+    m_random ^= m_random << 5;
+    const VehicleSoundClip& clip = clips[m_random % clips.size()];
+    OneShot shot;
+    shot.voice = m_device->CreateVoice(m_device->LoadClip(clip.sample), false);
+    if (!shot.voice)
+        return;
+    shot.clip   = &clip;
+    shot.volume = m_desc.banks[m_bank].volume * EvaluateSoundFactors(clip.volume, inputs);
+    shot.pitch  = EvaluateSoundFactors(clip.pitch, inputs);
+    Place(shot.voice, clip, frame, shot.volume, shot.pitch);
+    shot.voice.SetRunning(true);
+    m_oneShots.push_back(std::move(shot));
+}
+
+void VehicleSound::Update(const Frame& frame)
+{
+    if (!m_device)
+        return;
+    if (frame.paused)
+    {
+        for (auto& bank : m_engine)
+            for (AudioVoice& voice : bank)
+                voice.SetRunning(false);
+        for (OneShot& shot : m_oneShots)
+            shot.voice.SetRunning(false);
+        return;
+    }
+
+    const VehicleTelemetry& telemetry = *frame.telemetry;
+    m_throttle += (telemetry.throttle - m_throttle) * (1.0f - expf(-frame.dt / k_throttleFilterSeconds));
+    const SoundInputs inputs = { telemetry.engineRpm, m_throttle, fabsf(telemetry.speed) };
+    const bool hasInside = !m_desc.banks[VehicleSoundDesc::Inside].engine.empty();
+    m_bank = hasInside && ListenerInside(frame) ? VehicleSoundDesc::Inside : VehicleSoundDesc::Outside;
+    const VehicleSoundBank& bank = m_desc.banks[m_bank];
+
+    if (!m_started)
+    {
+        m_started = true;
+        m_gear = telemetry.gear;
+        PlayOneShot(bank.starter, frame, inputs);
+    }
+    else if (telemetry.gear != m_gear)
+    {
+        PlayOneShot(telemetry.gear > m_gear ? bank.shiftUp : bank.shiftDown, frame, inputs);
+        m_gear = telemetry.gear;
+    }
+
+    for (int b = 0; b < VehicleSoundDesc::BankCount; ++b)
+    {
+        const std::vector<VehicleSoundClip>& clips = m_desc.banks[b].engine;
+        for (size_t i = 0; i < clips.size(); ++i)
+        {
+            const float volume = b == m_bank ? bank.volume * EvaluateSoundFactors(clips[i].volume, inputs) : 0.0f;
+            Place(m_engine[b][i], clips[i], frame, volume, EvaluateSoundFactors(clips[i].pitch, inputs));
+            m_engine[b][i].SetRunning(true);
+        }
+    }
+
+    m_oneShots.erase(std::remove_if(m_oneShots.begin(), m_oneShots.end(),
+                                    [](const OneShot& shot) { return shot.voice.IsFinished(); }),
+                     m_oneShots.end());
+    for (OneShot& shot : m_oneShots)
+    {
+        Place(shot.voice, *shot.clip, frame, shot.volume, shot.pitch);
+        shot.voice.SetRunning(true);
+    }
+}
+
+} // namespace SE

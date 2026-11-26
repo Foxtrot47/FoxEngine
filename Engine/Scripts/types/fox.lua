@@ -920,6 +920,14 @@ function fox.Vehicle:select_gear(gear) end
 ---@return nil
 function fox.Vehicle:reset(position, yaw) end
 
+---World-space eye position and forward of the definition's camera mount
+---("driver" or "bumper"); the forward follows the chassis pitch. Raises
+---when the definition has no such mount.
+---@param name string
+---@return fox.Vec3
+---@return fox.Vec3
+function fox.Vehicle:camera_mount(name) end
+
 ---Runtime-spawned wheeled vehicles. The definition JSON holds the physics
 ---(chassis, axles, engine, gearbox) and a "visual" block with the body and
 ---wheel meshes. Spawning imports meshes asynchronously; check `ready` before

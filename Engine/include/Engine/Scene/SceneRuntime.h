@@ -13,6 +13,7 @@
 #include "Engine/Physics/OBB.h"
 #include "Engine/Physics/PhysicsWorld.h"
 #include "Engine/Physics/RigidBodyComponent.h"
+#include "Engine/Audio/VehicleSound.h"
 #include "Engine/Physics/Vehicle/Vehicle.h"
 #include "Engine/Renderer/Bloom.h"
 #include "Engine/Renderer/CascadedShadowMap.h"
@@ -92,7 +93,7 @@ public:
     ~SceneRuntime();
 
     bool Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager& assets,
-              InputManager& input, HWND hwnd, uint32_t width, uint32_t height);
+              InputManager& input, AudioDevice& audio, HWND hwnd, uint32_t width, uint32_t height);
 
     // Joins the async load worker. Call before the D3D device is released.
     void Shutdown();
@@ -118,6 +119,9 @@ public:
 
     // --- Per-frame (only when HasScene() and not loading) ---
     void Update(float dt, float totalTime);
+    // Vehicle sound from the frame's final camera: call after the scripts'
+    // late update. Silent while the last Update had dt 0 (paused).
+    void UpdateAudio(float frameDt);
     // Shadow passes + forward PBR pass + particles into the internal HDR RT.
     void Render(float aspect);
     // SSAO -> fog -> FSR/TAA -> bloom -> tonemap (-> FXAA). bindOutput must
@@ -226,6 +230,8 @@ public:
         uint32_t                 id        = 0;
         EntityID                 entity    = 0;
         std::unique_ptr<Vehicle> vehicle;
+        std::unique_ptr<VehicleSound> sound; // null without audio or a sound definition
+        std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // vehicle space; "driver", "bumper"
         TransformComponent*      transform = nullptr; // vehicle origin, physics-driven
         VehiclePart              body;
         std::array<VehiclePart, VehicleDesc::WheelCount> wheels;   // suspension, steering, spin
@@ -535,6 +541,10 @@ private:
     ShaderLibrary* m_shaders  = nullptr;
     AssetManager*  m_assets   = nullptr;
     InputManager*  m_input    = nullptr;
+    AudioDevice*   m_audio    = nullptr;
+    DirectX::XMFLOAT3 m_listenerPosition = {};
+    DirectX::XMFLOAT3 m_listenerVelocity = {}; // smoothed camera velocity, for Doppler
+    bool           m_listenerValid = false;
     HWND           m_hwnd     = nullptr;
 
     // Display-resolution output size (window or editor viewport).
@@ -588,6 +598,10 @@ private:
     {
         uint32_t          id = 0;
         VehicleDesc       desc;
+        VehicleSoundDesc  sound;
+        SoundCabin        cabin;
+        std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts;
+        bool              hasSound = false;
         DirectX::XMFLOAT3 groundPosition = {};
         float             yawDeg = 0.0f;
         // Body, wheels, then spindles; operations of absent optional parts stay Idle.

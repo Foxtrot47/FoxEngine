@@ -55,3 +55,33 @@ test.case("wants_forward only while reversed and throttling", function()
     test.expect(not CarSpawn.wants_forward(1, true, 0.5, 0))
     test.expect(not CarSpawn.wants_forward(-1, false, 0.5, 0))
 end)
+
+test.case("next_camera_mode wraps and skips unusable modes", function()
+    local all = function() return true end
+    test.expect_eq(CarSpawn.next_camera_mode(1, 5, all), 2)
+    test.expect_eq(CarSpawn.next_camera_mode(5, 5, all), 1)
+    local no_mounts = function(index) return index ~= 2 and index ~= 3 end
+    test.expect_eq(CarSpawn.next_camera_mode(1, 5, no_mounts), 4)
+    test.expect_eq(CarSpawn.next_camera_mode(5, 5, no_mounts), 1)
+    test.expect_eq(CarSpawn.next_camera_mode(3, 5, function() return false end), 3)
+end)
+
+test.case("trackside_spot stands ahead of the car on its right", function()
+    local spec = { ahead = 90, side = 12 }
+    local spot = CarSpawn.trackside_spot(vec3(10, 2, 20), vec3(0, 0, 1), spec)
+    test.expect_near(spot.x, 22, EPS)
+    test.expect_near(spot.y, 2, EPS)
+    test.expect_near(spot.z, 110, EPS)
+    local east = CarSpawn.trackside_spot(vec3(0, 0, 0), vec3(1, 0, 0), spec)
+    test.expect_near(east.x, 90, EPS)
+    test.expect_near(east.z, -12, EPS)
+end)
+
+test.case("trackside_expired once the car is past or far away", function()
+    local spec = { pass = 45, max = 260 }
+    local car, forward = vec3(0, 0, 0), vec3(0, 0, 1)
+    test.expect(not CarSpawn.trackside_expired(vec3(10, 0, 90), car, forward, spec))
+    test.expect(not CarSpawn.trackside_expired(vec3(10, 0, -44), car, forward, spec))
+    test.expect(CarSpawn.trackside_expired(vec3(10, 0, -46), car, forward, spec))
+    test.expect(CarSpawn.trackside_expired(vec3(0, 0, 261), car, forward, spec))
+end)

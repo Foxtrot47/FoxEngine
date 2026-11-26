@@ -68,7 +68,7 @@ public:
         // Window close goes through the unsaved-changes prompt.
         GetWindow().SetCloseInterception(true);
 
-        if (!m_scene.Init(GetRenderer(), GetShaders(), GetAssets(), GetInput(),
+        if (!m_scene.Init(GetRenderer(), GetShaders(), GetAssets(), GetInput(), GetAudio(),
                           GetWindow().GetHandle(),
                           GetWindow().GetWidth(), GetWindow().GetHeight()))
             return false;
@@ -217,6 +217,7 @@ private:
             m_scene.drawDebugHelpers = false;
             m_scene.simulatePhysics = true;
             UpdatePlayViewport(dt);
+            m_scene.UpdateAudio(dt);
             m_scene.Render(aspect);
             return;
         }

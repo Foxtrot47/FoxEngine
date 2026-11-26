@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <tuple>
 #include <DirectXMath.h>
 #include "Engine/Scene/SceneRuntime.h"
 #include "Scripting/ScriptApi.h"
@@ -213,6 +214,22 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                     ground = ToFloat3(*position);
                 const float heading = static_cast<float>(yaw.value_or(instance.transform->eulerDeg.y));
                 instance.vehicle->Reset(ground, heading);
+            })
+        .Method("camera_mount", "(name: string) -> fox.Vec3, fox.Vec3",
+            "World-space eye position and forward of the definition's camera mount\n"
+            "(\"driver\" or \"bumper\"); the forward follows the chassis pitch. Raises\n"
+            "when the definition has no such mount.",
+            [&ctx](const ScriptVehicle& self, const std::string& name) {
+                const SceneRuntime::VehicleInstance& instance = RequireVehicle(ctx, self, "fox.Vehicle.camera_mount");
+                const auto mount = instance.cameraMounts.find(name);
+                if (mount == instance.cameraMounts.end())
+                    Raise("fox.Vehicle.camera_mount: '%s' is not a camera mount of this vehicle "
+                          "(its definition's \"cameras\" block names \"driver\" and \"bumper\")", name.c_str());
+                const XMMATRIX world = instance.transform->GetWorldMatrix();
+                XMFLOAT3 position, forward;
+                XMStoreFloat3(&position, XMVector3Transform(XMLoadFloat3(&mount->second), world));
+                XMStoreFloat3(&forward, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0, 0, 1, 0), world)));
+                return std::make_tuple(FromFloat3(position), FromFloat3(forward));
             })
         .Operator(sol::meta_function::to_string, "",
             [&ctx](const ScriptVehicle& self) {

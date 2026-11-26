@@ -40,6 +40,8 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
         return false;
     }
 
+    m_audio.Init(); // optional: without an output device the game runs silent
+
     SE_LOG_INFO("Engine initialised — %ux%u", windowDesc.width, windowDesc.height);
     return true;
 }
@@ -110,6 +112,7 @@ void Engine::SetTitleStats(bool enabled)
 
 void Engine::Shutdown()
 {
+    m_audio.Shutdown();
     m_imgui.Shutdown();
     m_renderer.Shutdown();
     m_window.Close();

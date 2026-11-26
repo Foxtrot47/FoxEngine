@@ -138,7 +138,7 @@ public:
         if (project.window.fullscreen)
             GetWindow().ToggleFullscreen();
 
-        if (!m_scene.Init(GetRenderer(), GetShaders(), GetAssets(), GetInput(),
+        if (!m_scene.Init(GetRenderer(), GetShaders(), GetAssets(), GetInput(), GetAudio(),
                           GetWindow().GetHandle(),
                           GetWindow().GetWidth(), GetWindow().GetHeight()))
             return false;
@@ -195,6 +195,7 @@ protected:
         m_scripts.SetViewRect({ viewport->Pos.x, viewport->Pos.y, viewport->Size.x, viewport->Size.y });
         m_scripts.SetInputFocus(GetForegroundWindow() == GetWindow().GetHandle());
         m_scripts.Simulate(GetClock().GetDeltaTime());
+        m_scene.UpdateAudio(GetClock().GetDeltaTime());
 
         const float aspect = static_cast<float>(GetWindow().GetWidth()) /
                              static_cast<float>((std::max)(GetWindow().GetHeight(), 1u));

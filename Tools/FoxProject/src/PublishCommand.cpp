@@ -164,8 +164,9 @@ public:
     }
 
     // A vehicle definition ({"layout": ..., "visual": {...}}) references its
-    // layout, tires, aero and visual meshes relative to the definition; ship
-    // all of them. Returns false when the file is not a vehicle definition.
+    // layout, tires, aero, visual meshes and optional sound relative to the
+    // definition; ship all of them. Returns false when the file is not a
+    // vehicle definition.
     bool AddVehicleDefinition(const std::string& path)
     {
         std::string text;
@@ -203,12 +204,41 @@ public:
                     AddMesh(resolve(visual.at(part).at(k_wheelKeys[w]).get<std::string>()),
                             { path, "/visual/" + std::string(part) + "/" + k_wheelKeys[w], true });
             }
+            if (root.contains("audio"))
+                AddVehicleSound(resolve(root.at("audio").get<std::string>()), path);
         }
         catch (const nlohmann::json::exception& exception)
         {
             m_set.Report(Severity::Error, path, {}, std::string("invalid vehicle definition: ") + exception.what());
         }
         return true;
+    }
+
+    // The generated sound and its samples are optional (not in the
+    // repository): a missing one only warns and the car ships silent.
+    void AddVehicleSound(const std::string& path, const std::string& owner)
+    {
+        m_set.AddProjectFile(path, owner, "/audio", false);
+        std::string text;
+        if (!IsRegularFile(path) || !ReadTextFile(path, text))
+            return;
+        const nlohmann::json sound = nlohmann::json::parse(text, nullptr, false);
+        if (!sound.is_object() || !sound.contains("banks") || !sound.at("banks").is_object())
+        {
+            m_set.Report(Severity::Error, path, {}, "invalid vehicle sound definition");
+            return;
+        }
+        const fs::path directory = fs::path(path).parent_path();
+        for (const auto& bank : sound.at("banks").items())
+            for (const char* list : { "engine", "starter", "shiftUp", "shiftDown" })
+            {
+                if (!bank.value().is_object() || !bank.value().contains(list))
+                    continue;
+                for (const nlohmann::json& clip : bank.value().at(list))
+                    if (clip.is_object() && clip.contains("sample") && clip.at("sample").is_string())
+                        m_set.AddProjectFile((directory / clip.at("sample").get<std::string>()).generic_string(),
+                                             path, "/banks/" + bank.key() + "/" + list, true);
+            }
     }
 
     void AddParticlePresets()

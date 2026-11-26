@@ -1,0 +1,109 @@
+#include "Engine/Audio/VehicleSound.h"
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+using namespace SE;
+
+namespace {
+void Require(bool value, const char* message)
+{
+    if (value) return;
+    std::fprintf(stderr, "FAIL: %s\n", message);
+    std::exit(1);
+}
+
+bool Near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
+
+std::string WriteTemp(const char* name, const std::string& text)
+{
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / name;
+    std::ofstream(path) << text;
+    return path.string();
+}
+
+void TestCurves()
+{
+    const std::vector<SoundCurvePoint> rise = { { 1000.0f, 0.0f, 0.0f }, { 2000.0f, 1.0f, 0.0f } };
+    Require(Near(EvaluateSoundCurve(rise, 0.0f), 0.0f), "curve clamps below the first knot");
+    Require(Near(EvaluateSoundCurve(rise, 5000.0f), 1.0f), "curve clamps above the last knot");
+    Require(Near(EvaluateSoundCurve(rise, 1500.0f), 0.5f), "zero shape is linear");
+
+    // A positive shape bulges above the straight line on rising and falling segments alike.
+    const std::vector<SoundCurvePoint> bulgeUp   = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 0.5f } };
+    const std::vector<SoundCurvePoint> bulgeDown = { { 0.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.5f } };
+    Require(EvaluateSoundCurve(bulgeUp, 0.5f) > 0.5f, "positive shape bulges a rising segment up");
+    Require(EvaluateSoundCurve(bulgeDown, 0.5f) > 0.5f, "positive shape bulges a falling segment up");
+    Require(EvaluateSoundCurve({}, 3.0f) == 1.0f, "no points means unity");
+}
+
+void TestFactors()
+{
+    SoundFactor gain;
+    gain.constant = 0.5f;
+    SoundFactor byRpm;
+    byRpm.curve = true;
+    byRpm.key   = SoundKey::Rpm;
+    byRpm.points = { { 0.0f, 0.0f, 0.0f }, { 8000.0f, 2.0f, 0.0f } };
+    SoundFactor bySpeed;
+    bySpeed.curve = true;
+    bySpeed.key   = SoundKey::Speed;
+    bySpeed.points = { { 0.0f, 1.0f, 0.0f }, { 100.0f, 0.0f, 0.0f } };
+
+    const SoundInputs inputs = { 4000.0f, 1.0f, 25.0f };
+    Require(Near(EvaluateSoundFactors({ gain, byRpm, bySpeed }, inputs), 0.5f * 1.0f * 0.75f),
+            "factors multiply constants and curves, each on its own input");
+    Require(Near(EvaluateSoundFactors({}, inputs), 1.0f), "no factors means unity");
+}
+
+void TestLoading()
+{
+    VehicleSoundDesc desc;
+    std::string error;
+    const std::string good = WriteTemp("fox_sound_good.json", R"({
+        "format": "FoxVehicleSound", "version": 1,
+        "banks": {
+            "outside": { "volume": 0.9, "engine": [
+                { "sample": "idle.wav", "loopStart": 12, "cone": [160, 250, 0],
+                  "volume": [ 0.5, { "key": "speed", "points": [[0, 1, 0], [50, 0, 0.2]] } ],
+                  "pitch": [ { "key": "rpm", "points": [[0, 0, 0], [2000, 1, 0]] } ] } ] },
+            "inside": { "refDistance": 1, "shiftUp": [ { "sample": "up.wav" } ] } } })");
+    Require(LoadVehicleSoundDesc(good, desc, &error), error.c_str());
+    const VehicleSoundBank& outside = desc.banks[VehicleSoundDesc::Outside];
+    Require(outside.engine.size() == 1 && outside.engine[0].loopStart == 12 && outside.engine[0].cone,
+            "outside engine loop parsed");
+    Require(outside.engine[0].volume.size() == 2 && outside.engine[0].volume[1].key == SoundKey::Speed,
+            "speed key parsed");
+    Require(Near(outside.refDistance, VehicleSoundBank::k_defaultRefDistance), "refDistance defaults");
+    Require(desc.banks[VehicleSoundDesc::Inside].shiftUp.size() == 1, "inside shiftUp parsed");
+
+    const std::string badKey = WriteTemp("fox_sound_badkey.json", R"({
+        "format": "FoxVehicleSound", "version": 1,
+        "banks": { "outside": { "engine": [ { "sample": "a.wav",
+            "volume": [ { "key": "gear", "points": [[0, 1, 0]] } ] } ] } } })");
+    Require(!LoadVehicleSoundDesc(badKey, desc, &error) && error.find("key") != std::string::npos,
+            "an unknown curve key is rejected and named");
+
+    const std::string unsorted = WriteTemp("fox_sound_unsorted.json", R"({
+        "format": "FoxVehicleSound", "version": 1,
+        "banks": { "outside": { "engine": [ { "sample": "a.wav",
+            "volume": [ { "key": "rpm", "points": [[2000, 1, 0], [1000, 0, 0]] } ] } ] } } })");
+    Require(!LoadVehicleSoundDesc(unsorted, desc, &error), "decreasing knots are rejected");
+
+    const std::string noOutside = WriteTemp("fox_sound_nooutside.json", R"({
+        "format": "FoxVehicleSound", "version": 1, "banks": { "inside": {} } })");
+    Require(!LoadVehicleSoundDesc(noOutside, desc, &error), "banks.outside is required");
+}
+} // namespace
+
+int main()
+{
+    TestCurves();
+    TestFactors();
+    TestLoading();
+    std::puts("VehicleSoundTests passed");
+    return 0;
+}

@@ -151,12 +151,13 @@ SceneRuntime::~SceneRuntime()
 }
 
 bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager& assets,
-                        InputManager& input, HWND hwnd, uint32_t width, uint32_t height)
+                        InputManager& input, AudioDevice& audio, HWND hwnd, uint32_t width, uint32_t height)
 {
     m_renderer = &renderer;
     m_shaders  = &shaders;
     m_assets   = &assets;
     m_input    = &input;
+    m_audio    = &audio;
     m_hwnd     = hwnd;
     m_outputWidth  = width;
     m_outputHeight = height;
@@ -215,6 +216,9 @@ void SceneRuntime::Shutdown()
     // The worker may still be creating D3D resources. Join it before the
     // device is released.
     m_levelLoad.Cancel();
+    // Voices must go before the base engine shuts the audio device down.
+    for (const auto& instance : vehicles)
+        instance->sound.reset();
 }
 
 // --- Async scene loading -----------------------------------------------------

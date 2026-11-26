@@ -57,6 +57,11 @@ if(BUILD_TESTING)
     add_test(NAME VehicleTests COMMAND VehicleTests)
     set_tests_properties(VehicleTests PROPERTIES WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}")
 
+    add_executable(VehicleSoundTests Tests/VehicleSoundTests.cpp)
+    target_link_libraries(VehicleSoundTests PRIVATE FoxEngine)
+    target_compile_options(VehicleSoundTests PRIVATE /W4 /WX /MP)
+    add_test(NAME VehicleSoundTests COMMAND VehicleSoundTests)
+
     # The LuaLS reference is generated from the bindings; fail when it drifts.
     add_test(NAME LuaApiStubs COMMAND FoxProject api --check)
     add_test(NAME ShowcaseProject COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" check)
