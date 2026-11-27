@@ -98,7 +98,11 @@ DEFAULT_SCENE = PROJECT_ASSETS / "Scenes" / "roadatlanta.json"
 GMT_TO_GLTF = np.array([1.0, 1.0, -1.0])  # see "Frames" above
 GENERATOR = "FoxEngine Tools/import_lmu_track.py"
 
-TRIGGER_INSTANCE = re.compile(r"^x[A-Z]")
+# Timing/pit gates (xFinish, XSECTOR1, XPITIN, ...). LMU varies the case, so
+# match the name loosely and trust the Response line, which is what makes the
+# game pass cars through instead of colliding with them.
+TRIGGER_INSTANCE = re.compile(r"^x", re.I)
+TRIGGER_RESPONSE = re.compile(r"Response\s*=\s*.*\b(TIMING|PITSTOP)\b", re.I)
 
 # Dropped materials: wet-weather decals and screens/glows driven at runtime.
 SKIP_MATERIALS = {"", "PUDDLE_DECAL", "SCREENFRAMEBUFFER", "BLD_MICHELINTOWER_GLOW"}
@@ -168,7 +172,11 @@ def read_scn(path):
 def classify(instance, coll_target, shadow_caster, shadow_object):
     """'surface' | 'scenery' | 'ground' | 'collision', or None to skip."""
     if not instance.rendered:
-        return "collision" if coll_target and not TRIGGER_INSTANCE.match(instance.name) else None
+        if not coll_target or TRIGGER_INSTANCE.match(instance.name):
+            return None
+        if any(TRIGGER_RESPONSE.search(line) for line in instance.lines):
+            return None
+        return "collision"
     if shadow_object or any(re.search(r"AnimFile\s*=", line, re.I) for line in instance.lines):
         return None
     if coll_target and not instance.flag("Moveable"):
@@ -413,7 +421,8 @@ class TerrainMaterials:
     def write(self, out_dir):
         """Writes every referenced sidecar next to the glTFs."""
         for file_name, document in sorted(self.documents.items()):
-            (out_dir / file_name).write_text(json.dumps(document, indent=2) + "\n", encoding="ascii")
+            (out_dir / file_name).write_text(json.dumps(document, indent=2) + "\n", encoding="ascii",
+                                              newline="\n")
 
     def _build(self, name, gmt_textures):
         mat = self.builder.get(name, gmt_textures)
@@ -714,7 +723,8 @@ def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, flo
         level["settings"]["shadows"] = {"distance": shadow_distance}
     if probes:
         level["settings"]["reflectionProbes"] = probes
-    path.write_text(json.dumps(level, indent=2, allow_nan=False) + "\n", encoding="ascii")
+    path.write_text(json.dumps(level, indent=2, allow_nan=False) + "\n", encoding="ascii",
+                    newline="\n")
 
 
 # --------------------------------------------------------------------------- main
