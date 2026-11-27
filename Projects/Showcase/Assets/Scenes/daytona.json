@@ -1,0 +1,2710 @@
+{
+  "format": "FoxLevel",
+  "version": 2,
+  "name": "Daytona",
+  "settings": {
+    "environment": {
+      "skybox": "Assets/Textures/citrus_orchard_road_puresky_2k.dds",
+      "iblIntensity": 0.4
+    },
+    "physics": {
+      "floor": {
+        "min": [
+          -3465.938,
+          -53.11,
+          -6312.523
+        ],
+        "max": [
+          10979.784,
+          -52.11,
+          12045.719
+        ],
+        "friction": 0.9,
+        "restitution": 0.05
+      },
+      "characterSpawn": [
+        68.572,
+        9.701,
+        124.736
+      ],
+      "gravity": true
+    },
+    "toneMapping": {
+      "operator": "ACES",
+      "exposure": 1.0
+    },
+    "colorGrading": {
+      "temperature": 0.1,
+      "saturation": 1.0,
+      "contrast": 1.0
+    },
+    "bloom": {
+      "enabled": true,
+      "threshold": 1.0,
+      "intensity": 0.12,
+      "scatter": 0.6
+    },
+    "motionBlur": {
+      "enabled": true
+    },
+    "shadows": {
+      "distance": 750.0
+    },
+    "reflectionProbes": [
+      {
+        "position": [
+          -90.929,
+          25.0,
+          -69.721
+        ],
+        "extents": [
+          179.031,
+          20.0,
+          232.338
+        ],
+        "blendDistance": 5.0
+      },
+      {
+        "position": [
+          169.978,
+          25.0,
+          203.415
+        ],
+        "extents": [
+          154.294,
+          20.0,
+          122.567
+        ],
+        "blendDistance": 5.0
+      },
+      {
+        "position": [
+          -269.735,
+          25.0,
+          -385.665
+        ],
+        "extents": [
+          80.764,
+          20.0,
+          136.518
+        ],
+        "blendDistance": 5.0
+      },
+      {
+        "position": [
+          -174.934,
+          25.743,
+          -985.798
+        ],
+        "extents": [
+          273.16,
+          20.0,
+          246.976
+        ],
+        "blendDistance": 5.0
+      },
+      {
+        "position": [
+          760.931,
+          25.743,
+          271.332
+        ],
+        "extents": [
+          273.16,
+          20.0,
+          246.976
+        ],
+        "blendDistance": 5.0
+      },
+      {
+        "position": [
+          44.296,
+          24.026,
+          -376.358
+        ],
+        "extents": [
+          219.975,
+          20.74,
+          264.892
+        ],
+        "blendDistance": 5.0
+      },
+      {
+        "position": [
+          -79.828,
+          16.698,
+          -730.06
+        ],
+        "extents": [
+          88.142,
+          23.102,
+          179.958
+        ],
+        "blendDistance": 5.0
+      },
+      {
+        "position": [
+          278.871,
+          8.0,
+          153.67
+        ],
+        "extents": [
+          35.341,
+          3.0,
+          34.467
+        ],
+        "blendDistance": 5.0
+      }
+    ]
+  },
+  "entities": [
+    {
+      "id": "0000000000000001",
+      "name": "Main Camera",
+      "components": {
+        "camera": {
+          "eye": [
+            75.361,
+            11.201,
+            128.968
+          ],
+          "yaw": -121.937,
+          "pitch": -8,
+          "nearZ": 0.05,
+          "farZ": 4000
+        }
+      }
+    },
+    {
+      "id": "0000000000000002",
+      "name": "Sun",
+      "components": {
+        "directionalLight": {
+          "elevation": 42.0,
+          "azimuth": -35.0,
+          "intensity": 2.6,
+          "color": [
+            1.0,
+            0.93,
+            0.82
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000003",
+      "name": "Car Spawn",
+      "actor": "Assets/Scripts/Actors/CarSpawn.lua",
+      "components": {
+        "transform": {
+          "position": [
+            68.572,
+            8.701,
+            124.736
+          ],
+          "rotationDegrees": [
+            0,
+            -121.937,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000004",
+      "name": "collision",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/collision.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000005",
+      "name": "ground_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000006",
+      "name": "ground_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000007",
+      "name": "ground_-1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-1_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000008",
+      "name": "ground_-1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-1_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000009",
+      "name": "ground_-1_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-1_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000A",
+      "name": "ground_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000B",
+      "name": "ground_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000C",
+      "name": "ground_-1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-1_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000D",
+      "name": "ground_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000E",
+      "name": "ground_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000F",
+      "name": "ground_-2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-2_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000010",
+      "name": "ground_-2_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-2_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000011",
+      "name": "ground_-2_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-2_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000012",
+      "name": "ground_-2_-6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-2_-6.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000013",
+      "name": "ground_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000014",
+      "name": "ground_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000015",
+      "name": "ground_-2_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-2_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000016",
+      "name": "ground_-3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-3_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000017",
+      "name": "ground_-3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-3_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000018",
+      "name": "ground_-3_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-3_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000019",
+      "name": "ground_-3_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-3_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001A",
+      "name": "ground_-3_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-3_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001B",
+      "name": "ground_-3_-6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-3_-6.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001C",
+      "name": "ground_-3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-3_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001D",
+      "name": "ground_-3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-3_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001E",
+      "name": "ground_-3_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-3_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001F",
+      "name": "ground_-4_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-4_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000020",
+      "name": "ground_-4_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-4_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000021",
+      "name": "ground_-4_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-4_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000022",
+      "name": "ground_-5_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-5_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000023",
+      "name": "ground_-5_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-5_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000024",
+      "name": "ground_-5_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-5_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000025",
+      "name": "ground_-6_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_-6_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000026",
+      "name": "ground_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_0_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000027",
+      "name": "ground_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_0_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000028",
+      "name": "ground_0_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_0_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000029",
+      "name": "ground_0_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_0_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002A",
+      "name": "ground_0_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_0_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002B",
+      "name": "ground_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_0_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002C",
+      "name": "ground_0_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_0_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002D",
+      "name": "ground_0_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_0_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002E",
+      "name": "ground_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002F",
+      "name": "ground_1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000030",
+      "name": "ground_1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_1_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000031",
+      "name": "ground_1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_1_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000032",
+      "name": "ground_1_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_1_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000033",
+      "name": "ground_1_-6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_1_-6.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000034",
+      "name": "ground_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000035",
+      "name": "ground_1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000036",
+      "name": "ground_1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_1_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000037",
+      "name": "ground_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000038",
+      "name": "ground_2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000039",
+      "name": "ground_2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_2_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003A",
+      "name": "ground_2_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_2_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003B",
+      "name": "ground_2_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_2_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003C",
+      "name": "ground_2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003D",
+      "name": "ground_2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003E",
+      "name": "ground_2_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_2_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003F",
+      "name": "ground_2_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_2_3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000040",
+      "name": "ground_2_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_2_4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000041",
+      "name": "ground_3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_3_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000042",
+      "name": "ground_3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_3_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000043",
+      "name": "ground_3_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_3_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000044",
+      "name": "ground_3_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_3_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000045",
+      "name": "ground_3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_3_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000046",
+      "name": "ground_3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_3_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000047",
+      "name": "ground_3_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_3_3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000048",
+      "name": "ground_3_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_3_4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000049",
+      "name": "ground_4_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_4_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004A",
+      "name": "ground_4_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_4_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004B",
+      "name": "ground_4_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_4_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004C",
+      "name": "ground_4_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_4_4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004D",
+      "name": "ground_6_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_6_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004E",
+      "name": "ground_6_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_6_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004F",
+      "name": "ground_6_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_6_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000050",
+      "name": "ground_6_5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_6_5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000051",
+      "name": "ground_6_6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_6_6.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000052",
+      "name": "ground_7_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_7_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000053",
+      "name": "ground_7_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_7_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000054",
+      "name": "ground_7_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_7_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000055",
+      "name": "ground_7_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_7_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000056",
+      "name": "ground_7_5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_7_5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000057",
+      "name": "ground_7_6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_7_6.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000058",
+      "name": "ground_8_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_8_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000059",
+      "name": "ground_8_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_8_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005A",
+      "name": "ground_8_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_8_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005B",
+      "name": "ground_9_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_9_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005C",
+      "name": "ground_9_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_9_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005D",
+      "name": "ground_wide",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/ground_wide.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005E",
+      "name": "scenery_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-1_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005F",
+      "name": "scenery_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-1_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000060",
+      "name": "scenery_-1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-1_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000061",
+      "name": "scenery_-1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-1_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000062",
+      "name": "scenery_-1_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-1_-5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000063",
+      "name": "scenery_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-1_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000064",
+      "name": "scenery_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-1_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000065",
+      "name": "scenery_-1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-1_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000066",
+      "name": "scenery_-1_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-1_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000067",
+      "name": "scenery_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-2_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000068",
+      "name": "scenery_-2_-11",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-2_-11.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000069",
+      "name": "scenery_-2_-12",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-2_-12.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006A",
+      "name": "scenery_-2_-13",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-2_-13.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006B",
+      "name": "scenery_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-2_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006C",
+      "name": "scenery_-2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-2_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006D",
+      "name": "scenery_-2_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-2_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006E",
+      "name": "scenery_-2_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-2_-5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006F",
+      "name": "scenery_-2_-6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-2_-6.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000070",
+      "name": "scenery_-3_-11",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-3_-11.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000071",
+      "name": "scenery_-3_-12",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-3_-12.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000072",
+      "name": "scenery_-3_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-3_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000073",
+      "name": "scenery_-3_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_-3_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000074",
+      "name": "scenery_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_0_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000075",
+      "name": "scenery_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_0_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000076",
+      "name": "scenery_0_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_0_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000077",
+      "name": "scenery_0_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_0_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000078",
+      "name": "scenery_0_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_0_-5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000079",
+      "name": "scenery_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_0_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000007A",
+      "name": "scenery_0_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_0_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000007B",
+      "name": "scenery_0_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_0_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000007C",
+      "name": "scenery_0_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_0_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000007D",
+      "name": "scenery_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_1_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000007E",
+      "name": "scenery_1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_1_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000007F",
+      "name": "scenery_1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_1_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000080",
+      "name": "scenery_1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_1_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000081",
+      "name": "scenery_1_-7",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_1_-7.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000082",
+      "name": "scenery_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_1_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000083",
+      "name": "scenery_1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_1_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000084",
+      "name": "scenery_1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_1_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000085",
+      "name": "scenery_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000086",
+      "name": "scenery_2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000087",
+      "name": "scenery_2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000088",
+      "name": "scenery_2_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000089",
+      "name": "scenery_2_-6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_-6.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000008A",
+      "name": "scenery_2_-7",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_-7.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000008B",
+      "name": "scenery_2_-8",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_-8.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000008C",
+      "name": "scenery_2_-9",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_-9.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000008D",
+      "name": "scenery_2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000008E",
+      "name": "scenery_2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000008F",
+      "name": "scenery_2_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_2_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000090",
+      "name": "scenery_3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000091",
+      "name": "scenery_3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000092",
+      "name": "scenery_3_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000093",
+      "name": "scenery_3_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000094",
+      "name": "scenery_3_-6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_-6.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000095",
+      "name": "scenery_3_-7",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_-7.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000096",
+      "name": "scenery_3_-8",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_-8.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000097",
+      "name": "scenery_3_-9",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_-9.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000098",
+      "name": "scenery_3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000099",
+      "name": "scenery_3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000009A",
+      "name": "scenery_3_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000009B",
+      "name": "scenery_3_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_3_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000009C",
+      "name": "scenery_4_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_4_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000009D",
+      "name": "scenery_4_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_4_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000009E",
+      "name": "scenery_4_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_4_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000009F",
+      "name": "scenery_4_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_4_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000A0",
+      "name": "scenery_4_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_4_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000A1",
+      "name": "scenery_4_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_4_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000A2",
+      "name": "scenery_5_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_5_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000A3",
+      "name": "scenery_5_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_5_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000A4",
+      "name": "scenery_5_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_5_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000A5",
+      "name": "scenery_5_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_5_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000A6",
+      "name": "scenery_wide",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/scenery_wide.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000A7",
+      "name": "surface_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_-1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000A8",
+      "name": "surface_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_-1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000A9",
+      "name": "surface_-1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_-1_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000AA",
+      "name": "surface_-1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_-1_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000AB",
+      "name": "surface_-1_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_-1_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000AC",
+      "name": "surface_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_-1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000AD",
+      "name": "surface_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_-2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000AE",
+      "name": "surface_-2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_-2_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000AF",
+      "name": "surface_-2_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_-2_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000B0",
+      "name": "surface_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_0_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000B1",
+      "name": "surface_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_0_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000B2",
+      "name": "surface_0_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_0_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000B3",
+      "name": "surface_0_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_0_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000B4",
+      "name": "surface_0_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_0_-5.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000B5",
+      "name": "surface_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_0_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000B6",
+      "name": "surface_0_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_0_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000B7",
+      "name": "surface_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000B8",
+      "name": "surface_1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000B9",
+      "name": "surface_1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_1_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000BA",
+      "name": "surface_1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_1_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000BB",
+      "name": "surface_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000BC",
+      "name": "surface_1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000BD",
+      "name": "surface_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000BE",
+      "name": "surface_2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000BF",
+      "name": "surface_2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_2_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000C0",
+      "name": "surface_2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000C1",
+      "name": "surface_3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_3_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000C2",
+      "name": "surface_3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_3_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000C3",
+      "name": "surface_3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Daytona/surface_3_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": true
+        }
+      }
+    }
+  ]
+}
