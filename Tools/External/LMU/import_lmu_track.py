@@ -659,6 +659,9 @@ def read_probes(instances, raw):
                 "extents": rounded((hi - lo) * 0.5, 3),
                 "blendDistance": 5.0,
             })
+    if len(probes) > 8:
+        print(f"warning: {len(probes)} IRRAD_VOL hulls, keeping the first 8 (engine limit)")
+        del probes[8:]
     return probes
 
 
