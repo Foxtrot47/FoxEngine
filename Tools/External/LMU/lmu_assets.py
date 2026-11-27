@@ -124,6 +124,11 @@ class Gmt:
         # LMU UV_D; on billboard quads (all four corners at one point) it is the
         # corner offset (side, up) in metres, see import_lmu_track.expand_billboards.
         self.uv_d = raw[:, 88:96].copy().view("<f4").astype(np.float64)
+        # A few shipped GMTs store NaN normals/tangents (Daytona's tyre stacks
+        # and garages among them); NaN there poisons billboard expansion and the
+        # glTF TANGENT stream, so treat it as the absent-value zero.
+        for attr in ("nrm", "uv", "tangent", "bitangent", "uv_b", "uv_c", "uv_d"):
+            np.nan_to_num(getattr(self, attr), copy=False, nan=0.0, posinf=0.0, neginf=0.0)
         if with_materials:
             self.materials = self._materials(d)
             self.face_mat = self._face_materials(faces["mat"])

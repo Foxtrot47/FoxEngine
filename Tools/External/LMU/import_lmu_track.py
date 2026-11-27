@@ -711,7 +711,7 @@ def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, flo
         level["settings"]["shadows"] = {"distance": shadow_distance}
     if probes:
         level["settings"]["reflectionProbes"] = probes
-    path.write_text(json.dumps(level, indent=2) + "\n", encoding="ascii")
+    path.write_text(json.dumps(level, indent=2, allow_nan=False) + "\n", encoding="ascii")
 
 
 # --------------------------------------------------------------------------- main
