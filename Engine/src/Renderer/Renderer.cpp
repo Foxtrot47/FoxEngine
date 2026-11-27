@@ -1,26 +1,11 @@
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Core/Logger.h"
+#include <dxgi1_2.h>
 
 namespace SE {
 
 bool Renderer::Initialize(HWND hwnd, uint32_t width, uint32_t height)
 {
-    // Scene AA comes from the post-process chain (TAA/FSR); the swap chain is single-sample.
-    DXGI_SWAP_CHAIN_DESC sd               = {};
-    sd.BufferDesc.Width                   = width;
-    sd.BufferDesc.Height                  = height;
-    sd.BufferDesc.Format                  = DXGI_FORMAT_R8G8B8A8_UNORM;
-    sd.BufferDesc.RefreshRate.Numerator   = 0;
-    sd.BufferDesc.RefreshRate.Denominator = 1;
-    sd.SampleDesc.Count                   = 1;
-    sd.SampleDesc.Quality                 = 0;
-    sd.BufferUsage                        = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    sd.BufferCount                        = 2;
-    sd.OutputWindow                       = hwnd;
-    sd.Windowed                           = TRUE;
-    sd.SwapEffect                         = DXGI_SWAP_EFFECT_DISCARD;
-    sd.Flags                              = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-
     D3D_FEATURE_LEVEL featureLevels[] = {
         D3D_FEATURE_LEVEL_11_1,
         D3D_FEATURE_LEVEL_11_0,
@@ -34,30 +19,61 @@ bool Renderer::Initialize(HWND hwnd, uint32_t width, uint32_t height)
     flags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif
 
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(
+    HRESULT hr = D3D11CreateDevice(
         nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
         flags, featureLevels, ARRAYSIZE(featureLevels),
-        D3D11_SDK_VERSION, &sd,
-        &m_swapChain, &m_device, &achievedLevel, &m_context);
+        D3D11_SDK_VERSION, &m_device, &achievedLevel, &m_context);
 
 #ifdef SE_DEBUG
     if (FAILED(hr))
     {
         SE_LOG_WARN("D3D11 debug layer unavailable — retrying without it");
         flags &= ~D3D11_CREATE_DEVICE_DEBUG;
-        hr = D3D11CreateDeviceAndSwapChain(
+        hr = D3D11CreateDevice(
             nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
             flags, featureLevels, ARRAYSIZE(featureLevels),
-            D3D11_SDK_VERSION, &sd,
-            &m_swapChain, &m_device, &achievedLevel, &m_context);
+            D3D11_SDK_VERSION, &m_device, &achievedLevel, &m_context);
     }
 #endif
 
     if (FAILED(hr))
     {
-        SE_LOG_ERROR("D3D11CreateDeviceAndSwapChain failed: 0x%08X", hr);
+        SE_LOG_ERROR("D3D11CreateDevice failed: 0x%08X", hr);
         return false;
     }
+
+    // Flip-model swap chain: DXGI owns the presentation queue (no per-frame blit) and the
+    // window can take the independent-flip path when it is fullscreen and unoccluded.
+    // A third buffer decouples the CPU from composition instead of blocking on the second.
+    ComPtr<IDXGIDevice> dxgiDevice;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIFactory2> factory;
+    DXGI_SWAP_CHAIN_DESC1 sd = {};
+    sd.Width                 = width;
+    sd.Height                = height;
+    sd.Format                = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.SampleDesc.Count      = 1;
+    sd.SampleDesc.Quality    = 0;
+    sd.BufferUsage           = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.BufferCount           = 3;
+    sd.Scaling               = DXGI_SCALING_STRETCH;
+    sd.SwapEffect            = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    sd.AlphaMode             = DXGI_ALPHA_MODE_UNSPECIFIED;
+    sd.Flags                 = 0;
+
+    ComPtr<IDXGISwapChain1> swapChain;
+    hr = m_device.As(&dxgiDevice);
+    if (SUCCEEDED(hr)) hr = dxgiDevice->GetAdapter(&adapter);
+    if (SUCCEEDED(hr)) hr = adapter->GetParent(IID_PPV_ARGS(&factory));
+    if (SUCCEEDED(hr))
+        hr = factory->CreateSwapChainForHwnd(m_device.Get(), hwnd, &sd, nullptr, nullptr, &swapChain);
+    if (SUCCEEDED(hr)) hr = swapChain.As(&m_swapChain);
+    if (FAILED(hr))
+    {
+        SE_LOG_ERROR("Flip-model swap chain creation failed: 0x%08X", hr);
+        return false;
+    }
+    factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
 
     m_stateCache.Init(m_device.Get());
     CreateSurfaces();
