@@ -450,12 +450,13 @@ void Mesh::DrawSubMesh(ID3D11DeviceContext* ctx, uint32_t index) const
     ctx->DrawIndexed(sm.ib.GetCount(), 0, 0);
 }
 
-void Mesh::DrawSubMeshInstanced(ID3D11DeviceContext* ctx, uint32_t index, uint32_t instanceCount) const
+void Mesh::DrawSubMeshInstanced(ID3D11DeviceContext* ctx, uint32_t index, uint32_t instanceCount,
+                                uint32_t startInstance) const
 {
     const SubMesh& sm = m_subMeshes[index];
     sm.vb.Bind(ctx);
     sm.ib.Bind(ctx);
-    ctx->DrawIndexedInstanced(sm.ib.GetCount(), instanceCount, 0, 0, 0);
+    ctx->DrawIndexedInstanced(sm.ib.GetCount(), instanceCount, 0, 0, startInstance);
 }
 
 } // namespace SE

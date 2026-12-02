@@ -5,10 +5,9 @@
 #include <cstdint>
 #include "Engine/Renderer/ConstantBuffer.h"
 #include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/Mesh.h"
 #include "Engine/Renderer/Frustum.h"
+#include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/ShadowMaterial.h"
-
 namespace SE {
 
 // Single spot light with a perspective shadow map.
@@ -22,9 +21,9 @@ public:
 
     // Shadow pass: render scene depth from spot light's perspective.
     void BeginShadowPass(ID3D11DeviceContext* ctx);
-    // Culls the mesh, then each submesh, against the light frustum; returns the draws issued.
-    uint32_t DrawMesh(ID3D11DeviceContext* ctx, const Mesh& mesh, DirectX::XMMATRIX model,
-                      const std::vector<ShadowSubMesh>& subMeshes);
+    // Culls and draws all shadow casters (instanced opaque depth-only, then cutout/billboard).
+    uint32_t DrawCasters(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+                         const ShadowCasterList& casters);
     void EndShadowPass(ID3D11DeviceContext* ctx);
 
     // Bind spot light cbuffer (b5) and shadow map SRV (t8) for lit pass.
@@ -58,7 +57,6 @@ private:
 
     struct ShadowCBData
     {
-        DirectX::XMFLOAT4X4 model;
         DirectX::XMFLOAT4X4 viewProj;
     };
 
@@ -70,13 +68,12 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView>   m_dsv;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_srv;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState>    m_shadowRS;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState>       m_alphaSampler;
-    Microsoft::WRL::ComPtr<ID3D11InputLayout>       m_inputLayout;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState>    m_cutoutRS;
 
-    const ShaderPermutation* m_shadowPerm = nullptr;
+    const ShaderPermutation* m_opaquePerm = nullptr;
+    const ShaderPermutation* m_cutoutPerm = nullptr;
     ConstantBuffer<ShadowCBData>     m_shadowCB;
     ConstantBuffer<SpotLightCBData>  m_lightCB;
-    ConstantBuffer<ShadowMaterialCBData> m_materialCB;
 
     D3D11_VIEWPORT          m_savedVP  = {};
     ID3D11RenderTargetView* m_savedRTV = nullptr;

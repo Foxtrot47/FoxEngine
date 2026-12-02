@@ -4,10 +4,9 @@
 #include <wrl/client.h>
 #include "Engine/Renderer/ConstantBuffer.h"
 #include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/Mesh.h"
 #include "Engine/Renderer/Frustum.h"
+#include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/ShadowMaterial.h"
-
 using Microsoft::WRL::ComPtr;
 
 namespace SE {
@@ -23,15 +22,16 @@ public:
     bool Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t resolution = 256);
     void Shutdown();
 
-    // Render one cube face (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z).
-    // Call DrawMesh() between Begin/EndFace for every face before binding the SRV.
+    // Save pipeline state and set cube viewport once across all 6 faces.
+    void BeginShadowPass(ID3D11DeviceContext* ctx);
+    // Bind and clear one cube face (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z) and upload face CB.
     void BeginFace(ID3D11DeviceContext* ctx, int face,
                    DirectX::XMFLOAT3 lightPos, float lightFar);
-    // Culls the mesh, then each submesh, against the face frustum; returns the draws issued.
-    uint32_t DrawMesh(ID3D11DeviceContext* ctx, const Mesh& mesh, DirectX::XMMATRIX model,
-                      const std::vector<ShadowSubMesh>& subMeshes);
-    void EndFace(ID3D11DeviceContext* ctx);
-
+    // Culls and draws all shadow casters (instanced opaque Early-Z PS, then cutout/billboard).
+    uint32_t DrawCasters(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+                         const ShadowCasterList& casters);
+    // Restore pipeline state once after all 6 faces have been rendered.
+    void EndShadowPass(ID3D11DeviceContext* ctx);
     ID3D11ShaderResourceView* GetSRV() const { return m_srv.Get(); }
 
     // Left-handed view matrix for one cube face from pos (D3D11 TextureCube face order).
@@ -41,7 +41,6 @@ private:
     struct CBData
     {
         DirectX::XMFLOAT4X4 viewProj; // face view-projection; the VS transforms world positions
-        DirectX::XMFLOAT4X4 world;
         DirectX::XMFLOAT3   lightPos;
         float               lightFar;
     };
@@ -53,14 +52,12 @@ private:
     ComPtr<ID3D11ShaderResourceView> m_srv;
     ComPtr<ID3D11Texture2D>          m_depthTex;   // shared D32_FLOAT, reused per face
     ComPtr<ID3D11DepthStencilView>   m_dsv;
-    ComPtr<ID3D11InputLayout>        m_layout;
     ComPtr<ID3D11RasterizerState>    m_shadowRS;
-    ComPtr<ID3D11SamplerState>       m_alphaSampler;
+    ComPtr<ID3D11RasterizerState>    m_cutoutRS;
 
     ConstantBuffer<CBData>   m_cb;
-    ConstantBuffer<ShadowMaterialCBData> m_materialCB;
-    const ShaderPermutation* m_perm = nullptr;
-
+    const ShaderPermutation* m_opaquePerm = nullptr;
+    const ShaderPermutation* m_cutoutPerm = nullptr;
     // State cached from BeginFace, used by DrawMesh
     DirectX::XMMATRIX m_faceViewProj  = {};
     Frustum           m_faceFrustum;  // of m_faceViewProj

@@ -1,61 +1,21 @@
 #include "Engine/Renderer/CascadedShadowMap.h"
 #include "Engine/Core/Logger.h"
-#include "Engine/Renderer/MeshVertexLayout.h"
 #include <cfloat>
 #include <cmath>
-#include <iterator>
-#include <vector>
 #include <algorithm>
 
 namespace SE {
 
 using namespace DirectX;
 
-// Same sphere builder as ShadowMap (matching MeshVertex layout)
-static void BuildCSMSphere(float radius, int rings, int segs,
-    std::vector<MeshVertex>& verts, std::vector<uint32_t>& indices)
-{
-    const float pi = XM_PI;
-    for (int r = 0; r <= rings; ++r)
-    {
-        float phi = -pi * 0.5f + pi * r / rings;
-        for (int s = 0; s <= segs; ++s)
-        {
-            float theta = XM_2PI * s / segs;
-            float cp = cosf(phi), sp = sinf(phi);
-            float ct = cosf(theta), st = sinf(theta);
-            MeshVertex v = {};
-            v.x = cp * ct * radius; v.y = sp * radius; v.z = cp * st * radius;
-            v.nx = cp * ct;         v.ny = sp;          v.nz = cp * st;
-            v.u1 = v.u2 = v.u;
-            v.v1 = v.v2 = v.v;
-            verts.push_back(v);
-        }
-    }
-    for (int r = 0; r < rings; ++r)
-    {
-        for (int s = 0; s < segs; ++s)
-        {
-            uint32_t i0 = static_cast<uint32_t>(r * (segs + 1) + s);
-            uint32_t i1 = i0 + 1;
-            uint32_t i2 = i0 + static_cast<uint32_t>(segs + 1);
-            uint32_t i3 = i2 + 1;
-            indices.push_back(i0); indices.push_back(i2); indices.push_back(i1);
-            indices.push_back(i1); indices.push_back(i2); indices.push_back(i3);
-        }
-    }
-}
-
 bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t resolution)
 {
     m_resolution = resolution;
 
-    m_perm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl");
-    if (!m_perm) { SE_LOG_ERROR("CSM: failed to compile ShadowDepth.hlsl"); return false; }
-
-    SE_HR(device->CreateInputLayout(k_meshInputLayout, static_cast<UINT>(std::size(k_meshInputLayout)),
-        m_perm->vsBlob->GetBufferPointer(), m_perm->vsBlob->GetBufferSize(), &m_layout));
-
+    m_opaquePerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl");
+    if (!m_opaquePerm) { SE_LOG_ERROR("CSM: failed to compile ShadowDepth.hlsl"); return false; }
+    m_cutoutPerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
+    if (!m_cutoutPerm) { SE_LOG_ERROR("CSM: failed to compile ShadowDepth.hlsl (cutout)"); return false; }
     // Texture2DArray: one slice per cascade
     D3D11_TEXTURE2D_DESC td = {};
     td.Width      = resolution;
@@ -97,7 +57,7 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
     sd.MaxLOD = D3D11_FLOAT32_MAX;
     SE_HR(device->CreateSamplerState(&sd, &m_shadowSampler));
 
-    // Rasterizer state for shadow pass
+    // Rasterizer states for shadow pass (opaque back-face culled; cutout two-sided).
     D3D11_RASTERIZER_DESC rsDesc = {};
     rsDesc.FillMode              = D3D11_FILL_SOLID;
     rsDesc.CullMode              = D3D11_CULL_BACK;
@@ -107,28 +67,11 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
     rsDesc.DepthClipEnable       = TRUE;
     SE_HR(device->CreateRasterizerState(&rsDesc, &m_shadowRS));
 
-    // Unit sphere
-    {
-        std::vector<MeshVertex> verts;
-        std::vector<uint32_t>   idx;
-        BuildCSMSphere(1.0f, 16, 16, verts, idx);
-        m_sphereVB.Create(device, verts.data(),
-            static_cast<uint32_t>(verts.size() * sizeof(MeshVertex)), sizeof(MeshVertex));
-        m_sphereIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size()));
-    }
+    rsDesc.CullMode = D3D11_CULL_NONE;
+    SE_HR(device->CreateRasterizerState(&rsDesc, &m_cutoutRS));
 
-    D3D11_SAMPLER_DESC alphaSamplerDesc = {};
-    alphaSamplerDesc.Filter   = D3D11_FILTER_MIN_MAG_MIP_POINT;
-    alphaSamplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
-    alphaSamplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
-    alphaSamplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    alphaSamplerDesc.MaxLOD   = D3D11_FLOAT32_MAX;
-    SE_HR(device->CreateSamplerState(&alphaSamplerDesc, &m_alphaSampler));
-
-    if (!m_cb.Create(device))         return false;
-    if (!m_csmCB.Create(device))      return false;
-    if (!m_materialCB.Create(device)) return false;
-
+    if (!m_cb.Create(device))    return false;
+    if (!m_csmCB.Create(device)) return false;
     SE_LOG_INFO("CSM: initialised %d cascades @ %ux%u", CSM_NUM_CASCADES, resolution, resolution);
     return true;
 }
@@ -276,7 +219,8 @@ void CascadedShadowMap::BeginCascade(ID3D11DeviceContext* ctx, int cascade)
 
     if (cascade == 0)
     {
-        // Save state only on first cascade
+        // Unbind SRV slot 3 defensively before binding cascade DSVs.
+        Unbind(ctx);
         UINT numVPs = 1;
         ctx->RSGetViewports(&numVPs, &m_savedVP);
         ctx->OMGetRenderTargets(1, &m_savedRTV, &m_savedDSV);
@@ -293,74 +237,24 @@ void CascadedShadowMap::BeginCascade(ID3D11DeviceContext* ctx, int cascade)
     ctx->OMSetRenderTargets(1, &nullRTV, m_dsv[cascade].Get());
     ctx->ClearDepthStencilView(m_dsv[cascade].Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
 
-    ctx->RSSetState(m_shadowRS.Get());
-    ctx->VSSetShader(m_perm->vs.Get(), nullptr, 0);
-    ctx->PSSetShader(m_perm->ps.Get(), nullptr, 0);
-    ctx->IASetInputLayout(m_layout.Get());
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx->PSSetSamplers(0, 1, m_alphaSampler.GetAddressOf());
-}
-
-uint32_t CascadedShadowMap::DrawMesh(ID3D11DeviceContext* ctx, const Mesh& mesh,
-                                      XMMATRIX model,
-                                      const std::vector<ShadowSubMesh>& subMeshes)
-{
-    if (!m_cascadeFrustum.TestAABB(mesh.GetBounds(), model))
-        return 0;
-
     ShadowCBData cb;
-    XMStoreFloat4x4(&cb.model, model);
-    XMStoreFloat4x4(&cb.viewProj, m_cascadeVP[m_currentCascade]);
+    XMStoreFloat4x4(&cb.viewProj, m_cascadeVP[cascade]);
     m_cb.Update(ctx, cb);
     m_cb.BindVS(ctx, 0);
-
-    const uint32_t count = mesh.GetSubMeshCount();
-    uint32_t draws = 0;
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        if (i < subMeshes.size() && !subMeshes[i].cast)
-            continue;
-        if (count > 1 && !m_cascadeFrustum.TestAABB(mesh.GetSubMeshBounds(i), model))
-            continue;
-
-        ShadowMaterialCBData material = {};
-        material.facing[0] = m_toLight.x;
-        material.facing[1] = m_toLight.y;
-        material.facing[2] = m_toLight.z;
-        if (i < subMeshes.size())
-        {
-            material.alphaCutoff = subMeshes[i].alphaCutoff;
-            material.billboard = subMeshes[i].billboard ? 1.0f : 0.0f;
-            ID3D11ShaderResourceView* albedo = subMeshes[i].albedo;
-            ctx->PSSetShaderResources(0, 1, &albedo);
-        }
-        m_materialCB.Update(ctx, material);
-        m_materialCB.BindVS(ctx, 1);
-        m_materialCB.BindPS(ctx, 1);
-        mesh.DrawSubMesh(ctx, i);
-        ++draws;
-    }
-    return draws;
 }
 
-void CascadedShadowMap::DrawSphere(ID3D11DeviceContext* ctx, XMFLOAT3 position, float radius)
+uint32_t CascadedShadowMap::DrawCasters(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+                                        const ShadowCasterList& casters)
 {
-    XMMATRIX model = XMMatrixScaling(radius, radius, radius) *
-                     XMMatrixTranslation(position.x, position.y, position.z);
-    ShadowCBData cb;
-    XMStoreFloat4x4(&cb.model, model);
-    XMStoreFloat4x4(&cb.viewProj, m_cascadeVP[m_currentCascade]);
-    m_cb.Update(ctx, cb);
-    m_cb.BindVS(ctx, 0);
-    // No alpha test or billboard expansion left over from the last DrawMesh.
-    const ShadowMaterialCBData material = {};
-    m_materialCB.Update(ctx, material);
-    m_materialCB.BindVS(ctx, 1);
-    m_materialCB.BindPS(ctx, 1);
-
-    m_sphereVB.Bind(ctx);
-    m_sphereIB.Bind(ctx);
-    ctx->DrawIndexed(m_sphereIB.GetCount(), 0, 0);
+    ShadowPassConfig cfg;
+    cfg.opaqueVS = m_opaquePerm->vs.Get();
+    cfg.opaquePS = nullptr; // depth-only 2x fast-Z path for opaque casters
+    cfg.cutoutVS = m_cutoutPerm->vs.Get();
+    cfg.cutoutPS = m_cutoutPerm->ps.Get();
+    cfg.opaqueRS = m_shadowRS.Get();
+    cfg.cutoutRS = m_cutoutRS.Get();
+    cfg.facing   = { m_toLight.x, m_toLight.y, m_toLight.z, 0.0f };
+    return batcher.DrawPass(ctx, casters, m_cascadeFrustum, cfg);
 }
 
 void CascadedShadowMap::EndCascade(ID3D11DeviceContext* ctx)

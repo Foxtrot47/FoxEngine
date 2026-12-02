@@ -27,6 +27,7 @@
 #include "Engine/Renderer/ParticleSystem.h"
 #include "Engine/Renderer/PointShadowMap.h"
 #include "Engine/Renderer/ShadowMaterial.h"
+#include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/ReflectionProbes.h"
 #include "Engine/Renderer/RenderTarget.h"
 #include "Engine/Renderer/SSAO.h"
@@ -502,6 +503,7 @@ private:
 
     // Render phases
     int  CountPointShadowCasters() const;
+    void GatherShadowCasters();
     void RenderShadowMaps(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view,
                           DirectX::XMMATRIX proj, float nearZ, float farZ);
     void RenderLocalShadowMaps(ID3D11DeviceContext* ctx);
@@ -586,6 +588,8 @@ private:
     };
     GpuProfiler       m_gpuProfiler;
     uint32_t          m_shadowDrawCalls       = 0; // this frame's shadow draws
+    ShadowBatcher     m_shadowBatcher;
+    ShadowCasterList  m_shadowCasters;
     uint32_t          m_planarDrawCalls       = 0;
 
     LevelLoadOperation m_levelLoad;

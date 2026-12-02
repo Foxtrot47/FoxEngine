@@ -1,9 +1,6 @@
 #include "Engine/Renderer/SpotLight.h"
 #include "Engine/Core/Logger.h"
-#include "Engine/Renderer/MeshVertexLayout.h"
 #include <cmath>
-#include <iterator>
-
 using namespace DirectX;
 
 namespace SE {
@@ -39,7 +36,7 @@ bool SpotLight::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t reso
     hr = device->CreateShaderResourceView(m_depthTex.Get(), &srvDesc, m_srv.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("SpotLight: SRV failed"); return false; }
 
-    // Shadow rasterizer (depth bias to reduce acne)
+    // Shadow rasterizers (opaque back-face culled; cutout two-sided).
     D3D11_RASTERIZER_DESC rd = {};
     rd.FillMode        = D3D11_FILL_SOLID;
     rd.CullMode        = D3D11_CULL_BACK;
@@ -49,30 +46,17 @@ bool SpotLight::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t reso
     hr = device->CreateRasterizerState(&rd, m_shadowRS.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("SpotLight: rasterizer state failed"); return false; }
 
-    // Reuse the existing shadow depth shader
-    m_shadowPerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl");
-    if (!m_shadowPerm) { SE_LOG_ERROR("SpotLight: ShadowDepth.hlsl not found"); return false; }
+    rd.CullMode = D3D11_CULL_NONE;
+    hr = device->CreateRasterizerState(&rd, m_cutoutRS.GetAddressOf());
+    if (FAILED(hr)) { SE_LOG_ERROR("SpotLight: cutout rasterizer state failed"); return false; }
 
-    // Create input layout for shadow pass (must match MeshVertex stride)
-    hr = device->CreateInputLayout(
-        k_meshInputLayout, static_cast<UINT>(std::size(k_meshInputLayout)),
-        m_shadowPerm->vsBlob->GetBufferPointer(),
-        m_shadowPerm->vsBlob->GetBufferSize(),
-        m_inputLayout.GetAddressOf());
-    if (FAILED(hr)) { SE_LOG_ERROR("SpotLight: input layout failed"); return false; }
-
-    D3D11_SAMPLER_DESC alphaSamplerDesc = {};
-    alphaSamplerDesc.Filter   = D3D11_FILTER_MIN_MAG_MIP_POINT;
-    alphaSamplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
-    alphaSamplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
-    alphaSamplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    alphaSamplerDesc.MaxLOD   = D3D11_FLOAT32_MAX;
-    hr = device->CreateSamplerState(&alphaSamplerDesc, m_alphaSampler.GetAddressOf());
-    if (FAILED(hr)) { SE_LOG_ERROR("SpotLight: alpha sampler failed"); return false; }
+    m_opaquePerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl");
+    if (!m_opaquePerm) { SE_LOG_ERROR("SpotLight: ShadowDepth.hlsl not found"); return false; }
+    m_cutoutPerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
+    if (!m_cutoutPerm) { SE_LOG_ERROR("SpotLight: ShadowDepth.hlsl (cutout) not found"); return false; }
 
     if (!m_shadowCB.Create(device)) return false;
     if (!m_lightCB.Create(device)) return false;
-    if (!m_materialCB.Create(device)) return false;
 
     SE_LOG_INFO("SpotLight: initialised %ux%u shadow map", resolution, resolution);
     return true;
@@ -104,6 +88,9 @@ void SpotLight::BeginShadowPass(ID3D11DeviceContext* ctx)
     Update();
     m_frustum.ExtractFromVP(m_viewProj);
 
+    // Unbind SRV slot 8 defensively before binding depth target.
+    Unbind(ctx);
+
     // Save current state
     UINT numVP = 1;
     ctx->RSGetViewports(&numVP, &m_savedVP);
@@ -120,55 +107,25 @@ void SpotLight::BeginShadowPass(ID3D11DeviceContext* ctx)
     vp.Height   = (float)m_resolution;
     vp.MaxDepth = 1.0f;
     ctx->RSSetViewports(1, &vp);
-    ctx->RSSetState(m_shadowRS.Get());
-
-    ctx->VSSetShader(m_shadowPerm->vs.Get(), nullptr, 0);
-    ctx->PSSetShader(m_shadowPerm->ps.Get(), nullptr, 0);
-    ctx->IASetInputLayout(m_inputLayout.Get());
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx->PSSetSamplers(0, 1, m_alphaSampler.GetAddressOf());
-}
-
-uint32_t SpotLight::DrawMesh(ID3D11DeviceContext* ctx, const Mesh& mesh, XMMATRIX model,
-                             const std::vector<ShadowSubMesh>& subMeshes)
-{
-    if (!m_frustum.TestAABB(mesh.GetBounds(), model))
-        return 0;
 
     ShadowCBData cb;
-    XMStoreFloat4x4(&cb.model, model);
     XMStoreFloat4x4(&cb.viewProj, m_viewProj);
     m_shadowCB.Update(ctx, cb);
     m_shadowCB.BindVS(ctx, 0);
+}
 
-    const uint32_t count = mesh.GetSubMeshCount();
-    uint32_t draws = 0;
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        if (i < subMeshes.size() && !subMeshes[i].cast)
-            continue;
-        if (count > 1 && !m_frustum.TestAABB(mesh.GetSubMeshBounds(i), model))
-            continue;
-
-        ShadowMaterialCBData material = {};
-        material.facing[0] = position.x;
-        material.facing[1] = position.y;
-        material.facing[2] = position.z;
-        material.facing[3] = 1.0f;
-        if (i < subMeshes.size())
-        {
-            material.alphaCutoff = subMeshes[i].alphaCutoff;
-            material.billboard = subMeshes[i].billboard ? 1.0f : 0.0f;
-            ID3D11ShaderResourceView* albedo = subMeshes[i].albedo;
-            ctx->PSSetShaderResources(0, 1, &albedo);
-        }
-        m_materialCB.Update(ctx, material);
-        m_materialCB.BindVS(ctx, 1);
-        m_materialCB.BindPS(ctx, 1);
-        mesh.DrawSubMesh(ctx, i);
-        ++draws;
-    }
-    return draws;
+uint32_t SpotLight::DrawCasters(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+                                const ShadowCasterList& casters)
+{
+    ShadowPassConfig cfg;
+    cfg.opaqueVS = m_opaquePerm->vs.Get();
+    cfg.opaquePS = nullptr; // depth-only 2x fast-Z path for opaque casters
+    cfg.cutoutVS = m_cutoutPerm->vs.Get();
+    cfg.cutoutPS = m_cutoutPerm->ps.Get();
+    cfg.opaqueRS = m_shadowRS.Get();
+    cfg.cutoutRS = m_cutoutRS.Get();
+    cfg.facing   = { position.x, position.y, position.z, 1.0f };
+    return batcher.DrawPass(ctx, casters, m_frustum, cfg);
 }
 
 void SpotLight::EndShadowPass(ID3D11DeviceContext* ctx)

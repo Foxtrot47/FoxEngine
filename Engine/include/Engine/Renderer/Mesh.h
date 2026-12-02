@@ -155,8 +155,9 @@ public:
     bool Upload(ID3D11Device* device, MeshSourceData&& source);
     void Draw(ID3D11DeviceContext* ctx) const;
     void DrawSubMesh(ID3D11DeviceContext* ctx, uint32_t index) const;
-    // Draws instanceCount instances of the submesh (SV_InstanceID 0..instanceCount-1).
-    void DrawSubMeshInstanced(ID3D11DeviceContext* ctx, uint32_t index, uint32_t instanceCount) const;
+    // Draws instanceCount instances of the submesh (optional startInstance for per-instance VB).
+    void DrawSubMeshInstanced(ID3D11DeviceContext* ctx, uint32_t index, uint32_t instanceCount,
+                              uint32_t startInstance = 0) const;
 
     uint32_t         GetSubMeshCount() const { return static_cast<uint32_t>(m_subMeshes.size()); }
     const SubMeshInfo& GetSubMeshInfo(uint32_t index) const { return m_subMeshes[index].info; }

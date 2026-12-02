@@ -137,8 +137,14 @@ std::vector<ShadowSubMesh> SceneRuntime::BuildShadowSubMeshes(
         if (material.alphaMode == AlphaMode::Cutout &&
             material.albedo && material.albedo->HasAlpha())
         {
-            subMesh.albedo = material.albedo->GetSRV();
+            const ForwardPipeline::SlotTransform& slot = material.slots[ForwardPipeline::SlotAlbedo];
+            subMesh.albedo      = material.albedo->GetSRV();
             subMesh.alphaCutoff = material.alphaCutoff;
+            subMesh.uvSet       = slot.uvSet;
+            subMesh.uvScale[0]  = slot.scale[0];
+            subMesh.uvScale[1]  = slot.scale[1];
+            subMesh.uvOffset[0] = slot.offset[0];
+            subMesh.uvOffset[1] = slot.offset[1];
         }
         shadowSubMeshes.push_back(subMesh);
     }
@@ -168,6 +174,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!environmentLighting.Init(device, shaders)) return false;
     if (!lights.Init(device))                return false;
     if (!pipeline.Init(device, assets, shaders)) return false;
+    if (!m_shadowBatcher.Init(device, shaders)) return false;
     if (!shadowMap.Init(device, shaders, 2048)) return false;
 
     // Forward HDR render target with readable depth for screen-space effects.
@@ -219,6 +226,7 @@ void SceneRuntime::Shutdown()
     // Voices must go before the base engine shuts the audio device down.
     for (const auto& instance : vehicles)
         instance->sound.reset();
+    m_shadowBatcher.Shutdown();
 }
 
 // --- Async scene loading -----------------------------------------------------
@@ -1401,8 +1409,16 @@ void SceneRuntime::Render(float aspect)
     if (litView)
     {
         GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuShadows);
-        RenderShadowMaps(ctx, m_cachedView, m_cachedProjNoJitter, camera->nearZ, camera->farZ);
-        RenderLocalShadowMaps(ctx);
+        const bool needSun = lights.sunEnabled || debugShadow;
+        const bool needLocal = CountPointShadowCasters() > 0 || spotLight.enabled;
+        if (needSun || needLocal)
+        {
+            GatherShadowCasters();
+            if (needSun)
+                RenderShadowMaps(ctx, m_cachedView, m_cachedProjNoJitter, camera->nearZ, camera->farZ);
+            if (needLocal)
+                RenderLocalShadowMaps(ctx);
+        }
     }
 
     m_reflectionProbes.Bind(ctx, true);
@@ -1515,38 +1531,46 @@ void SceneRuntime::ForEachVehicleMeshInstance(Fn& fn) const
     }
 }
 
+// Collects all shadow-casting meshes and spheres once with precomputed world-space AABBs
+// so multi-cascade and multi-face shadow passes share one scene walk and one AABB transform.
+void SceneRuntime::GatherShadowCasters()
+{
+    m_shadowCasters.Clear();
+    ForEachMeshInstance([&](const MeshInstance& instance) {
+        if (!instance.castsShadows || !instance.shadowSubMeshes)
+            return;
+        m_shadowCasters.AddMesh(*instance.mesh, instance.model, *instance.shadowSubMeshes);
+    });
+    for (const PhysicsBall& ball : balls)
+        m_shadowCasters.AddSphere(ball.transform->position, ball.radius);
+    // Analytic spheres cast too; planes are horizontal receivers and skipped.
+    for (const auto& object : sceneObjects)
+        if (object.visible &&
+            object.def.type == SceneDescriptor::SceneObject::Type::Sphere)
+            m_shadowCasters.AddSphere(
+                { object.def.position[0], object.def.position[1], object.def.position[2] },
+                object.def.radius);
+}
+
 // Cascaded sun shadows fitted to one view (the camera, or a probe cube face);
 // the level shadow distance clamps the far plane.
 void SceneRuntime::RenderShadowMaps(ID3D11DeviceContext* ctx, XMMATRIX view, XMMATRIX proj,
                                     float nearZ, float farZ)
 {
+    if (!lights.sunEnabled && !debugShadow)
+        return;
+
+    float er = XMConvertToRadians(lights.elevDeg);
+    float ar = XMConvertToRadians(lights.azimDeg);
+    XMFLOAT3 lightDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
+    const float shadowFar = m_shadowDistance > 0.0f
+        ? (std::min)(farZ, m_shadowDistance) : farZ;
+    shadowMap.Update(lightDir, view, proj, nearZ, shadowFar);
+    for (int c = 0; c < CSM_NUM_CASCADES; ++c)
     {
-        float er = XMConvertToRadians(lights.elevDeg);
-        float ar = XMConvertToRadians(lights.azimDeg);
-        XMFLOAT3 lightDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
-        const float shadowFar = m_shadowDistance > 0.0f
-            ? (std::min)(farZ, m_shadowDistance) : farZ;
-        shadowMap.Update(lightDir, view, proj, nearZ, shadowFar);
-        for (int c = 0; c < CSM_NUM_CASCADES; ++c)
-        {
-            shadowMap.BeginCascade(ctx, c);
-            ForEachMeshInstance([&](const MeshInstance& instance) {
-                if (!instance.castsShadows || !instance.shadowSubMeshes)
-                    return;
-                m_shadowDrawCalls += shadowMap.DrawMesh(ctx, *instance.mesh, instance.model,
-                                                        *instance.shadowSubMeshes);
-            });
-            for (const PhysicsBall& ball : balls)
-                shadowMap.DrawSphere(ctx, ball.transform->position, ball.radius);
-            // Analytic spheres cast too; planes are horizontal receivers and skipped.
-            for (const auto& object : sceneObjects)
-                if (object.visible &&
-                    object.def.type == SceneDescriptor::SceneObject::Type::Sphere)
-                    shadowMap.DrawSphere(ctx,
-                        { object.def.position[0], object.def.position[1],
-                          object.def.position[2] }, object.def.radius);
-            shadowMap.EndCascade(ctx);
-        }
+        shadowMap.BeginCascade(ctx, c);
+        m_shadowDrawCalls += shadowMap.DrawCasters(ctx, m_shadowBatcher, m_shadowCasters);
+        shadowMap.EndCascade(ctx);
     }
 }
 
@@ -1554,35 +1578,25 @@ void SceneRuntime::RenderShadowMaps(ID3D11DeviceContext* ctx, XMMATRIX view, XMM
 void SceneRuntime::RenderLocalShadowMaps(ID3D11DeviceContext* ctx)
 {
     // Point shadow passes
+    const int numCasters = CountPointShadowCasters();
+    for (int li = 0; li < numCasters; ++li)
     {
-        const int numCasters = CountPointShadowCasters();
-        for (int li = 0; li < numCasters; ++li)
+        auto& light = lights.lights[li];
+        pointShadowMaps[li].BeginShadowPass(ctx);
+        for (int face = 0; face < 6; ++face)
         {
-            auto& light = lights.lights[li];
-            for (int face = 0; face < 6; ++face)
-            {
-                pointShadowMaps[li].BeginFace(ctx, face, light.position, light.radius);
-                ForEachMeshInstance([&](const MeshInstance& instance) {
-                    if (!instance.castsShadows || !instance.shadowSubMeshes)
-                        return;
-                    m_shadowDrawCalls += pointShadowMaps[li].DrawMesh(
-                        ctx, *instance.mesh, instance.model, *instance.shadowSubMeshes);
-                });
-                pointShadowMaps[li].EndFace(ctx);
-            }
+            pointShadowMaps[li].BeginFace(ctx, face, light.position, light.radius);
+            m_shadowDrawCalls += pointShadowMaps[li].DrawCasters(
+                ctx, m_shadowBatcher, m_shadowCasters);
         }
+        pointShadowMaps[li].EndShadowPass(ctx);
     }
 
     // Spot light shadow pass
     if (spotLight.enabled)
     {
         spotLight.BeginShadowPass(ctx);
-        ForEachMeshInstance([&](const MeshInstance& instance) {
-            if (!instance.castsShadows || !instance.shadowSubMeshes)
-                return;
-            m_shadowDrawCalls += spotLight.DrawMesh(ctx, *instance.mesh, instance.model,
-                                                    *instance.shadowSubMeshes);
-        });
+        m_shadowDrawCalls += spotLight.DrawCasters(ctx, m_shadowBatcher, m_shadowCasters);
         spotLight.EndShadowPass(ctx);
     }
 }
@@ -1652,6 +1666,7 @@ void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
     m_planarDrawCalls = pipeline.GetLastDrawCalls(); // before the forward pass's Begin resets it
     pipeline.SetReflectionPass(ctx, false);
     shadowMap.Unbind(ctx);
+    spotLight.Unbind(ctx);
     ID3D11ShaderResourceView* nullPointShadows[2] = { nullptr, nullptr };
     ctx->PSSetShaderResources(5, 2, nullPointShadows);
     m_planarReflectionRT.End(ctx);
@@ -1869,6 +1884,7 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
     }
 
     shadowMap.Unbind(ctx);
+    spotLight.Unbind(ctx);
 
     // Unbind point shadow SRVs
     ID3D11ShaderResourceView* nullSRVs[2] = { nullptr, nullptr };
@@ -1905,6 +1921,7 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
     pipeline.viewShading = ForwardPipeline::ViewShading::Lit;
     pipeline.SetCutoutDither(0, 0.0f);
     m_reflectionProbes.Bind(ctx, false);
+    GatherShadowCasters();
     RenderLocalShadowMaps(ctx);
 
     constexpr float nearZ = 0.1f;
@@ -2085,9 +2102,10 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
         float er = XMConvertToRadians(lights.elevDeg);
         float ar = XMConvertToRadians(lights.azimDeg);
         XMFLOAT3 lightDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
-        XMFLOAT3 lightColor = { lights.lightColor[0] * lights.lightIntensity,
-                                lights.lightColor[1] * lights.lightIntensity,
-                                lights.lightColor[2] * lights.lightIntensity };
+        const float sunScale = lights.sunEnabled ? lights.lightIntensity : 0.0f;
+        XMFLOAT3 lightColor = { lights.lightColor[0] * sunScale,
+                                lights.lightColor[1] * sunScale,
+                                lights.lightColor[2] * sunScale };
         XMMATRIX cascadeVP[3] = { shadowMap.GetCascadeVP(0),
                                   shadowMap.GetCascadeVP(1),
                                   shadowMap.GetCascadeVP(2) };

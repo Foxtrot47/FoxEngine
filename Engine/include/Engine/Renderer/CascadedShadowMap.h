@@ -5,12 +5,9 @@
 #include <cstdint>
 #include "Engine/Renderer/ConstantBuffer.h"
 #include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/Mesh.h"
 #include "Engine/Renderer/Frustum.h"
+#include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/ShadowMaterial.h"
-#include "Engine/Renderer/VertexBuffer.h"
-#include "Engine/Renderer/IndexBuffer.h"
-
 namespace SE {
 
 static constexpr int CSM_NUM_CASCADES = 3;
@@ -28,10 +25,9 @@ public:
 
     // Render shadow depth for a single cascade.
     void BeginCascade(ID3D11DeviceContext* ctx, int cascade);
-    // Culls the mesh, then each submesh, against the cascade; returns the draws issued.
-    uint32_t DrawMesh(ID3D11DeviceContext* ctx, const Mesh& mesh, DirectX::XMMATRIX model,
-                      const std::vector<ShadowSubMesh>& subMeshes);
-    void DrawSphere(ID3D11DeviceContext* ctx, DirectX::XMFLOAT3 position, float radius);
+    // Culls and draws all shadow casters (instanced opaque depth-only, then cutout/billboard).
+    uint32_t DrawCasters(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+                         const ShadowCasterList& casters);
     void EndCascade(ID3D11DeviceContext* ctx);
 
     // Bind cascade array SRV (t3), sampler (s1), and CSM cbuffer (b6) for lit pass.
@@ -54,7 +50,6 @@ public:
 private:
     struct ShadowCBData
     {
-        DirectX::XMFLOAT4X4 model;
         DirectX::XMFLOAT4X4 viewProj;
     };
 
@@ -78,18 +73,13 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView>    m_dsv[CSM_NUM_CASCADES];
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>  m_srv;
     Microsoft::WRL::ComPtr<ID3D11SamplerState>        m_shadowSampler;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState>        m_alphaSampler;
-    Microsoft::WRL::ComPtr<ID3D11InputLayout>         m_layout;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState>     m_shadowRS;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState>     m_cutoutRS;
 
-    VertexBuffer  m_sphereVB;
-    IndexBuffer   m_sphereIB;
-
-    const ShaderPermutation* m_perm = nullptr;
+    const ShaderPermutation* m_opaquePerm = nullptr;
+    const ShaderPermutation* m_cutoutPerm = nullptr;
     ConstantBuffer<ShadowCBData> m_cb;
     ConstantBuffer<CSMCBData>    m_csmCB;
-    ConstantBuffer<ShadowMaterialCBData> m_materialCB;
-
     D3D11_VIEWPORT          m_savedVP  = {};
     ID3D11RenderTargetView* m_savedRTV = nullptr;
     ID3D11DepthStencilView* m_savedDSV = nullptr;
