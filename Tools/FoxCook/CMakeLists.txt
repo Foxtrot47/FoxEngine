@@ -16,3 +16,4 @@ target_compile_options(FoxCook PRIVATE
 set_target_properties(FoxCook PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
+fox_deploy_vcpkg_deps(FoxCook)

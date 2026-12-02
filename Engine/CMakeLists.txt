@@ -31,10 +31,8 @@ target_link_libraries(FoxEngine PUBLIC
     imgui::imgui
     Microsoft::DirectXTex
     nlohmann_json::nlohmann_json
-    debug     ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64d.lib
-    optimized ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64.lib
-    debug     ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_backend_dx11_x64d.lib
-    optimized ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_backend_dx11_x64.lib
+    ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64.lib
+    ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_backend_dx11_x64.lib
 )
 
 target_link_libraries(FoxEngine PRIVATE zstd::libzstd)
@@ -47,15 +45,15 @@ target_link_libraries(FoxEngine PRIVATE Jolt::Jolt)
 target_include_directories(FoxEngine PRIVATE ${LUA_INCLUDE_DIR})
 target_link_libraries(FoxEngine PRIVATE ${LUA_LIBRARIES} sol2::sol2)
 target_compile_definitions(FoxEngine PRIVATE SOL_ALL_SAFETIES_ON=1)
-# vcpkg's Jolt is built with floating-point-exception support, but its
-# exported config only defines that flag for Debug/Release; RegisterTypes()
-# rejects feature-define mismatches, so define it for the other configs.
+# Jolt is linked from Release vcpkg (x64-windows-release), which is compiled with
+# NDEBUG and JPH_FLOATING_POINT_EXCEPTIONS_ENABLED. Define JPH_NO_DEBUG (so Debug
+# builds don't enable JPH_DEBUG / JPH_ENABLE_ASSERTS and trip RegisterTypes() ABI checks)
+# and JPH_FLOATING_POINT_EXCEPTIONS_ENABLED across every config.
 target_compile_definitions(FoxEngine PRIVATE
     FOX_ENGINE_ROOT="${CMAKE_SOURCE_DIR}"
     FOX_DEFAULT_PROJECT="${FOX_DEFAULT_PROJECT}"
-)
-target_compile_definitions(FoxEngine PRIVATE
-    $<$<CONFIG:RelWithDebInfo,MinSizeRel>:JPH_FLOATING_POINT_EXCEPTIONS_ENABLED>
+    JPH_NO_DEBUG
+    JPH_FLOATING_POINT_EXCEPTIONS_ENABLED
 )
 # The library is also built with AVX2; compile the files that include Jolt
 # headers the same way so inlined math matches the library's code paths.

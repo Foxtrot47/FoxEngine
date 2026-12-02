@@ -21,3 +21,4 @@ set_target_properties(Player PROPERTIES
     OUTPUT_NAME "FoxPlayer"
     VS_DEBUGGER_WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}"
 )
+fox_deploy_vcpkg_deps(Player)

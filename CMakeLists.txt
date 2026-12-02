@@ -1,4 +1,14 @@
 cmake_minimum_required(VERSION 3.20)
+
+# Force Release vcpkg packages across all build configurations (fast Debug builds
+# with unoptimized engine code + full PDBs while third-party deps run at Release speed).
+# All targets use /MD (MultiThreadedDLL) to match the Release vcpkg CRT and ABI.
+set(VCPKG_TARGET_TRIPLET "x64-windows-release" CACHE STRING "vcpkg target triplet" FORCE)
+set(VCPKG_APPLOCAL_DEPS OFF CACHE BOOL "Handled below against release triplet bin/" FORCE)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+set(CMAKE_MAP_IMPORTED_CONFIG_DEBUG Release)
+set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release)
+set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL Release)
 project(FoxEngine VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -6,6 +16,20 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(FOX_DEFAULT_PROJECT "${CMAKE_SOURCE_DIR}/Projects/Showcase" CACHE PATH "Default game project directory")
 get_filename_component(FOX_DEFAULT_PROJECT "${FOX_DEFAULT_PROJECT}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+# vcpkg's built-in VCPKG_APPLOCAL_DEPS hardcodes /debug/bin for Debug builds, which does
+# not exist under x64-windows-release. Deploy Release vcpkg DLLs from bin/ for all configs.
+if(WIN32 AND DEFINED _VCPKG_INSTALLED_DIR AND DEFINED Z_VCPKG_TOOLCHAIN_DIR
+         AND EXISTS "${Z_VCPKG_TOOLCHAIN_DIR}/msbuild/applocal.ps1")
+    z_vcpkg_set_powershell_path()
+    function(fox_deploy_vcpkg_deps _tgt)
+        add_custom_command(TARGET "${_tgt}" POST_BUILD
+            COMMAND "${Z_VCPKG_POWERSHELL_PATH}" -noprofile -executionpolicy Bypass -file "${Z_VCPKG_TOOLCHAIN_DIR}/msbuild/applocal.ps1" -targetBinary "$<TARGET_FILE:${_tgt}>" -installedDir "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin" -OutVariable out
+            VERBATIM)
+    endfunction()
+else()
+    function(fox_deploy_vcpkg_deps _tgt)
+    endfunction()
+endif()
 
 add_subdirectory(Engine)
 add_subdirectory(Player)
@@ -70,4 +94,7 @@ if(BUILD_TESTING)
     add_test(NAME ActorPlacementCheck
         COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ActorCheckProject" check)
     set_tests_properties(ActorPlacementCheck PROPERTIES PASS_REGULAR_EXPRESSION "check: 7 error\\(s\\), 0 warning\\(s\\)")
+    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests PhysicsWorldTests VehicleTests VehicleSoundTests)
+        fox_deploy_vcpkg_deps(${_test_tgt})
+    endforeach()
 endif()
