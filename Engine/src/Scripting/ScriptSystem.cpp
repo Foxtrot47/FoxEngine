@@ -1674,7 +1674,7 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         ImGui::Begin("##FoxScriptOverlay", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
-                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus);
+                     ImGuiWindowFlags_NoFocusOnAppearing);
         ImDrawList* list = ImGui::GetWindowDrawList();
         ImGui::End();
         ImGui::PopStyleVar(2);
