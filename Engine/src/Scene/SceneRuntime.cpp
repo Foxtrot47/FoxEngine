@@ -7,6 +7,7 @@
 
 #include "Engine/Core/Logger.h"
 #include "Engine/Physics/Ray.h"
+#include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Scene/Scene.h"
@@ -171,6 +172,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     ID3D11Device* device = renderer.GetDevice();
 
     if (!skybox.Init(device, renderer.GetStateCache(), shaders)) return false;
+    if (!m_mirrorRenderer.Init(device, renderer.GetStateCache(), shaders)) return false;
     if (!environmentLighting.Init(device, shaders)) return false;
     if (!lights.Init(device))                return false;
     if (!pipeline.Init(device, assets, shaders)) return false;
@@ -196,7 +198,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!m_motionBlur.Init(device, shaders, width, height)) return false;
     if (!m_reflectionProbes.Init(device, shaders)) return false;
     // Order matches GpuScope; timings are optional (a failure only logs).
-    m_gpuProfiler.Init(device, { "shadows", "planar", "probes", "forward", "ssao", "fog",
+    m_gpuProfiler.Init(device, { "shadows", "planar", "mirrors", "probes", "forward", "ssao", "fog",
                                  "temporal", "motion_blur", "bloom", "tonemap" });
     if (!ssao.Init(device, shaders, width, height)) return false;
     if (!volFog.Init(device, shaders, width, height)) return false;
@@ -1428,6 +1430,10 @@ void SceneRuntime::Render(float aspect)
         GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuPlanar);
         RenderPlanarReflection(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     }
+    {
+        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuMirrors);
+        RenderMirrorViews(ctx, irradianceSRV, specularSRV, brdfLutSRV);
+    }
     GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuForward);
     RenderForwardPass(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     if (drawDebugHelpers) RenderDebugShapes(ctx);
@@ -1673,6 +1679,66 @@ void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
     m_planarReflectionRT.GenerateMips(ctx);
 }
 
+namespace {
+
+constexpr float k_mirrorRange = 3.0f; // m: like the 2 m LODOut of LMU's cockpit-only meshes, with slack
+
+} // namespace
+
+void SceneRuntime::RenderMirrorViews(ID3D11DeviceContext* ctx,
+                                     ID3D11ShaderResourceView* irradianceSRV,
+                                     ID3D11ShaderResourceView* specularSRV,
+                                     ID3D11ShaderResourceView* brdfLutSRV)
+{
+    const bool lit = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
+    Frustum frustum;
+    frustum.ExtractFromVP(m_cachedView * m_cachedProj);
+    const XMVECTOR eye = XMLoadFloat3(&camera->eye);
+    const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+
+    for (auto& vehicle : vehicles)
+    {
+        const XMMATRIX vehicleWorld = vehicle->transform->GetWorldMatrix();
+        for (VehicleMirror& mirror : vehicle->mirrors)
+        {
+            mirror.visible = false;
+            if (!lit || !mirror.image.GetRTV())
+                continue;
+            mirror.frame = MakeMirrorFrame(mirror.desc.position, mirror.desc.normal, mirror.desc.aim, mirror.desc.size,
+                                           vehicleWorld);
+
+            // Only mirrors the camera is close to, in view and in front of: the others keep
+            // the body's own glass. A far mirror is a few pixels, not worth a scene render.
+            const float radius = 0.5f * std::hypot(mirror.frame.width, mirror.frame.height);
+            const AABB bounds = AABB::FromCenterExtents(mirror.frame.center, { radius, radius, radius });
+            if (XMVectorGetX(XMVector3LengthSq(XMVectorSubtract(XMLoadFloat3(&mirror.frame.center), eye))) >
+                    k_mirrorRange * k_mirrorRange ||
+                !frustum.TestAABB(bounds))
+                continue;
+
+            if (!MakeMirrorView(mirror.frame, camera->eye, camera->farZ, mirror.view))
+                continue;
+            mirror.image.Begin(ctx, black);
+            RenderSceneToTarget(ctx, mirror.view.view, mirror.view.proj, mirror.view.eye,
+                                irradianceSRV, specularSRV, brdfLutSRV, false);
+            ctx->RSSetState(nullptr);
+            mirror.image.End(ctx);
+            mirror.image.GenerateMips(ctx);
+            mirror.visible = true;
+        }
+    }
+}
+
+void SceneRuntime::DrawMirrors(ID3D11DeviceContext* ctx, XMMATRIX view, XMMATRIX proj)
+{
+    const XMMATRIX viewProj = view * proj;
+    for (const auto& vehicle : vehicles)
+        for (const VehicleMirror& mirror : vehicle->mirrors)
+            if (mirror.visible)
+                m_mirrorRenderer.Draw(ctx, viewProj, mirror.frame, mirror.view, mirror.image.GetSRV(),
+                                      mirror.desc.reflectivity, mirror.desc.outline);
+}
+
 // Forward path (HDR + PBR + IBL). Leaves the MRT bound for debug draws.
 // Submits every visible mesh (level, actor and vehicle parts) to the forward
 // queue and flushes it. Used by both the lit and the planar-reflection pass so
@@ -1817,6 +1883,8 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
 {
     if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe)
         skybox.Draw(ctx, view, proj);
+    if (mainView)
+        DrawMirrors(ctx, view, proj);
 
     // Collect point shadow SRVs
     const int numPtShadows = CountPointShadowCasters();

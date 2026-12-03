@@ -86,6 +86,11 @@ if(BUILD_TESTING)
     target_compile_options(VehicleSoundTests PRIVATE /W4 /WX /MP)
     add_test(NAME VehicleSoundTests COMMAND VehicleSoundTests)
 
+    add_executable(MirrorTests Tests/MirrorTests.cpp)
+    target_link_libraries(MirrorTests PRIVATE FoxEngine)
+    target_compile_options(MirrorTests PRIVATE /W4 /WX /MP)
+    add_test(NAME MirrorTests COMMAND MirrorTests)
+
     # The LuaLS reference is generated from the bindings; fail when it drifts.
     add_test(NAME LuaApiStubs COMMAND FoxProject api --check)
     add_test(NAME ShowcaseProject COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" check)

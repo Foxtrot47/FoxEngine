@@ -1,5 +1,7 @@
 #include "Engine/Scene/SceneRuntime.h"
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -22,6 +24,7 @@ struct VehicleVisual
     std::array<std::string, VehicleDesc::WheelCount> spindleMeshes; // same origin; empty when absent
     std::string                                      sound;         // FoxVehicleSound file; empty when absent
     std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // optional "cameras" block, vehicle space
+    std::vector<SceneRuntime::VehicleMirrorDesc> mirrors; // optional "mirrors" list
 };
 
 bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string& error)
@@ -64,6 +67,84 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
                     return false;
                 }
                 out.cameraMounts[name] = { point[0].get<float>(), point[1].get<float>(), point[2].get<float>() };
+            }
+        if (j.contains("mirrors"))
+            for (const auto& entry : j.at("mirrors"))
+            {
+                SceneRuntime::VehicleMirrorDesc mirror;
+                mirror.name = entry.at("name").get<std::string>();
+                const auto& position = entry.at("position");
+                const auto& normal   = entry.at("normal");
+                const auto& size     = entry.at("size");
+                const std::string where = path + ": \"mirrors\"/\"" + mirror.name + "\" ";
+                if (!position.is_array() || position.size() != 3 || !normal.is_array() || normal.size() != 3 ||
+                    !size.is_array() || size.size() != 2)
+                {
+                    error = where + "needs \"position\" [x, y, z], \"normal\" [x, y, z] and \"size\" [width, height]";
+                    return false;
+                }
+                mirror.position = { position[0].get<float>(), position[1].get<float>(), position[2].get<float>() };
+                mirror.size = { size[0].get<float>(), size[1].get<float>() };
+                const DirectX::XMVECTOR facing = DirectX::XMVectorSet(
+                    normal[0].get<float>(), normal[1].get<float>(), normal[2].get<float>(), 0.0f);
+                if (DirectX::XMVectorGetX(DirectX::XMVector3Length(facing)) < 1e-4f ||
+                    !(mirror.size.x > 0.0f) || !(mirror.size.y > 0.0f))
+                {
+                    error = where + "needs a non-zero \"normal\" and a positive \"size\"";
+                    return false;
+                }
+                DirectX::XMStoreFloat3(&mirror.normal, DirectX::XMVector3Normalize(facing));
+                mirror.aim = mirror.normal;
+                if (entry.contains("aim"))
+                {
+                    const auto& aim = entry.at("aim");
+                    if (!aim.is_array() || aim.size() != 3)
+                    {
+                        error = where + "\"aim\" must be [x, y, z] in vehicle space";
+                        return false;
+                    }
+                    const DirectX::XMVECTOR tilted = DirectX::XMVectorSet(
+                        aim[0].get<float>(), aim[1].get<float>(), aim[2].get<float>(), 0.0f);
+                    // The reflection plane must face the same way as the glass.
+                    if (DirectX::XMVectorGetX(DirectX::XMVector3Length(tilted)) < 1e-4f ||
+                        DirectX::XMVectorGetX(DirectX::XMVector3Dot(DirectX::XMVector3Normalize(tilted), facing)) <= 0.0f)
+                    {
+                        error = where + "needs a non-zero \"aim\" facing the same way as \"normal\"";
+                        return false;
+                    }
+                    DirectX::XMStoreFloat3(&mirror.aim, DirectX::XMVector3Normalize(tilted));
+                }
+                if (entry.contains("outline"))
+                {
+                    const auto& outline = entry.at("outline");
+                    if (!outline.is_array() || outline.size() < 3 || outline.size() > k_maxMirrorOutline)
+                    {
+                        error = where + "\"outline\" must list 3 to " + std::to_string(k_maxMirrorOutline) +
+                                " [right, up] corners";
+                        return false;
+                    }
+                    // The rectangle is the quad that gets drawn: a corner beyond it would be cut off.
+                    const float slack = 1e-3f;
+                    for (const auto& corner : outline)
+                    {
+                        if (!corner.is_array() || corner.size() != 2)
+                        {
+                            error = where + "\"outline\" corners must be [right, up] in metres from \"position\"";
+                            return false;
+                        }
+                        const DirectX::XMFLOAT2 point = { corner[0].get<float>(), corner[1].get<float>() };
+                        if (std::fabs(point.x) > 0.5f * mirror.size.x + slack ||
+                            std::fabs(point.y) > 0.5f * mirror.size.y + slack)
+                        {
+                            error = where + "\"outline\" has a corner outside the \"size\" rectangle";
+                            return false;
+                        }
+                        mirror.outline.push_back(point);
+                    }
+                }
+                mirror.reflectivity = entry.value("reflectivity", mirror.reflectivity);
+                mirror.resolution = (std::min)(2048u, (std::max)(64u, entry.value("resolution", mirror.resolution)));
+                out.mirrors.push_back(std::move(mirror));
             }
     }
     catch (const nlohmann::json::exception& e)
@@ -125,6 +206,7 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
     pending->groundPosition = groundPosition;
     pending->yawDeg = yawDeg;
     pending->cameraMounts = std::move(visual.cameraMounts);
+    pending->mirrors = std::move(visual.mirrors);
     if (m_audio && m_audio->IsAvailable() && !visual.sound.empty())
         pending->hasSound = LoadVehicleSound(vehiclePath, visual.sound, pending->sound);
 
@@ -209,6 +291,21 @@ void SceneRuntime::PumpVehicleSpawn()
     auto instance = std::make_unique<VehicleInstance>();
     instance->id = pending.id;
     instance->cameraMounts = std::move(pending.cameraMounts);
+    instance->mirrors.resize(pending.mirrors.size());
+    for (size_t i = 0; i < pending.mirrors.size(); ++i)
+    {
+        SceneRuntime::VehicleMirror& mirror = instance->mirrors[i];
+        mirror.desc = std::move(pending.mirrors[i]);
+        const uint32_t width  = mirror.desc.resolution;
+        const uint32_t height = (std::max)(16u, static_cast<uint32_t>(
+            std::lround(width * mirror.desc.size.y / mirror.desc.size.x)));
+        // Mipmapped: the image is usually larger than the mirror on screen, and plain
+        // bilinear sampling of a minified image makes its edges crawl as the car moves.
+        if (!mirror.image.Init(m_renderer->GetDevice(), width, height, DXGI_FORMAT_R16G16B16A16_FLOAT,
+                               /*withDepth=*/true, /*depthReadable=*/false, /*generateMips=*/true))
+            SE_LOG_WARN("Vehicle %s: mirror '%s' has no image target; it stays a plain surface",
+                        pending.desc.name.c_str(), mirror.desc.name.c_str());
+    }
     auto takePart = [&pending](size_t index, VehiclePart& part) {
         if (pending.meshes[index].GetState() != MeshAddState::Complete)
             return;

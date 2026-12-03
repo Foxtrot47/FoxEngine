@@ -28,6 +28,7 @@
 #include "Engine/Renderer/PointShadowMap.h"
 #include "Engine/Renderer/ShadowMaterial.h"
 #include "Engine/Renderer/ShadowBatcher.h"
+#include "Engine/Renderer/MirrorRenderer.h"
 #include "Engine/Renderer/ReflectionProbes.h"
 #include "Engine/Renderer/RenderTarget.h"
 #include "Engine/Renderer/SSAO.h"
@@ -220,6 +221,26 @@ public:
     void SetEntityActive(Entity& entity, bool active);
 
     // --- Vehicles (spawned on demand, e.g. by scripts; not saved) ---
+    // A flat rear-view or side mirror from the definition's "mirrors" list.
+    struct VehicleMirrorDesc
+    {
+        std::string       name;
+        DirectX::XMFLOAT3 position     = {};    // vehicle space
+        DirectX::XMFLOAT3 normal       = {};    // unit, vehicle space, faces the driver
+        DirectX::XMFLOAT3 aim          = {};    // unit, reflection plane's normal; the normal unless set
+        DirectX::XMFLOAT2 size         = {};    // m: width, height
+        std::vector<DirectX::XMFLOAT2> outline; // glass corners (right, up) from `position`; empty: the rectangle
+        float             reflectivity = 0.9f;  // fraction of the scene's light the glass returns
+        uint32_t          resolution   = 512;   // width in pixels of the image it shows
+    };
+    struct VehicleMirror
+    {
+        VehicleMirrorDesc desc;
+        RenderTarget      image;                // HDR view from the reflected eye; empty if creation failed
+        MirrorFrame       frame = {};           // world placement this frame
+        MirrorView        view  = {};           // reflected camera this frame (valid while visible)
+        bool              visible = false;      // image rendered this frame: draw the surface
+    };
     struct VehiclePart
     {
         AssetHandle<Mesh>                    mesh;
@@ -235,6 +256,7 @@ public:
         std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // vehicle space; "driver", "bumper"
         bool                     onboardListener = false; // the camera rides a mount: inside sound bank
         TransformComponent*      transform = nullptr; // vehicle origin, physics-driven
+        std::vector<VehicleMirror> mirrors;
         VehiclePart              body;
         std::array<VehiclePart, VehicleDesc::WheelCount> wheels;   // suspension, steering, spin
         std::array<VehiclePart, VehicleDesc::WheelCount> spindles; // suspension, steering; optional
@@ -528,6 +550,13 @@ private:
                                  ID3D11ShaderResourceView* specularSRV,
                                  ID3D11ShaderResourceView* brdfLutSRV);
     void SubmitMeshInstances(ID3D11DeviceContext* ctx);
+    // Renders the view of every vehicle mirror that is near, facing and in front of
+    // the camera; DrawMirrors puts the images on their surfaces in the lit pass.
+    void RenderMirrorViews(ID3D11DeviceContext* ctx,
+                           ID3D11ShaderResourceView* irradianceSRV,
+                           ID3D11ShaderResourceView* specularSRV,
+                           ID3D11ShaderResourceView* brdfLutSRV);
+    void DrawMirrors(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, DirectX::XMMATRIX proj);
     void DrawBalls(ID3D11DeviceContext* ctx);
     void RecordPrevTransforms();
     void RenderDebugShapes(ID3D11DeviceContext* ctx);
@@ -578,12 +607,13 @@ private:
     MotionBlur        m_motionBlur;
     float             m_lastUpdateDt          = 0.0f;
     ReflectionProbes  m_reflectionProbes;
+    MirrorRenderer    m_mirrorRenderer;
     std::vector<SceneDescriptor::ReflectionProbeDesc> m_reflectionProbeDescs;
     bool              m_probesDirty           = false;
 
     enum GpuScope : uint32_t
     {
-        GpuShadows, GpuPlanar, GpuProbes, GpuForward, GpuSsao, GpuFog,
+        GpuShadows, GpuPlanar, GpuMirrors, GpuProbes, GpuForward, GpuSsao, GpuFog,
         GpuTemporal, GpuMotionBlur, GpuBloom, GpuTonemap
     };
     GpuProfiler       m_gpuProfiler;
@@ -605,6 +635,7 @@ private:
         VehicleDesc       desc;
         VehicleSoundDesc  sound;
         std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts;
+        std::vector<VehicleMirrorDesc> mirrors;
         bool              hasSound = false;
         DirectX::XMFLOAT3 groundPosition = {};
         float             yawDeg = 0.0f;
