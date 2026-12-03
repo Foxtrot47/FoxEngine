@@ -58,7 +58,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lmu_assets import (REPO_ROOT, MaterialBuilder, Primitive, RawDir, Gmt, TextureWriter,
+from lmu_assets import (REPO_ROOT, MaterialBuilder, Primitive, RawDir, Gmt, TextureSlot, TextureWriter,
                         load_rgba, rounded, strip_comment, write_gltf)
 
 DEFAULT_OUT = REPO_ROOT / "Projects" / "Showcase" / "Assets" / "Vehicles" / "Porsche911GT3R"
@@ -66,6 +66,9 @@ DEFAULT_OUT = REPO_ROOT / "Projects" / "Showcase" / "Assets" / "Vehicles" / "Por
 WHEELS = ("fl", "fr", "rl", "rr")
 WHEEL_PREFIX = {"LF": "fl", "RF": "fr", "LR": "rl", "RR": "rr"}
 GMT_TO_GLTF = np.array([-1.0, 1.0, 1.0])  # X mirror; see "Frames" above
+
+# Remaining opacity of the exterior glass tint (see VehicleMaterialBuilder._clear_glass).
+GLASS_TINT_SCALE = 0.2
 
 # Instances whose meshes are not part of the static car.
 SKIP_INSTANCES = {"HLIGHTDS", "HLIGHTPS", "BLIGHTDS", "BLIGHTPS", "DISPLAYPANEL_992"}
@@ -197,6 +200,23 @@ class VehicleMaterialBuilder(MaterialBuilder):
             if value.upper() == "PLATE":
                 return self.raw.texture(self.livery_stem + "PLATE")
         return None
+
+    def _json_base_color(self, mat, name, lmu):
+        used = super()._json_base_color(mat, name, lmu)
+        if name == "WCWINDSHIELDOUT" and used:
+            self._clear_glass(mat, used)
+        return used
+
+    def _clear_glass(self, mat, source):
+        """The exterior glass texture holds a ~47% opaque dark tint (and an opaque
+        frit frame): right for the outside view, but this one mesh is also seen from
+        the cockpit, where LMU draws a separate near-clear interior pane instead
+        (P992_GT3_WindowsInt, visible within 2 m only). Keep the frame, thin the
+        tint to a light one."""
+        rgba = load_rgba(source)
+        alpha = rgba[..., 3]
+        rgba[..., 3] = np.where(alpha > 0.98, alpha, alpha * GLASS_TINT_SCALE)
+        mat.base_color = TextureSlot(self.textures.encode(f"{mat.name}_alb.dds", rgba, "BC7_UNORM_SRGB"))
 
     def _build_special(self, mat, name):
         if name != "WCCARBODY":
