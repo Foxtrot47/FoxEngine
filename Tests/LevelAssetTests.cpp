@@ -499,7 +499,26 @@ static void TestShadowDistanceRoundTrip()
 
     SE::SceneDescriptor unset;
     Require(SE::SceneSaver::ToJson(unset).find("\"shadows\"") == std::string::npos,
-            "an unset shadow distance must not be serialized");
+            "unset default shadow settings must not be serialized");
+
+    const json noContact = {
+        { "format", "FoxLevel" },
+        { "version", 2 },
+        { "name", "NoContactShadows" },
+        { "settings", { { "shadows", { { "contactShadows", false } } } } },
+        { "entities", json::array() }
+    };
+    const auto ncParsed = LevelAssetLoader::Parse(noContact, "noContactShadows");
+    Require(ncParsed.Succeeded(), "contactShadows=false failed to parse");
+    SE::SceneDescriptor ncDesc;
+    Require(SE::SceneLoader::BuildDescriptor(ncParsed.asset, ncDesc) && !ncDesc.shadows.contactShadows,
+            "contactShadows=false was not propagated to the descriptor");
+    const std::string ncText = SE::SceneSaver::ToJson(ncDesc);
+    const auto ncReparsed = LevelAssetLoader::Parse(json::parse(ncText), "noContactShadows");
+    SE::SceneDescriptor ncLoaded;
+    Require(ncReparsed.Succeeded() && SE::SceneLoader::BuildDescriptor(ncReparsed.asset, ncLoaded) &&
+            !ncLoaded.shadows.contactShadows,
+            "contactShadows=false did not survive the round trip");
 }
 // Motion blur settings survive load -> save -> load, and default disabled
 // motion blur is omitted from saved JSON so existing scenes stay clean.

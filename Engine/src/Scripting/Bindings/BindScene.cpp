@@ -1029,6 +1029,9 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
         .Property("ambient_occlusion", "boolean", "Screen-space ambient occlusion.",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").ssao.enabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").ssao.enabled = value; })
+        .Property("contact_shadows", "boolean", "Screen-space contact shadows (reset by scene loads).",
+            [&ctx] { return RequireRuntime(ctx, "fox.graphics").contactShadows.enabled; },
+            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").contactShadows.enabled = value; })
         .Property("volumetric_fog", "boolean", "Volumetric fog and light shafts (reset by scene loads).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").volFog.enabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").volFog.enabled = value; })

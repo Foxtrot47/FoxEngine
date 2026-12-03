@@ -79,7 +79,7 @@ PSOut PS_Main(VSOut input)
     const float2 uv = float2(0.5f + 0.5f * clip.x / clip.w, 0.5f - 0.5f * clip.y / clip.w);
     // Trilinear through the image's mips: the screen-space footprint picks the level.
     o.color    = float4(g_mirror.Sample(g_sampler, uv).rgb * input.reflectivity, 1.0f);
-    o.normal   = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    o.normal   = float4(0.0f, 0.0f, 0.0f, 0.0f);
     o.velocity = float2(0.0f, 0.0f);
     return o;
 }

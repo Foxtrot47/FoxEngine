@@ -52,6 +52,7 @@ void DrawShadowsSection(SE::SceneRuntime& scene)
 {
     auto& distance = scene.ShadowDistance();
     ImGui::DragFloat("Distance (0 = far plane)", &distance, 1.0f, 0.0f, 20000.0f);
+    ImGui::Checkbox("Contact Shadows", &scene.contactShadows.enabled);
 }
 
 void DrawSsaoSection(SE::SceneRuntime& scene)

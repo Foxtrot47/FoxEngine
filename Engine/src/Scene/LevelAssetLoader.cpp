@@ -567,10 +567,16 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
         const auto& shadows = result.asset.settings["shadows"];
         if (!shadows.is_object())
             AddDiagnostic(result, Severity::Error, "/settings/shadows", "expected an object");
-        else if (shadows.contains("distance") &&
-                 (!shadows["distance"].is_number() || shadows["distance"].get<float>() <= 0.0f))
-            AddDiagnostic(result, Severity::Error, "/settings/shadows/distance",
-                          "settings.shadows.distance must be a number greater than 0");
+        else
+        {
+            if (shadows.contains("distance") &&
+                (!shadows["distance"].is_number() || shadows["distance"].get<float>() <= 0.0f))
+                AddDiagnostic(result, Severity::Error, "/settings/shadows/distance",
+                              "settings.shadows.distance must be a number greater than 0");
+            if (shadows.contains("contactShadows") && !shadows["contactShadows"].is_boolean())
+                AddDiagnostic(result, Severity::Error, "/settings/shadows/contactShadows",
+                              "expected a boolean");
+        }
     }
     if (result.asset.settings.contains("motionBlur"))
     {

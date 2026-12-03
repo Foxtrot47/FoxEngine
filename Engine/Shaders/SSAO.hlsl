@@ -54,8 +54,10 @@ float4 PS_Main(VSOutput input) : SV_TARGET
 
     float3 viewPos = ViewPosFromDepth(uv, rawDepth);
 
-    // Decode view-space normal
+    // Decode view-space normal; skip mirror/unlit pixels that write encoded (0,0,0).
     float4 normData = g_normal.SampleLevel(g_clamp, uv, 0);
+    if (dot(normData.xyz, normData.xyz) < 0.01f)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
     float3 viewN = normalize(normData.xyz * 2.0f - 1.0f);
 
     // Random rotation vector from noise texture (tiled across screen)

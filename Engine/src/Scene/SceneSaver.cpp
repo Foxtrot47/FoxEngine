@@ -86,8 +86,15 @@ ojson WriteSettings(const SceneDescriptor& desc)
         { "nearClearDistance", desc.fog.nearClearDistance },
         { "distanceDensity", desc.fog.distanceDensity }
     };
-    if (desc.shadows.distance > 0.0f)
-        settings["shadows"] = { { "distance", desc.shadows.distance } };
+    if (desc.shadows.distance > 0.0f || !desc.shadows.contactShadows)
+    {
+        ojson shadows = ojson::object();
+        if (desc.shadows.distance > 0.0f)
+            shadows["distance"] = desc.shadows.distance;
+        if (!desc.shadows.contactShadows)
+            shadows["contactShadows"] = false;
+        settings["shadows"] = std::move(shadows);
+    }
     const SceneDescriptor::MotionBlurDesc defaultMb;
     if (desc.motionBlur.enabled ||
         desc.motionBlur.shutterAngle != defaultMb.shutterAngle ||

@@ -853,6 +853,7 @@ function fox.physics.remove_balls() end
 ---@field bloom boolean Bloom (reset by scene loads).
 ---@field motion_blur boolean Camera and per-object motion blur (reset by scene loads).
 ---@field ambient_occlusion boolean Screen-space ambient occlusion.
+---@field contact_shadows boolean Screen-space contact shadows (reset by scene loads).
 ---@field volumetric_fog boolean Volumetric fog and light shafts (reset by scene loads).
 ---@field fog_density number Volumetric fog density (reset by scene loads).
 ---@field exposure number Tone-mapping exposure multiplier (reset by scene loads).
@@ -894,6 +895,7 @@ fox.lighting = {}
 ---@field traction_control boolean Traction control (on by default).
 ---@field abs boolean Anti-lock brakes (on by default).
 ---@field onboard_sound boolean True while the camera rides one of the car's camera mounts (driver, bumper): the engine plays its inside sound bank head-locked, as LMU's onboard cameras do. False (default) for every other camera, which hears the outside bank in 3D.
+---@field headlights boolean True while the car's headlight spot lights are on (defaults to true when the vehicle definition has headlights).
 ---@field steering_wheel number Visual steering wheel turn in -1..1 (+ = right/clockwise). Updated by set_input, or set directly by the car script.
 fox.Vehicle = {}
 

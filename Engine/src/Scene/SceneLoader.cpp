@@ -302,7 +302,8 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
     if (root.contains("shadows"))
     {
         auto& s = root["shadows"];
-        if (s.contains("distance")) out.shadows.distance = s["distance"].get<float>();
+        if (s.contains("distance"))       out.shadows.distance       = s["distance"].get<float>();
+        if (s.contains("contactShadows")) out.shadows.contactShadows = s["contactShadows"].get<bool>();
     }
     // Motion blur
     if (root.contains("motionBlur"))
