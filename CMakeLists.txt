@@ -54,9 +54,10 @@ if(BUILD_TESTING)
     set_tests_properties(EditorCameraTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
     add_executable(EditorUndoTests Tests/EditorUndoTests.cpp
-        Editor/src/EditorEntityOps.cpp Editor/src/EditorUndo.cpp)
+        Editor/src/EditorEntityOps.cpp Editor/src/EditorGizmo.cpp Editor/src/EditorUndo.cpp)
+    find_package(imguizmo CONFIG REQUIRED)
     target_include_directories(EditorUndoTests PRIVATE Editor/src)
-    target_link_libraries(EditorUndoTests PRIVATE FoxEngine)
+    target_link_libraries(EditorUndoTests PRIVATE FoxEngine imguizmo::imguizmo)
     target_compile_options(EditorUndoTests PRIVATE /W4 /WX /MP)
     add_test(NAME EditorUndoTests COMMAND EditorUndoTests)
     set_tests_properties(EditorUndoTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

@@ -19,7 +19,9 @@ class ScriptCatalog;
 // recorded on the undo stack. While playing rows stay selectable but
 // nothing can be edited.
 void DrawOutlinerPanel(SE::SceneRuntime& scene, Selection& sel, UndoStack& undo,
-                       const DirectX::XMFLOAT3& spawnPos, ScriptCatalog& scripts, bool playing);
+                       const DirectX::XMFLOAT3& spawnPos, const DirectX::XMFLOAT3& cameraEye,
+                       const DirectX::XMFLOAT3& cameraForward, ScriptCatalog& scripts,
+                       bool playing);
 
 // Starts inline outliner rename for the selection when its name is editable.
 void RequestRenameSelection(SE::SceneRuntime& scene, const Selection& sel);

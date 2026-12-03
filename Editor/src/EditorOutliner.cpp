@@ -1,5 +1,6 @@
 #include "EditorOutliner.h"
 #include "EditorEntityOps.h"
+#include "EditorGizmo.h"
 #include "EditorIcons.h"
 #include "EditorScripts.h"
 #include "EditorUndo.h"
@@ -119,6 +120,8 @@ struct RowAction
 {
     bool         remove    = false;
     bool         duplicate = false;
+    bool         bring     = false;
+    bool         align     = false;
     RenameCommit rename;
 };
 
@@ -182,6 +185,10 @@ RowAction DrawRow(Selection& sel, Selection::Kind kind, int index, const char* l
                 BeginRename(kind, index, *name);
             if (ImGui::MenuItem("Duplicate", "Ctrl+D"))
                 action.duplicate = true;
+            if (ImGui::MenuItem("Bring to View"))
+                action.bring = true;
+            if (ImGui::MenuItem("Align with View"))
+                action.align = true;
             ImGui::Separator();
             if (ImGui::MenuItem("Delete", "Del"))
                 action.remove = true;
@@ -308,6 +315,8 @@ RowAction DrawEntityRows(SE::SceneRuntime& scene, Selection& sel)
     auto merge = [&action](const RowAction& a) {
         action.remove |= a.remove;
         action.duplicate |= a.duplicate;
+        action.bring |= a.bring;
+        action.align |= a.align;
         if (a.rename.pending)
             action.rename = a.rename;
     };
@@ -405,7 +414,9 @@ void RequestRenameSelection(SE::SceneRuntime& scene, const Selection& sel)
 }
 
 void DrawOutlinerPanel(SE::SceneRuntime& scene, Selection& sel, UndoStack& undo,
-                       const DirectX::XMFLOAT3& spawnPos, ScriptCatalog& scripts, bool playing)
+                       const DirectX::XMFLOAT3& spawnPos, const DirectX::XMFLOAT3& cameraEye,
+                       const DirectX::XMFLOAT3& cameraForward, ScriptCatalog& scripts,
+                       bool playing)
 {
     ImGui::Begin("Outliner");
     if (!scene.HasScene())
@@ -470,6 +481,10 @@ void DrawOutlinerPanel(SE::SceneRuntime& scene, Selection& sel, UndoStack& undo,
         ApplyRename(scene, undo, action.rename);
     if (action.duplicate)
         DuplicateSelection(scene, sel, undo);
+    if (action.bring)
+        BringSelectionToView(scene, sel, undo, spawnPos);
+    if (action.align)
+        AlignSelectionWithView(scene, sel, undo, cameraEye, cameraForward);
     if (action.remove)
         DeleteSelection(scene, sel, undo);
 }

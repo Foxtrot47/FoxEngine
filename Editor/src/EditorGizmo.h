@@ -43,6 +43,15 @@ void ApplyTransform(SE::SceneRuntime& scene, const Selection& sel, const Transfo
 void PushTransformUndo(SE::SceneRuntime& scene, UndoStack& undo, Selection sel,
                        const TransformSnapshot& before, const TransformSnapshot& after);
 
+// Moves the selection to `position` (keeping rotation and scale), with undo.
+bool BringSelectionToView(SE::SceneRuntime& scene, const Selection& sel,
+                          UndoStack& undo, const DirectX::XMFLOAT3& position);
+// Moves the selection to `eye` and aligns its forward (+Z) / spot direction
+// with `forward`, with undo.
+bool AlignSelectionWithView(SE::SceneRuntime& scene, const Selection& sel,
+                            UndoStack& undo, const DirectX::XMFLOAT3& eye,
+                            const DirectX::XMFLOAT3& forward);
+
 // Draws an ImGuizmo manipulator for the current selection into the viewport
 // image rect and applies edits (with undo capture on drag end). Returns true
 // while the gizmo is hovered or actively used, which blocks click picking.

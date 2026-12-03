@@ -1,7 +1,9 @@
 #include "EditorEntityOps.h"
+#include "EditorGizmo.h"
 #include "EditorUndo.h"
 #include "Engine/Scene/SceneRuntime.h"
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -157,6 +159,65 @@ void TestLightCapacityRoundTrip()
     Require(scene.lights.numLights == 8 && scene.pointLightDescs[0].name == "first",
             "undo refills the full light table at the original slot");
 }
+
+void TestBringAndAlignWithView()
+{
+    SE::SceneRuntime scene;
+    SE::TransformComponent meshTx;
+    meshTx.position = { 1.0f, 2.0f, 3.0f };
+    meshTx.eulerDeg = { 10.0f, 20.0f, 30.0f };
+    meshTx.scale    = { 2.0f, 2.0f, 2.0f };
+    SE::SceneRuntime::LoadedMesh mesh;
+    mesh.def.name = "Box";
+    mesh.transform = &meshTx;
+    scene.loadedMeshes.push_back(mesh);
+
+    scene.spotLight.position  = { 0.0f, 5.0f, 0.0f };
+    scene.spotLight.direction = { 0.0f, -1.0f, 0.0f };
+
+    Editor::UndoStack undo;
+    Editor::Selection meshSel;
+    meshSel.Set(Kind::Mesh, 0);
+
+    Require(Editor::BringSelectionToView(scene, meshSel, undo, { 10.0f, 4.0f, -5.0f }),
+            "bring mesh to view");
+    Require(std::fabs(meshTx.position.x - 10.0f) < 0.001f &&
+            std::fabs(meshTx.position.y - 4.0f) < 0.001f &&
+            std::fabs(meshTx.position.z + 5.0f) < 0.001f,
+            "bring moved mesh position");
+    Require(std::fabs(meshTx.eulerDeg.y - 20.0f) < 0.001f &&
+            std::fabs(meshTx.scale.x - 2.0f) < 0.001f,
+            "bring preserved rotation and scale");
+
+    Require(Editor::AlignSelectionWithView(scene, meshSel, undo, { 3.0f, 6.0f, 9.0f }, { 1.0f, 0.0f, 0.0f }),
+            "align mesh with view");
+    Require(std::fabs(meshTx.position.x - 3.0f) < 0.001f &&
+            std::fabs(meshTx.position.y - 6.0f) < 0.001f &&
+            std::fabs(meshTx.position.z - 9.0f) < 0.001f,
+            "align moved mesh to eye");
+    Require(std::fabs(meshTx.eulerDeg.x) < 0.01f &&
+            std::fabs(meshTx.eulerDeg.y - 90.0f) < 0.01f &&
+            std::fabs(meshTx.eulerDeg.z) < 0.01f,
+            "align oriented mesh +Z along +X");
+
+    Editor::Selection spotSel;
+    spotSel.Set(Kind::SpotLight, 0);
+    Require(Editor::AlignSelectionWithView(scene, spotSel, undo, { 2.0f, 3.0f, 4.0f }, { 0.0f, 0.0f, 1.0f }),
+            "align spot light with view");
+    Require(std::fabs(scene.spotLight.position.x - 2.0f) < 0.001f &&
+            std::fabs(scene.spotLight.direction.z - 1.0f) < 0.001f,
+            "align updated spot light position and direction");
+
+    undo.Undo();
+    Require(std::fabs(scene.spotLight.position.y - 5.0f) < 0.001f &&
+            std::fabs(scene.spotLight.direction.y + 1.0f) < 0.001f,
+            "undo restored spot light");
+    undo.Undo();
+    undo.Undo();
+    Require(std::fabs(meshTx.position.x - 1.0f) < 0.001f &&
+            std::fabs(meshTx.eulerDeg.y - 20.0f) < 0.001f,
+            "undo restored mesh");
+}
 }
 
 int main()
@@ -164,6 +225,7 @@ int main()
     TestDeleteUndoRestoresIndices();
     TestDuplicateAndSpawnRoundTrip();
     TestLightCapacityRoundTrip();
-    std::puts("EditorUndoTests: all three groups passed");
+    TestBringAndAlignWithView();
+    std::puts("EditorUndoTests: all four groups passed");
     return 0;
 }

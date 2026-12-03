@@ -685,7 +685,8 @@ private:
         HandleHotkeys();
         if (m_viewOptions.immersive) return;
         const bool playing = IsPlaySession();
-        Editor::DrawOutlinerPanel(m_scene, m_selection, m_undo, SpawnPosition(), m_scriptCatalog, playing);
+        Editor::DrawOutlinerPanel(m_scene, m_selection, m_undo, SpawnPosition(),
+                                  CameraEye(), CameraForward(), m_scriptCatalog, playing);
         Editor::DrawDetailsPanel(m_scene, m_selection, m_undo, GetAssets(),
                                  GetRenderer().GetDevice(), GetShaders(),
                                  m_viewportRT.GetWidth(), m_viewportRT.GetHeight(),
@@ -766,6 +767,10 @@ private:
             Editor::RequestRenameSelection(m_scene, m_selection);
         if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, canEdit))
             Editor::DuplicateSelection(m_scene, m_selection, m_undo);
+        if (ImGui::MenuItem("Bring to View", "Ctrl+B", false, canEdit))
+            Editor::BringSelectionToView(m_scene, m_selection, m_undo, SpawnPosition());
+        if (ImGui::MenuItem("Align with View", "Ctrl+Shift+B", false, canEdit))
+            Editor::AlignSelectionWithView(m_scene, m_selection, m_undo, CameraEye(), CameraForward());
         if (ImGui::MenuItem("Delete", "Del", false, canEdit))
             Editor::DeleteSelection(m_scene, m_selection, m_undo);
         ImGui::Separator();
@@ -951,6 +956,13 @@ private:
         if (input.IsKeyPressed('Y')) m_undo.Redo();
         if (input.IsKeyPressed('S')) shift ? BeginSaveAs() : (void)SaveScene();
         if (input.IsKeyPressed('D')) Editor::DuplicateSelection(m_scene, m_selection, m_undo);
+        if (input.IsKeyPressed('B'))
+        {
+            if (shift)
+                Editor::AlignSelectionWithView(m_scene, m_selection, m_undo, CameraEye(), CameraForward());
+            else
+                Editor::BringSelectionToView(m_scene, m_selection, m_undo, SpawnPosition());
+        }
         if (m_viewportHovered && input.IsKeyPressed('R'))
             m_viewOptions.realtime = !m_viewOptions.realtime;
     }
@@ -1001,6 +1013,27 @@ private:
             XMVectorSubtract(XMLoadFloat3(&cam.target), eye));
         XMFLOAT3 out;
         XMStoreFloat3(&out, XMVectorAdd(eye, XMVectorScale(dir, 8.0f)));
+        return out;
+    }
+
+    DirectX::XMFLOAT3 CameraEye() const
+    {
+        if (!m_scene.HasScene() || !m_scene.camera)
+            return { 0.0f, 0.0f, 0.0f };
+        return m_scene.camera->eye;
+    }
+
+    DirectX::XMFLOAT3 CameraForward() const
+    {
+        using namespace DirectX;
+        if (!m_scene.HasScene() || !m_scene.camera)
+            return { 0.0f, 0.0f, 1.0f };
+        const auto& cam = *m_scene.camera;
+        const XMVECTOR delta = XMVectorSubtract(XMLoadFloat3(&cam.target), XMLoadFloat3(&cam.eye));
+        if (XMVectorGetX(XMVector3LengthSq(delta)) < 1e-12f)
+            return { 0.0f, 0.0f, 1.0f };
+        XMFLOAT3 out;
+        XMStoreFloat3(&out, XMVector3Normalize(delta));
         return out;
     }
 

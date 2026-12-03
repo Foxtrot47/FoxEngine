@@ -151,6 +151,74 @@ void PushTransformUndo(SE::SceneRuntime& scene, UndoStack& undo, Selection sel,
                 [&scene, sel, after]  { ApplyTransform(scene, sel, after);  } });
 }
 
+bool BringSelectionToView(SE::SceneRuntime& scene, const Selection& sel,
+                          UndoStack& undo, const XMFLOAT3& position)
+{
+    TransformSnapshot before;
+    if (!CaptureTransform(scene, sel, before))
+        return false;
+    TransformSnapshot after = before;
+    after.position = position;
+    if (before.position == after.position)
+        return true;
+    ApplyTransform(scene, sel, after);
+    undo.Push({ "Bring to View",
+                [&scene, sel, before] { ApplyTransform(scene, sel, before); },
+                [&scene, sel, after]  { ApplyTransform(scene, sel, after);  } });
+    return true;
+}
+
+bool AlignSelectionWithView(SE::SceneRuntime& scene, const Selection& sel,
+                            UndoStack& undo, const XMFLOAT3& eye,
+                            const XMFLOAT3& forward)
+{
+    TransformSnapshot before;
+    if (!CaptureTransform(scene, sel, before))
+        return false;
+
+    const XMVECTOR dirVec = XMVector3Normalize(XMLoadFloat3(&forward));
+    XMFLOAT3 dir;
+    XMStoreFloat3(&dir, dirVec);
+
+    TransformSnapshot after = before;
+    after.position = eye;
+    if (HasFullTransform(sel.kind))
+    {
+        constexpr float k_radToDeg = 180.0f / 3.14159265358979323846f;
+        const float horizontal = std::sqrt(dir.x * dir.x + dir.z * dir.z);
+        const float yawDeg     = std::atan2(dir.x, dir.z) * k_radToDeg;
+        const float pitchDeg   = std::atan2(-dir.y, horizontal) * k_radToDeg;
+        after.euler = { pitchDeg, yawDeg, 0.0f };
+    }
+
+    if (sel.kind == Selection::Kind::SpotLight)
+    {
+        const XMFLOAT3 beforeDir = scene.spotLight.direction;
+        if (before.position == after.position && beforeDir == dir)
+            return true;
+        ApplyTransform(scene, sel, after);
+        scene.spotLight.direction = dir;
+        undo.Push({ "Align with View",
+                    [&scene, sel, before, beforeDir] {
+                        ApplyTransform(scene, sel, before);
+                        scene.spotLight.direction = beforeDir;
+                    },
+                    [&scene, sel, after, dir] {
+                        ApplyTransform(scene, sel, after);
+                        scene.spotLight.direction = dir;
+                    } });
+        return true;
+    }
+
+    if (before.position == after.position && before.euler == after.euler)
+        return true;
+    ApplyTransform(scene, sel, after);
+    undo.Push({ "Align with View",
+                [&scene, sel, before] { ApplyTransform(scene, sel, before); },
+                [&scene, sel, after]  { ApplyTransform(scene, sel, after);  } });
+    return true;
+}
+
 namespace {
 
 // --- Matrix helpers -------------------------------------------------------------
