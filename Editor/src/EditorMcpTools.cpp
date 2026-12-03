@@ -1096,6 +1096,8 @@ McpTools::Outcome McpTools::EditorStatus()
         { "stats", { { "fps", clock.GetFPS() }, { "frame_ms", clock.GetDeltaTime() * 1000.0f },
                      { "draw_calls", scene.pipeline.GetLastDrawCalls() },
                      { "shadow_draw_calls", scene.GetShadowDrawCalls() },
+                     { "local_shadow_tiles_rendered", scene.localShadowAtlas.GetLastRenderedTiles() },
+                     { "local_shadow_tiles_cached", scene.localShadowAtlas.GetLastCachedTiles() },
                      { "planar_draw_calls", scene.GetPlanarDrawCalls() },
                      { "culled", scene.pipeline.GetLastCulledCount() },
                      { "instanced_draws", scene.pipeline.GetLastInstancedDraws() },

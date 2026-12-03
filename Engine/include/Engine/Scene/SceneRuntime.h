@@ -17,15 +17,16 @@
 #include "Engine/Physics/Vehicle/Vehicle.h"
 #include "Engine/Renderer/Bloom.h"
 #include "Engine/Renderer/CascadedShadowMap.h"
+#include "Engine/Renderer/ContactShadows.h"
 #include "Engine/Renderer/EnvironmentLighting.h"
 #include "Engine/Renderer/FSRUpscaler.h"
 #include "Engine/Renderer/FXAA.h"
 #include "Engine/Renderer/ForwardPipeline.h"
 #include "Engine/Renderer/GpuProfiler.h"
 #include "Engine/Renderer/LightEnvironment.h"
+#include "Engine/Renderer/LocalShadowAtlas.h"
 #include "Engine/Renderer/MotionBlur.h"
 #include "Engine/Renderer/ParticleSystem.h"
-#include "Engine/Renderer/PointShadowMap.h"
 #include "Engine/Renderer/ShadowMaterial.h"
 #include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/MirrorRenderer.h"
@@ -221,6 +222,18 @@ public:
     void SetEntityActive(Entity& entity, bool active);
 
     // --- Vehicles (spawned on demand, e.g. by scripts; not saved) ---
+    // A headlight spot light from the definition's "headlights" list, in vehicle space.
+    struct VehicleHeadlightDesc
+    {
+        DirectX::XMFLOAT3 position   = {};
+        DirectX::XMFLOAT3 direction  = { 0.0f, -0.05f, 1.0f };
+        DirectX::XMFLOAT3 color      = { 1.0f, 0.98f, 0.95f };
+        float             intensity  = 25.0f;
+        float             range      = 100.0f;
+        float             innerAngle = 14.0f;
+        float             outerAngle = 28.0f;
+        float             shadowBias = 0.0005f;
+    };
     // A flat rear-view or side mirror from the definition's "mirrors" list.
     struct VehicleMirrorDesc
     {
@@ -257,6 +270,8 @@ public:
         bool                     onboardListener = false; // the camera rides a mount: inside sound bank
         TransformComponent*      transform = nullptr; // vehicle origin, physics-driven
         std::vector<VehicleMirror> mirrors;
+        std::vector<VehicleHeadlightDesc> headlights;
+        bool                     headlightsOn = true;
         VehiclePart              body;
         VehiclePart              steeringWheel; // optional
         std::array<VehiclePart, VehicleDesc::WheelCount> wheels;   // suspension, steering, spin
@@ -392,8 +407,9 @@ public:
     LightEnvironment       lights;
     ForwardPipeline        pipeline;
     CascadedShadowMap      shadowMap;
-    PointShadowMap         pointShadowMaps[2];
+    LocalShadowAtlas       localShadowAtlas;
     SpotLight              spotLight;
+    ContactShadows         contactShadows;
     ToneMap                toneMap;
     Bloom                  bloom;
     SSAO                   ssao;
@@ -514,6 +530,7 @@ private:
         // Shadow inputs from BuildShadowSubMeshes.
         const std::vector<ShadowSubMesh>*   shadowSubMeshes  = nullptr;
         bool               castsShadows      = true;
+        bool               isStatic          = true;
     };
     template <typename Fn> void ForEachMeshInstance(Fn&& fn) const;
     template <typename Fn> void ForEachLoadedMeshInstance(Fn& fn) const;
@@ -526,11 +543,11 @@ private:
         const std::vector<ForwardPipeline::SubMat>& materials);
 
     // Render phases
-    int  CountPointShadowCasters() const;
     void GatherShadowCasters();
     void RenderShadowMaps(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view,
                           DirectX::XMMATRIX proj, float nearZ, float farZ);
-    void RenderLocalShadowMaps(ID3D11DeviceContext* ctx);
+    void RenderLocalShadowMaps(ID3D11DeviceContext* ctx, const Frustum* cameraFrustum,
+                               DirectX::XMFLOAT3 cameraPos);
     void RenderPlanarReflection(ID3D11DeviceContext* ctx,
                                 ID3D11ShaderResourceView* irradianceSRV,
                                 ID3D11ShaderResourceView* specularSRV,
@@ -615,8 +632,8 @@ private:
 
     enum GpuScope : uint32_t
     {
-        GpuShadows, GpuPlanar, GpuMirrors, GpuProbes, GpuForward, GpuSsao, GpuFog,
-        GpuTemporal, GpuMotionBlur, GpuBloom, GpuTonemap
+        GpuShadows, GpuPlanar, GpuMirrors, GpuProbes, GpuForward, GpuContactShadows,
+        GpuSsao, GpuFog, GpuTemporal, GpuMotionBlur, GpuBloom, GpuTonemap
     };
     GpuProfiler       m_gpuProfiler;
     uint32_t          m_shadowDrawCalls       = 0; // this frame's shadow draws
@@ -629,6 +646,9 @@ private:
     std::string        m_loadingScenePath;
     bool               m_completeSceneLoadNextFrame = false;
 
+    // Collect all enabled spot lights (scene spotLight + active vehicle headlights) up to k_maxSpotLights.
+    int GatherActiveSpotLights(SpotLight* outLights, int maxCount) const;
+
     // Body + wheel meshes import on MeshAddOperation workers while the vehicle
     // id is already handed to scripts.
     struct PendingVehicle
@@ -638,6 +658,7 @@ private:
         VehicleSoundDesc  sound;
         std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts;
         std::vector<VehicleMirrorDesc> mirrors;
+        std::vector<VehicleHeadlightDesc> headlights;
         bool              hasSound = false;
         DirectX::XMFLOAT3 groundPosition = {};
         float             yawDeg = 0.0f;

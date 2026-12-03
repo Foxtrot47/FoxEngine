@@ -121,52 +121,39 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
     if (!m_sampler.Create(device, { FilterMode::Anisotropic, AddressMode::Wrap }))
         return false;
 
-    // Linear-clamp sampler for point shadow cube map lookups (s2)
-    {
-        D3D11_SAMPLER_DESC sd = {};
-        sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-        sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-        sd.MaxLOD   = D3D11_FLOAT32_MAX;
-        SE_HR(device->CreateSamplerState(&sd, m_cubeSampler.GetAddressOf()));
-    }
-
     {
         std::vector<MeshVertex> verts;
         std::vector<uint32_t>   idx;
         BuildSphereGeometry(1.0f, 16, 16, verts, idx);
-        m_sphereVB.Create(device, verts.data(),
-            static_cast<uint32_t>(verts.size() * sizeof(MeshVertex)), sizeof(MeshVertex));
+        m_sphereVB.Create(device, verts.data(), verts.size());
         m_sphereIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size()));
     }
     {
         std::vector<MeshVertex> verts;
         std::vector<uint32_t>   idx;
         BuildWireSphere(32, verts, idx);
-        m_wireSphereVB.Create(device, verts.data(),
-            static_cast<uint32_t>(verts.size() * sizeof(MeshVertex)), sizeof(MeshVertex));
+        m_wireSphereVB.Create(device, verts.data(), verts.size());
         m_wireSphereIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size()));
     }
     {
         std::vector<MeshVertex> verts;
         std::vector<uint32_t>   idx;
         BuildWireAABB(verts, idx);
-        m_wireAABBVB.Create(device, verts.data(),
-            static_cast<uint32_t>(verts.size() * sizeof(MeshVertex)), sizeof(MeshVertex));
+        m_wireAABBVB.Create(device, verts.data(), verts.size());
         m_wireAABBIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size()));
     }
     {
         std::vector<MeshVertex> verts;
         std::vector<uint32_t>   idx;
         BuildPlaneMesh(4.0f, verts, idx);  // UV tiled 4x over the unit quad
-        m_planeVB.Create(device, verts.data(),
-            static_cast<uint32_t>(verts.size() * sizeof(MeshVertex)), sizeof(MeshVertex));
+        m_planeVB.Create(device, verts.data(), verts.size());
         m_planeIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size()));
     }
 
     {
         D3D11_BUFFER_DESC bd  = {};
         bd.Usage              = D3D11_USAGE_DYNAMIC;
-        bd.ByteWidth          = sizeof(MeshVertex) * 2;
+        bd.ByteWidth          = sizeof(MeshVertexPos) * 2;
         bd.BindFlags          = D3D11_BIND_VERTEX_BUFFER;
         bd.CPUAccessFlags     = D3D11_CPU_ACCESS_WRITE;
         SE_HR(device->CreateBuffer(&bd, nullptr, &m_lineBuffer));
@@ -252,9 +239,8 @@ void ForwardPipeline::Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Di
     // Bind default black to t9 (emissive = 0). Draw calls with an emissive map override it.
     m_defaultBlack->BindPSSrgb(ctx, 9);
 
-    // Default: no point shadow casters; caller overrides with BindPointShadows().
     ForwardShadowCBData defaultShadow = {
-        0, 0.0f, static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth };
+        static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, { 0.0f, 0.0f } };
     m_shadowCB.Update(ctx, defaultShadow);
     m_shadowCB.BindPS(ctx, 4);
 
@@ -308,20 +294,6 @@ void ForwardPipeline::ClearPlanarReflection(ID3D11DeviceContext* ctx)
     DirectX::XMStoreFloat4x4(&data.reflectionViewProj, DirectX::XMMatrixIdentity());
     m_planarCB.Update(ctx, data);
     m_planarCB.BindPS(ctx, 7);
-}
-
-void ForwardPipeline::BindPointShadows(ID3D11DeviceContext* ctx,
-                                        ID3D11ShaderResourceView* psrv0,
-                                        ID3D11ShaderResourceView* psrv1,
-                                        int numCasters, float bias)
-{
-    ID3D11ShaderResourceView* srvs[2] = { psrv0, psrv1 };
-    ctx->PSSetShaderResources(5, 2, srvs);
-    ctx->PSSetSamplers(2, 1, m_cubeSampler.GetAddressOf());
-    ForwardShadowCBData data = {
-        numCasters, bias, static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth };
-    m_shadowCB.Update(ctx, data);
-    m_shadowCB.BindPS(ctx, 4);
 }
 
 void ForwardPipeline::SetCutoutDither(uint32_t frameIndex, float width)
@@ -952,17 +924,19 @@ void ForwardPipeline::DrawLine(ID3D11DeviceContext* ctx,
     // Identity model — vertices are supplied in world space.
     UploadTransformCB(ctx, XMMatrixIdentity());
 
-    MeshVertex verts[2] = {};
-    verts[0].x = from.x; verts[0].y = from.y; verts[0].z = from.z;
-    verts[1].x = to.x;   verts[1].y = to.y;   verts[1].z = to.z;
+    MeshVertexPos verts[2] = {
+        { from.x, from.y, from.z },
+        { to.x,   to.y,   to.z }
+    };
 
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     SE_HR(ctx->Map(m_lineBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
     memcpy(mapped.pData, verts, sizeof(verts));
     ctx->Unmap(m_lineBuffer.Get(), 0);
 
-    UINT stride = sizeof(MeshVertex), offset = 0;
+    UINT stride = sizeof(MeshVertexPos), offset = 0;
     ctx->IASetVertexBuffers(0, 1, m_lineBuffer.GetAddressOf(), &stride, &offset);
+    m_wireAABBVB.attr.Bind(ctx, 1);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
     ctx->Draw(2, 0);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

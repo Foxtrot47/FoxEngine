@@ -91,6 +91,8 @@ void VolumetricFog::Apply(ID3D11DeviceContext* ctx,
                           ID3D11SamplerState* csmSampler,
                           ID3D11ShaderResourceView* skySRV,
                           ID3D11ShaderResourceView* spotShadowSRV,
+                          ID3D11SamplerState* spotShadowSampler,
+                          XMFLOAT4 spotAtlasRect,
                           XMMATRIX view,
                           XMMATRIX proj,
                           XMFLOAT3 cameraPos,
@@ -106,8 +108,8 @@ void VolumetricFog::Apply(ID3D11DeviceContext* ctx,
                           float spotVolumetricIntensity,
                           int spotEnabled,
                           XMMATRIX spotViewProj,
-                          const XMMATRIX cascadeVP[3],
-                          const float splitFar[2], float deltaTime)
+                          const XMMATRIX cascadeVP[4],
+                          const float splitFar[4], float deltaTime)
 {
     if (!enabled) return;
 
@@ -117,9 +119,9 @@ void VolumetricFog::Apply(ID3D11DeviceContext* ctx,
     FogCBData cb = {};
     XMStoreFloat4x4(&cb.invViewProj, invViewProj);
     XMStoreFloat4x4(&cb.view, view);
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         XMStoreFloat4x4(&cb.cascadeVP[i], cascadeVP[i]);
-    cb.cascadeSplits    = { splitFar[0], splitFar[1], 0.0f, 0.0f };
+    cb.cascadeSplits    = { splitFar[0], splitFar[1], splitFar[2], splitFar[3] };
     cb.cameraPos        = cameraPos;
     cb.density          = density;
     cb.lightDir         = lightDir;
@@ -148,6 +150,7 @@ void VolumetricFog::Apply(ID3D11DeviceContext* ctx,
     cb.spotShadowBias  = spotShadowBias;
     cb.spotVolumetricIntensity = spotVolumetricIntensity;
     cb.spotEnabled     = spotEnabled;
+    cb.spotAtlasRect   = spotAtlasRect;
     m_noiseTime += noiseSpeed * deltaTime;
     m_cb.Update(ctx, cb);
 
@@ -161,8 +164,10 @@ void VolumetricFog::Apply(ID3D11DeviceContext* ctx,
 
         ID3D11ShaderResourceView* srvs[4] = { depthSRV, csmSRV, skySRV, spotShadowSRV };
         ctx->PSSetShaderResources(0, 4, srvs);
-        ID3D11SamplerState* samplers[3] = { m_pointSampler.Get(), csmSampler, m_skySampler.Get() };
-        ctx->PSSetSamplers(0, 3, samplers);
+        ID3D11SamplerState* samplers[4] = {
+            m_pointSampler.Get(), csmSampler, m_skySampler.Get(),
+            spotShadowSampler ? spotShadowSampler : csmSampler };
+        ctx->PSSetSamplers(0, 4, samplers);
 
         m_cb.BindPS(ctx, 0);
         m_quad.DrawGeometryOnly(ctx);

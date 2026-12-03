@@ -190,15 +190,15 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
 
     if (!toneMap.Init(device, shaders)) return false;
 
-    // Point shadow maps — 2 slots, 256x256 per cube face
-    for (int i = 0; i < 2; ++i)
-        if (!pointShadowMaps[i].Init(device, shaders, 256)) return false;
+    if (!localShadowAtlas.Init(device, shaders, LocalShadowAtlas::k_defaultResolution)) return false;
+    if (!contactShadows.Init(device, shaders)) return false;
 
     if (!bloom.Init(device, shaders, width, height)) return false;
     if (!m_motionBlur.Init(device, shaders, width, height)) return false;
     if (!m_reflectionProbes.Init(device, shaders)) return false;
     // Order matches GpuScope; timings are optional (a failure only logs).
-    m_gpuProfiler.Init(device, { "shadows", "planar", "mirrors", "probes", "forward", "ssao", "fog",
+    m_gpuProfiler.Init(device, { "shadows", "planar", "mirrors", "probes", "forward",
+                                 "contact_shadows", "ssao", "fog",
                                  "temporal", "motion_blur", "bloom", "tonemap" });
     if (!ssao.Init(device, shaders, width, height)) return false;
     if (!volFog.Init(device, shaders, width, height)) return false;
@@ -214,7 +214,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!m_ldrRT.Init(device, width, height, DXGI_FORMAT_R8G8B8A8_UNORM))
         return false;
 
-    if (!spotLight.Init(device, shaders, 1024)) return false;
+    if (!spotLight.Init(device)) return false;
 
     RefreshParticlePresets();
     return true;
@@ -229,6 +229,8 @@ void SceneRuntime::Shutdown()
     for (const auto& instance : vehicles)
         instance->sound.reset();
     m_shadowBatcher.Shutdown();
+    localShadowAtlas.Shutdown();
+    contactShadows.Shutdown();
 }
 
 // --- Async scene loading -----------------------------------------------------
@@ -261,6 +263,7 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
         m_completeSceneLoadNextFrame = false;
         m_loadingScenePath.clear();
         ResetTemporalHistory(); // camera jumps on scene load
+        localShadowAtlas.InvalidateCache();
         SE_LOG_INFO("Scene ready — %s", currentDesc.name.c_str());
         becameReady = true;
     }
@@ -445,6 +448,7 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
     lights.iblIntensity = desc.iblIntensity;
     lights.diffuseIBLSaturation = desc.diffuseIBLSaturation;
     m_shadowDistance = desc.shadows.distance;
+    contactShadows.enabled = desc.shadows.contactShadows;
     lights.numLights = (std::min)(static_cast<int>(desc.pointLights.size()), 8);
     pointLightDescs = desc.pointLights;
     std::fill(std::begin(lightCastsShadow), std::end(lightCastsShadow), false);
@@ -761,6 +765,7 @@ void SceneRuntime::SyncDescriptorFromRuntime()
     desc.iblIntensity = lights.iblIntensity;
     desc.diffuseIBLSaturation = lights.diffuseIBLSaturation;
     desc.shadows.distance = m_shadowDistance;
+    desc.shadows.contactShadows = contactShadows.enabled;
 
     // Point lights: descs hold base color + flicker settings; position and
     // radius are edited on the bound lights, shadow casting in the flag array.
@@ -1411,16 +1416,39 @@ void SceneRuntime::Render(float aspect)
     if (litView)
     {
         GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuShadows);
-        const bool needSun = lights.sunEnabled || debugShadow;
-        const bool needLocal = CountPointShadowCasters() > 0 || spotLight.enabled;
+        const bool needSun   = lights.sunEnabled || debugShadow;
+        SpotLight activeSpots[SpotLight::k_maxSpotLights];
+        const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
+        const bool needLocal = LocalShadowAtlas::HasAnyCaster(lights, lightCastsShadow, activeSpots, activeSpotCount);
+        if (!needLocal)
+            localShadowAtlas.ResetFrameState();
         if (needSun || needLocal)
         {
+            m_shadowBatcher.BeginFrame();
             GatherShadowCasters();
             if (needSun)
                 RenderShadowMaps(ctx, m_cachedView, m_cachedProjNoJitter, camera->nearZ, camera->farZ);
             if (needLocal)
-                RenderLocalShadowMaps(ctx);
+            {
+                // Skip main-camera culling when planar reflections or active vehicle mirrors
+                // are present so off-screen light faces/spots still cast shadows in reflections.
+                bool hasSecondaryView = (m_planarObjectIndex >= 0 && m_planarReflectionRT.GetRTV() != nullptr);
+                if (!hasSecondaryView)
+                {
+                    for (const auto& vehicle : vehicles)
+                        for (const VehicleMirror& mirror : vehicle->mirrors)
+                            if (mirror.image.GetRTV()) { hasSecondaryView = true; break; }
+                }
+                Frustum camFrustum;
+                if (!hasSecondaryView)
+                    camFrustum.ExtractFromVP(m_cachedView * m_cachedProjNoJitter);
+                RenderLocalShadowMaps(ctx, hasSecondaryView ? nullptr : &camFrustum, camera->eye);
+            }
         }
+    }
+    else
+    {
+        localShadowAtlas.ResetFrameState();
     }
 
     m_reflectionProbes.Bind(ctx, true);
@@ -1438,14 +1466,6 @@ void SceneRuntime::Render(float aspect)
     RenderForwardPass(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     if (drawDebugHelpers) RenderDebugShapes(ctx);
     if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe) RenderParticles(ctx);
-}
-
-int SceneRuntime::CountPointShadowCasters() const
-{
-    int count = 0;
-    for (int i = 0; i < 2 && i < lights.numLights; ++i)
-        if (lightCastsShadow[i]) count = i + 1; else break;
-    return count;
 }
 
 template <typename Fn>
@@ -1472,6 +1492,7 @@ void SceneRuntime::ForEachLoadedMeshInstance(Fn& fn) const
         instance.materials        = &loaded.materials;
         instance.shadowSubMeshes  = &loaded.shadowSubMeshes;
         instance.castsShadows     = loaded.def.castShadows;
+        instance.isStatic         = true;
         fn(instance);
     }
 }
@@ -1489,6 +1510,10 @@ void SceneRuntime::ForEachActorMeshInstance(Fn& fn) const
                 (part.def.IsShape() && !part.def.visible))
                 continue;
             const XMMATRIX model = part.transform->GetWorldMatrix();
+            XMFLOAT4X4 modelF = {};
+            XMStoreFloat4x4(&modelF, model);
+            const bool stationary = part.prevWorldValid &&
+                std::memcmp(&modelF, &part.prevWorld, sizeof(XMFLOAT4X4)) == 0;
             MeshInstance instance;
             instance.mesh             = part.mesh.get();
             instance.model            = model;
@@ -1496,6 +1521,7 @@ void SceneRuntime::ForEachActorMeshInstance(Fn& fn) const
             instance.materials        = &part.materials;
             instance.shadowSubMeshes  = &part.shadowSubMeshes;
             instance.castsShadows     = part.def.castShadows;
+            instance.isStatic         = stationary;
             fn(instance);
         }
     }
@@ -1511,15 +1537,19 @@ void SceneRuntime::ForEachVehicleMeshInstance(Fn& fn) const
         // motion vectors consistent with the body they are attached to.
         const XMMATRIX prevChassis = vehicle->prevChassisValid
             ? XMLoadFloat4x4(&vehicle->prevChassisWorld) : chassis;
-        auto submit = [&fn](const VehiclePart& part, FXMMATRIX model, CXMMATRIX prevModel) {
+        auto submit = [&fn, validPrev = vehicle->prevChassisValid](const VehiclePart& part, FXMMATRIX model, CXMMATRIX prevModel) {
             if (!part.mesh)
                 return;
+            XMFLOAT4X4 mF = {}, pF = {};
+            XMStoreFloat4x4(&mF, model);
+            XMStoreFloat4x4(&pF, prevModel);
             MeshInstance instance;
             instance.mesh            = part.mesh.get();
             instance.model           = model;
             instance.prevModel       = prevModel;
             instance.materials       = &part.materials;
             instance.shadowSubMeshes = &part.shadowSubMeshes;
+            instance.isStatic        = validPrev && std::memcmp(&mF, &pF, sizeof(XMFLOAT4X4)) == 0;
             fn(instance);
         };
         submit(vehicle->body, chassis, prevChassis);
@@ -1552,17 +1582,18 @@ void SceneRuntime::GatherShadowCasters()
     ForEachMeshInstance([&](const MeshInstance& instance) {
         if (!instance.castsShadows || !instance.shadowSubMeshes)
             return;
-        m_shadowCasters.AddMesh(*instance.mesh, instance.model, *instance.shadowSubMeshes);
+        m_shadowCasters.AddMesh(*instance.mesh, instance.model, *instance.shadowSubMeshes,
+                                instance.isStatic);
     });
     for (const PhysicsBall& ball : balls)
-        m_shadowCasters.AddSphere(ball.transform->position, ball.radius);
+        m_shadowCasters.AddSphere(ball.transform->position, ball.radius, /*isStatic=*/false);
     // Analytic spheres cast too; planes are horizontal receivers and skipped.
     for (const auto& object : sceneObjects)
         if (object.visible &&
             object.def.type == SceneDescriptor::SceneObject::Type::Sphere)
             m_shadowCasters.AddSphere(
                 { object.def.position[0], object.def.position[1], object.def.position[2] },
-                object.def.radius);
+                object.def.radius, /*isStatic=*/true);
 }
 
 // Cascaded sun shadows fitted to one view (the camera, or a probe cube face);
@@ -1576,8 +1607,9 @@ void SceneRuntime::RenderShadowMaps(ID3D11DeviceContext* ctx, XMMATRIX view, XMM
     float er = XMConvertToRadians(lights.elevDeg);
     float ar = XMConvertToRadians(lights.azimDeg);
     XMFLOAT3 lightDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
+    constexpr float k_defaultShadowDistance = 400.0f;
     const float shadowFar = m_shadowDistance > 0.0f
-        ? (std::min)(farZ, m_shadowDistance) : farZ;
+        ? (std::min)(farZ, m_shadowDistance) : (std::min)(farZ, k_defaultShadowDistance);
     shadowMap.Update(lightDir, view, proj, nearZ, shadowFar);
     for (int c = 0; c < CSM_NUM_CASCADES; ++c)
     {
@@ -1587,31 +1619,45 @@ void SceneRuntime::RenderShadowMaps(ID3D11DeviceContext* ctx, XMMATRIX view, XMM
     }
 }
 
-// Point and spot light shadows (view independent).
-void SceneRuntime::RenderLocalShadowMaps(ID3D11DeviceContext* ctx)
+int SceneRuntime::GatherActiveSpotLights(SpotLight* outLights, int maxCount) const
 {
-    // Point shadow passes
-    const int numCasters = CountPointShadowCasters();
-    for (int li = 0; li < numCasters; ++li)
+    int count = 0;
+    if (spotLight.enabled && count < maxCount)
+        outLights[count++] = spotLight;
+    for (const auto& instance : vehicles)
     {
-        auto& light = lights.lights[li];
-        pointShadowMaps[li].BeginShadowPass(ctx);
-        for (int face = 0; face < 6; ++face)
+        if (!instance->headlightsOn || !instance->transform || instance->headlights.empty())
+            continue;
+        const XMMATRIX vehicleWorld = instance->transform->GetWorldMatrix();
+        for (const VehicleHeadlightDesc& hl : instance->headlights)
         {
-            pointShadowMaps[li].BeginFace(ctx, face, light.position, light.radius);
-            m_shadowDrawCalls += pointShadowMaps[li].DrawCasters(
-                ctx, m_shadowBatcher, m_shadowCasters);
+            if (count >= maxCount)
+                return count;
+            SpotLight s;
+            s.enabled    = true;
+            XMStoreFloat3(&s.position, XMVector3TransformCoord(XMLoadFloat3(&hl.position), vehicleWorld));
+            XMStoreFloat3(&s.direction, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&hl.direction), vehicleWorld)));
+            s.color      = hl.color;
+            s.intensity  = hl.intensity;
+            s.range      = hl.range;
+            s.innerAngle = hl.innerAngle;
+            s.outerAngle = hl.outerAngle;
+            s.shadowBias = hl.shadowBias;
+            outLights[count++] = s;
         }
-        pointShadowMaps[li].EndShadowPass(ctx);
     }
+    return count;
+}
 
-    // Spot light shadow pass
-    if (spotLight.enabled)
-    {
-        spotLight.BeginShadowPass(ctx);
-        m_shadowDrawCalls += spotLight.DrawCasters(ctx, m_shadowBatcher, m_shadowCasters);
-        spotLight.EndShadowPass(ctx);
-    }
+// Unified Reversed-Z local shadow atlas (spot + up to 8 point lights, static tile cached).
+void SceneRuntime::RenderLocalShadowMaps(ID3D11DeviceContext* ctx, const Frustum* cameraFrustum,
+                                         XMFLOAT3 cameraPos)
+{
+    SpotLight activeSpots[SpotLight::k_maxSpotLights];
+    const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
+    m_shadowDrawCalls += localShadowAtlas.Render(
+        ctx, m_shadowBatcher, m_shadowCasters, lights, lightCastsShadow,
+        pointShadowBias, activeSpots, activeSpotCount, cameraFrustum, cameraPos);
 }
 
 // One bounded planar reflection pass for authored horizontal reflectors.
@@ -1636,19 +1682,18 @@ void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
     const float reflectionClear[4] = { 0, 0, 0, 1 };
     m_planarReflectionRT.Begin(ctx, reflectionClear);
     skybox.Draw(ctx, reflectedView, m_cachedProj);
-    shadowMap.BindForLitPass(ctx);
+    shadowMap.BindForLitPass(ctx, false);
     lights.Bind(ctx, reflectedEye, shadowMap.GetLightViewProj(),
-                m_actorLights.data(), static_cast<int>(m_actorLights.size()));
+                m_actorLights.data(), static_cast<int>(m_actorLights.size()),
+                localShadowAtlas.GetPointShadowTiles());
     pipeline.Begin(ctx, reflectedView, m_cachedProj);
     pipeline.BindEnvironment(ctx, irradianceSRV, specularSRV, brdfLutSRV);
-
-    const int reflectedShadowCount = CountPointShadowCasters();
-    ID3D11ShaderResourceView* reflectedShadowSRVs[2] = { nullptr, nullptr };
-    for (int i = 0; i < reflectedShadowCount; ++i)
-        reflectedShadowSRVs[i] = pointShadowMaps[i].GetSRV();
-    pipeline.BindPointShadows(ctx, reflectedShadowSRVs[0], reflectedShadowSRVs[1],
-                              reflectedShadowCount, pointShadowBias);
-    spotLight.BindForLitPass(ctx);
+    localShadowAtlas.BindForLitPass(ctx);
+    {
+        SpotLight activeSpots[SpotLight::k_maxSpotLights];
+        const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
+        spotLight.BindMany(ctx, activeSpots, localShadowAtlas.GetSpotShadowTiles(), activeSpotCount);
+    }
     pipeline.SetReflectionPass(ctx, true, m_planarReflectionY);
 
     SubmitMeshInstances(ctx);
@@ -1679,9 +1724,7 @@ void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
     m_planarDrawCalls = pipeline.GetLastDrawCalls(); // before the forward pass's Begin resets it
     pipeline.SetReflectionPass(ctx, false);
     shadowMap.Unbind(ctx);
-    spotLight.Unbind(ctx);
-    ID3D11ShaderResourceView* nullPointShadows[2] = { nullptr, nullptr };
-    ctx->PSSetShaderResources(5, 2, nullPointShadows);
+    localShadowAtlas.Unbind(ctx);
     m_planarReflectionRT.End(ctx);
     m_planarReflectionRT.GenerateMips(ctx);
 }
@@ -1894,21 +1937,22 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
     if (mainView)
         DrawMirrors(ctx, view, proj);
 
-    // Collect point shadow SRVs
-    const int numPtShadows = CountPointShadowCasters();
-    ID3D11ShaderResourceView* ptSRVs[2] = { nullptr, nullptr };
-    for (int i = 0; i < numPtShadows; ++i)
-        ptSRVs[i] = pointShadowMaps[i].GetSRV();
-
-    shadowMap.BindForLitPass(ctx);
+    const bool temporalResolve = mainView && (taa.enabled ||
+        (fsrEnabled && !camera->orthographic && fsr.IsInitialized()));
+    shadowMap.BindForLitPass(ctx, temporalResolve);
     lights.Bind(ctx, eye, shadowMap.GetLightViewProj(),
-                m_actorLights.data(), static_cast<int>(m_actorLights.size()));
+                m_actorLights.data(), static_cast<int>(m_actorLights.size()),
+                localShadowAtlas.GetPointShadowTiles());
     pipeline.Begin(ctx, view, proj);
     if (mainView)
         pipeline.SetTemporalMatrices(m_prevViewProjNoJitter, m_viewProjNoJitter);
     pipeline.BindEnvironment(ctx, irradianceSRV, specularSRV, brdfLutSRV);
-    pipeline.BindPointShadows(ctx, ptSRVs[0], ptSRVs[1], numPtShadows, pointShadowBias);
-    spotLight.BindForLitPass(ctx);
+    localShadowAtlas.BindForLitPass(ctx);
+    {
+        SpotLight activeSpots[SpotLight::k_maxSpotLights];
+        const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
+        spotLight.BindMany(ctx, activeSpots, localShadowAtlas.GetSpotShadowTiles(), activeSpotCount);
+    }
     pipeline.SetGlobalMaterialParams(
         { matTint[0], matTint[1], matTint[2] }, roughnessScale, metallic,
         mainView && debugShadow ? 1.0f : 0.0f);
@@ -1960,11 +2004,7 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
     }
 
     shadowMap.Unbind(ctx);
-    spotLight.Unbind(ctx);
-
-    // Unbind point shadow SRVs
-    ID3D11ShaderResourceView* nullSRVs[2] = { nullptr, nullptr };
-    ctx->PSSetShaderResources(5, 2, nullSRVs);
+    localShadowAtlas.Unbind(ctx);
 }
 
 // Renders every level reflection probe: six 90-degree faces per probe (the CSM is
@@ -1997,19 +2037,31 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
     pipeline.viewShading = ForwardPipeline::ViewShading::Lit;
     pipeline.SetCutoutDither(0, 0.0f);
     m_reflectionProbes.Bind(ctx, false);
+    m_shadowBatcher.BeginFrame();
     GatherShadowCasters();
-    RenderLocalShadowMaps(ctx);
+    {
+        SpotLight activeSpots[SpotLight::k_maxSpotLights];
+        const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
+        if (LocalShadowAtlas::HasAnyCaster(lights, lightCastsShadow, activeSpots, activeSpotCount))
+            RenderLocalShadowMaps(ctx, nullptr, camera->eye);
+    }
 
     constexpr float nearZ = 0.1f;
     const float farZ = camera->farZ;
+    const float probeShadowFar = (std::min)(farZ, m_shadowDistance > 0.0f ? m_shadowDistance : 150.0f);
     const XMMATRIX proj = XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, nearZ, farZ);
+    const float er = XMConvertToRadians(lights.elevDeg);
+    const float ar = XMConvertToRadians(lights.azimDeg);
+    const XMFLOAT3 sunDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
     for (uint32_t p = 0; p < count; ++p)
     {
         const XMFLOAT3 eye = m_reflectionProbes.GetProbe(p).position;
         for (int face = 0; face < 6; ++face)
         {
-            const XMMATRIX view = PointShadowMap::FaceView(eye, face);
-            RenderShadowMaps(ctx, view, proj, nearZ, farZ);
+            const XMMATRIX view = LocalShadowAtlas::FaceView(eye, face);
+            if (lights.sunEnabled)
+                shadowMap.RenderProbeShadow(ctx, m_shadowBatcher, m_shadowCasters,
+                                            sunDir, view, proj, nearZ, probeShadowFar);
             m_reflectionProbes.BeginFace(ctx, face);
             RenderSceneToTarget(ctx, view, proj, eye, irradianceSRV, specularSRV, brdfLutSRV, false);
         }
@@ -2163,6 +2215,17 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     }
 
     const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
+    // Screen-space contact shadows (near-field grounding along sun direction).
+    if (contactShadows.enabled && lights.sunEnabled && litView && !camera->orthographic)
+    {
+        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuContactShadows);
+        const float er = XMConvertToRadians(lights.elevDeg);
+        const float ar = XMConvertToRadians(lights.azimDeg);
+        const XMFLOAT3 sunDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
+        contactShadows.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_normalRT.GetSRV(),
+                             m_cachedView, m_cachedProj, sunDir, m_cutoutFrameIndex);
+    }
+
     // These effects currently reconstruct perspective rays. Utility ortho
     // views omit them rather than applying an incorrect depth interpretation.
     if (ssao.enabled && litView && !camera->orthographic)
@@ -2182,17 +2245,20 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
         XMFLOAT3 lightColor = { lights.lightColor[0] * sunScale,
                                 lights.lightColor[1] * sunScale,
                                 lights.lightColor[2] * sunScale };
-        XMMATRIX cascadeVP[3] = { shadowMap.GetCascadeVP(0),
+        XMMATRIX cascadeVP[4] = { shadowMap.GetCascadeVP(0),
                                   shadowMap.GetCascadeVP(1),
-                                  shadowMap.GetCascadeVP(2) };
-        float splitFar[2] = { shadowMap.GetSplitFar(0), shadowMap.GetSplitFar(1) };
+                                  shadowMap.GetCascadeVP(2),
+                                  shadowMap.GetCascadeVP(3) };
+        float splitFar[4] = { shadowMap.GetSplitFar(0), shadowMap.GetSplitFar(1),
+                              shadowMap.GetSplitFar(2), shadowMap.GetSplitFar(3) };
         XMFLOAT3 spotColor = { spotLight.color.x * spotLight.intensity,
                                spotLight.color.y * spotLight.intensity,
                                spotLight.color.z * spotLight.intensity };
         volFog.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(),
                      shadowMap.GetShadowSRV(), shadowMap.GetShadowSampler(),
                      iblTexture ? iblTexture->GetSRV() : skybox.GetPanoramaSRV(),
-                     spotLight.GetSRV(),
+                     localShadowAtlas.GetAtlasSRV(), localShadowAtlas.GetComparisonSampler(),
+                     localShadowAtlas.GetSpotTileUVRect(),
                      m_cachedView, m_cachedProj, camera->eye,
                      lightDir, lightColor,
                      spotLight.position, spotLight.direction, spotColor,
@@ -2200,7 +2266,7 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
                      cosf(XMConvertToRadians(spotLight.innerAngle)),
                      cosf(XMConvertToRadians(spotLight.outerAngle)),
                      spotLight.shadowBias, spotLight.volumetricIntensity,
-                     spotLight.enabled ? 1 : 0, spotLight.GetViewProj(),
+                     spotLight.enabled ? 1 : 0, localShadowAtlas.GetSpotViewProj(),
                      cascadeVP, splitFar, frameDt);
     }
 

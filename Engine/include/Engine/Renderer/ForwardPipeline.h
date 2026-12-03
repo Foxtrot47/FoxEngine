@@ -114,12 +114,6 @@ public:
                               float planeY, float strength);
     void ClearPlanarReflection(ID3D11DeviceContext* ctx);
 
-    // Bind point shadow cube maps (t5-t6) + ForwardShadowCB (b4). Pass nullptr SRVs if unused.
-    void BindPointShadows(ID3D11DeviceContext* ctx,
-                          ID3D11ShaderResourceView* psrv0,
-                          ID3D11ShaderResourceView* psrv1,
-                          int numCasters, float bias);
-
     // Staggered cutout coverage (b4): alpha-tested pixels blend the threshold
     // with interleaved gradient noise by up to width, animated by frameIndex.
     // Use a non-zero width only while a temporal resolve (TAA or FSR) is active.
@@ -203,10 +197,9 @@ public:
 private:
     struct ForwardShadowCBData
     {
-        int   numPointShadowCasters;
-        float pointShadowBias;
         float frameIndex;        // dither animation step for cutout coverage
         float cutoutDitherWidth; // 0 disables the dithered cutout threshold
+        float pad[2];
     };
 
     struct TransformCBData
@@ -334,14 +327,13 @@ private:
     float                                     m_cutoutDitherWidth = 0.0f;
     ConstantBuffer<PlanarReflectionCBData>    m_planarCB;
     SamplerState                              m_sampler;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState> m_cubeSampler;
-    VertexBuffer                         m_sphereVB;
+    SplitMeshVB                          m_sphereVB;
     IndexBuffer                          m_sphereIB;
-    VertexBuffer                         m_wireSphereVB;
+    SplitMeshVB                          m_wireSphereVB;
     IndexBuffer                          m_wireSphereIB;
-    VertexBuffer                         m_wireAABBVB;
+    SplitMeshVB                          m_wireAABBVB;
     IndexBuffer                          m_wireAABBIB;
-    VertexBuffer                         m_planeVB;
+    SplitMeshVB                          m_planeVB;
     IndexBuffer                          m_planeIB;
 
     AssetHandle<Texture2D> m_defaultWhite;

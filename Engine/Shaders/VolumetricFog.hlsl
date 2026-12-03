@@ -7,9 +7,10 @@ Texture2D                 g_depth     : register(t0);
 Texture2DArray            g_shadow    : register(t1);
 Texture2D                 g_sky       : register(t2);
 Texture2D                 g_spotShadow: register(t3);
-SamplerState              g_point     : register(s0);
-SamplerComparisonState    g_shadowCmp : register(s1);
-SamplerState              g_skySampler: register(s2);
+SamplerState              g_point        : register(s0);
+SamplerComparisonState    g_shadowCmp    : register(s1);
+SamplerState              g_skySampler   : register(s2);
+SamplerComparisonState    g_spotShadowCmp: register(s3); // Reversed-Z GREATER_EQUAL for local atlas
 
 static const float PI = 3.14159265359f;
 
@@ -17,8 +18,8 @@ cbuffer FogCB : register(b0)
 {
     row_major matrix InvViewProj;
     row_major matrix View;
-    row_major matrix CascadeVP[3];
-    float4 CascadeSplits;   // x,y = far view-Z of cascade 0,1
+    row_major matrix CascadeVP[4];
+    float4 CascadeSplits;   // x,y,z,w = far view-Z of cascades 0..3
     float3 CameraPos;   float Density;
     float3 LightDir;    float Anisotropy;       // g (forward scattering)
     float3 LightColor;  float StepCount;
@@ -31,6 +32,7 @@ cbuffer FogCB : register(b0)
     float3 SpotDirection; float SpotOuterCos;
     float3 SpotColor; float SpotInnerCos;
     float SpotShadowBias; float SpotVolumetricIntensity; int SpotEnabled; float _pad3;
+    float4 SpotAtlasRect; // xy = offset, zw = scale in local shadow atlas
 };
 
 struct VSOutput
@@ -190,15 +192,16 @@ float SampleSunVisibility(float3 worldPos)
 {
     float viewZ = mul(float4(worldPos, 1.0f), View).z;
 
-    int cascade = 2;
+    int cascade = 3;
     if (viewZ < CascadeSplits.x)      cascade = 0;
     else if (viewZ < CascadeSplits.y) cascade = 1;
+    else if (viewZ < CascadeSplits.z) cascade = 2;
 
     float2 result = SampleCascade(cascade, worldPos);
     if (result.y > 0.5f)
         return result.x;
 
-    [unroll] for (int c = 0; c < 3; ++c)
+    [unroll] for (int c = 0; c < 4; ++c)
     {
         if (c == cascade) continue;
         result = SampleCascade(c, worldPos);
@@ -210,6 +213,9 @@ float SampleSunVisibility(float3 worldPos)
 }
 float SampleSpotVisibility(float3 worldPos)
 {
+    if (SpotAtlasRect.z <= 0.0f || SpotAtlasRect.w <= 0.0f)
+        return 1.0f;
+
     float4 sc = mul(float4(worldPos, 1.0f), SpotViewProj);
     if (abs(sc.w) < 1e-5f)
         return 0.0f;
@@ -221,9 +227,10 @@ float SampleSpotVisibility(float3 worldPos)
     if (saturate(uv.x) != uv.x || saturate(uv.y) != uv.y || dref <= 0.0f || dref >= 1.0f)
         return 0.0f;
 
-    // Single tap — see SampleCascade: dithered march integration replaces PCF.
+    float2 atlasUV = SpotAtlasRect.xy + uv * SpotAtlasRect.zw;
+    // Depth-proportional Reversed-Z single tap against the local shadow atlas.
     float visibility = g_spotShadow.SampleCmpLevelZero(
-        g_shadowCmp, uv, dref - SpotShadowBias);
+        g_spotShadowCmp, atlasUV, saturate(dref * (1.0f + SpotShadowBias * 4.0f)));
 
     return visibility;
 }

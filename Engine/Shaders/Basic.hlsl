@@ -44,12 +44,18 @@ cbuffer LightCB : register(b1)
     row_major matrix LightViewProj;
 };
 
-struct PointLight { float3 Position; float Radius; float3 Color; float _pad; };
+struct PointLight
+{
+    float3 Position; float Radius;
+    float3 Color;    float _pad;
+    int4   ShadowTiles0; // faces 0..3 (+X, -X, +Y, -Y), -1 = unshadowed
+    int4   ShadowTiles1; // x,y = faces 4..5 (+Z, -Z), zw unused
+};
 cbuffer PointLightCB : register(b2)
 {
     PointLight PointLights[8];
     int        NumPointLights;
-    float3     _plpad;
+    int3       _plpad;
 };
 
 cbuffer MaterialCB : register(b3)
@@ -80,26 +86,33 @@ cbuffer MaterialCB : register(b3)
 
 cbuffer ForwardShadowCB : register(b4)
 {
-    int   NumPointShadowCasters;
-    float PointShadowBias;
     float FrameIndex;         // dither animation step for cutout coverage
     float CutoutDitherWidth;  // 0 disables the dithered cutout threshold
+    float2 _forwardShadowPad;
+};
+
+struct SpotLightEntry
+{
+    float3 Position;   float  Range;
+    float3 Direction;  float  OuterCos;
+    float3 Color;      float  InnerCos;
+    float  ShadowBias; int    ShadowTile; float2 _pad;
 };
 
 cbuffer SpotLightCB : register(b5)
 {
-    float3 SpotPosition;   float  SpotRange;
-    float3 SpotDirection;  float  SpotOuterCos;
-    float3 SpotColor;      float  SpotInnerCos;
-    row_major matrix SpotViewProj;
-    float  SpotShadowBias; int SpotEnabled; float2 _spotPad;
+    SpotLightEntry SpotLights[8];
+    int NumSpotLights;
+    float3 _spotPad;
 };
 
 cbuffer CSMCB : register(b6)
 {
-    row_major matrix CascadeVP[3];
-    float4 CascadeSplits;  // view-space far Z for each cascade
-    float4 CascadeTexel;   // world-space texel size per cascade
+    row_major matrix CascadeVP[4];
+    float4 CascadeSplits;      // view-space far Z for cascades 0..3
+    float4 CascadeTexel;       // world-space texel size per cascade
+    float4 CascadeDepthScale;  // 1 / ortho Z range per cascade
+    float4 CascadeInfo;        // x=invRes, y=fadeStart, z=fadeEnd, w=ditherBlend
 };
 
 cbuffer PlanarReflectionCB : register(b7)
@@ -119,40 +132,48 @@ cbuffer ReflectionProbeCB : register(b9)
     float4 ProbeInfo;        // x count, y mip count
 };
 
-Texture2D              g_albedo       : register(t0);
-Texture2D              g_roughness    : register(t1);
-Texture2D              g_normal       : register(t2);
-Texture2DArray         g_shadowMap    : register(t3);  // CSM cascade array
-Texture2D              g_irradiance   : register(t4);
-TextureCube<float>     g_pointShadow0 : register(t5);
-TextureCube<float>     g_pointShadow1 : register(t6);
-Texture2D              g_metallic     : register(t7);  // metallic map (R channel)
-Texture2D              g_spotShadow   : register(t8);  // spot light shadow map
-Texture2D              g_emissive     : register(t9);  // emissive map
-Texture2D              g_prefilteredEnv : register(t10);
-Texture2D              g_brdfLut      : register(t11);
-Texture2D              g_planarReflection : register(t12);
-Texture2D              g_occlusion    : register(t13);
-Texture2D              g_detailAlbedo : register(t14);
-Texture2D              g_detailNormal : register(t15);
+// Unified Reversed-Z local shadow atlas tile metadata (LocalShadowAtlas::TileGPU).
+struct LocalShadowTile
+{
+    row_major matrix ViewProj;
+    float4 UvRect;     // xy = offset, zw = scale in [0, 1] atlas
+    float4 ClampedUv;  // xy = min UV, zw = max UV (inset for PCF)
+    float4 BiasParams; // x = normalBiasPerDist, y = depthBias, z = invAtlasRes, w = tileRes
+};
+
+Texture2D                      g_albedo             : register(t0);
+Texture2D                      g_roughness          : register(t1);
+Texture2D                      g_normal             : register(t2);
+Texture2DArray                 g_shadowMap          : register(t3);  // CSM cascade array
+Texture2D                      g_irradiance         : register(t4);
+Texture2D                      g_localShadowAtlas   : register(t5);  // Unified Reversed-Z local shadow atlas
+StructuredBuffer<LocalShadowTile> g_localShadowTiles : register(t6); // Local shadow tile metadata
+Texture2D                      g_metallic           : register(t7);  // metallic map (R channel)
+Texture2D                      g_emissive           : register(t9);  // emissive map
+Texture2D                      g_prefilteredEnv     : register(t10);
+Texture2D                      g_brdfLut            : register(t11);
+Texture2D                      g_planarReflection   : register(t12);
+Texture2D                      g_occlusion          : register(t13);
+Texture2D                      g_detailAlbedo       : register(t14);
+Texture2D                      g_detailNormal       : register(t15);
 #if FOX_TERRAIN
-Texture2D              g_terrainAlbedo0 : register(t16);
-Texture2D              g_terrainAlbedo1 : register(t17);
-Texture2D              g_terrainAlbedo2 : register(t18);
-Texture2D              g_terrainAlbedo3 : register(t19);
-Texture2D              g_terrainSplat   : register(t20);
-Texture2D              g_terrainOverlay : register(t21);
-Texture2D              g_terrainNormal0 : register(t22);
-Texture2D              g_terrainNormal1 : register(t23);
-Texture2D              g_terrainNormal2 : register(t24);
-Texture2D              g_terrainNormal3 : register(t25);
+Texture2D                      g_terrainAlbedo0     : register(t16);
+Texture2D                      g_terrainAlbedo1     : register(t17);
+Texture2D                      g_terrainAlbedo2     : register(t18);
+Texture2D                      g_terrainAlbedo3     : register(t19);
+Texture2D                      g_terrainSplat       : register(t20);
+Texture2D                      g_terrainOverlay     : register(t21);
+Texture2D                      g_terrainNormal0     : register(t22);
+Texture2D                      g_terrainNormal1     : register(t23);
+Texture2D                      g_terrainNormal2     : register(t24);
+Texture2D                      g_terrainNormal3     : register(t25);
 #endif
-Texture2D              g_clearcoat          : register(t26);
-Texture2D              g_clearcoatRoughness : register(t27);
-Texture2DArray         g_reflectionProbes   : register(t28);
-SamplerState           g_sampler      : register(s0);
-SamplerComparisonState g_shadowSampler: register(s1);
-SamplerState           g_cubeSampler  : register(s2);  // linear-clamp for point shadows
+Texture2D                      g_clearcoat          : register(t26);
+Texture2D                      g_clearcoatRoughness : register(t27);
+Texture2DArray                 g_reflectionProbes   : register(t28);
+SamplerState                   g_sampler            : register(s0);
+SamplerComparisonState         g_shadowSampler      : register(s1);  // CSM LESS_EQUAL
+SamplerComparisonState         g_localShadowSampler : register(s2);  // Local atlas Reversed-Z GREATER_EQUAL
 
 struct VSIn
 {
@@ -508,6 +529,110 @@ void SampleTerrain(PSIn i, out float4 albedo, out float3 normalTS)
 }
 #endif
 
+// 8-tap temporal IGN-rotated Vogel disk PCF for one directional shadow cascade.
+// Uses isotropic normal-offset + Z-normalized bias (replaces fixed NDC bias and 3x3 grid).
+float SampleCascadeVogelPCF(int cascade, float3 worldPos, float3 gN, float NdotLg, float rotAngle)
+{
+    float normalOffset = CascadeTexel[cascade] * (1.25f * (1.0f - NdotLg) + 0.35f);
+    float3 samplePos   = worldPos + gN * normalOffset;
+
+    float4 sc   = mul(float4(samplePos, 1.0f), CascadeVP[cascade]);
+    float3 ndc  = sc.xyz / sc.w;
+    float2 uv   = float2(ndc.x * 0.5f + 0.5f, -ndc.y * 0.5f + 0.5f);
+    float  zBias = (CascadeTexel[cascade] * 0.5f) * CascadeDepthScale[cascade];
+    float  dref = ndc.z - zBias;
+
+    if (saturate(uv.x) != uv.x || saturate(uv.y) != uv.y || dref >= 1.0f)
+        return 1.0f;
+    // Receivers clamped before the near plane stay lit unless occluded at z=0.
+    dref = max(dref, 0.0f);
+
+    const float filterRadius = 1.75f * CascadeInfo.x;
+    const float goldenAngle  = 2.39996323f;
+    float sum = 0.0f;
+    [unroll] for (int i = 0; i < 8; ++i)
+    {
+        float r     = sqrt(((float)i + 0.5f) * 0.125f) * filterRadius;
+        float theta = (float)i * goldenAngle + rotAngle;
+        float2 off  = float2(cos(theta), sin(theta)) * r;
+        sum += g_shadowMap.SampleCmpLevelZero(
+            g_shadowSampler, float3(uv + off, (float)cascade), dref);
+    }
+    return sum * 0.125f;
+}
+
+// Selects D3D11 TextureCube face index (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z) for direction v.
+int PointShadowFaceIndex(float3 v)
+{
+    float3 a = abs(v);
+    if (a.x >= a.y && a.x >= a.z)
+        return (v.x >= 0.0f) ? 0 : 1;
+    if (a.y >= a.z)
+        return (v.y >= 0.0f) ? 2 : 3;
+    return (v.z >= 0.0f) ? 4 : 5;
+}
+
+// 6-tap IGN-rotated Vogel disk hardware PCF against the Reversed-Z local shadow atlas.
+// Uses distance- and resolution-scaled normal-offset bias and clamps taps inside tile bounds.
+float SampleLocalShadowVogelPCF(int tileIdx, float3 worldPos, float3 gN,
+                                float3 toLightDir, float distToLight, float rotAngle)
+{
+    LocalShadowTile tile = g_localShadowTiles[tileIdx];
+    float NdotL = saturate(dot(gN, toLightDir));
+    float texelWorld = tile.BiasParams.x * distToLight;
+    float3 samplePos = worldPos + gN * (texelWorld * (1.25f * (1.0f - NdotL) + 0.35f));
+
+    float4 sc = mul(float4(samplePos, 1.0f), tile.ViewProj);
+    if (sc.w <= 1e-5f)
+        return 1.0f;
+    float3 ndc = sc.xyz / sc.w;
+    float2 tileUV = float2(ndc.x * 0.5f + 0.5f, -ndc.y * 0.5f + 0.5f);
+    if (saturate(tileUV.x) != tileUV.x || saturate(tileUV.y) != tileUV.y || ndc.z <= 0.0f)
+        return 1.0f;
+
+    float2 atlasUV = tile.UvRect.xy + tileUV * tile.UvRect.zw;
+    // Depth-proportional Reversed-Z bias: multiplying by (1 + k) scales the world-space
+    // bias as O(distance) rather than O(distance^2 / near).
+    float dref = saturate(ndc.z * (1.0f + tile.BiasParams.y));
+
+    const float filterRadius = 1.5f * tile.BiasParams.z;
+    const float goldenAngle  = 2.39996323f;
+    float sum = 0.0f;
+    [unroll] for (int i = 0; i < 6; ++i)
+    {
+        float r     = sqrt(((float)i + 0.5f) / 6.0f) * filterRadius;
+        float theta = (float)i * goldenAngle + rotAngle;
+        float2 uv   = clamp(atlasUV + float2(cos(theta), sin(theta)) * r,
+                            tile.ClampedUv.xy, tile.ClampedUv.zw);
+        sum += g_localShadowAtlas.SampleCmpLevelZero(g_localShadowSampler, uv, dref);
+    }
+    return sum / 6.0f;
+}
+
+int PointShadowTileForFace(PointLight pl, int face)
+{
+    if (face < 2) return (face == 0) ? pl.ShadowTiles0.x : pl.ShadowTiles0.y;
+    if (face < 4) return (face == 2) ? pl.ShadowTiles0.z : pl.ShadowTiles0.w;
+    return (face == 4) ? pl.ShadowTiles1.x : pl.ShadowTiles1.y;
+}
+
+float SamplePointShadowVogelPCF(PointLight pl, float3 worldPos, float3 gN,
+                                float3 toLightDir, float distToLight, float rotAngle)
+{
+    int initFace = PointShadowFaceIndex(worldPos - pl.Position);
+    int initTile = PointShadowTileForFace(pl, initFace);
+    if (initTile < 0)
+        return 1.0f;
+    float texelWorld = g_localShadowTiles[initTile].BiasParams.x * distToLight;
+    float NdotL      = saturate(dot(gN, toLightDir));
+    float3 samplePos = worldPos + gN * (texelWorld * (1.25f * (1.0f - NdotL) + 0.35f));
+    int face         = PointShadowFaceIndex(samplePos - pl.Position);
+    int tileIdx      = PointShadowTileForFace(pl, face);
+    if (tileIdx < 0)
+        tileIdx = initTile;
+    return SampleLocalShadowVogelPCF(tileIdx, worldPos, gN, toLightDir, distToLight, rotAngle);
+}
+
 PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
 {
     PSOut o;
@@ -517,7 +642,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     if (Unlit > 0.5f && Unlit < 1.5f)
     {
         o.color  = float4(AlbedoTint, 1.0f);
-        o.normal = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        o.normal = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return o;
     }
 
@@ -610,7 +735,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         float3 emission = g_emissive.Sample(g_sampler, SlotUV(SLOT_EMISSIVE, input)).rgb
                         * EmissiveColor * EmissiveIntensity;
         o.color = float4(Unlit > 2.5f ? float3(0.65f, 0.75f, 0.85f) : albedo.rgb + emission, albedo.a);
-        o.normal = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        o.normal = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return o;
     }
 
@@ -688,43 +813,90 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         baseAtten    = 1.0f - coat * Fc;
     }
 
-    // Cascaded directional shadow (PCF 3×3)
+    float3 L    = normalize(LightDir);
+    float  NdotL = max(dot(N, L), 0.0f);
+
+    // Stabilized 4-cascade directional shadow with 10% transition blend, far fade,
+    // IGN-rotated Vogel disk PCF, and back-face / zero-sun early-out.
     float shadow = 1.0f;
-    if (ReceiveShadows > 0.5f)
+    float3 gN    = normalize(input.N) * faceSign;
+    float NdotLg = dot(gN, L);
+    if (ReceiveShadows > 0.5f && DebugLightMode <= 0.5f)
     {
-        // Select cascade based on view-space depth
-        int cascade = 2;
-        if (input.ViewZ < CascadeSplits.x)      cascade = 0;
-        else if (input.ViewZ < CascadeSplits.y)  cascade = 1;
-
-        // Normal-offset receiver bias: push the sample point along the surface
-        // normal by ~1 shadow texel so large cascades stop self-shadowing.
-        float3 gN     = normalize(input.N) * faceSign;
-        float  NdotLs = saturate(dot(gN, normalize(LightDir)));
-        float  offset = CascadeTexel[cascade] * (2.0f - NdotLs);
-        float3 samplePos = input.WorldPos + gN * offset;
-
-        float4 sc   = mul(float4(samplePos, 1.0f), CascadeVP[cascade]);
-        float3 ndc  = sc.xyz / sc.w;
-        float2 uv   = float2(ndc.x * 0.5f + 0.5f, -ndc.y * 0.5f + 0.5f);
-        float  dref = ndc.z - 0.0008f;
-        if (saturate(uv.x) == uv.x && saturate(uv.y) == uv.y && dref < 1.0f)
+        if (NdotLg <= 0.0f && BillboardParams.x <= 0.5f)
         {
-            float w, h, elements;
-            g_shadowMap.GetDimensions(w, h, elements);
-            float ts = 1.0f / w;
+            // Geometric back-faces are self-shadowed (prevents normal-map light leaks).
             shadow = 0.0f;
-            [unroll] for (int dx = -1; dx <= 1; ++dx)
-            [unroll] for (int dy = -1; dy <= 1; ++dy)
-                shadow += g_shadowMap.SampleCmpLevelZero(
-                    g_shadowSampler, float3(uv + float2(dx, dy) * ts, (float)cascade), dref);
-            shadow /= 9.0f;
+        }
+        else if (input.ViewZ < CascadeInfo.z &&
+                 (DebugShadow > 0.5f || dot(LightColor, LightColor) > 0.0f))
+        {
+            int cascade = 3;
+            float prevSplit = 0.0f;
+            float nextSplit = CascadeSplits.w;
+            if (input.ViewZ < CascadeSplits.x)
+            {
+                cascade   = 0;
+                prevSplit = 0.0f;
+                nextSplit = CascadeSplits.x;
+            }
+            else if (input.ViewZ < CascadeSplits.y)
+            {
+                cascade   = 1;
+                prevSplit = CascadeSplits.x;
+                nextSplit = CascadeSplits.y;
+            }
+            else if (input.ViewZ < CascadeSplits.z)
+            {
+                cascade   = 2;
+                prevSplit = CascadeSplits.y;
+                nextSplit = CascadeSplits.z;
+            }
+
+            // Temporal IGN seed when TAA/FSR is active; static screen-space IGN otherwise.
+            float temporalOffset = (CascadeInfo.w > 0.5f) ? (FrameIndex * 5.588238f) : 0.0f;
+            float ign      = InterleavedGradientNoise(input.Position.xy + temporalOffset);
+            float rotAngle = ign * 6.2831853f;
+            float NdotLgSat = saturate(NdotLg);
+
+            // 10% transition zone at the far end of cascades 0..2.
+            float blendT = 0.0f;
+            if (cascade < 3)
+            {
+                float span       = max(nextSplit - prevSplit, 1e-4f);
+                float blendStart = nextSplit - span * 0.10f;
+                blendT = saturate((input.ViewZ - blendStart) / (span * 0.10f));
+            }
+
+            if (blendT > 0.0f && cascade < 3)
+            {
+                if (CascadeInfo.w > 0.5f)
+                {
+                    // Under TAA/FSR, IGN-dithered cascade switch gives zero extra shadow taps.
+                    int pick = (ign < blendT) ? (cascade + 1) : cascade;
+                    shadow = SampleCascadeVogelPCF(pick, input.WorldPos, gN, NdotLgSat, rotAngle);
+                }
+                else
+                {
+                    float s0 = SampleCascadeVogelPCF(cascade,     input.WorldPos, gN, NdotLgSat, rotAngle);
+                    float s1 = SampleCascadeVogelPCF(cascade + 1, input.WorldPos, gN, NdotLgSat, rotAngle);
+                    shadow = lerp(s0, s1, blendT);
+                }
+            }
+            else
+            {
+                shadow = SampleCascadeVogelPCF(cascade, input.WorldPos, gN, NdotLgSat, rotAngle);
+            }
+
+            // Smooth far fade-out over the last 12% of the shadow range.
+            if (input.ViewZ > CascadeInfo.y)
+            {
+                float fade = smoothstep(CascadeInfo.y, CascadeInfo.z, input.ViewZ);
+                shadow = lerp(shadow, 1.0f, fade);
+            }
         }
     }
     if (DebugLightMode > 0.5f) shadow = 1.0f;
-
-    float3 L    = normalize(LightDir);
-    float  NdotL = max(dot(N, L), 0.0f);
 
     // IBL ambient, darkened by baked occlusion (never the direct light terms; SSAO
     // multiplies the whole image afterwards, so the two combine by product).
@@ -739,41 +911,52 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         ibl = ibl * baseAtten + coat * ClearcoatIBL(Nv, V, input.WorldPos, coatRough);
     float3 color = ibl * ao;
 
-    // Directional light (Cook-Torrance)
+    // Directional light (Cook-Torrance) — tracked separately so ContactShadows
+    // only attenuates the direct sun share instead of darkening IBL/emissive/local lights.
     float3 sunBase = CookTorrance(N, V, L, albedo.rgb, roughness, metallic, F0);
-    if (Clearcoat.x > 0.0f)
-        color += shadow * LightColor * (sunBase * baseAtten + coat * ClearcoatSpecular(Nv, V, L, coatRough));
-    else
-        color += shadow * LightColor * sunBase;
+    float3 sunTerm = LightColor * (Clearcoat.x > 0.0f
+        ? (sunBase * baseAtten + coat * ClearcoatSpecular(Nv, V, L, coatRough))
+        : sunBase);
     // Billboard foliage: wrapped (half-Lambert) diffuse stands in for sunlight
     // passing through the leaves, so cards facing away from the sun are not
     // black. Equal to Lambert when the card faces the sun; never below it.
     if (BillboardParams.x > 0.5f)
     {
         float wrap = saturate(dot(N, L) * 0.5f + 0.5f);
-        color += shadow * LightColor * albedo.rgb * (1.0f - metallic) / PI * (wrap - NdotL);
+        sunTerm += LightColor * albedo.rgb * (1.0f - metallic) / PI * (wrap - NdotL);
     }
+    float3 sunDirect = shadow * sunTerm;
+    color += sunDirect;
 
-    // Point lights
+    float localRotAngle = InterleavedGradientNoise(
+        input.Position.xy + ((CascadeInfo.w > 0.5f) ? (FrameIndex * 5.588238f) : 0.0f)) * 6.2831853f;
+
+    // Point lights (unified Reversed-Z local shadow atlas, up to all 8 lights)
     for (int i = 0; i < NumPointLights; ++i)
     {
         float3 toL = PointLights[i].Position - input.WorldPos;
         float  d   = length(toL);
-        if (d >= PointLights[i].Radius) continue;
+        if (d >= PointLights[i].Radius || d <= 1e-5f) continue;
         float  atten = 1.0f - (d / PointLights[i].Radius);
         atten        = atten * atten;
 
+        float3 PL = toL / d;
         float ptShadow = 1.0f;
-        if (ReceiveShadows > 0.5f && i < NumPointShadowCasters)
+        if (ReceiveShadows > 0.5f)
         {
-            float3 L2F   = input.WorldPos - PointLights[i].Position;
-            float  sd    = length(L2F) / PointLights[i].Radius;
-            float  clos  = (i == 0) ? g_pointShadow0.Sample(g_cubeSampler, L2F).r
-                                    : g_pointShadow1.Sample(g_cubeSampler, L2F).r;
-            ptShadow = (sd > clos + PointShadowBias) ? 0.0f : 1.0f;
+            if (dot(gN, PL) <= 0.0f && BillboardParams.x <= 0.5f)
+            {
+                ptShadow = (PointLights[i].ShadowTiles0.x >= 0 || PointLights[i].ShadowTiles0.y >= 0 ||
+                            PointLights[i].ShadowTiles0.z >= 0 || PointLights[i].ShadowTiles0.w >= 0 ||
+                            PointLights[i].ShadowTiles1.x >= 0 || PointLights[i].ShadowTiles1.y >= 0) ? 0.0f : 1.0f;
+            }
+            else
+            {
+                ptShadow = SamplePointShadowVogelPCF(
+                    PointLights[i], input.WorldPos, gN, PL, d, localRotAngle);
+            }
         }
 
-        float3 PL = toL / d;
         float3 ptBase = CookTorrance(N, V, PL, albedo.rgb, roughness, metallic, F0);
         if (Clearcoat.x > 0.0f)
             color += ptShadow * atten * PointLights[i].Color
@@ -782,50 +965,41 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
             color += ptShadow * atten * PointLights[i].Color * ptBase;
     }
 
-    // Spot light
-    if (SpotEnabled > 0)
+    // Spot lights (unified Reversed-Z local shadow atlas)
+    [loop]
+    for (int si = 0; si < NumSpotLights; ++si)
     {
-        float3 toSpot = SpotPosition - input.WorldPos;
+        SpotLightEntry sl = SpotLights[si];
+        float3 toSpot = sl.Position - input.WorldPos;
         float  dist   = length(toSpot);
 
-        if (dist < SpotRange)
+        if (dist < sl.Range && dist > 1e-5f)
         {
             float3 SL    = toSpot / dist;
-            float  cosA  = dot(-SL, normalize(SpotDirection));
-            float  cone  = smoothstep(SpotOuterCos, SpotInnerCos, cosA);
+            float  cosA  = dot(-SL, normalize(sl.Direction));
+            float  cone  = smoothstep(sl.OuterCos, sl.InnerCos, cosA);
 
             if (cone > 0.0f)
             {
-                float distAtten = 1.0f - (dist / SpotRange);
+                float distAtten = 1.0f - (dist / sl.Range);
                 distAtten       = distAtten * distAtten;
 
-                // Shadow (PCF 3×3)
                 float spotShadow = 1.0f;
-                if (ReceiveShadows > 0.5f)
+                if (ReceiveShadows > 0.5f && sl.ShadowTile >= 0)
                 {
-                    float4 sc  = mul(float4(input.WorldPos, 1.0f), SpotViewProj);
-                    float3 ndc = sc.xyz / sc.w;
-                    float2 uv  = float2(ndc.x * 0.5f + 0.5f, -ndc.y * 0.5f + 0.5f);
-                    float  dref = ndc.z;
-                    if (saturate(uv.x) == uv.x && saturate(uv.y) == uv.y && dref < 1.0f)
-                    {
-                        float sw, sh; g_spotShadow.GetDimensions(sw, sh);
-                        float ts = 1.0f / sw;
+                    if (dot(gN, SL) <= 0.0f && BillboardParams.x <= 0.5f)
                         spotShadow = 0.0f;
-                        [unroll] for (int sx = -1; sx <= 1; ++sx)
-                        [unroll] for (int sy = -1; sy <= 1; ++sy)
-                            spotShadow += g_spotShadow.SampleCmpLevelZero(
-                                g_shadowSampler, uv + float2(sx, sy) * ts, dref - SpotShadowBias);
-                        spotShadow /= 9.0f;
-                    }
+                    else
+                        spotShadow = SampleLocalShadowVogelPCF(
+                            sl.ShadowTile, input.WorldPos, gN, SL, dist, localRotAngle);
                 }
 
                 float3 spotBase = CookTorrance(N, V, SL, albedo.rgb, roughness, metallic, F0);
                 if (Clearcoat.x > 0.0f)
-                    color += spotShadow * cone * distAtten * SpotColor
+                    color += spotShadow * cone * distAtten * sl.Color
                            * (spotBase * baseAtten + coat * ClearcoatSpecular(Nv, V, SL, coatRough));
                 else
-                    color += spotShadow * cone * distAtten * SpotColor * spotBase;
+                    color += spotShadow * cone * distAtten * sl.Color * spotBase;
             }
         }
     }
@@ -833,19 +1007,19 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     if (DebugShadow > 0.5f)
     {
         o.color  = float4(shadow, shadow, shadow, 1.0f);
-        o.normal = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        o.normal = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return o;
     }
     if (DebugLightMode > 2.5f)
     {
         o.color  = float4(roughness.xxx, 1.0f);
-        o.normal = float4(0.0f, 0.0f, 0.0f, roughness);
+        o.normal = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return o;
     }
     if (DebugLightMode > 1.5f)
     {
         o.color  = float4(NdotL, NdotL, NdotL, 1.0f);
-        o.normal = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        o.normal = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return o;
     }
 
@@ -855,10 +1029,13 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     if (emissiveSum > 0.001f)
         color += emissive * EmissiveColor * EmissiveIntensity;
 
-    // Store view-space normal and roughness for screen-space effects.
+    // Store view-space normal (xyz) for SSAO/ContactShadows and direct-sun luminance
+    // fraction (w) so ContactShadows only attenuates direct sun light.
     float3 viewN = normalize(mul(N, (float3x3)View));
+    static const float3 LUMA = float3(0.2126f, 0.7152f, 0.0722f);
+    float sunFrac = saturate(dot(sunDirect, LUMA) / max(dot(color, LUMA), 1e-4f));
 
     o.color  = float4(color, albedo.a);
-    o.normal = float4(viewN * 0.5f + 0.5f, roughness);
+    o.normal = float4(viewN * 0.5f + 0.5f, sunFrac);
     return o;
 }

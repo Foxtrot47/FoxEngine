@@ -29,8 +29,8 @@ public:
     //   csmSRV        – cascade shadow-map array SRV
     //   csmSampler    – comparison sampler for the cascade array
     //   skySRV        – sky panorama used as low-frequency IBL for fog ambient
-    //   cascadeVP[3]  – per-cascade light view-projection matrices
-    //   splitFar[2]   – far view-space Z of cascade 0 and 1
+    //   cascadeVP[4]  – per-cascade light view-projection matrices
+    //   splitFar[4]   – far view-space Z of cascades 0..3
     void Apply(ID3D11DeviceContext* ctx,
                RenderTarget& hdrRT,
                ID3D11ShaderResourceView* depthSRV,
@@ -38,6 +38,8 @@ public:
                ID3D11SamplerState* csmSampler,
                ID3D11ShaderResourceView* skySRV,
                ID3D11ShaderResourceView* spotShadowSRV,
+               ID3D11SamplerState* spotShadowSampler,
+               DirectX::XMFLOAT4 spotAtlasRect,
                DirectX::XMMATRIX view,
                DirectX::XMMATRIX proj,
                DirectX::XMFLOAT3 cameraPos,
@@ -53,8 +55,8 @@ public:
                float spotVolumetricIntensity,
                int spotEnabled,
                DirectX::XMMATRIX spotViewProj,
-               const DirectX::XMMATRIX cascadeVP[3],
-               const float splitFar[2], float deltaTime);
+               const DirectX::XMMATRIX cascadeVP[4],
+               const float splitFar[4], float deltaTime);
 
     bool  enabled          = true;
     float density          = 0.05f;   // extinction / scattering coefficient
@@ -77,8 +79,8 @@ private:
     {
         DirectX::XMFLOAT4X4 invViewProj;     // 64
         DirectX::XMFLOAT4X4 view;            // 64
-        DirectX::XMFLOAT4X4 cascadeVP[3];    // 192
-        DirectX::XMFLOAT4   cascadeSplits;   // 16 (x,y used)
+        DirectX::XMFLOAT4X4 cascadeVP[4];    // 256
+        DirectX::XMFLOAT4   cascadeSplits;   // 16 (x,y,z,w = far Z of cascades 0..3)
         DirectX::XMFLOAT3   cameraPos;   float density;          // 16
         DirectX::XMFLOAT3   lightDir;    float anisotropy;       // 16
         DirectX::XMFLOAT3   lightColor;  float stepCount;        // 16
@@ -91,6 +93,7 @@ private:
         DirectX::XMFLOAT3 spotDirection; float spotOuterCos;                         // 16
         DirectX::XMFLOAT3 spotColor; float spotInnerCos;                             // 16
         float spotShadowBias; float spotVolumetricIntensity; int spotEnabled; float _pad3; // 16
+        DirectX::XMFLOAT4 spotAtlasRect;                                             // 16 (xy offset, zw scale)
     };
 
     struct alignas(16) UpsampleCBData
