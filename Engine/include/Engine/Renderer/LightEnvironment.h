@@ -34,10 +34,11 @@ public:
 
     // Fill and bind LightCB (b1, PS and VS: billboards face CameraPos) + PointLightCB
     // (b2, PS). extraLights (actor lights) follow lights[] in the slots left of the
-    // shader's 8; they never cast shadows, which belong to lights[0..1].
+    // shader's 8; pointShadowTiles[i*6 + face] is the tile index in LocalShadowAtlas (-1 = unshadowed).
     void Bind(ID3D11DeviceContext* ctx, DirectX::XMFLOAT3 cameraPos,
               DirectX::XMMATRIX lightViewProj = DirectX::XMMatrixIdentity(),
-              const PointLight* extraLights = nullptr, int extraCount = 0);
+              const PointLight* extraLights = nullptr, int extraCount = 0,
+              const int pointShadowTiles[48] = nullptr);
 
 private:
     struct LightCBData
@@ -47,8 +48,14 @@ private:
         DirectX::XMFLOAT3 cameraPos;   float debugLightMode;
         DirectX::XMFLOAT4X4 lightViewProj;
     };
-    struct PointEntryData { DirectX::XMFLOAT3 pos; float radius; DirectX::XMFLOAT3 color; float _pad; };
-    struct PointLightCBData { PointEntryData lights[8]; int num; DirectX::XMFLOAT3 _pad; };
+    struct PointEntryData
+    {
+        DirectX::XMFLOAT3 pos; float radius;
+        DirectX::XMFLOAT3 color; float _pad;
+        int shadowTiles[6];
+        int _pad2[2];
+    };
+    struct PointLightCBData { PointEntryData lights[8]; int num; int _pad[3]; };
 
     ConstantBuffer<LightCBData>     m_lightCB;
     ConstantBuffer<PointLightCBData> m_pointLightCB;
