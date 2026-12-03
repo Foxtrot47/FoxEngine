@@ -48,15 +48,25 @@ void BuildUnitSphere(float radius, int rings, int segs,
     }
 }
 
-constexpr D3D11_INPUT_ELEMENT_DESC k_shadowInputLayout[] = {
-    { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0, static_cast<UINT>(offsetof(MeshVertex, x)),  D3D11_INPUT_PER_VERTEX_DATA,   0 },
-    { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, static_cast<UINT>(offsetof(MeshVertex, u)),  D3D11_INPUT_PER_VERTEX_DATA,   0 },
-    { "TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT,       0, static_cast<UINT>(offsetof(MeshVertex, u1)), D3D11_INPUT_PER_VERTEX_DATA,   0 },
-    { "TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT,       0, static_cast<UINT>(offsetof(MeshVertex, u2)), D3D11_INPUT_PER_VERTEX_DATA,   0 },
-    { "WORLD",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1,  0,                                          D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-    { "WORLD",    1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 16,                                          D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-    { "WORLD",    2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 32,                                          D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-    { "WORLD",    3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 48,                                          D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+// Position-only opaque shadow input layout: slot 0 = 12 B position, slot 2 = per-instance world matrix.
+constexpr D3D11_INPUT_ELEMENT_DESC k_opaqueShadowInputLayout[] = {
+    { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0,  0, D3D11_INPUT_PER_VERTEX_DATA,   0 },
+    { "WORLD",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 2,  0, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+    { "WORLD",    1, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 16, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+    { "WORLD",    2, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 32, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+    { "WORLD",    3, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 48, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+};
+
+// Cutout / billboard shadow input layout: slot 0 = position, slot 1 = MeshVertexAttrs (UV0..2), slot 2 = WORLD0..3.
+constexpr D3D11_INPUT_ELEMENT_DESC k_cutoutShadowInputLayout[] = {
+    { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0,  0,                                               D3D11_INPUT_PER_VERTEX_DATA,   0 },
+    { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       1, static_cast<UINT>(offsetof(MeshVertexAttrs, u)),  D3D11_INPUT_PER_VERTEX_DATA,   0 },
+    { "TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT,       1, static_cast<UINT>(offsetof(MeshVertexAttrs, u1)), D3D11_INPUT_PER_VERTEX_DATA,   0 },
+    { "TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT,       1, static_cast<UINT>(offsetof(MeshVertexAttrs, u2)), D3D11_INPUT_PER_VERTEX_DATA,   0 },
+    { "WORLD",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 2,  0,                                               D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+    { "WORLD",    1, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 16,                                               D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+    { "WORLD",    2, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 32,                                               D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+    { "WORLD",    3, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 48,                                               D3D11_INPUT_PER_INSTANCE_DATA, 1 },
 };
 
 } // namespace
@@ -83,7 +93,12 @@ bool ShadowBatcher::CutoutMaterialKey::operator<(const CutoutMaterialKey& o) con
 
 bool ShadowBatcher::Init(ID3D11Device* device, ShaderLibrary& shaders)
 {
-    // Compile the cutout variant once to get the full VS input signature (POSITION + UV0..2 + WORLD0..3).
+    const ShaderPermutation* opaquePerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl");
+    if (!opaquePerm)
+    {
+        SE_LOG_ERROR("ShadowBatcher: ShadowDepth.hlsl failed");
+        return false;
+    }
     const ShaderPermutation* cutoutPerm = shaders.Get(
         L"Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
     if (!cutoutPerm)
@@ -93,9 +108,14 @@ bool ShadowBatcher::Init(ID3D11Device* device, ShaderLibrary& shaders)
     }
 
     SE_HR(device->CreateInputLayout(
-        k_shadowInputLayout, static_cast<UINT>(std::size(k_shadowInputLayout)),
+        k_opaqueShadowInputLayout, static_cast<UINT>(std::size(k_opaqueShadowInputLayout)),
+        opaquePerm->vsBlob->GetBufferPointer(), opaquePerm->vsBlob->GetBufferSize(),
+        m_opaqueLayout.GetAddressOf()));
+
+    SE_HR(device->CreateInputLayout(
+        k_cutoutShadowInputLayout, static_cast<UINT>(std::size(k_cutoutShadowInputLayout)),
         cutoutPerm->vsBlob->GetBufferPointer(), cutoutPerm->vsBlob->GetBufferSize(),
-        m_inputLayout.GetAddressOf()));
+        m_cutoutLayout.GetAddressOf()));
 
     D3D11_SAMPLER_DESC sd = {};
     sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -111,9 +131,7 @@ bool ShadowBatcher::Init(ID3D11Device* device, ShaderLibrary& shaders)
     std::vector<MeshVertex> verts;
     std::vector<uint32_t>   idx;
     BuildUnitSphere(1.0f, 16, 16, verts, idx);
-    if (!m_sphereVB.Create(device, verts.data(),
-                           static_cast<uint32_t>(verts.size() * sizeof(MeshVertex)),
-                           sizeof(MeshVertex)))
+    if (!m_sphereVB.Create(device, verts.data(), verts.size()))
         return false;
     if (!m_sphereIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size())))
         return false;
@@ -125,17 +143,26 @@ void ShadowBatcher::Shutdown()
 {
     m_instanceVB.Reset();
     m_instanceCapacity = 0;
+    m_instanceCursor   = 0;
     m_alphaSampler.Reset();
-    m_inputLayout.Reset();
+    m_cutoutLayout.Reset();
+    m_opaqueLayout.Reset();
 }
 
-bool ShadowBatcher::UploadInstances(ID3D11DeviceContext* ctx)
+bool ShadowBatcher::UploadInstances(ID3D11DeviceContext* ctx, uint32_t& outBaseInstance)
 {
     const uint32_t needed = static_cast<uint32_t>(m_instances.size());
+    if (needed == 0)
+    {
+        outBaseInstance = 0;
+        return true;
+    }
+
     if (needed > m_instanceCapacity)
     {
-        uint32_t capacity = (std::max)(m_instanceCapacity, 64u);
-        while (capacity < needed)
+        // Reserve room for several shadow passes so NO_OVERWRITE sub-allocation avoids stalls.
+        uint32_t capacity = (std::max)(m_instanceCapacity, 1024u);
+        while (capacity < needed * 2u)
             capacity *= 2;
 
         Microsoft::WRL::ComPtr<ID3D11Device> device;
@@ -149,6 +176,7 @@ bool ShadowBatcher::UploadInstances(ID3D11DeviceContext* ctx)
 
         m_instanceVB.Reset();
         m_instanceCapacity = 0;
+        m_instanceCursor   = 0;
         if (FAILED(device->CreateBuffer(&bd, nullptr, m_instanceVB.GetAddressOf())))
         {
             SE_LOG_ERROR("ShadowBatcher: instance VB (%u instances) creation failed", capacity);
@@ -157,11 +185,21 @@ bool ShadowBatcher::UploadInstances(ID3D11DeviceContext* ctx)
         m_instanceCapacity = capacity;
     }
 
+    const bool discard = (m_instanceCursor == 0 || m_instanceCursor + needed > m_instanceCapacity);
+    if (discard)
+        m_instanceCursor = 0;
+
     D3D11_MAPPED_SUBRESOURCE mapped = {};
-    if (FAILED(ctx->Map(m_instanceVB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+    const D3D11_MAP mapType = discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
+    if (FAILED(ctx->Map(m_instanceVB.Get(), 0, mapType, 0, &mapped)))
         return false;
-    std::memcpy(mapped.pData, m_instances.data(), m_instances.size() * sizeof(XMFLOAT4X4));
+
+    auto* dst = reinterpret_cast<XMFLOAT4X4*>(mapped.pData) + m_instanceCursor;
+    std::memcpy(dst, m_instances.data(), needed * sizeof(XMFLOAT4X4));
     ctx->Unmap(m_instanceVB.Get(), 0);
+
+    outBaseInstance = m_instanceCursor;
+    m_instanceCursor += needed;
     return true;
 }
 
@@ -177,6 +215,20 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
     m_instances.clear();
     m_visibleSpheres.clear();
 
+    const auto testBounds = [&](const AABB& bounds) {
+        if (!bounds.IsValid())
+            return true;
+        if (cfg.minCasterSize > 0.0f)
+        {
+            const float dx = bounds.max.x - bounds.min.x;
+            const float dy = bounds.max.y - bounds.min.y;
+            const float dz = bounds.max.z - bounds.min.z;
+            if ((std::max)({ dx, dy, dz }) < cfg.minCasterSize)
+                return false;
+        }
+        return cfg.skipNearPlane ? frustum.TestAABBNoNear(bounds) : frustum.TestAABB(bounds);
+    };
+
     const auto& meshes = casters.Meshes();
     const auto& subMeshBounds = casters.SubMeshBounds();
     for (uint32_t ci = 0; ci < static_cast<uint32_t>(meshes.size()); ++ci)
@@ -184,7 +236,7 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
         const ShadowCaster& caster = meshes[ci];
         if (!caster.mesh)
             continue;
-        if (caster.worldBounds.IsValid() && !frustum.TestAABB(caster.worldBounds))
+        if (!testBounds(caster.worldBounds))
             continue;
 
         const uint32_t count = caster.mesh->GetSubMeshCount();
@@ -197,7 +249,7 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
             if (count > 1)
             {
                 const AABB& sb = subMeshBounds[caster.firstSubMeshBounds + si];
-                if (sb.IsValid() && !frustum.TestAABB(sb))
+                if (!testBounds(sb))
                     continue;
             }
 
@@ -231,6 +283,8 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
 
     for (const ShadowSphereCaster& sphere : casters.Spheres())
     {
+        if (cfg.minCasterSize > 0.0f && sphere.radius * 2.0f < cfg.minCasterSize)
+            continue;
         AABB bounds;
         bounds.min = { sphere.position.x - sphere.radius,
                        sphere.position.y - sphere.radius,
@@ -238,7 +292,7 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
         bounds.max = { sphere.position.x + sphere.radius,
                        sphere.position.y + sphere.radius,
                        sphere.position.z + sphere.radius };
-        if (!frustum.TestAABB(bounds))
+        if (!(cfg.skipNearPlane ? frustum.TestAABBNoNear(bounds) : frustum.TestAABB(bounds)))
             continue;
         XMMATRIX model = XMMatrixScaling(sphere.radius, sphere.radius, sphere.radius) *
                          XMMatrixTranslation(sphere.position.x, sphere.position.y, sphere.position.z);
@@ -310,48 +364,49 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
         i = j;
     }
 
-    if (!UploadInstances(ctx))
+    uint32_t baseInstance = 0;
+    if (!UploadInstances(ctx, baseInstance))
         return 0;
 
-    ctx->IASetInputLayout(m_inputLayout.Get());
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     const UINT stride = sizeof(XMFLOAT4X4);
     const UINT offset = 0;
-    ctx->IASetVertexBuffers(1, 1, m_instanceVB.GetAddressOf(), &stride, &offset);
+    ctx->IASetVertexBuffers(2, 1, m_instanceVB.GetAddressOf(), &stride, &offset);
 
     uint32_t draws = 0;
 
-    // 1. Opaque pass: PS = nullptr on depth-only passes (2x hardware Z-only), CULL_BACK,
-    //    no per-submesh CB updates or SRV binds.
+    // 1. Opaque pass: position-only 12 B/vert stream 0, PS = nullptr (2x hardware Z-only),
+    //    CULL_BACK, no per-submesh CB updates or SRV binds.
     if (!m_opaqueGroups.empty() || sphereCount > 0)
     {
+        ctx->IASetInputLayout(m_opaqueLayout.Get());
         ctx->RSSetState(cfg.opaqueRS);
         ctx->VSSetShader(cfg.opaqueVS, nullptr, 0);
         ctx->PSSetShader(cfg.opaquePS, nullptr, 0);
 
-        const ShadowMaterialCBData opaqueMat = {};
-        m_materialCB.Update(ctx, opaqueMat);
-        m_materialCB.BindVS(ctx, 1);
-
         for (const OpaqueGroup& group : m_opaqueGroups)
         {
-            group.mesh->DrawSubMeshInstanced(ctx, group.subMesh, group.count, group.firstInstance);
+            group.mesh->DrawSubMeshPositionOnlyInstanced(ctx, group.subMesh, group.count,
+                                                         baseInstance + group.firstInstance);
             ++draws;
         }
         if (sphereCount > 0)
         {
-            m_sphereVB.Bind(ctx, 0);
+            m_sphereVB.BindPositionOnly(ctx);
             m_sphereIB.Bind(ctx);
-            ctx->DrawIndexedInstanced(m_sphereIB.GetCount(), sphereCount, 0, 0, sphereFirstInstance);
+            ctx->DrawIndexedInstanced(m_sphereIB.GetCount(), sphereCount, 0, 0,
+                                      baseInstance + sphereFirstInstance);
             ++draws;
         }
     }
 
-    // 2. Cutout / billboard pass: CULL_NONE, alpha-test PS bound only when alphaTest is true,
-    //    CB and albedo SRV rebound only when the material key changes.
+    // 2. Cutout / billboard pass: slot 0 pos + slot 1 attrs (UV0..2), CULL_NONE, alpha-test PS
+    //    bound only when alphaTest is true; cutout VS always bound so billboards read TexCoord2.
     if (!m_cutoutGroups.empty())
     {
+        ctx->IASetInputLayout(m_cutoutLayout.Get());
         ctx->RSSetState(cfg.cutoutRS);
+        ctx->VSSetShader(cfg.cutoutVS, nullptr, 0);
         ctx->PSSetSamplers(0, 1, m_alphaSampler.GetAddressOf());
 
         int boundAlphaTest = -1;
@@ -364,7 +419,6 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
             const int wantAlphaTest = group.mat.alphaTest ? 1 : 0;
             if (wantAlphaTest != boundAlphaTest)
             {
-                ctx->VSSetShader(group.mat.alphaTest ? cfg.cutoutVS : cfg.opaqueVS, nullptr, 0);
                 ctx->PSSetShader(group.mat.alphaTest ? cfg.cutoutPS : cfg.opaquePS, nullptr, 0);
                 boundAlphaTest = wantAlphaTest;
             }
@@ -394,15 +448,16 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
                 ctx->PSSetShaderResources(0, 1, &group.mat.albedo);
                 boundAlbedo = group.mat.albedo;
             }
-            group.mesh->DrawSubMeshInstanced(ctx, group.subMesh, group.count, group.firstInstance);
+            group.mesh->DrawSubMeshInstanced(ctx, group.subMesh, group.count,
+                                             baseInstance + group.firstInstance);
             ++draws;
         }
     }
 
-    // Unbind slot-1 instance VB and PS t0 so subsequent passes see clean state.
+    // Unbind slot-2 instance VB and PS t0 so subsequent passes see clean state.
     ID3D11Buffer* nullVB = nullptr;
     const UINT zero = 0;
-    ctx->IASetVertexBuffers(1, 1, &nullVB, &zero, &zero);
+    ctx->IASetVertexBuffers(2, 1, &nullVB, &zero, &zero);
     ID3D11ShaderResourceView* nullSRV = nullptr;
     ctx->PSSetShaderResources(0, 1, &nullSRV);
 

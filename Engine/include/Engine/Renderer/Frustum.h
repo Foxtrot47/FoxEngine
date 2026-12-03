@@ -45,12 +45,27 @@ struct Frustum
     // Returns true if the AABB is at least partially inside the frustum.
     bool TestAABB(const AABB& aabb) const
     {
+        return TestAABBImpl(aabb, false);
+    }
+
+    // Same as TestAABB but skips the near plane (plane 4), for pancaked
+    // directional shadow cascades where sunward casters clamp to z = 0.
+    bool TestAABBNoNear(const AABB& aabb) const
+    {
+        return TestAABBImpl(aabb, true);
+    }
+
+private:
+    bool TestAABBImpl(const AABB& aabb, bool skipNear) const
+    {
         using namespace DirectX;
         XMVECTOR mn = XMLoadFloat3(&aabb.min);
         XMVECTOR mx = XMLoadFloat3(&aabb.max);
 
         for (int i = 0; i < 6; ++i)
         {
+            if (skipNear && i == 4)
+                continue;
             XMVECTOR p = XMLoadFloat4(&planes[i]);
             // Find the AABB vertex most in the direction of the plane normal (p-vertex).
             XMVECTOR pv = XMVectorSelect(mn, mx,
@@ -62,6 +77,8 @@ struct Frustum
         }
         return true;
     }
+
+public:
 
     // True if the local-space AABB, placed by model, is at least partially inside.
     // An invalid (empty) AABB is treated as visible.

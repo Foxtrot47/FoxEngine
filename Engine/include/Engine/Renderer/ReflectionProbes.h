@@ -41,7 +41,7 @@ public:
     uint32_t     GetCount() const { return static_cast<uint32_t>(m_probes.size()); }
     const Probe& GetProbe(uint32_t index) const { return m_probes[index]; }
 
-    // Binds cube face (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z, PointShadowMap::FaceView
+    // Binds cube face (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z, LocalShadowAtlas::FaceView
     // order) with the shared depth buffer, both cleared, and a k_faceSize viewport.
     void BeginFace(ID3D11DeviceContext* ctx, int face);
     // Converts the captured cube to equirect and prefilters it into slice `probe`.

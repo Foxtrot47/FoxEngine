@@ -42,12 +42,14 @@ struct ShadowCaster
     const std::vector<ShadowSubMesh>* subMeshes = nullptr;
     // Start offset into ShadowCasterList::SubMeshBounds() when mesh->GetSubMeshCount() > 1.
     uint32_t                          firstSubMeshBounds = 0;
+    bool                              isStatic = true;
 };
 
 struct ShadowSphereCaster
 {
     DirectX::XMFLOAT3 position = {};
     float             radius = 1.0f;
+    bool              isStatic = false;
 };
 
 // Flat list of shadow casters with precomputed world-space AABBs so multi-cascade
@@ -60,14 +62,16 @@ public:
         m_meshes.clear();
         m_subMeshBounds.clear();
         m_spheres.clear();
+        m_staticHash = 14695981039346656037ull;
     }
 
     void AddMesh(const Mesh& mesh, DirectX::FXMMATRIX model,
-                 const std::vector<ShadowSubMesh>& subMeshes)
+                 const std::vector<ShadowSubMesh>& subMeshes, bool isStatic = true)
     {
         ShadowCaster caster;
         caster.mesh      = &mesh;
         caster.subMeshes = &subMeshes;
+        caster.isStatic  = isStatic;
         DirectX::XMStoreFloat4x4(&caster.model, model);
         if (mesh.GetBounds().IsValid())
             caster.worldBounds = Frustum::TransformAABB(mesh.GetBounds(), model);
@@ -87,22 +91,69 @@ public:
                         Frustum::TransformAABB(local, model);
             }
         }
+        if (isStatic)
+        {
+            const uintptr_t ptr = reinterpret_cast<uintptr_t>(&mesh);
+            HashBytes(&ptr, sizeof(ptr));
+            HashBytes(&caster.model, sizeof(caster.model));
+        }
         m_meshes.push_back(caster);
     }
 
-    void AddSphere(DirectX::XMFLOAT3 position, float radius)
+    void AddSphere(DirectX::XMFLOAT3 position, float radius, bool isStatic = false)
     {
-        m_spheres.push_back({ position, radius });
+        if (isStatic)
+        {
+            HashBytes(&position, sizeof(position));
+            HashBytes(&radius, sizeof(radius));
+        }
+        m_spheres.push_back({ position, radius, isStatic });
     }
+
+    // True if any dynamic (non-static) caster overlaps the given frustum.
+    bool HasDynamicInFrustum(const Frustum& frustum) const
+    {
+        for (const ShadowCaster& c : m_meshes)
+        {
+            if (c.isStatic || !c.mesh)
+                continue;
+            if (!c.worldBounds.IsValid() || frustum.TestAABB(c.worldBounds))
+                return true;
+        }
+        for (const ShadowSphereCaster& s : m_spheres)
+        {
+            if (s.isStatic)
+                continue;
+            AABB b;
+            b.min = { s.position.x - s.radius, s.position.y - s.radius, s.position.z - s.radius };
+            b.max = { s.position.x + s.radius, s.position.y + s.radius, s.position.z + s.radius };
+            if (frustum.TestAABB(b))
+                return true;
+        }
+        return false;
+    }
+
+    uint64_t StaticHash() const { return m_staticHash; }
 
     const std::vector<ShadowCaster>&       Meshes() const { return m_meshes; }
     const std::vector<AABB>&               SubMeshBounds() const { return m_subMeshBounds; }
     const std::vector<ShadowSphereCaster>& Spheres() const { return m_spheres; }
 
 private:
+    void HashBytes(const void* data, size_t size)
+    {
+        const auto* p = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < size; ++i)
+        {
+            m_staticHash ^= static_cast<uint64_t>(p[i]);
+            m_staticHash *= 1099511628211ull;
+        }
+    }
+
     std::vector<ShadowCaster>       m_meshes;
     std::vector<AABB>               m_subMeshBounds;
     std::vector<ShadowSphereCaster> m_spheres;
+    uint64_t                        m_staticHash = 14695981039346656037ull;
 };
 
 } // namespace SE

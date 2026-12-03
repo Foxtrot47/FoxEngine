@@ -23,6 +23,8 @@ struct ShadowPassConfig
     ID3D11RasterizerState* opaqueRS = nullptr; // CULL_BACK (+ depth bias if depth target)
     ID3D11RasterizerState* cutoutRS = nullptr; // CULL_NONE (+ same depth bias)
     DirectX::XMFLOAT4      facing   = {};      // w=0: direction toward light; w=1: light world pos
+    float                  minCasterSize = 0.0f; // world AABB max-extent threshold (0 = no small-caster cull)
+    bool                   skipNearPlane = false; // true for pancaked directional cascades
 };
 
 // Shared frustum-culling, state-sorting, and per-instance-VB draw executor for all shadow passes.
@@ -34,7 +36,11 @@ public:
     bool Init(ID3D11Device* device, ShaderLibrary& shaders);
     void Shutdown();
 
-    // Culls casters against frustum, uploads visible instance transforms once to vertex slot 1,
+    // Resets the dynamic instance VB ring cursor once per frame so multiple shadow
+    // passes sub-allocate with MAP_WRITE_NO_OVERWRITE instead of discarding every pass.
+    void BeginFrame() { m_instanceCursor = 0; }
+
+    // Culls casters against frustum, uploads visible instance transforms to vertex slot 1,
     // and issues instanced opaque then cutout/billboard draws.
     // Caller must already bind RTV/DSV, viewport, and b0 (ViewProj / LightPos).
     // Returns the number of DrawIndexedInstanced calls issued.
@@ -90,15 +96,17 @@ private:
         uint32_t          count = 0;
     };
 
-    bool UploadInstances(ID3D11DeviceContext* ctx);
+    bool UploadInstances(ID3D11DeviceContext* ctx, uint32_t& outBaseInstance);
 
-    Microsoft::WRL::ComPtr<ID3D11InputLayout>  m_inputLayout;
+    Microsoft::WRL::ComPtr<ID3D11InputLayout>  m_opaqueLayout;
+    Microsoft::WRL::ComPtr<ID3D11InputLayout>  m_cutoutLayout;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> m_alphaSampler;
     Microsoft::WRL::ComPtr<ID3D11Buffer>       m_instanceVB;
     uint32_t                                   m_instanceCapacity = 0;
+    uint32_t                                   m_instanceCursor   = 0;
 
     ConstantBuffer<ShadowMaterialCBData> m_materialCB;
-    VertexBuffer                         m_sphereVB;
+    SplitMeshVB                          m_sphereVB;
     IndexBuffer                          m_sphereIB;
 
     // Reusable per-pass scratch buffers (no steady-state allocations).

@@ -162,7 +162,47 @@ void TestOrthographicShadowVolume()
         }
         nearZ = farZ;
     }
-    Require(Near(shadows.GetSplitFar(0), -component.farZ / 3.0f, 0.01f), "ortho splits aren't linear");
+    Require(Near(shadows.GetSplitFar(0), -component.farZ * 0.5f, 0.01f), "ortho splits aren't linear");
+}
+
+void TestPerspectiveShadowStability()
+{
+    SE::CameraComponent component;
+    component.eye    = { 10.0f, 3.0f, -15.0f };
+    component.target = { 16.0f, 2.0f, -5.0f };
+    component.up     = { 0.0f, 1.0f, 0.0f };
+    component.nearZ  = 0.05f;
+    component.farZ   = 4000.0f;
+
+    SE::CascadedShadowMap a, b, c;
+    const XMFLOAT3 sunDir = { 0.4f, 0.7f, 0.55f };
+    const XMMATRIX proj   = component.GetProjectionMatrix(16.0f / 9.0f);
+    a.Update(sunDir, component.GetViewMatrix(), proj, component.nearZ, 950.0f);
+
+    // Rotating the camera must keep every cascade's world-space texel size identical.
+    component.target = { 2.0f, 0.5f, -9.0f };
+    b.Update(sunDir, component.GetViewMatrix(), proj, component.nearZ, 950.0f);
+    for (int i = 0; i < SE::CSM_NUM_CASCADES; ++i)
+        Require(Near(a.GetTexelWorld(i), b.GetTexelWorld(i), 1e-5f),
+                "cascade texel size changed under camera rotation");
+
+    // Translating the camera by a sub-texel offset must shift a fixed world point by
+    // an exact integer number of shadow-map texels (zero sub-texel crawl).
+    component.eye.x    += 0.37f; component.eye.z    -= 0.19f;
+    component.target.x += 0.37f; component.target.z -= 0.19f;
+    c.Update(sunDir, component.GetViewMatrix(), proj, component.nearZ, 950.0f);
+    const XMVECTOR probe = XMVectorSet(12.3f, 0.5f, -10.7f, 1.0f);
+    for (int i = 0; i < SE::CSM_NUM_CASCADES; ++i)
+    {
+        XMFLOAT3 ndcB, ndcC;
+        XMStoreFloat3(&ndcB, XMVector3TransformCoord(probe, b.GetCascadeVP(i)));
+        XMStoreFloat3(&ndcC, XMVector3TransformCoord(probe, c.GetCascadeVP(i)));
+        const float dTexX = (ndcC.x - ndcB.x) * 0.5f * 2048.0f;
+        const float dTexY = (ndcC.y - ndcB.y) * 0.5f * 2048.0f;
+        Require(std::fabs(dTexX - std::round(dTexX)) < 1e-2f &&
+                std::fabs(dTexY - std::round(dTexY)) < 1e-2f,
+                "shadow projection drifted by sub-texel amount under camera translation");
+    }
 }
 
 void TestZoomClampDoesNotOvershootPivot()
@@ -189,6 +229,7 @@ int main()
     TestOrthoPickRaysAreParallel();
     TestZoomClampDoesNotOvershootPivot();
     TestOrthographicShadowVolume();
+    TestPerspectiveShadowStability();
     std::puts("EditorCameraTests: all seven groups passed");
     return 0;
 }
