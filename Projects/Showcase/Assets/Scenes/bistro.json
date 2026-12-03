@@ -63,7 +63,7 @@
         "transform": {
           "position": [0, 0, 0],
           "rotationDegrees": [0, 0, 0],
-          "scale": [31.25, 31.25, 31.25]
+          "scale": [1, 1, 1]
         },
         "meshRenderer": {
           "mesh": "Assets/Bistro/BistroExterior.fbx",
@@ -80,7 +80,7 @@
         "transform": {
           "position": [0, 0, 0],
           "rotationDegrees": [0, 0, 0],
-          "scale": [31.25, 31.25, 31.25]
+          "scale": [1, 1, 1]
         },
         "meshRenderer": {
           "mesh": "Assets/Bistro/BistroInterior.fbx",
