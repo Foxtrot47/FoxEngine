@@ -37,8 +37,8 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no n
 
 1. `ForwardPipeline::Begin()` → caches view/proj, extracts frustum
 2. `SubmitMesh()` → frustum cull the mesh, then each submesh's own AABB; push one queue item per visible submesh (sort depth = its bounds centre)
-3. `Flush()` → opaque/cutout submeshes submitted ≥ 4 times with identical GPU bindings (same mesh, submesh, MaterialCB bytes, textures, alpha mode, permutation) draw first as one `DrawIndexedInstanced` each (transforms in VS t29); the rest sort (opaque front-to-back, transparent back-to-front), bind per-draw state, draw. Shadow passes cull mesh then submesh AABBs against each cascade/face/spot frustum and never instance
-4. Post-process chain: **SSAO → Volumetric Fog → TAA/FSR → Motion Blur → Bloom → FXAA → ToneMap → Present**
+3. `Flush()` → opaque/cutout submeshes submitted ≥ 4 times with identical GPU bindings (same mesh, submesh, MaterialCB bytes, textures, alpha mode, permutation) draw first as one `DrawIndexedInstanced` each (transforms in VS t29); the rest sort (opaque front-to-back, transparent back-to-front), bind per-draw state, draw. Shadow passes cull mesh then submesh AABBs via `ShadowBatcher` (instanced opaque 12 B/vert position-only `PS = nullptr` fast-Z, then two-sided cutout/billboard)
+4. Post-process chain: **Contact Shadows → SSAO → Volumetric Fog → TAA/FSR → Motion Blur → Bloom → FXAA → ToneMap → Present**
 
 ### Key Classes
 
@@ -47,10 +47,11 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no n
 | `Renderer` | D3D11 device, swap chain, surface management |
 | `ForwardPipeline` | PBR shading, vertex layout, transform/material CBs, render queue |
 | `LightEnvironment` | Directional + point light state (b1, b2 cbuffers) |
-| `ShadowMap` | Directional light depth pass |
-| `PointShadowMap` | Cube depth map (6-face) for point lights |
-| `CascadedShadowMap` | 4-cascade directional shadow mapping |
-| `SpotLight` | Spot light with cone angle + shadow map |
+| `CascadedShadowMap` | Stabilized 4-cascade `D16_UNORM` directional CSM (bounding-sphere texel snap, pancaking, `512²` probe-capture mode) |
+| `LocalShadowAtlas` | Unified `2048²` `D32_FLOAT` Reversed-Z local shadow atlas (spot + up to 8 point lights, hardware PCF, frustum culling, static tile caching) |
+| `ShadowBatcher` | Shared instanced shadow draw executor (position-only `PS = nullptr` fast-Z opaque vs cutout/billboard, `MAP_WRITE_NO_OVERWRITE` ring, far small-caster cull) |
+| `ContactShadows` | Near-field screen-space contact shadows ray-marched along `LightDir`, scaled by RT1 direct-sun fraction (`settings.shadows.contactShadows`, Lua `fox.graphics.contact_shadows`) |
+| `SpotLight` | Spot light cone/attenuation parameters (b5; shadow tile in `LocalShadowAtlas`) |
 | `VolumetricFog` | Single-scattering fog, god rays, IBL ambient |
 | `MotionBlur` | Velocity-buffer motion blur (tile/neighbour max, depth-aware gather); level `settings.motionBlur`, Lua `fox.graphics.motion_blur` |
 | `Bloom` | Dual Kawase blur chain |
@@ -75,9 +76,9 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no n
 |------|------|----------|
 | b0 | TransformCB | Model, View, Projection, PrevModel, ViewProjNoJitter, PrevViewProj (row_major), InstanceBase, UseInstances (1: Model/PrevModel from the t29 instance buffer at `InstanceBase + SV_InstanceID`) |
 | b1 | LightCB | LightDir, IBLIntensity, LightColor, CameraPos, LightViewProj (bound to VS and PS: billboards face `CameraPos`) |
-| b2 | PointLightCB | PointLight[8] (pos, radius, color), NumPointLights |
+| b2 | PointLightCB | PointLight[8] (pos, radius, color, per-face atlas tile indices), NumPointLights |
 | b3 | MaterialCB | AlbedoTint, RoughnessScale, Metallic, Unlit, DebugShadow, AlphaCutoff, emissive, workflow, OcclusionStrength, per-slot UV set/scale/offset (`SlotST`, `SlotUVA/B`, UV set 3 = world X/Z), slot flags, tint/detail params (`TintParams.w` = `1 / detailAlbedoNeutral` overlay neutral), terrain layer scales and params (`TerrainScale`, `TerrainParams`, `TerrainParams2`, `TerrainST`), clearcoat params (`Clearcoat`, `ClearcoatST`, `ClearcoatUV`), `BillboardParams` (x = 1 cylindrical billboard, read by the VS; b3 is bound to VS and PS) (`MaterialParamsCBData` mirrors it, size asserted) |
-| b4 | ForwardShadowCB | NumPointShadowCasters, PointShadowBias, FrameIndex, CutoutDitherWidth (temporal cutout dither) |
+| b4 | ForwardShadowCB | FrameIndex, CutoutDitherWidth (temporal cutout dither) |
 | b9 | ReflectionProbeCB | ProbeCenter[8], ProbeExtents[8] (xyz half extents, w blendDistance), ProbeInfo (x count, y mip count) |
 
 ### Texture Slots (Basic.hlsl)
@@ -89,7 +90,8 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no n
 | t2 | Normal map |
 | t3 | Directional shadow map |
 | t4 | Diffuse irradiance |
-| t5–t6 | Point shadow cube maps |
+| t5 | Unified Reversed-Z local shadow atlas (`Texture2D`, spot + point tiles, hardware PCF on s2) |
+| t6 | Local shadow tile metadata (`StructuredBuffer<LocalShadowTile>`, VP/UV rect/bias per tile) |
 | t7 | Metallic map |
 | t9 | Emissive map |
 | t10 | Prefiltered specular environment |
@@ -223,7 +225,7 @@ Gameplay loop: edit the script → `FoxProject check` → `FoxProject test` → 
 ## Design Decisions
 
 ### Forward-Only Rendering
-No deferred pass. All geometry in a single HDR forward pass into `m_forwardHDR_RT` (R16G16B16A16_FLOAT). MRT output: RT0 = HDR color, RT1 = view-space normal + roughness (for SSAO and later temporal effects).
+No deferred pass. All geometry in a single HDR forward pass into `m_forwardHDR_RT` (R16G16B16A16_FLOAT). MRT output: RT0 = HDR color, RT1 = view-space normal (xyz) + direct-sun luminance fraction (w, for `ContactShadows`), RT2 = UV velocity (for TAA/FSR/MotionBlur).
 
 ### PBR / IBL
 - Cook-Torrance BRDF: GGX NDF, Smith-Schlick geometry, Schlick Fresnel
