@@ -1,7 +1,7 @@
 // Shadow depth pass — renders to a depth texture from the light's perspective.
-// Per-instance world matrices arrive in vertex slot 1 (WORLD0..3).
-// Default permutation is opaque depth-only (bound with PS = nullptr for 2x fast-Z);
-// SHADOW_ALPHA_TEST=1 adds UV transform + cutout clip().
+// Default permutation is opaque position-only (slot 0: 12 B/vert + slot 2: WORLD0..3,
+// bound with PS = nullptr for 2x hardware fast-Z and ~6.3x lower VS vertex bandwidth).
+// SHADOW_ALPHA_TEST=1 adds slot 1 UVs for billboard expansion and cutout clip().
 #include "Billboard.hlsli"
 
 cbuffer ShadowTransformCB : register(b0)
@@ -27,9 +27,11 @@ SamplerState g_alphaSampler: register(s0);
 struct VSIn
 {
     float3 Position  : POSITION;
+#if SHADOW_ALPHA_TEST
     float2 TexCoord  : TEXCOORD0;
     float2 TexCoord1 : TEXCOORD1;
     float2 TexCoord2 : TEXCOORD2;
+#endif
     float4 World0    : WORLD0;
     float4 World1    : WORLD1;
     float4 World2    : WORLD2;
@@ -49,11 +51,13 @@ VSOut VS_Main(VSIn input)
     VSOut o;
     float4x4 worldMat = float4x4(input.World0, input.World1, input.World2, input.World3);
     float4 world = mul(float4(input.Position, 1.0f), worldMat);
+#if SHADOW_ALPHA_TEST
     if (Billboard > 0.5f)
     {
         const float3 toward = Facing.w > 0.5f ? Facing.xyz - world.xyz : Facing.xyz;
         world.xyz = BillboardExpand(world.xyz, BillboardFacing(toward).right, input.TexCoord2);
     }
+#endif
     o.pos = mul(world, ShadowViewProj);
 #if SHADOW_ALPHA_TEST
     float2 baseUV = AlbedoUVSet > 2.5f ? world.xz

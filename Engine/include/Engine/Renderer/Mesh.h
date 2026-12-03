@@ -24,6 +24,37 @@ struct MeshVertex
     uint32_t color = 0xFFFFFFFFu;            // COLOR0 (RGBA8 UNORM, R in low byte)
 };
 
+// GPU split streams built from MeshVertex at upload time:
+//   Stream 0 (12 B): position only — opaque shadow passes fetch only this (~6.3x less BW).
+//   Stream 1 (64 B): shading attributes (normals, UVs, tangents, colour) for lit & cutout passes.
+struct MeshVertexPos
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+struct MeshVertexAttrs
+{
+    float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+    float u = 0.0f,  v = 0.0f;
+    float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+    float bx = 0.0f, by = 0.0f, bz = 0.0f;
+    float u1 = 0.0f, v1 = 0.0f;
+    float u2 = 0.0f, v2 = 0.0f;
+    uint32_t color = 0xFFFFFFFFu;
+};
+static_assert(sizeof(MeshVertexPos) == 12, "MeshVertexPos must be 12 bytes");
+static_assert(sizeof(MeshVertexAttrs) == 64, "MeshVertexAttrs must be 64 bytes");
+
+// Paired GPU vertex buffers for Stream 0 (position) and Stream 1 (attributes).
+struct SplitMeshVB
+{
+    VertexBuffer pos;
+    VertexBuffer attr;
+
+    bool Create(ID3D11Device* device, const MeshVertex* verts, size_t count);
+    void Bind(ID3D11DeviceContext* ctx) const;
+    void BindPositionOnly(ID3D11DeviceContext* ctx) const;
+};
+
 // Per-submesh material as extracted from the source file.
 enum class AlphaMode : uint8_t { Opaque, Cutout, Transparent };
 
@@ -155,9 +186,12 @@ public:
     bool Upload(ID3D11Device* device, MeshSourceData&& source);
     void Draw(ID3D11DeviceContext* ctx) const;
     void DrawSubMesh(ID3D11DeviceContext* ctx, uint32_t index) const;
-    // Draws instanceCount instances of the submesh (optional startInstance for per-instance VB).
+    // Draws instanceCount instances of the submesh (both streams: slot 0 pos + slot 1 attrs).
     void DrawSubMeshInstanced(ID3D11DeviceContext* ctx, uint32_t index, uint32_t instanceCount,
                               uint32_t startInstance = 0) const;
+    // Draws instanceCount instances binding ONLY Stream 0 (12 B/vert position-only for opaque shadows).
+    void DrawSubMeshPositionOnlyInstanced(ID3D11DeviceContext* ctx, uint32_t index,
+                                          uint32_t instanceCount, uint32_t startInstance = 0) const;
 
     uint32_t         GetSubMeshCount() const { return static_cast<uint32_t>(m_subMeshes.size()); }
     const SubMeshInfo& GetSubMeshInfo(uint32_t index) const { return m_subMeshes[index].info; }
@@ -169,10 +203,10 @@ public:
 private:
     struct SubMesh
     {
-        VertexBuffer vb;
-        IndexBuffer  ib;
-        SubMeshInfo  info;
-        AABB         bounds;
+        SplitMeshVB vb;
+        IndexBuffer ib;
+        SubMeshInfo info;
+        AABB        bounds;
     };
     std::vector<SubMesh> m_subMeshes;
     std::string          m_directory;

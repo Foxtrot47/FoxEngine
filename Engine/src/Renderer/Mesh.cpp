@@ -410,6 +410,36 @@ bool Mesh::Import(const char* path, MeshSourceData& output,
         : ImportAssimp(path, output, progress, error);
 }
 
+bool SplitMeshVB::Create(ID3D11Device* device, const MeshVertex* verts, size_t count)
+{
+    if (!verts || count == 0)
+        return false;
+    std::vector<MeshVertexPos>   positions(count);
+    std::vector<MeshVertexAttrs> attrs(count);
+    for (size_t i = 0; i < count; ++i)
+    {
+        const MeshVertex& v = verts[i];
+        positions[i] = { v.x, v.y, v.z };
+        attrs[i]     = { v.nx, v.ny, v.nz, v.u, v.v, v.tx, v.ty, v.tz,
+                         v.bx, v.by, v.bz, v.u1, v.v1, v.u2, v.v2, v.color };
+    }
+    return pos.Create(device, positions.data(),
+                      static_cast<uint32_t>(count * sizeof(MeshVertexPos)), sizeof(MeshVertexPos)) &&
+           attr.Create(device, attrs.data(),
+                       static_cast<uint32_t>(count * sizeof(MeshVertexAttrs)), sizeof(MeshVertexAttrs));
+}
+
+void SplitMeshVB::Bind(ID3D11DeviceContext* ctx) const
+{
+    pos.Bind(ctx, 0);
+    attr.Bind(ctx, 1);
+}
+
+void SplitMeshVB::BindPositionOnly(ID3D11DeviceContext* ctx) const
+{
+    pos.Bind(ctx, 0);
+}
+
 bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source)
 {
     m_subMeshes.clear();
@@ -418,9 +448,7 @@ bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source)
     {
         SubMesh sm;
         if (input.vertexCount == 0 || input.indexCount == 0 ||
-            !sm.vb.Create(device, source.vertices.data() + input.firstVertex,
-                          static_cast<uint32_t>(input.vertexCount * sizeof(MeshVertex)),
-                          sizeof(MeshVertex)) ||
+            !sm.vb.Create(device, source.vertices.data() + input.firstVertex, input.vertexCount) ||
             !sm.ib.Create(device, source.indices.data() + input.firstIndex, input.indexCount))
             return false;
         sm.info = std::move(input.material);
@@ -455,6 +483,15 @@ void Mesh::DrawSubMeshInstanced(ID3D11DeviceContext* ctx, uint32_t index, uint32
 {
     const SubMesh& sm = m_subMeshes[index];
     sm.vb.Bind(ctx);
+    sm.ib.Bind(ctx);
+    ctx->DrawIndexedInstanced(sm.ib.GetCount(), instanceCount, 0, 0, startInstance);
+}
+
+void Mesh::DrawSubMeshPositionOnlyInstanced(ID3D11DeviceContext* ctx, uint32_t index,
+                                            uint32_t instanceCount, uint32_t startInstance) const
+{
+    const SubMesh& sm = m_subMeshes[index];
+    sm.vb.BindPositionOnly(ctx);
     sm.ib.Bind(ctx);
     ctx->DrawIndexedInstanced(sm.ib.GetCount(), instanceCount, 0, 0, startInstance);
 }
