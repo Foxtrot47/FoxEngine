@@ -789,10 +789,14 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
             })
         .ReadOnly("forward", "fox.Vec3", "Unit look direction.",
             [&ctx] { return FromFloat3(CameraForward(RequireCamera(ctx))); })
-        .ReadOnly("right", "fox.Vec3", "Unit right direction (horizontal).",
+        .ReadOnly("right", "fox.Vec3", "Unit right direction (horizontal unless look_at was given an up).",
             [&ctx] {
-                const double yaw = CameraYaw(RequireCamera(ctx)) * k_degToRad;
-                return ScriptVec3{ std::cos(yaw), 0.0, -std::sin(yaw) };
+                const CameraComponent& camera = RequireCamera(ctx);
+                const XMFLOAT3 forward = CameraForward(camera);
+                XMFLOAT3 right;
+                XMStoreFloat3(&right, XMVector3Normalize(XMVector3Cross(
+                    XMLoadFloat3(&camera.up), XMLoadFloat3(&forward))));
+                return FromFloat3(right);
             })
         .Property("yaw", "number", "Degrees.",
             [&ctx] { return CameraYaw(RequireCamera(ctx)); },
@@ -817,14 +821,29 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
             [&ctx](double value) { RequireCamera(ctx).farZ = Clamped(value, 1e-3, 1e7, "fox.camera.far"); })
         .Function("set_rotation", "(yaw: number, pitch: number) -> nil", "Sets the look direction in degrees.",
             [&ctx](double yaw, double pitch) { SetCameraAngles(RequireCamera(ctx), yaw, pitch); })
-        .Function("look_at", "(target: fox.Vec3) -> nil", "Turns the camera towards a world-space point.",
-            [&ctx](const ScriptVec3& target) {
+        .Function("look_at", "(target: fox.Vec3, up?: fox.Vec3) -> nil",
+            "Turns the camera towards a world-space point. With `up` the camera rolls\n"
+            "so that direction is its up (a camera riding a banked or pitched body);\n"
+            "without it the horizon stays level.",
+            [&ctx](const ScriptVec3& target, sol::optional<ScriptVec3> up) {
                 CameraComponent& camera = RequireCamera(ctx);
                 const XMFLOAT3 point = ToFloat3(target);
                 XMFLOAT3 direction;
                 XMStoreFloat3(&direction, XMVectorSubtract(XMLoadFloat3(&point), XMLoadFloat3(&camera.eye)));
                 if (std::abs(direction.x) + std::abs(direction.y) + std::abs(direction.z) < 1e-6f)
                     return;
+                if (up)
+                {
+                    const XMVECTOR forward = XMVector3Normalize(XMLoadFloat3(&direction));
+                    const XMFLOAT3 upDir = ToFloat3(*up);
+                    const XMVECTOR upVec = XMLoadFloat3(&upDir);
+                    const float sideways = XMVectorGetX(XMVector3LengthSq(XMVector3Cross(upVec, forward)));
+                    if (XMVector3IsInfinite(upVec) || XMVector3IsNaN(upVec) || !(sideways >= 1e-8f))
+                        Raise("fox.camera.look_at: up must be a finite vector not parallel to the view direction");
+                    XMStoreFloat3(&camera.target, XMVectorAdd(XMLoadFloat3(&camera.eye), forward));
+                    XMStoreFloat3(&camera.up, XMVector3Normalize(upVec));
+                    return;
+                }
                 double yaw = 0.0, pitchDown = 0.0;
                 DirectionAngles(direction, yaw, pitchDown);
                 SetCameraAngles(camera, yaw, -pitchDown);

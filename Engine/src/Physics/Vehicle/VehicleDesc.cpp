@@ -473,6 +473,19 @@ void ReadDifferential(const json& j, VehicleDesc& out)
     out.differential.coastLock = d.value("coastLock", out.differential.coastLock);
 }
 
+void ReadSteeringWheel(const json& j, VehicleDesc& out)
+{
+    if (!j.contains("visual"))
+        return;
+    const json& visual = j.at("visual");
+    if (!visual.contains("steeringWheel"))
+        return;
+    const json& sw = visual.at("steeringWheel");
+    out.steeringWheel.position    = ReadVec3(sw, "position", out.steeringWheel.position);
+    out.steeringWheel.axis        = ReadVec3(sw, "axis", out.steeringWheel.axis);
+    out.steeringWheel.maxAngleDeg = sw.value("maxAngleDeg", out.steeringWheel.maxAngleDeg);
+}
+
 } // namespace
 
 bool LoadVehicleDesc(const std::string& path, VehicleDesc& out, std::string* error)
@@ -498,6 +511,7 @@ bool LoadVehicleDesc(const std::string& path, VehicleDesc& out, std::string* err
         if (!ReadEngine(j, out, path, error) || !ReadGearbox(j, out, path, error))
             return false;
         ReadDifferential(j, out);
+        ReadSteeringWheel(j, out);
     }
     catch (const json::exception& e)
     {

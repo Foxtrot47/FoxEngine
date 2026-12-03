@@ -12,7 +12,13 @@
   "visual": {
     "body": "body.gltf",
     "wheels": { "fl": "wheel_fl.gltf", "fr": "wheel_fr.gltf", "rl": "wheel_rl.gltf", "rr": "wheel_rr.gltf" },
-    "spindles": { "fl": "spindle_fl.gltf", "fr": "spindle_fr.gltf", "rl": "spindle_rl.gltf", "rr": "spindle_rr.gltf" }
+    "spindles": { "fl": "spindle_fl.gltf", "fr": "spindle_fr.gltf", "rl": "spindle_rl.gltf", "rr": "spindle_rr.gltf" },
+    "steeringWheel": {
+      "mesh": "steering_wheel.gltf",
+      "position": [-0.3000, 0.7330, 0.1820],
+      "axis": [0.0, -0.1889, 0.9820],
+      "maxAngleDeg": 135
+    }
   },
   "chassis": {
     "mass": 1332,
@@ -21,7 +27,7 @@
   },
   "aero": "aero.json",
   "audio": "Audio/audio.json",
-  "cameras": { "driver": [-0.30, 0.95, -0.1], "bumper": [0.0, 0.55, 2.25] },
+  "cameras": { "driver": [-0.30, 0.95, -0.22], "bumper": [0.0, 0.55, 2.25] },
   "mirrors": [
     { "name": "center", "position": [0.050, 1.050, 0.215], "normal": [-0.173, 0.038, -0.984], "aim": [-0.331, -0.118, -0.936], "size": [0.334, 0.052], "resolution": 1024,
       "outline": [[-0.167,0.01], [-0.167,-0.007], [-0.166,-0.013], [-0.165,-0.016], [-0.162,-0.018], [-0.157,-0.019], [-0.131,-0.021], [-0.087,-0.024], [-0.044,-0.026], [0.0,-0.026], [0.044,-0.026], [0.087,-0.024], [0.131,-0.021], [0.145,-0.019], [0.147,-0.017], [0.149,-0.016], [0.149,-0.013], [0.15,-0.007], [0.15,0.01], [0.149,0.016], [0.147,0.02], [0.145,0.021], [0.131,0.023], [0.087,0.025], [0.044,0.026], [-0.0,0.026], [-0.044,0.026], [-0.087,0.024], [-0.131,0.022], [-0.157,0.021], [-0.162,0.02], [-0.166,0.016]] },

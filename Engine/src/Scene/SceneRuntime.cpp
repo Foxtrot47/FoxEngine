@@ -1523,6 +1523,13 @@ void SceneRuntime::ForEachVehicleMeshInstance(Fn& fn) const
             fn(instance);
         };
         submit(vehicle->body, chassis, prevChassis);
+        if (vehicle->steeringWheel.mesh)
+        {
+            const XMMATRIX swLocal = vehicle->vehicle->GetSteeringWheelLocalMatrix();
+            const XMMATRIX prevSwLocal = vehicle->prevWheelsValid
+                ? XMLoadFloat4x4(&vehicle->prevSteeringWheelLocal) : swLocal;
+            submit(vehicle->steeringWheel, swLocal * chassis, prevSwLocal * prevChassis);
+        }
         for (int w = 0; w < VehicleDesc::WheelCount; ++w)
         {
             const XMMATRIX wheelLocal = vehicle->vehicle->GetWheelLocalMatrix(w);
@@ -1783,6 +1790,7 @@ void SceneRuntime::RecordPrevTransforms()
     {
         XMStoreFloat4x4(&vehicle->prevChassisWorld, vehicle->transform->GetWorldMatrix());
         vehicle->prevChassisValid = true;
+        XMStoreFloat4x4(&vehicle->prevSteeringWheelLocal, vehicle->vehicle->GetSteeringWheelLocalMatrix());
         for (int w = 0; w < VehicleDesc::WheelCount; ++w)
         {
             XMStoreFloat4x4(&vehicle->prevWheelLocal[w], vehicle->vehicle->GetWheelLocalMatrix(w));

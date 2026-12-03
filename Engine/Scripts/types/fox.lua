@@ -728,7 +728,7 @@ function fox.world.find(name) end
 ---@class fox.camera
 ---@field position fox.Vec3 Eye position; moving keeps the look direction.
 ---@field forward fox.Vec3 Unit look direction.
----@field right fox.Vec3 Unit right direction (horizontal).
+---@field right fox.Vec3 Unit right direction (horizontal unless look_at was given an up).
 ---@field yaw number Degrees.
 ---@field pitch number Degrees above the horizon.
 ---@field fov number Vertical field of view in degrees (1..170).
@@ -742,10 +742,13 @@ fox.camera = {}
 ---@return nil
 function fox.camera.set_rotation(yaw, pitch) end
 
----Turns the camera towards a world-space point.
+---Turns the camera towards a world-space point. With `up` the camera rolls
+---so that direction is its up (a camera riding a banked or pitched body);
+---without it the horizon stays level.
 ---@param target fox.Vec3
+---@param up? fox.Vec3
 ---@return nil
-function fox.camera.look_at(target) end
+function fox.camera.look_at(target, up) end
 
 ---World-space ray (origin, unit direction) through a game-view pixel, for picking.
 ---@param x number
@@ -875,6 +878,7 @@ fox.lighting = {}
 ---@field position fox.Vec3 Chassis origin in world space.
 ---@field forward fox.Vec3 Unit forward direction on the ground plane.
 ---@field yaw number Heading in degrees (yaw turns +Z toward +X).
+---@field pitch number Chassis pitch in degrees, positive nose up (the slope under the car, plus suspension dive and squat).
 ---@field speed number Signed speed along the chassis forward axis, m/s.
 ---@field rpm number Engine speed.
 ---@field limiter_rpm number Rev limiter engine speed from the definition.
@@ -890,6 +894,7 @@ fox.lighting = {}
 ---@field traction_control boolean Traction control (on by default).
 ---@field abs boolean Anti-lock brakes (on by default).
 ---@field onboard_sound boolean True while the camera rides one of the car's camera mounts (driver, bumper): the engine plays its inside sound bank head-locked, as LMU's onboard cameras do. False (default) for every other camera, which hears the outside bank in 3D.
+---@field steering_wheel number Visual steering wheel turn in -1..1 (+ = right/clockwise). Updated by set_input, or set directly by the car script.
 fox.Vehicle = {}
 
 ---Driver controls for the next physics step: pedals 0..1, steer -1..1
@@ -921,10 +926,11 @@ function fox.Vehicle:select_gear(gear) end
 ---@return nil
 function fox.Vehicle:reset(position, yaw) end
 
----World-space eye position and forward of the definition's camera mount
----("driver" or "bumper"); the forward follows the chassis pitch. Raises
----when the definition has no such mount.
+---World-space eye position, forward and up of the definition's camera mount
+---("driver" or "bumper"); forward and up follow the chassis pitch and roll.
+---Raises when the definition has no such mount.
 ---@param name string
+---@return fox.Vec3
 ---@return fox.Vec3
 ---@return fox.Vec3
 function fox.Vehicle:camera_mount(name) end

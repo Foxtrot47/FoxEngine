@@ -258,12 +258,14 @@ public:
         TransformComponent*      transform = nullptr; // vehicle origin, physics-driven
         std::vector<VehicleMirror> mirrors;
         VehiclePart              body;
+        VehiclePart              steeringWheel; // optional
         std::array<VehiclePart, VehicleDesc::WheelCount> wheels;   // suspension, steering, spin
         std::array<VehiclePart, VehicleDesc::WheelCount> spindles; // suspension, steering; optional
         // Previous chassis and wheel transforms for per-object motion vectors
         // (TAA). Wheel rotation is part of the matrix, so spinning wheels need
         // their own previous pose instead of reusing this frame's.
         DirectX::XMFLOAT4X4 prevChassisWorld = {};
+        DirectX::XMFLOAT4X4 prevSteeringWheelLocal = {};
         std::array<DirectX::XMFLOAT4X4, VehicleDesc::WheelCount> prevWheelLocal = {};
         std::array<DirectX::XMFLOAT4X4, VehicleDesc::WheelCount> prevSpindleLocal = {};
         bool                prevChassisValid = false;
@@ -639,8 +641,8 @@ private:
         bool              hasSound = false;
         DirectX::XMFLOAT3 groundPosition = {};
         float             yawDeg = 0.0f;
-        // Body, wheels, then spindles; operations of absent optional parts stay Idle.
-        std::array<MeshAddOperation, 1 + 2 * VehicleDesc::WheelCount> meshes;
+        // Body, wheels, spindles, then steering wheel; operations of absent optional parts stay Idle.
+        std::array<MeshAddOperation, 2 + 2 * VehicleDesc::WheelCount> meshes;
     };
     std::unique_ptr<PendingVehicle> m_pendingVehicle;
     std::string                     m_vehicleSpawnError;

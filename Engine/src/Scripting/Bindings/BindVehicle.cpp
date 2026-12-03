@@ -97,6 +97,13 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 const ScriptVec3 forward = Forward(*RequireVehicle(ctx, self, "fox.Vehicle.yaw").transform);
                 return std::atan2(forward.x, forward.z) * k_radToDeg;
             })
+        .ReadOnly("pitch", "number", "Chassis pitch in degrees, positive nose up (the slope under the car, plus suspension dive and squat).",
+            [&ctx](const ScriptVehicle& self) {
+                XMFLOAT3 forward;
+                XMStoreFloat3(&forward, XMVector3Normalize(
+                    RequireVehicle(ctx, self, "fox.Vehicle.pitch").transform->GetWorldMatrix().r[2]));
+                return std::asin(std::clamp(static_cast<double>(forward.y), -1.0, 1.0)) * k_radToDeg;
+            })
         .ReadOnly("speed", "number", "Signed speed along the chassis forward axis, m/s.",
             [&ctx](const ScriptVehicle& self) {
                 return static_cast<double>(RequireVehicle(ctx, self, "fox.Vehicle.speed")
@@ -184,6 +191,18 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             [&ctx](const ScriptVehicle& self, bool value) {
                 RequireVehicle(ctx, self, "fox.Vehicle.onboard_sound").onboardListener = value;
             })
+        .Property("steering_wheel", "number",
+            "Visual steering wheel turn in -1..1 (+ = right/clockwise). Updated by\n"
+            "set_input, or set directly by the car script.",
+            [&ctx](const ScriptVehicle& self) {
+                return static_cast<double>(
+                    RequireVehicle(ctx, self, "fox.Vehicle.steering_wheel").vehicle->GetSteeringWheel());
+            },
+            [&ctx](const ScriptVehicle& self, double value) {
+                const float clamped = static_cast<float>(
+                    ClampValue(value, -1.0, 1.0, "fox.Vehicle.steering_wheel"));
+                RequireVehicle(ctx, self, "fox.Vehicle.steering_wheel").vehicle->SetSteeringWheel(clamped);
+            })
         .Method("set_input", "(throttle: number, brake: number, steer: number, handbrake?: number) -> nil",
             "Driver controls for the next physics step: pedals 0..1, steer -1..1\n"
             "(+ = right). Held until changed.",
@@ -226,10 +245,10 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 const float heading = static_cast<float>(yaw.value_or(instance.transform->eulerDeg.y));
                 instance.vehicle->Reset(ground, heading);
             })
-        .Method("camera_mount", "(name: string) -> fox.Vec3, fox.Vec3",
-            "World-space eye position and forward of the definition's camera mount\n"
-            "(\"driver\" or \"bumper\"); the forward follows the chassis pitch. Raises\n"
-            "when the definition has no such mount.",
+        .Method("camera_mount", "(name: string) -> fox.Vec3, fox.Vec3, fox.Vec3",
+            "World-space eye position, forward and up of the definition's camera mount\n"
+            "(\"driver\" or \"bumper\"); forward and up follow the chassis pitch and roll.\n"
+            "Raises when the definition has no such mount.",
             [&ctx](const ScriptVehicle& self, const std::string& name) {
                 const SceneRuntime::VehicleInstance& instance = RequireVehicle(ctx, self, "fox.Vehicle.camera_mount");
                 const auto mount = instance.cameraMounts.find(name);
@@ -237,10 +256,11 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                     Raise("fox.Vehicle.camera_mount: '%s' is not a camera mount of this vehicle "
                           "(its definition's \"cameras\" block names \"driver\" and \"bumper\")", name.c_str());
                 const XMMATRIX world = instance.transform->GetWorldMatrix();
-                XMFLOAT3 position, forward;
+                XMFLOAT3 position, forward, up;
                 XMStoreFloat3(&position, XMVector3Transform(XMLoadFloat3(&mount->second), world));
                 XMStoreFloat3(&forward, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0, 0, 1, 0), world)));
-                return std::make_tuple(FromFloat3(position), FromFloat3(forward));
+                XMStoreFloat3(&up, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0, 1, 0, 0), world)));
+                return std::make_tuple(FromFloat3(position), FromFloat3(forward), FromFloat3(up));
             })
         .Operator(sol::meta_function::to_string, "",
             [&ctx](const ScriptVehicle& self) {

@@ -20,6 +20,7 @@ namespace {
 struct VehicleVisual
 {
     std::string                                      bodyMesh;
+    std::string                                      steeringWheelMesh; // optional, modelled around pivot
     std::array<std::string, VehicleDesc::WheelCount> wheelMeshes;   // modelled around the wheel center
     std::array<std::string, VehicleDesc::WheelCount> spindleMeshes; // same origin; empty when absent
     std::string                                      sound;         // FoxVehicleSound file; empty when absent
@@ -51,6 +52,8 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
         if (visual.contains("spindles"))
             for (int w = 0; w < VehicleDesc::WheelCount; ++w)
                 out.spindleMeshes[w] = resolve(visual.at("spindles").at(k_wheelKeys[w]));
+        if (visual.contains("steeringWheel"))
+            out.steeringWheelMesh = resolve(visual.at("steeringWheel").at("mesh"));
         if (j.contains("audio"))
             out.sound = resolve(j.at("audio"));
         if (j.contains("cameras"))
@@ -218,6 +221,8 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
         if (!visual.spindleMeshes[w].empty())
             started &= pending->meshes[1 + VehicleDesc::WheelCount + w].Start(visual.spindleMeshes[w], cache);
     }
+    if (!visual.steeringWheelMesh.empty())
+        started &= pending->meshes[1 + 2 * VehicleDesc::WheelCount].Start(visual.steeringWheelMesh, cache);
     if (!started)
     {
         m_vehicleSpawnError = "Could not start importing the meshes of " + vehiclePath;
@@ -322,6 +327,7 @@ void SceneRuntime::PumpVehicleSpawn()
         takePart(1 + w, instance->wheels[w]);
         takePart(1 + VehicleDesc::WheelCount + w, instance->spindles[w]);
     }
+    takePart(1 + 2 * VehicleDesc::WheelCount, instance->steeringWheel);
 
     Entity* entity = world.GetScene().CreateEntity(pending.desc.name);
     instance->entity = entity->GetID();

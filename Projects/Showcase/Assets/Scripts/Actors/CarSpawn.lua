@@ -14,12 +14,14 @@
 -- drive_camera (C, right stick click) cycles chase, bumper, driver and two
 -- track-side cameras.
 
-local k_steerRefSpeed  = 18.0  -- m/s where the assisted lock halves
-local k_steerRatePad   = 6.0   -- full-lock fractions per second
-local k_steerRateKeys  = 2.5
+local k_steerRefSpeed      = 18.0  -- m/s where the assisted lock halves
+local k_steerStiffnessPad  = 10.0  -- 1/s: how fast steering follows the thumbstick
+local k_steerStiffnessKeys = 6.0   -- 1/s: how fast steering follows keyboard input
 local k_reverseDelay   = 0.25  -- s held at standstill before engaging reverse
 local k_standstill     = 1.0   -- m/s
 local k_cameraStiffness = 9.0  -- 1/s
+local k_slopeStiffness = 3.0  -- 1/s: how fast the chase camera follows the road slope
+local k_headStiffness  = 14.0  -- 1/s: how fast an onboard view follows the chassis roll
 
 local CarSpawn = fox.actor {
     components = {
@@ -110,13 +112,35 @@ function CarSpawn.trackside_expired(spot, car_position, car_forward, spec)
     return offset:dot(car_forward) < -spec.pass or offset:length() > spec.max
 end
 
+-- Onboard views tilt with the chassis (banking, body roll, kerbs) like a
+-- driver's head does, a little damped so suspension chatter does not shake
+-- the horizon. Moves `current` towards `target` (unit up vectors).
+function CarSpawn.smooth_up(current, target, dt)
+    local blend = 1 - math.exp(-dt * k_headStiffness)
+    return (current + (target - current) * blend):normalized()
+end
+
+-- Tilts a chassis view about the chassis right axis: negative degrees look
+-- down. Returns the new forward and up.
+function CarSpawn.pitch_view(forward, up, degrees)
+    local c, s = math.cos(math.rad(degrees)), math.sin(math.rad(degrees))
+    return (forward * c + up * s):normalized(), (up * c - forward * s):normalized()
+end
+
+-- Forward and up of a view along the ground direction `dir` on a slope of
+-- `pitch` degrees (positive uphill).
+function CarSpawn.slope_frame(dir, pitch)
+    local c, s = math.cos(math.rad(pitch)), math.sin(math.rad(pitch))
+    return dir * c + vec3(0, s, 0), vec3(0, c, 0) - dir * s
+end
+
 -- Camera modes, cycled with drive_camera. `mount` modes follow a camera mount
 -- of the vehicle definition; `spot` modes are fixed track-side cameras (long
 -- lenses, to judge the sound over distance and the fly-by Doppler).
 local k_cameraModes = {
     { label = "Chase" },
     { label = "Bumper", mount = "bumper", fov = 70 },
-    { label = "Driver", mount = "driver", fov = 65 },
+    { label = "Driver", mount = "driver", fov = 60},
     { label = "Trackside", fov = 35,
       spot = { ahead = 90, side = 12, height = 1.6, pass = 45, max = 260 } },
     { label = "Far trackside", fov = 16,
@@ -175,6 +199,7 @@ function CarSpawn:on_update(dt)
     throttle, brake = self:resolve_reverse(car, throttle, brake, dt)
     car:set_input(throttle, brake, self.steer,
                   fox.input.action_down("drive_handbrake") and 1 or 0)
+    car.steering_wheel = self.steer
 end
 
 function CarSpawn:handle_driver_actions(car)
@@ -209,6 +234,8 @@ function CarSpawn:cycle_camera(car)
     self.camera_mode = mode
     self.camera_spot = nil
     self.camera_dir = nil
+    self.camera_up = nil
+    self.camera_pitch = nil
     fox.camera.fov = k_cameraModes[mode].fov or self.base_fov or fox.camera.fov
 end
 
@@ -220,8 +247,8 @@ function CarSpawn:update_steering(car, pad, dt)
     local using_stick = math.abs(stick) > math.abs(keys) * 0.5
     local lock = 1 / (1 + math.abs(car.speed) / k_steerRefSpeed)
     local target = (using_stick and stick or keys) * lock
-    local rate = using_stick and k_steerRatePad or k_steerRateKeys
-    self.steer = CarSpawn.approach(self.steer, target, dt * rate)
+    local stiffness = using_stick and k_steerStiffnessPad or k_steerStiffnessKeys
+    self.steer = self.steer + (target - self.steer) * (1 - math.exp(-dt * stiffness))
 end
 
 -- Automatic: holding the brake at a standstill selects reverse, where the
@@ -268,7 +295,7 @@ function CarSpawn:update_camera(dt, car)
     local mode = k_cameraModes[self.camera_mode]
     car.onboard_sound = mode.mount ~= nil
     if mode.mount then
-        self:update_mounted_camera(car, mode)
+        self:update_mounted_camera(dt, car, mode)
     elseif mode.spot then
         self:update_trackside_camera(car, mode.spot)
     else
@@ -276,12 +303,17 @@ function CarSpawn:update_camera(dt, car)
     end
 end
 
--- Bumper and driver cameras ride the chassis and pitch with it; both hear the
--- inside sound bank (onboard_sound), as in LMU.
-function CarSpawn:update_mounted_camera(car, mode)
-    local position, forward = car:camera_mount(mode.mount)
+-- Bumper and driver cameras ride the chassis and pitch and roll with it; both
+-- hear the inside sound bank (onboard_sound), as in LMU.
+function CarSpawn:update_mounted_camera(dt, car, mode)
+    local position, forward, up = car:camera_mount(mode.mount)
+    if mode.pitch then
+        forward, up = CarSpawn.pitch_view(forward, up, mode.pitch)
+    end
+    -- First frame of the view (or after a mode switch) starts on the chassis up.
+    self.camera_up = self.camera_up and CarSpawn.smooth_up(self.camera_up, up, dt) or up
     fox.camera.position = position
-    fox.camera.look_at(position + forward * 20)
+    fox.camera.look_at(position + forward * 20, self.camera_up)
 end
 
 -- Fixed track-side camera: it waits beside the road ahead of the car, follows
@@ -324,9 +356,20 @@ function CarSpawn:update_chase_camera(dt, car)
     local dir = self.camera_dir
     local car_position = car.position
 
-    fox.camera.position = car_position - dir * self.camera_distance + vec3(0, self.camera_height, 0)
+    -- The camera sits in the road's slope frame, so on a hill the car keeps its
+    -- place in the picture and the road ahead stays in view. The slope is the
+    -- chassis pitch, low-passed so crests and dips ease in instead of snapping.
+    local pitch = car.pitch
+    if not self.camera_pitch then
+        self.camera_pitch = pitch
+    else
+        self.camera_pitch = self.camera_pitch + (pitch - self.camera_pitch) * (1 - math.exp(-dt * k_slopeStiffness))
+    end
+    local forward, up = CarSpawn.slope_frame(dir, self.camera_pitch)
+
+    fox.camera.position = car_position - forward * self.camera_distance + up * self.camera_height
     -- Aim past the car so the road ahead stays in view over the wing.
-    fox.camera.look_at(car_position + dir * self.camera_look_ahead + vec3(0, 0.8, 0))
+    fox.camera.look_at(car_position + forward * self.camera_look_ahead + up * 0.8)
 end
 
 function CarSpawn:on_gui()

@@ -204,6 +204,9 @@ public:
                     AddMesh(resolve(visual.at(part).at(k_wheelKeys[w]).get<std::string>()),
                             { path, "/visual/" + std::string(part) + "/" + k_wheelKeys[w], true });
             }
+            if (visual.contains("steeringWheel"))
+                AddMesh(resolve(visual.at("steeringWheel").at("mesh").get<std::string>()),
+                        { path, "/visual/steeringWheel/mesh", true });
             if (root.contains("audio"))
                 AddVehicleSound(resolve(root.at("audio").get<std::string>()), path);
         }

@@ -81,8 +81,10 @@ public:
               RigidBodyComponent* body, std::string* error = nullptr);
     void Shutdown();
 
-    void SetInput(const VehicleInput& input) { m_input = input; }
+    void SetInput(const VehicleInput& input) { m_input = input; m_steeringWheel = input.steer; }
     const VehicleInput& GetInput() const { return m_input; }
+    void SetSteeringWheel(float steer) { m_steeringWheel = steer; }
+    float GetSteeringWheel() const { return m_steeringWheel; }
 
     // Shifting interrupts drive for the gearbox shift time.
     void ShiftUp();
@@ -110,6 +112,8 @@ public:
     DirectX::XMMATRIX GetWheelLocalMatrix(int wheel) const;
     // Upright pose: the wheel pose without spin (brake calipers).
     DirectX::XMMATRIX GetSpindleLocalMatrix(int wheel) const;
+    // Steering wheel pose in vehicle space (pivot + rotation around column axis).
+    DirectX::XMMATRIX GetSteeringWheelLocalMatrix() const;
 
     void OnPhysicsStep(PhysicsWorld& world, float dt) override;
 
@@ -210,6 +214,7 @@ private:
     AeroForces m_aeroForces;
 
     VehicleInput     m_input;
+    float            m_steeringWheel = 0.0f; // -1..1, + = right (clockwise)
     VehicleTelemetry m_telemetry;
     bool  m_automatic   = true;
     int   m_gear        = 1;

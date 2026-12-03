@@ -85,15 +85,23 @@ struct VehicleDesc
         float coastLock  = 0.2f;  // ... per N*m of braking (overrun) input
     };
 
-    std::string  name;
-    Chassis      chassis;
-    AeroParams   aero;
+    struct SteeringWheel
+    {
+        DirectX::XMFLOAT3 position    = {};                   // pivot in vehicle space
+        DirectX::XMFLOAT3 axis        = { 0.0f, 0.0f, 1.0f }; // column axis in vehicle space (+Z forward)
+        float             maxAngleDeg = 270.0f;               // wheel angle at full steer (+/- 1)
+    };
+
+    std::string   name;
+    Chassis       chassis;
+    AeroParams    aero;
     std::array<Wheel, WheelCount> wheels;
-    Axle         front;
-    Axle         rear;
-    Engine       engine;
-    Gearbox      gearbox;
-    Differential differential;
+    Axle          front;
+    Axle          rear;
+    Engine        engine;
+    Gearbox       gearbox;
+    Differential  differential;
+    SteeringWheel steeringWheel;
 
     const Axle& AxleOf(int wheel) const { return wheel < RearLeft ? front : rear; }
 };

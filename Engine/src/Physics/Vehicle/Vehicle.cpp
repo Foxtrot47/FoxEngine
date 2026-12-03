@@ -159,6 +159,7 @@ void Vehicle::ResetState()
     m_tcFactor    = 1.0f;
     m_absFactor   = { 1.0f, 1.0f, 1.0f, 1.0f };
     m_prevVelocity = {};
+    m_steeringWheel = 0.0f;
     m_telemetry = VehicleTelemetry{};
 }
 
@@ -727,6 +728,17 @@ XMMATRIX Vehicle::GetSpindleLocalMatrix(int wheel) const
 XMMATRIX Vehicle::GetWheelLocalMatrix(int wheel) const
 {
     return XMMatrixRotationX(m_wheels[wheel].spinAngle) * GetSpindleLocalMatrix(wheel);
+}
+
+XMMATRIX Vehicle::GetSteeringWheelLocalMatrix() const
+{
+    const auto& sw = m_desc.steeringWheel;
+    const XMVECTOR axis = XMLoadFloat3(&sw.axis);
+    const float lenSq = XMVectorGetX(XMVector3LengthSq(axis));
+    const XMMATRIX rot = lenSq > 1e-6f
+        ? XMMatrixRotationAxis(XMVector3Normalize(axis), -m_steeringWheel * XMConvertToRadians(sw.maxAngleDeg))
+        : XMMatrixIdentity();
+    return rot * XMMatrixTranslation(sw.position.x, sw.position.y, sw.position.z);
 }
 
 } // namespace SE
