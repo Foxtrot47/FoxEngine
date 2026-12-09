@@ -593,6 +593,8 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
 
     for (const std::string& path : ListFilesRecursive(SE::EnginePath("Engine/Shaders").generic_string()))
         set.Add(path, fs::path(path).lexically_relative(engineRoot).generic_string());
+    for (const std::string& path : ListFilesRecursive(SE::EnginePath("Engine/Textures").generic_string()))
+        set.Add(path, fs::path(path).lexically_relative(engineRoot).generic_string());
     const std::string stubDirectory = SE::EnginePath(SE::ScriptSystem::k_apiStubPath).parent_path().generic_string() + "/";
     std::vector<std::string> scripts;
     for (const std::string& path : ListFilesRecursive(SE::EnginePath("Engine/Scripts").generic_string()))

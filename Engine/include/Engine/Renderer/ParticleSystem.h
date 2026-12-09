@@ -83,7 +83,8 @@ public:
     // GPU compute update — dispatches emit + simulate on the GPU
     void Update(ID3D11DeviceContext* ctx, float dt);
 
-    // Indirect draw of all alive particles
+    // Indirect draw of all alive particles. Lit particles are written at
+    // preExposure, unlit (self-lit) ones at selfLitScale (ToneMap::SelfLitScale).
     void Render(ID3D11DeviceContext* ctx,
                 const DirectX::XMMATRIX& view,
                 const DirectX::XMMATRIX& proj,
@@ -92,7 +93,9 @@ public:
                 float nearZ = 0.1f, float farZ = 500.0f,
                 DirectX::XMFLOAT3 lightDirection = { 0.0f, 1.0f, 0.0f },
                 DirectX::XMFLOAT3 lightColor = { 1.0f, 1.0f, 1.0f },
-                float ambientIntensity = 0.25f);
+                float ambientIntensity = 0.25f,
+                float preExposure = 1.0f,
+                float selfLitScale = 1.0f);
 
     ParticleEmitterConfig config;
     bool enabled = true;
@@ -150,6 +153,9 @@ private:
         float lightingInfluence;
         DirectX::XMFLOAT3 lightColor;
         float ambientIntensity;
+        float preExposure;
+        float selfLitScale;
+        float _pad3[2];
     };
 
     DirectX::XMFLOAT3 m_worldPos = { 0, 0, 0 };

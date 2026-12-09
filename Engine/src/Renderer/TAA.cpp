@@ -55,7 +55,8 @@ void TAA::Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneRT,
                 ID3D11ShaderResourceView* depthSRV,
                 ID3D11ShaderResourceView* velocitySRV,
                 DirectX::XMMATRIX invViewProj,
-                DirectX::XMMATRIX prevViewProj)
+                DirectX::XMMATRIX prevViewProj,
+                float historyScale)
 {
     const uint32_t w = sceneRT.GetWidth(), h = sceneRT.GetHeight();
 
@@ -67,6 +68,7 @@ void TAA::Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneRT,
     cb.blendFactor = blendFactor;
     cb.reset       = m_historyValid ? 0.0f : 1.0f;
     cb.clampGamma  = clampGamma;
+    cb.historyScale = historyScale;
     m_cb.Update(ctx, cb);
     m_cb.BindPS(ctx, 0);
 

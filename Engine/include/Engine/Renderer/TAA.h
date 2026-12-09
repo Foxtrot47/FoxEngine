@@ -25,11 +25,14 @@ public:
     // Call once per frame before building the projection matrix.
     DirectX::XMFLOAT2 NextJitter(uint32_t width, uint32_t height);
 
+    // historyScale rescales last frame's history to this frame's pre-exposure
+    // (pre-exposure now / then).
     void Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneRT,
                ID3D11ShaderResourceView* depthSRV,
                ID3D11ShaderResourceView* velocitySRV,
                DirectX::XMMATRIX invViewProj,
-               DirectX::XMMATRIX prevViewProj);
+               DirectX::XMMATRIX prevViewProj,
+               float historyScale = 1.0f);
 
     // Discard accumulated history (scene load, teleport, toggle).
     void ResetHistory() { m_historyValid = false; }
@@ -48,7 +51,8 @@ private:
         float blendFactor;
         float reset;
         float clampGamma;
-        float _pad[3];
+        float historyScale;
+        float _pad[2];
     };
 
     const ShaderPermutation*   m_perm = nullptr;

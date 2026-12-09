@@ -1,3 +1,14 @@
+// Environment prefiltering (EnvironmentLighting). Source is an equirectangular HDR
+// panorama with a mip chain; output texels are equirect directions.
+//   Mode 0: GGX specular prefilter. Filtered importance sampling (GPU Gems 3, ch. 20):
+//           each sample reads the source mip whose texel solid angle matches the
+//           sample's, so small bright sources (moon, lamps, sun) integrate smoothly
+//           instead of turning into fireflies at high roughness.
+//   Mode 1: diffuse irradiance / PI, the exact cosine convolution over every texel of
+//           a <= 128-wide source mip (no sampling noise, energy exact for HDR night skies).
+//   Mode 2: split-sum BRDF LUT.
+// Rotation (cos, sin) turns the source about +Y and Intensity scales it, so the
+// skybox and every derived map share one environment radiance.
 Texture2D Source : register(t0);
 SamplerState LinearSampler : register(s0);
 
@@ -7,6 +18,10 @@ cbuffer FilterCB : register(b0)
     int Mode;
     int SampleCount;
     float SourceMipCount;
+    float RotationCos;
+    float RotationSin;
+    float Intensity;
+    float OutputWidth;
 };
 
 struct VSOutput { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
@@ -48,6 +63,18 @@ float2 DirectionToUV(float3 d)
                   0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI);
 }
 
+// World direction -> source panorama direction (SkyboxRenderer uses the same rotation).
+float3 ToSource(float3 d)
+{
+    return float3(RotationCos * d.x + RotationSin * d.z, d.y,
+                  -RotationSin * d.x + RotationCos * d.z);
+}
+
+float3 SampleSource(float3 worldDir, float lod)
+{
+    return Source.SampleLevel(LinearSampler, DirectionToUV(ToSource(worldDir)), lod).rgb * Intensity;
+}
+
 float3 TangentSampleToWorld(float3 sampleDir, float3 n)
 {
     float3 up = abs(n.y) < 0.999 ? float3(0, 1, 0) : float3(1, 0, 0);
@@ -63,6 +90,14 @@ float3 ImportanceGGX(float2 xi, float roughness, float3 n)
     float cosTheta = sqrt((1.0 - xi.y) / (1.0 + (a * a - 1.0) * xi.y));
     float sinTheta = sqrt(saturate(1.0 - cosTheta * cosTheta));
     return normalize(TangentSampleToWorld(float3(cos(phi) * sinTheta, sin(phi) * sinTheta, cosTheta), n));
+}
+
+float DistributionGGX(float ndoth, float roughness)
+{
+    float a = max(roughness * roughness, 0.001);
+    float a2 = a * a;
+    float d = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d);
 }
 
 float GeometrySchlick(float ndotv, float roughness)
@@ -94,31 +129,71 @@ float2 IntegrateBRDF(float ndotv, float roughness)
     return float2(a, b) / SampleCount;
 }
 
+// Exact cosine-weighted average radiance over the hemisphere around n (irradiance / PI),
+// summed over every texel of the first source mip at most 128 texels wide.
+float3 ConvolveIrradiance(float3 n)
+{
+    float w0, h0, mips;
+    Source.GetDimensions(0, w0, h0, mips);
+    uint mip = 0;
+    float w = w0, h = h0;
+    [loop] while (w > 128.0 && mip + 1 < (uint)mips)
+    {
+        ++mip;
+        w = max(1.0, floor(w * 0.5));
+        h = max(1.0, floor(h * 0.5));
+    }
+
+    float3 sum = 0;
+    float weight = 0;
+    [loop] for (uint y = 0; y < (uint)h; ++y)
+    {
+        float latitude = (0.5 - (y + 0.5) / h) * PI;
+        float cosLat = cos(latitude), sinLat = sin(latitude);
+        // Equirect texel solid angle is proportional to cos(latitude).
+        [loop] for (uint x = 0; x < (uint)w; ++x)
+        {
+            float longitude = ((x + 0.5) / w - 0.5) * 2.0 * PI;
+            float3 srcDir = float3(cosLat * cos(longitude), sinLat, cosLat * sin(longitude));
+            // Source direction -> world direction (inverse of ToSource).
+            float3 worldDir = float3(RotationCos * srcDir.x - RotationSin * srcDir.z, srcDir.y,
+                                     RotationSin * srcDir.x + RotationCos * srcDir.z);
+            float cosTheta = dot(worldDir, n);
+            if (cosTheta > 0.0)
+            {
+                float wgt = cosTheta * cosLat;
+                sum += Source.Load(int3(x, y, mip)).rgb * wgt;
+                weight += wgt;
+            }
+        }
+    }
+    return sum / max(weight, 1e-6) * Intensity;
+}
+
 float4 PS_Main(VSOutput input) : SV_TARGET
 {
     if (Mode == 2)
         return float4(IntegrateBRDF(saturate(input.uv.x), saturate(1.0 - input.uv.y)), 0, 1);
 
     float3 n = UVToDirection(input.uv);
-    float3 sum = 0;
-    float weight = 0;
     if (Mode == 1)
+        return float4(ConvolveIrradiance(n), 1);
+
+    float srcW, srcH;
+    Source.GetDimensions(srcW, srcH);
+    float maxLod = SourceMipCount - 1.0;
+    if (SampleCount <= 1)
     {
-        [loop] for (uint i = 0; i < (uint)SampleCount; ++i)
-        {
-            float2 xi = Hammersley(i, SampleCount);
-            float phi = 2.0 * PI * xi.x;
-            float cosTheta = sqrt(1.0 - xi.y);
-            float sinTheta = sqrt(xi.y);
-            float3 l = TangentSampleToWorld(float3(cos(phi) * sinTheta, sin(phi) * sinTheta, cosTheta), n);
-            float sourceLod = min(2.0, SourceMipCount - 1.0);
-            sum += Source.SampleLevel(LinearSampler, DirectionToUV(l), sourceLod).rgb;
-        }
-        return float4(sum / SampleCount, 1);
+        // Mirror mip: box-downsample the source to the output resolution (no aliasing
+        // of stars or lamp pixels when a 4K panorama feeds a 512-wide map).
+        float lod = clamp(log2(max(srcW / max(OutputWidth, 1.0), 1.0)), 0.0, maxLod);
+        return float4(SampleSource(n, lod), 1);
     }
 
-    if (SampleCount <= 1)
-        return float4(Source.SampleLevel(LinearSampler, input.uv, 0).rgb, 1);
+    // Average solid angle of a mip-0 source texel; scaled by cos(latitude) per sample.
+    float texelSolidAngle = (2.0 * PI / srcW) * (PI / srcH);
+    float3 sum = 0;
+    float weight = 0;
     float3 v = n;
     [loop] for (uint j = 0; j < (uint)SampleCount; ++j)
     {
@@ -127,7 +202,13 @@ float4 PS_Main(VSOutput input) : SV_TARGET
         float ndotl = saturate(dot(n, l));
         if (ndotl > 0)
         {
-            sum += Source.SampleLevel(LinearSampler, DirectionToUV(l), Roughness * (SourceMipCount - 1.0)).rgb * ndotl;
+            // n = v, so pdf(l) = D * NdotH / (4 VdotH) = D / 4.
+            float ndoth = saturate(dot(n, h));
+            float pdf = DistributionGGX(ndoth, Roughness) * 0.25;
+            float sampleSolidAngle = 1.0 / (SampleCount * pdf + 1e-6);
+            float cosLat = max(sqrt(saturate(1.0 - l.y * l.y)), 1e-3);
+            float lod = 0.5 * log2(sampleSolidAngle / (texelSolidAngle * cosLat)) + 1.0;
+            sum += SampleSource(l, clamp(lod, 0.0, maxLod)) * ndotl;
             weight += ndotl;
         }
     }

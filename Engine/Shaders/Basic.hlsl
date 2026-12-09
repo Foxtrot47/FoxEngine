@@ -7,7 +7,7 @@
 //            t26=clearcoat, t27=clearcoat roughness, t28=reflection probe array
 //            s0=sampler, s1=shadowSampler(cmp), s2=cubeSampler
 // FOX_TERRAIN=1 (layered terrain permutation) replaces albedo, roughness and normal sampling.
-// VS reads b1 (CameraPos) and b3 (BillboardParams) for cylindrical billboards.
+// VS reads b1 (CameraPos) and b3 (ExtraParams) for cylindrical billboards.
 
 #ifndef FOX_TERRAIN
 #define FOX_TERRAIN 0
@@ -81,14 +81,18 @@ cbuffer MaterialCB : register(b3)
     float4 Clearcoat;      // x factor, y roughness, z maskFromAlbedoAlpha, w hasTextures bitmask (1 coat, 2 rough)
     float4 ClearcoatST[2]; // 0 coat, 1 coat roughness: xy scale, zw offset
     float4 ClearcoatUV;    // x coat uv set, y coat-roughness uv set
-    float4 BillboardParams; // x = 1 cylindrical billboard (VS: TexCoord2 is the card offset), yzw unused
+    float4 ExtraParams; // x = 1 cylindrical billboard (VS: TexCoord2 is the card offset), y emissive exposure weight, zw unused
 };
 
+// Per-frame forward parameters.
 cbuffer ForwardShadowCB : register(b4)
 {
     float FrameIndex;         // dither animation step for cutout coverage
     float CutoutDitherWidth;  // 0 disables the dithered cutout threshold
-    float2 _forwardShadowPad;
+    float PreExposure;        // lit output = radiance * PreExposure (ToneMap pre-exposure)
+    float EnvDecode;          // 1 / storage scale of the global IBL maps (t4, t10)
+    float SelfLitRefExposure; // emissive exposure weighting starts above this exposure
+    float3 _forwardShadowPad;
 };
 
 struct SpotLightEntry
@@ -129,7 +133,7 @@ cbuffer ReflectionProbeCB : register(b9)
 {
     float4 ProbeCenter[8];
     float4 ProbeExtents[8];  // xyz half extents, w blendDistance
-    float4 ProbeInfo;        // x count, y mip count
+    float4 ProbeInfo;        // x count, y mip count, z radiance scale (sky now / at capture)
 };
 
 // Unified Reversed-Z local shadow atlas tile metadata (LocalShadowAtlas::TileGPU).
@@ -217,7 +221,7 @@ PSIn VS_Main(VSIn input)
     float4 world     = mul(float4(input.Position, 1.0f), model);
     float4 prevWorld = mul(float4(input.Position, 1.0f), prevModel);
     float3x3 m3      = (float3x3)model;
-    if (BillboardParams.x > 0.5f)
+    if (ExtraParams.x > 0.5f)
     {
         // Turn the card about +Y toward the camera; last frame's base uses this frame's facing.
         const BillboardFrame frame = BillboardFacing(CameraPos - world.xyz);
@@ -344,7 +348,7 @@ float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness)
     float envW, envH, envMips;
     g_prefilteredEnv.GetDimensions(0, envW, envH, envMips);
     float3 envColor = g_prefilteredEnv.SampleLevel(
-        g_sampler, DirToEnvUV(R), roughness * (envMips - 1.0f)).rgb;
+        g_sampler, DirToEnvUV(R), roughness * (envMips - 1.0f)).rgb * EnvDecode;
 
     int probeCount = (int)ProbeInfo.x;
     if (probeCount > 0)
@@ -379,7 +383,7 @@ float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness)
             probeSum /= weightSum;
             weightSum = 1.0f;
         }
-        envColor = probeSum + (1.0f - weightSum) * envColor;
+        envColor = probeSum * ProbeInfo.z + (1.0f - weightSum) * envColor;
     }
     if (PlanarEnabled > 0.5f)
     {
@@ -391,15 +395,16 @@ float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness)
         float confidence = edge.x * edge.y * saturate(PlanarStrength);
         float planarW, planarH, planarMips;
         g_planarReflection.GetDimensions(0, planarW, planarH, planarMips);
+        // Rendered this frame, already pre-exposed.
         float3 planar = g_planarReflection.SampleLevel(
-            g_sampler, reflectedUV, roughness * (planarMips - 1.0f)).rgb;
+            g_sampler, reflectedUV, roughness * (planarMips - 1.0f)).rgb / max(PreExposure, 1e-8f);
         envColor = lerp(envColor, planar, confidence);
     }
     return envColor;
 }
 
 // IBL ambient:
-//   Diffuse  — samples the panorama at max mip in the normal direction (approximate irradiance).
+//   Diffuse  — cosine-convolved irradiance of the global environment.
 //   Specular — split-sum approximation: prefiltered env × BRDF(NdotV, roughness).
 float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,
            float roughness, float metallic, float3 F0)
@@ -408,8 +413,7 @@ float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,
     float3 F    = F_SchlickRoughness(NdotV, F0, roughness);
     float3 kD   = (1.0f - F) * (1.0f - metallic);
 
-    // Diffuse: sample panorama at its maximum mip level (approximate average irradiance).
-    float3 irradiance = g_irradiance.SampleLevel(g_sampler, DirToEnvUV(N), 0).rgb;
+    float3 irradiance = g_irradiance.SampleLevel(g_sampler, DirToEnvUV(N), 0).rgb * EnvDecode;
     float irradianceLuma = dot(irradiance, float3(0.2126f, 0.7152f, 0.0722f));
     irradiance = lerp(irradianceLuma.xxx, irradiance, saturate(DiffuseIBLSaturation));
     float3 diffuse    = kD * irradiance * albedo * IBLIntensity;
@@ -683,7 +687,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
 #endif
     // Flip normals on double-sided backfaces so Fresnel/IBL/lighting shade the inside properly.
     // Billboards already compute a camera-facing normal in the VS.
-    float  faceSign = (isFrontFace || BillboardParams.x > 0.5f) ? 1.0f : -1.0f;
+    float  faceSign = (isFrontFace || ExtraParams.x > 0.5f) ? 1.0f : -1.0f;
     float3 N        = normalize(mul(tbn_n, TBN)) * faceSign;
 
     float3 V        = normalize(CameraPos - input.WorldPos);
@@ -823,7 +827,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     float NdotLg = dot(gN, L);
     if (ReceiveShadows > 0.5f && DebugLightMode <= 0.5f)
     {
-        if (NdotLg <= 0.0f && BillboardParams.x <= 0.5f)
+        if (NdotLg <= 0.0f && ExtraParams.x <= 0.5f)
         {
             // Geometric back-faces are self-shadowed (prevents normal-map light leaks).
             shadow = 0.0f;
@@ -920,7 +924,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     // Billboard foliage: wrapped (half-Lambert) diffuse stands in for sunlight
     // passing through the leaves, so cards facing away from the sun are not
     // black. Equal to Lambert when the card faces the sun; never below it.
-    if (BillboardParams.x > 0.5f)
+    if (ExtraParams.x > 0.5f)
     {
         float wrap = saturate(dot(N, L) * 0.5f + 0.5f);
         sunTerm += LightColor * albedo.rgb * (1.0f - metallic) / PI * (wrap - NdotL);
@@ -944,7 +948,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         float ptShadow = 1.0f;
         if (ReceiveShadows > 0.5f)
         {
-            if (dot(gN, PL) <= 0.0f && BillboardParams.x <= 0.5f)
+            if (dot(gN, PL) <= 0.0f && ExtraParams.x <= 0.5f)
             {
                 ptShadow = (PointLights[i].ShadowTiles0.x >= 0 || PointLights[i].ShadowTiles0.y >= 0 ||
                             PointLights[i].ShadowTiles0.z >= 0 || PointLights[i].ShadowTiles0.w >= 0 ||
@@ -987,7 +991,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
                 float spotShadow = 1.0f;
                 if (ReceiveShadows > 0.5f && sl.ShadowTile >= 0)
                 {
-                    if (dot(gN, SL) <= 0.0f && BillboardParams.x <= 0.5f)
+                    if (dot(gN, SL) <= 0.0f && ExtraParams.x <= 0.5f)
                         spotShadow = 0.0f;
                     else
                         spotShadow = SampleLocalShadowVogelPCF(
@@ -1023,11 +1027,17 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         return o;
     }
 
-    // Emissive contribution (added directly to HDR color, feeds into bloom)
+    // Emissive contribution (added directly to HDR color, feeds into bloom). Above the
+    // self-lit reference exposure only (P / ref)^weight of the extra exposure reaches
+    // it (ToneMap::SelfLitScale), so lamps do not bloom over a dark frame.
     float3 emissive = g_emissive.Sample(g_sampler, SlotUV(SLOT_EMISSIVE, input)).rgb;
     float emissiveSum = emissive.r + emissive.g + emissive.b;
     if (emissiveSum > 0.001f)
-        color += emissive * EmissiveColor * EmissiveIntensity;
+    {
+        float overRef = PreExposure / max(SelfLitRefExposure, 1e-8f);
+        float selfLit = overRef > 1.0f ? pow(overRef, saturate(ExtraParams.y) - 1.0f) : 1.0f;
+        color += emissive * EmissiveColor * (EmissiveIntensity * selfLit);
+    }
 
     // Store view-space normal (xyz) for SSAO/ContactShadows and direct-sun luminance
     // fraction (w) so ContactShadows only attenuates direct sun light.
@@ -1035,7 +1045,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     static const float3 LUMA = float3(0.2126f, 0.7152f, 0.0722f);
     float sunFrac = saturate(dot(sunDirect, LUMA) / max(dot(color, LUMA), 1e-4f));
 
-    o.color  = float4(color, albedo.a);
+    o.color  = float4(color * PreExposure, albedo.a);
     o.normal = float4(viewN * 0.5f + 0.5f, sunFrac);
     return o;
 }

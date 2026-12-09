@@ -240,7 +240,8 @@ void ForwardPipeline::Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Di
     m_defaultBlack->BindPSSrgb(ctx, 9);
 
     ForwardShadowCBData defaultShadow = {
-        static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, { 0.0f, 0.0f } };
+        static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, m_preExposure, m_envDecode,
+        ToneMap::SelfLitRefExposure(), { 0.0f, 0.0f, 0.0f } };
     m_shadowCB.Update(ctx, defaultShadow);
     m_shadowCB.BindPS(ctx, 4);
 
@@ -300,6 +301,12 @@ void ForwardPipeline::SetCutoutDither(uint32_t frameIndex, float width)
 {
     m_cutoutFrameIndex  = frameIndex;
     m_cutoutDitherWidth = width;
+}
+
+void ForwardPipeline::SetRadianceScales(float preExposure, float envDecode)
+{
+    m_preExposure = preExposure;
+    m_envDecode   = envDecode;
 }
 
 void ForwardPipeline::SetTemporalMatrices(DirectX::XMMATRIX prevViewProj,
@@ -436,7 +443,7 @@ void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& o
     mc.debugShadow      = m_globalDebugShadow;
     mc.unlit = viewShading == ViewShading::Lit ? 0.0f : static_cast<float>(viewShading) + 1.0f;
     mc.alphaCutoff      = mat.alphaMode == AlphaMode::Cutout ? mat.alphaCutoff : 0.0f;
-    mc.emissiveIntensity = 1.0f;
+    mc.emissiveIntensity = mat.emissiveIntensity;
     mc.emissiveColor    = mat.emissiveColor;
     mc.workflow         = static_cast<float>(mat.workflow);
     mc.glossinessFactor = mat.glossinessFactor;
@@ -484,7 +491,7 @@ void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& o
                           mat.clearcoatRoughnessSlot.offset[0], mat.clearcoatRoughnessSlot.offset[1] };
     mc.clearcoatUV = { static_cast<float>(mat.clearcoatSlot.uvSet),
                        static_cast<float>(mat.clearcoatRoughnessSlot.uvSet), 0.0f, 0.0f };
-    mc.billboardParams = { mat.billboard ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+    mc.extraParams = { mat.billboard ? 1.0f : 0.0f, mat.emissiveExposureWeight, 0.0f, 0.0f };
 
     // In k_materialTextureSlots order; null leaves the register unbound.
     const Texture2D** t = out.textures;
@@ -774,6 +781,7 @@ void ForwardPipeline::SetMaterialParams(ID3D11DeviceContext* ctx,
     mc.emissiveIntensity = emissiveIntensity;
     mc.emissiveColor  = emissiveColor;
     mc.receiveShadows = 1.0f; // slot transforms, occlusion, detail, vertex tint, terrain, clearcoat and billboard keep their neutral defaults
+    mc.extraParams = { 0.0f, ToneMap::k_defaultEmissiveExposureWeight, 0.0f, 0.0f };
     UploadMaterialCB(ctx, mc);
 }
 

@@ -2,6 +2,8 @@
 #include "Engine/Core/Logger.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <cctype>
 #include <cstdio>
 #include <filesystem>
@@ -106,6 +108,9 @@ void DecodeComponent(LevelEntityDefinition& entity, const std::string& type,
         if (value.contains("receiveShadows")) out.receiveShadows = value["receiveShadows"].get<bool>();
         if (value.contains("collision")) out.collision = value["collision"].get<bool>();
         if (value.contains("visible")) out.visible = value["visible"].get<bool>();
+        if (value.contains("emissiveIntensity")) out.emissiveIntensity = value["emissiveIntensity"].get<float>();
+        if (value.contains("emissiveExposureWeight"))
+            out.emissiveExposureWeight = value["emissiveExposureWeight"].get<float>();
         entity.meshRenderer = std::move(out);
     }
     else if (type == "camera")
@@ -335,6 +340,16 @@ void ValidateComponent(LevelAssetLoadResult& result, const std::string& type,
         ValidateBoolean(result, component, "receiveShadows", path);
         ValidateBoolean(result, component, "collision", path);
         ValidateBoolean(result, component, "visible", path);
+        if (component.contains("emissiveIntensity") &&
+            (!component["emissiveIntensity"].is_number() || component["emissiveIntensity"].get<float>() < 0.0f))
+            AddDiagnostic(result, Severity::Error, path + "/emissiveIntensity",
+                          "expected a number of at least 0");
+        if (component.contains("emissiveExposureWeight") &&
+            (!component["emissiveExposureWeight"].is_number() ||
+             component["emissiveExposureWeight"].get<float>() < 0.0f ||
+             component["emissiveExposureWeight"].get<float>() > 1.0f))
+            AddDiagnostic(result, Severity::Error, path + "/emissiveExposureWeight",
+                          "expected a number between 0 and 1");
     }
     else if (type == "camera")
     {
@@ -549,6 +564,27 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
                               "/settings/environment/reflectionPanorama");
             ValidateNumber(result, environment, "iblIntensity", "/settings/environment");
             ValidateNumber(result, environment, "diffuseIBLSaturation", "/settings/environment");
+            ValidateNumber(result, environment, "skyIntensity", "/settings/environment");
+            ValidateNumber(result, environment, "skyRotation", "/settings/environment");
+            ValidateNumber(result, environment, "skyTurbidity", "/settings/environment");
+            if (environment.contains("skyMode") &&
+                (!environment["skyMode"].is_string() ||
+                 (environment["skyMode"] != "panorama" && environment["skyMode"] != "procedural")))
+                AddDiagnostic(result, Severity::Error,
+                              "/settings/environment/skyMode",
+                              "expected 'panorama' or 'procedural'");
+            if (environment.contains("skyTurbidity") &&
+                environment["skyTurbidity"].is_number() &&
+                environment["skyTurbidity"].get<float>() <= 0.0f)
+                AddDiagnostic(result, Severity::Error,
+                              "/settings/environment/skyTurbidity",
+                              "must be greater than zero");
+            if (environment.contains("skyIntensity") &&
+                environment["skyIntensity"].is_number() &&
+                environment["skyIntensity"].get<float>() < 0.0f)
+                AddDiagnostic(result, Severity::Error,
+                              "/settings/environment/skyIntensity",
+                              "must be greater than or equal to zero");
             if (environment.contains("diffuseIBLSaturation") &&
                 environment["diffuseIBLSaturation"].is_number())
             {
@@ -576,6 +612,65 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
             if (shadows.contains("contactShadows") && !shadows["contactShadows"].is_boolean())
                 AddDiagnostic(result, Severity::Error, "/settings/shadows/contactShadows",
                               "expected a boolean");
+        }
+    }
+    if (result.asset.settings.contains("toneMapping"))
+    {
+        const auto& tm = result.asset.settings["toneMapping"];
+        const std::string path = "/settings/toneMapping";
+        if (!tm.is_object())
+            AddDiagnostic(result, Severity::Error, path, "expected an object");
+        else
+        {
+            if (tm.contains("operator") &&
+                (!tm["operator"].is_string() ||
+                 (tm["operator"] != "ACES" && tm["operator"] != "Reinhard")))
+                AddDiagnostic(result, Severity::Error, path + "/operator",
+                              "expected 'ACES' or 'Reinhard'");
+            ValidateBoolean(result, tm, "autoExposure", path);
+            if (tm.contains("exposure") &&
+                (!tm["exposure"].is_number() || tm["exposure"].get<float>() <= 0.0f))
+                AddDiagnostic(result, Severity::Error, path + "/exposure",
+                              "expected a number greater than 0");
+            for (const char* field : { "minEV100", "maxEV100" })
+                if (tm.contains(field) && (!tm[field].is_number() ||
+                                           std::fabs(tm[field].get<float>()) > 30.0f))
+                    AddDiagnostic(result, Severity::Error, path + "/" + field,
+                                  "expected a number between -30 and 30");
+            if (tm.contains("minEV100") && tm.contains("maxEV100") &&
+                tm["minEV100"].is_number() && tm["maxEV100"].is_number() &&
+                tm["minEV100"].get<float>() > tm["maxEV100"].get<float>())
+                AddDiagnostic(result, Severity::Error, path + "/minEV100",
+                              "minEV100 must not exceed maxEV100");
+            if (tm.contains("exposureCurve"))
+            {
+                const auto& curve = tm["exposureCurve"];
+                // At most ToneMap::k_maxCurvePoints points.
+                bool valid = curve.is_array() && !curve.empty() && curve.size() <= 8;
+                float prevEV = -std::numeric_limits<float>::infinity();
+                for (size_t i = 0; valid && i < curve.size(); ++i)
+                {
+                    const auto& point = curve[i];
+                    valid = point.is_array() && point.size() == 2 &&
+                            point[0].is_number() && point[1].is_number() &&
+                            point[0].get<float>() > prevEV;
+                    if (valid)
+                        prevEV = point[0].get<float>();
+                }
+                if (!valid)
+                    AddDiagnostic(result, Severity::Error, path + "/exposureCurve",
+                                  "expected 1 to 8 [EV100, compensation] number pairs with ascending EV100");
+            }
+            for (const char* field : { "adaptSpeedUp", "adaptSpeedDown" })
+                if (tm.contains(field) &&
+                    (!tm[field].is_number() || tm[field].get<float>() < 0.0f))
+                    AddDiagnostic(result, Severity::Error, path + "/" + field,
+                                  "expected a number of at least 0");
+            if (tm.contains("purkinje") &&
+                (!tm["purkinje"].is_number() || tm["purkinje"].get<float>() < 0.0f ||
+                 tm["purkinje"].get<float>() > 1.0f))
+                AddDiagnostic(result, Severity::Error, path + "/purkinje",
+                              "expected a number between 0 and 1");
         }
     }
     if (result.asset.settings.contains("motionBlur"))
@@ -814,7 +909,8 @@ void ConvertLegacy(LevelAssetLoadResult& result, const json& root)
 {
     json settings = json::object();
     json environment = json::object();
-    for (const char* field : { "skybox", "reflectionPanorama", "iblIntensity", "diffuseIBLSaturation" })
+    for (const char* field : { "skybox", "reflectionPanorama", "iblIntensity", "diffuseIBLSaturation",
+                               "skyIntensity", "skyRotation", "skyMode", "skyTurbidity" })
         if (root.contains(field))
             environment[field] = root[field];
     if (!environment.empty())

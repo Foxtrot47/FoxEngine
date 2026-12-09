@@ -140,6 +140,9 @@ void VolumetricFog::Apply(ID3D11DeviceContext* ctx,
     cb.noiseTime        = m_noiseTime;
     cb.nearClearDistance = nearClearDistance;
     cb.distanceDensity   = distanceDensity;
+    cb.referenceLuminance = (std::max)(1e-6f, referenceLuminance);
+    cb.preExposure     = preExposure;
+    cb.envDecode       = envDecode;
     XMStoreFloat4x4(&cb.spotViewProj, spotViewProj);
     cb.spotPosition    = spotPosition;
     cb.spotRange       = spotRange;

@@ -51,7 +51,7 @@ bool Renderer::Initialize(HWND hwnd, uint32_t width, uint32_t height)
     DXGI_SWAP_CHAIN_DESC1 sd = {};
     sd.Width                 = width;
     sd.Height                = height;
-    sd.Format                = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.Format                = k_displayFormat;
     sd.SampleDesc.Count      = 1;
     sd.SampleDesc.Quality    = 0;
     sd.BufferUsage           = DXGI_USAGE_RENDER_TARGET_OUTPUT;

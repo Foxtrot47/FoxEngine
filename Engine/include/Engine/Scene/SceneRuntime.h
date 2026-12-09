@@ -34,6 +34,7 @@
 #include "Engine/Renderer/RenderTarget.h"
 #include "Engine/Renderer/SSAO.h"
 #include "Engine/Renderer/SkyboxRenderer.h"
+#include "Engine/Renderer/ProceduralSky.h"
 #include "Engine/Renderer/SpotLight.h"
 #include "Engine/Renderer/TAA.h"
 #include "Engine/Renderer/ToneMap.h"
@@ -400,10 +401,13 @@ public:
     void RecaptureReflectionProbes() { m_probesDirty = true; }
 
     // --- Rendering subsystems ---
-    SkyboxRenderer         skybox;
-    AssetHandle<Texture2D> environmentTexture;
-    AssetHandle<Texture2D> iblTexture;
-    EnvironmentLighting    environmentLighting;
+    SkyboxRenderer           skybox;
+    ProceduralSky            proceduralSky;
+    SceneDescriptor::SkyMode skyMode      = SceneDescriptor::SkyMode::Panorama;
+    float                    skyTurbidity = 1.0f;
+    AssetHandle<Texture2D>   environmentTexture;
+    AssetHandle<Texture2D>   iblTexture;
+    EnvironmentLighting      environmentLighting;
     LightEnvironment       lights;
     ForwardPipeline        pipeline;
     CascadedShadowMap      shadowMap;
@@ -580,6 +584,12 @@ private:
     void RecordPrevTransforms();
     void RenderDebugShapes(ID3D11DeviceContext* ctx);
     void RenderParticles(ID3D11DeviceContext* ctx);
+    void UpdateEnvironmentLighting(ID3D11DeviceContext* ctx, bool forceRebuild, bool markProbesDirty);
+    void GetActiveDirectionalLight(DirectX::XMFLOAT3& outDir, DirectX::XMFLOAT3& outColor) const;
+    // Sets skybox.{sunDir,sunColor,moonDir,moonColor,showDiscs} from the current sun
+    // position, independent of GetActiveDirectionalLight's sun/moon handoff (both
+    // discs can be visible at once, e.g. moonrise just after sunset).
+    void UpdateSkyDiscs();
 
     // Post-process helpers
     float FsrUpscaleRatio() const;
@@ -617,6 +627,8 @@ private:
 
     DirectX::XMMATRIX m_viewProjNoJitter     = DirectX::XMMatrixIdentity();
     DirectX::XMMATRIX m_prevViewProjNoJitter = DirectX::XMMatrixIdentity();
+    DirectX::XMMATRIX m_skyViewProjNoJitter     = DirectX::XMMatrixIdentity();
+    DirectX::XMMATRIX m_prevSkyViewProjNoJitter = DirectX::XMMatrixIdentity();
     bool              m_havePrevViewProj     = false;
     DirectX::XMMATRIX m_cachedView           = DirectX::XMMatrixIdentity();
     DirectX::XMMATRIX m_cachedProj           = DirectX::XMMatrixIdentity();
@@ -628,7 +640,21 @@ private:
     ReflectionProbes  m_reflectionProbes;
     MirrorRenderer    m_mirrorRenderer;
     std::vector<SceneDescriptor::ReflectionProbeDesc> m_reflectionProbeDescs;
-    bool              m_probesDirty           = false;
+    bool                     m_probesDirty       = false;
+    SceneDescriptor::SkyMode m_builtSkyMode      = SceneDescriptor::SkyMode::Panorama;
+    float                    m_builtSkyIntensity = 1.0f;
+    float                    m_builtSkyRotation  = 0.0f;
+    float                    m_builtSkySunElev   = 0.0f;
+    float                    m_builtSkySunAzim   = 0.0f;
+    float                    m_builtSkyTurbidity = 1.0f;
+    float                    m_builtSkySunPower  = 3.0f;
+    float                    m_skyStorageScale   = 1.0f; // scale the panorama and IBL maps are stored at
+    float                    m_preExposure       = 1.0f; // this frame's (ToneMap::BeginFrame)
+    float                    m_prevPreExposure   = 1.0f;
+    float                    m_probePreExposure  = 1.0f; // pre-exposure the probes were captured at
+    float                    m_probeSunElev      = 0.0f;
+    float                    m_probeSunAzim      = 0.0f;
+    float                    m_probeSkyLuminance = 0.0f; // global sky average at the last capture
 
     enum GpuScope : uint32_t
     {

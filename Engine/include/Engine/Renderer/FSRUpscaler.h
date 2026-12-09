@@ -44,6 +44,7 @@ public:
         float cameraFovY       = 1.0f;   // radians
         bool  sharpen          = true;
         float sharpness        = 0.4f;
+        float preExposure      = 1.0f;   // the color input is pre-exposed by this (ToneMap::BeginFrame)
     };
 
     void Dispatch(ID3D11DeviceContext* ctx, const DispatchParams& params);

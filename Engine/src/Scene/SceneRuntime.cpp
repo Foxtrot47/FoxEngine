@@ -172,6 +172,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     ID3D11Device* device = renderer.GetDevice();
 
     if (!skybox.Init(device, renderer.GetStateCache(), shaders)) return false;
+    if (!proceduralSky.Init(device, shaders)) return false;
     if (!m_mirrorRenderer.Init(device, renderer.GetStateCache(), shaders)) return false;
     if (!environmentLighting.Init(device, shaders)) return false;
     if (!lights.Init(device))                return false;
@@ -211,7 +212,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     fxaa.enabled = false; // temporal AA is the default AA path
 
     // LDR intermediate RT for FXAA input
-    if (!m_ldrRT.Init(device, width, height, DXGI_FORMAT_R8G8B8A8_UNORM))
+    if (!m_ldrRT.Init(device, width, height, Renderer::k_displayFormat))
         return false;
 
     if (!spotLight.Init(device)) return false;
@@ -342,6 +343,8 @@ bool SceneRuntime::ImportSceneMeshes(const SceneDescriptor& desc, PreparedLevel&
         for (auto& sm : loaded.materials)
         {
             sm.receiveShadows = meshDesc.receiveShadows;
+            sm.emissiveIntensity = meshDesc.emissiveIntensity;
+            sm.emissiveExposureWeight = meshDesc.emissiveExposureWeight;
             if (meshDesc.alphaCutoff > 0.0f &&
                 sm.alphaMode == AlphaMode::Opaque &&
                 sm.albedo && sm.albedo->HasAlpha())
@@ -350,6 +353,8 @@ bool SceneRuntime::ImportSceneMeshes(const SceneDescriptor& desc, PreparedLevel&
                 sm.alphaCutoff = meshDesc.alphaCutoff;
             }
         }
+        static_assert(k_defaultEmissiveExposureWeight == ToneMap::k_defaultEmissiveExposureWeight,
+                      "level and renderer default emissive exposure weights must match");
         loaded.shadowSubMeshes = BuildShadowSubMeshes(loaded.materials);
         outMeshes.push_back(std::move(loaded));
     }
@@ -447,6 +452,10 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
     lights.lightColor[2] = desc.sun.color[2];
     lights.iblIntensity = desc.iblIntensity;
     lights.diffuseIBLSaturation = desc.diffuseIBLSaturation;
+    skyMode = desc.skyMode;
+    skyTurbidity = desc.skyTurbidity;
+    skybox.intensity = desc.skyIntensity;
+    skybox.rotationDegrees = desc.skyRotation;
     m_shadowDistance = desc.shadows.distance;
     contactShadows.enabled = desc.shadows.contactShadows;
     lights.numLights = (std::min)(static_cast<int>(desc.pointLights.size()), 8);
@@ -463,6 +472,14 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
     }
     toneMap.op = static_cast<ToneMap::Operator>(desc.toneMapping.op);
     toneMap.exposure = desc.toneMapping.exposure;
+    toneMap.autoExposure = desc.toneMapping.autoExposure;
+    toneMap.minEV100 = desc.toneMapping.minEV100;
+    toneMap.maxEV100 = desc.toneMapping.maxEV100;
+    toneMap.exposureCurve = desc.toneMapping.exposureCurve;
+    toneMap.adaptSpeedUp = desc.toneMapping.adaptSpeedUp;
+    toneMap.adaptSpeedDown = desc.toneMapping.adaptSpeedDown;
+    toneMap.purkinje = desc.toneMapping.purkinje;
+    toneMap.ResetAutoExposure();
     toneMap.temperature = desc.colorGrading.temperature;
     toneMap.tint = desc.colorGrading.tint;
     toneMap.saturation = desc.colorGrading.saturation;
@@ -666,14 +683,9 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     for (const LevelDiagnostic& diagnostic : levelDiagnostics)
         if (diagnostic.severity == LevelDiagnosticSeverity::Warning)
             SE_LOG_WARN("%s: %s: %s", scenePath.c_str(), diagnostic.path.c_str(), diagnostic.message.c_str());
-    skybox.SetPanorama(environmentTexture ? environmentTexture->GetSRV() : nullptr);
-    if (!environmentLighting.Build(device, m_renderer->GetContext(),
-                                   iblTexture ? iblTexture->GetSRV() : nullptr))
-        SE_LOG_WARN("Environment lighting generation failed; using neutral fallback");
-
-    SetupPlanarReflection(device);
     ApplySceneSettings(desc);
-    m_probesDirty = true;
+    UpdateEnvironmentLighting(m_renderer->GetContext(), /*forceRebuild=*/true, /*markProbesDirty=*/true);
+    SetupPlanarReflection(device);
 
     currentScenePath = scenePath;
     currentDesc      = desc;
@@ -764,6 +776,10 @@ void SceneRuntime::SyncDescriptorFromRuntime()
     desc.sun.color = { lights.lightColor[0], lights.lightColor[1], lights.lightColor[2] };
     desc.iblIntensity = lights.iblIntensity;
     desc.diffuseIBLSaturation = lights.diffuseIBLSaturation;
+    desc.skyMode = skyMode;
+    desc.skyTurbidity = skyTurbidity;
+    desc.skyIntensity = skybox.intensity;
+    desc.skyRotation = skybox.rotationDegrees;
     desc.shadows.distance = m_shadowDistance;
     desc.shadows.contactShadows = contactShadows.enabled;
 
@@ -838,6 +854,13 @@ void SceneRuntime::SyncDescriptorFromRuntime()
     // Post-process
     desc.toneMapping.op = static_cast<int>(toneMap.op);
     desc.toneMapping.exposure = toneMap.exposure;
+    desc.toneMapping.autoExposure = toneMap.autoExposure;
+    desc.toneMapping.minEV100 = toneMap.minEV100;
+    desc.toneMapping.maxEV100 = toneMap.maxEV100;
+    desc.toneMapping.exposureCurve = toneMap.exposureCurve;
+    desc.toneMapping.adaptSpeedUp = toneMap.adaptSpeedUp;
+    desc.toneMapping.adaptSpeedDown = toneMap.adaptSpeedDown;
+    desc.toneMapping.purkinje = toneMap.purkinje;
     desc.colorGrading.temperature = toneMap.temperature;
     desc.colorGrading.tint = toneMap.tint;
     desc.colorGrading.saturation = toneMap.saturation;
@@ -1140,7 +1163,11 @@ int SceneRuntime::AddLoadedMesh(const std::string& path, AssetHandle<Mesh> mesh,
     entry.mesh = std::move(mesh);
     entry.materials = std::move(materials);
     for (auto& sm : entry.materials)
+    {
         sm.receiveShadows = entry.def.receiveShadows;
+        sm.emissiveIntensity = entry.def.emissiveIntensity;
+        sm.emissiveExposureWeight = entry.def.emissiveExposureWeight;
+    }
     entry.shadowSubMeshes = BuildShadowSubMeshes(entry.materials);
 
     Entity* entity = world.GetScene().CreateEntity(entry.def.name);
@@ -1359,15 +1386,21 @@ void SceneRuntime::Render(float aspect)
 {
     ID3D11DeviceContext* ctx = m_renderer->GetContext();
     m_gpuProfiler.BeginFrame(ctx);
+    m_prevPreExposure = m_preExposure;
+    m_preExposure = toneMap.BeginFrame();
 
     XMMATRIX view = camera->GetViewMatrix();
     XMMATRIX proj = camera->GetProjectionMatrix(aspect);
     m_cachedProjNoJitter = proj;
     // Sub-pixel jitter for temporal AA: offset clip-space XY after projection.
     m_viewProjNoJitter = view * proj;
+    XMMATRIX viewRot = view;
+    viewRot.r[3] = XMVectorSet(0.0f, 0.0f, 0.0f, 1.0f);
+    m_skyViewProjNoJitter = viewRot * proj;
     if (!m_havePrevViewProj)
     {
         m_prevViewProjNoJitter = m_viewProjNoJitter;
+        m_prevSkyViewProjNoJitter = m_skyViewProjNoJitter;
         m_havePrevViewProj = true;
     }
     ApplyTemporalJitter(proj);
@@ -1390,6 +1423,19 @@ void SceneRuntime::Render(float aspect)
             m_actorLights.push_back(light);
         }
     }
+
+    UpdateEnvironmentLighting(ctx, /*forceRebuild=*/false, /*markProbesDirty=*/false);
+    // Everything below renders pre-exposed; stored radiance (IBL maps, the procedural
+    // panorama, probes) is decoded by its own storage scale.
+    pipeline.SetRadianceScales(m_preExposure, 1.0f / environmentLighting.GetStorageScale());
+    skybox.panoramaScale = m_preExposure / m_skyStorageScale;
+    skybox.selfLitScale  = ToneMap::SelfLitScale(m_preExposure, 0.0f);
+    skybox.preExposure   = m_preExposure;
+    UpdateSkyDiscs();
+    environmentLighting.PollAverageIrradiance(ctx);
+    if (!m_reflectionProbeDescs.empty() && m_probePreExposure > 0.0f &&
+        std::fabs(std::log2(m_preExposure / m_probePreExposure)) > 5.0f)
+        m_probesDirty = true; // stored at a pre-exposure too far from this frame's
 
     ID3D11ShaderResourceView* fallbackEnvironment = m_assets->GetDefaultBlack()->GetSRV();
     ID3D11ShaderResourceView* irradianceSRV = environmentLighting.GetIrradianceSRV();
@@ -1451,7 +1497,19 @@ void SceneRuntime::Render(float aspect)
         localShadowAtlas.ResetFrameState();
     }
 
-    m_reflectionProbes.Bind(ctx, true);
+    {
+        // Probes are recaptured only every 5 deg of sun movement, but through
+        // twilight the sky dims ~10x over that span; until the next capture, scale
+        // them by how much the global sky has changed since theirs. They hold
+        // radiance pre-exposed at capture time.
+        const float skyNow = environmentLighting.GetAverageIrradianceLuminance();
+        float skyRatio = 1.0f;
+        if (m_probeSkyLuminance > 0.0f)
+            skyRatio = (skyNow > 0.0f)
+                ? std::clamp(skyNow / m_probeSkyLuminance, 1.0f / 64.0f, 64.0f)
+                : 0.0f;
+        m_reflectionProbes.Bind(ctx, true, skyRatio / m_probePreExposure);
+    }
     m_planarDrawCalls = 0;
     if (litView)
     {
@@ -1604,9 +1662,8 @@ void SceneRuntime::RenderShadowMaps(ID3D11DeviceContext* ctx, XMMATRIX view, XMM
     if (!lights.sunEnabled && !debugShadow)
         return;
 
-    float er = XMConvertToRadians(lights.elevDeg);
-    float ar = XMConvertToRadians(lights.azimDeg);
-    XMFLOAT3 lightDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
+    XMFLOAT3 lightDir, lightColor;
+    GetActiveDirectionalLight(lightDir, lightColor);
     constexpr float k_defaultShadowDistance = 400.0f;
     const float shadowFar = m_shadowDistance > 0.0f
         ? (std::min)(farZ, m_shadowDistance) : (std::min)(farZ, k_defaultShadowDistance);
@@ -1683,9 +1740,12 @@ void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
     m_planarReflectionRT.Begin(ctx, reflectionClear);
     skybox.Draw(ctx, reflectedView, m_cachedProj);
     shadowMap.BindForLitPass(ctx, false);
+    XMFLOAT3 activeDir, activeColor;
+    GetActiveDirectionalLight(activeDir, activeColor);
     lights.Bind(ctx, reflectedEye, shadowMap.GetLightViewProj(),
                 m_actorLights.data(), static_cast<int>(m_actorLights.size()),
-                localShadowAtlas.GetPointShadowTiles());
+                localShadowAtlas.GetPointShadowTiles(),
+                &activeDir, &activeColor);
     pipeline.Begin(ctx, reflectedView, m_cachedProj);
     pipeline.BindEnvironment(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     localShadowAtlas.BindForLitPass(ctx);
@@ -1933,16 +1993,21 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
                                        ID3D11ShaderResourceView* brdfLutSRV, bool mainView)
 {
     if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe)
-        skybox.Draw(ctx, view, proj);
+        skybox.Draw(ctx, view, proj,
+                    mainView ? &m_skyViewProjNoJitter : nullptr,
+                    mainView ? &m_prevSkyViewProjNoJitter : nullptr);
     if (mainView)
         DrawMirrors(ctx, view, proj);
 
     const bool temporalResolve = mainView && (taa.enabled ||
         (fsrEnabled && !camera->orthographic && fsr.IsInitialized()));
     shadowMap.BindForLitPass(ctx, temporalResolve);
+    XMFLOAT3 activeDir, activeColor;
+    GetActiveDirectionalLight(activeDir, activeColor);
     lights.Bind(ctx, eye, shadowMap.GetLightViewProj(),
                 m_actorLights.data(), static_cast<int>(m_actorLights.size()),
-                localShadowAtlas.GetPointShadowTiles());
+                localShadowAtlas.GetPointShadowTiles(),
+                &activeDir, &activeColor);
     pipeline.Begin(ctx, view, proj);
     if (mainView)
         pipeline.SetTemporalMatrices(m_prevViewProjNoJitter, m_viewProjNoJitter);
@@ -2007,6 +2072,183 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
     localShadowAtlas.Unbind(ctx);
 }
 
+namespace {
+
+XMFLOAT3 SunDirection(float elevDeg, float azimDeg)
+{
+    const float er = XMConvertToRadians(elevDeg);
+    const float ar = XMConvertToRadians(azimDeg);
+    return { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
+}
+
+float HorizonVisibility(float y)
+{
+    const float t = (std::clamp)(y / 0.01f, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+} // namespace
+
+void SceneRuntime::GetActiveDirectionalLight(XMFLOAT3& outDir, XMFLOAT3& outColor) const
+{
+    const XMFLOAT3 sunDir = SunDirection(lights.elevDeg, lights.azimDeg);
+
+    if (!lights.sunEnabled)
+    {
+        outDir = sunDir;
+        outColor = { 0.0f, 0.0f, 0.0f };
+        return;
+    }
+
+    if (skyMode == SceneDescriptor::SkyMode::Procedural)
+    {
+        if (sunDir.y >= 0.0f)
+        {
+            const XMFLOAT3 sunT = ProceduralSky::ComputeSunTransmittance(sunDir, skyTurbidity);
+            // Transmittance already dims and reddens the low sun; this only cuts the
+            // light as the disc (about 0.53 deg, y ~ 0.01) sets behind the horizon.
+            const float scale = lights.lightIntensity * HorizonVisibility(sunDir.y);
+            outDir = sunDir;
+            outColor = { lights.lightColor[0] * sunT.x * scale,
+                         lights.lightColor[1] * sunT.y * scale,
+                         lights.lightColor[2] * sunT.z * scale };
+        }
+        else
+        {
+            // Sun is below the horizon: hand directional lighting and shadows over
+            // to the full moon (4100 K, reddened by the same atmosphere as the sun;
+            // the Purkinje shift adds the nocturnal blue).
+            const XMFLOAT3 moonDir = ProceduralSky::ComputeMoonDirection(sunDir);
+            const XMFLOAT3 moonT = ProceduralSky::ComputeSunTransmittance(moonDir, skyTurbidity);
+            const float scale = ProceduralSky::k_moonIrradiance * HorizonVisibility(moonDir.y);
+            outDir = moonDir;
+            outColor = { 1.00f * moonT.x * scale, 0.96f * moonT.y * scale, 0.90f * moonT.z * scale };
+        }
+        return;
+    }
+
+    outDir = sunDir;
+    outColor = { lights.lightColor[0] * lights.lightIntensity,
+                 lights.lightColor[1] * lights.lightIntensity,
+                 lights.lightColor[2] * lights.lightIntensity };
+}
+
+void SceneRuntime::UpdateSkyDiscs()
+{
+    // The sun disc is its illuminance boosted into a blown-out highlight (a true
+    // 0.53 deg sun's radiance would bloom over the frame). The moon disc has its true
+    // luminance (irradiance / solid angle) drawn larger; k_moonDiscTextureGain undoes
+    // Moon.jpg's mean of ~0.4. Both pass through skybox.selfLitScale, so at night
+    // they stay at a fixed on-screen brightness (maria visible) instead of following
+    // the night's exposure.
+    constexpr float k_sunDiscBoost       = 40.0f;
+    constexpr float k_moonDiscTextureGain = 2.5f;
+    // StarsMilkyWay.jpg radiance (about 1.5 cd/m2 at a texel of 1), physical like the
+    // sky so both brighten together as the eye adapts and the stars fade into a
+    // twilight sky. Brighter than the real ~2e-4 cd/m2 night sky so the Milky Way
+    // still reads under the engine's always-full moon.
+    constexpr float k_starRadiance       = 4e-5f;
+
+    skybox.showDiscs = (skyMode == SceneDescriptor::SkyMode::Procedural) && lights.sunEnabled;
+    if (!skybox.showDiscs)
+        return;
+
+    const XMFLOAT3 sunDir  = SunDirection(lights.elevDeg, lights.azimDeg);
+    const XMFLOAT3 moonDir = ProceduralSky::ComputeMoonDirection(sunDir);
+
+    const XMFLOAT3 sunT = ProceduralSky::ComputeSunTransmittance(sunDir, skyTurbidity);
+    const float sunScale = lights.lightIntensity * HorizonVisibility(sunDir.y) * k_sunDiscBoost;
+    skybox.sunDir   = sunDir;
+    skybox.sunColor = { lights.lightColor[0] * sunT.x * sunScale,
+                        lights.lightColor[1] * sunT.y * sunScale,
+                        lights.lightColor[2] * sunT.z * sunScale };
+
+    const XMFLOAT3 moonT = ProceduralSky::ComputeSunTransmittance(moonDir, skyTurbidity);
+    const float moonScale = ProceduralSky::k_moonIrradiance / ProceduralSky::k_moonSolidAngle *
+                            HorizonVisibility(moonDir.y) * k_moonDiscTextureGain;
+    skybox.moonDir   = moonDir;
+    skybox.moonColor = { 1.00f * moonT.x * moonScale, 0.96f * moonT.y * moonScale, 0.90f * moonT.z * moonScale };
+
+    // Stars + Milky Way fade in smoothly after sunset; drawn in Skybox.hlsl from
+    // Engine/Textures/Sky/StarsMilkyWay.jpg so stars stay crisp at screen resolution.
+    const float starT = std::clamp((sunDir.y - 0.04f) / (-0.12f - 0.04f), 0.0f, 1.0f);
+    const float starVis = starT * starT * (3.0f - 2.0f * starT);
+    skybox.starScale    = k_starRadiance * starVis;
+    skybox.skyTurbidity = skyTurbidity;
+}
+
+void SceneRuntime::UpdateEnvironmentLighting(ID3D11DeviceContext* ctx,
+                                             bool forceRebuild,
+                                             bool markProbesDirty)
+{
+    const bool isProcedural = (skyMode == SceneDescriptor::SkyMode::Procedural);
+    const bool modeChanged  = (skyMode != m_builtSkyMode);
+    const bool skyParamChanged =
+        std::fabs(skybox.intensity - m_builtSkyIntensity) > 1e-4f ||
+        (!isProcedural && std::fabs(skybox.rotationDegrees - m_builtSkyRotation) > 1e-3f);
+    // A disabled sun takes the moon and the sky light with it.
+    const float skySunPower = lights.sunEnabled ? lights.lightIntensity : 0.0f;
+    const float skyMoonIrradiance = lights.sunEnabled ? ProceduralSky::k_moonIrradiance : 0.0f;
+    // The procedural sky and its IBL maps are stored pre-exposed (precision at night);
+    // rebuild when this frame's pre-exposure has drifted more than 3 stops from theirs.
+    const bool storageDrifted = isProcedural &&
+        std::fabs(std::log2(m_preExposure / m_skyStorageScale)) > 3.0f;
+    const bool procTurbidityOrPowerChanged = isProcedural &&
+        (std::fabs(skyTurbidity - m_builtSkyTurbidity) > 1e-3f ||
+         std::fabs(skySunPower - m_builtSkySunPower) > 1e-3f);
+    const bool procChanged = procTurbidityOrPowerChanged ||
+        (isProcedural &&
+         (std::fabs(lights.elevDeg - m_builtSkySunElev) >= 0.25f ||
+          std::fabs(lights.azimDeg - m_builtSkySunAzim) >= 0.25f));
+
+    if (!forceRebuild && !modeChanged && !skyParamChanged && !procChanged && !storageDrifted)
+        return;
+
+    ID3D11Device* device = m_renderer->GetDevice();
+    skybox.useRotation = !isProcedural;
+
+    if (isProcedural)
+    {
+        m_skyStorageScale = m_preExposure;
+        proceduralSky.Render(ctx, SunDirection(lights.elevDeg, lights.azimDeg), skyTurbidity,
+                             skySunPower * m_skyStorageScale, skyMoonIrradiance * m_skyStorageScale);
+        skybox.SetPanorama(proceduralSky.GetSRV());
+        if (!environmentLighting.Build(device, ctx, proceduralSky.GetSRV(),
+                                       { skybox.intensity, 0.0f, m_skyStorageScale }))
+            SE_LOG_WARN("Environment lighting generation failed for procedural sky");
+    }
+    else
+    {
+        m_skyStorageScale = 1.0f;
+        skybox.SetPanorama(environmentTexture ? environmentTexture->GetSrgbSRV() : nullptr);
+        if (!environmentLighting.Build(device, ctx,
+                                       iblTexture ? iblTexture->GetSrgbSRV() : nullptr,
+                                       { skybox.intensity, skybox.rotationDegrees }))
+            SE_LOG_WARN("Environment lighting generation failed; using neutral fallback");
+    }
+    if (forceRebuild)
+        environmentLighting.PollAverageIrradiance(ctx, /*wait=*/true);
+
+    m_builtSkyMode      = skyMode;
+    m_builtSkyIntensity = skybox.intensity;
+    m_builtSkyRotation  = skybox.rotationDegrees;
+    m_builtSkySunElev   = lights.elevDeg;
+    m_builtSkySunAzim   = lights.azimDeg;
+    m_builtSkyTurbidity = skyTurbidity;
+    m_builtSkySunPower  = skySunPower;
+
+    const bool probeSunMoved = isProcedural &&
+        (std::fabs(lights.elevDeg - m_probeSunElev) >= 5.0f ||
+         std::fabs(lights.azimDeg - m_probeSunAzim) >= 5.0f);
+
+    if (markProbesDirty || modeChanged || skyParamChanged || probeSunMoved || procTurbidityOrPowerChanged)
+    {
+        m_probesDirty  = true;
+        m_probeSunElev = lights.elevDeg;
+        m_probeSunAzim = lights.azimDeg;
+    }
+}
+
 // Renders every level reflection probe: six 90-degree faces per probe (the CSM is
 // refitted per face; point and spot shadow maps are shared), then the cube is
 // converted to equirect and GGX-prefiltered into the probe array. Captures sample
@@ -2032,10 +2274,14 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
     if (count == 0)
         return;
 
-    // Captures are always lit and never dithered (no temporal resolve).
+    // Captures are always lit and never dithered (no temporal resolve). The sun and
+    // moon discs stay out: their light reaches surfaces analytically, and a boosted
+    // disc in the probe would count it twice in the specular and irradiance.
     const ForwardPipeline::ViewShading savedShading = pipeline.viewShading;
     pipeline.viewShading = ForwardPipeline::ViewShading::Lit;
     pipeline.SetCutoutDither(0, 0.0f);
+    const bool savedShowDiscs = skybox.showDiscs;
+    skybox.showDiscs = false;
     m_reflectionProbes.Bind(ctx, false);
     m_shadowBatcher.BeginFrame();
     GatherShadowCasters();
@@ -2050,9 +2296,8 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
     const float farZ = camera->farZ;
     const float probeShadowFar = (std::min)(farZ, m_shadowDistance > 0.0f ? m_shadowDistance : 150.0f);
     const XMMATRIX proj = XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, nearZ, farZ);
-    const float er = XMConvertToRadians(lights.elevDeg);
-    const float ar = XMConvertToRadians(lights.azimDeg);
-    const XMFLOAT3 sunDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
+    XMFLOAT3 activeDir, activeColor;
+    GetActiveDirectionalLight(activeDir, activeColor);
     for (uint32_t p = 0; p < count; ++p)
     {
         const XMFLOAT3 eye = m_reflectionProbes.GetProbe(p).position;
@@ -2061,7 +2306,7 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
             const XMMATRIX view = LocalShadowAtlas::FaceView(eye, face);
             if (lights.sunEnabled)
                 shadowMap.RenderProbeShadow(ctx, m_shadowBatcher, m_shadowCasters,
-                                            sunDir, view, proj, nearZ, probeShadowFar);
+                                            activeDir, view, proj, nearZ, probeShadowFar);
             m_reflectionProbes.BeginFace(ctx, face);
             RenderSceneToTarget(ctx, view, proj, eye, irradianceSRV, specularSRV, brdfLutSRV, false);
         }
@@ -2069,6 +2314,12 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
     }
     ctx->RSSetState(nullptr);
     pipeline.viewShading = savedShading;
+    skybox.showDiscs = savedShowDiscs;
+    // The capture used this frame's environment; wait for its average so the
+    // radiance scale starts at 1 even after a jump in time of day.
+    environmentLighting.PollAverageIrradiance(ctx, /*wait=*/true);
+    m_probeSkyLuminance = environmentLighting.GetAverageIrradianceLuminance();
+    m_probePreExposure  = m_preExposure;
     SE_LOG_INFO("Captured %u reflection probe(s)", count);
 }
 
@@ -2166,23 +2417,18 @@ void SceneRuntime::RenderParticles(ID3D11DeviceContext* ctx)
     auto* readOnlyDSV = m_forwardHDR_RT.GetReadOnlyDSV();
     auto* dsv = readOnlyDSV ? readOnlyDSV : m_forwardHDR_RT.GetDSV();
     ctx->OMSetRenderTargets(1, &rtv, dsv);
-    const float er = XMConvertToRadians(lights.elevDeg);
-    const float ar = XMConvertToRadians(lights.azimDeg);
-    const XMFLOAT3 particleLightDir = {
-        cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar)
-    };
-    const XMFLOAT3 particleLightColor = {
-        lights.lightColor[0] * lights.lightIntensity,
-        lights.lightColor[1] * lights.lightIntensity,
-        lights.lightColor[2] * lights.lightIntensity
-    };
+    XMFLOAT3 particleLightDir, particleLightColor;
+    GetActiveDirectionalLight(particleLightDir, particleLightColor);
+    const float particleAmbient = 0.25f * lights.iblIntensity *
+        environmentLighting.GetAverageIrradianceLuminance();
     for (ParticleSystem* ps : systems)
         ps->Render(ctx, m_cachedView, m_cachedProj,
             m_forwardHDR_RT.GetWidth(), m_forwardHDR_RT.GetHeight(),
             m_forwardHDR_RT.GetDepthSRV(),
             camera->nearZ, camera->farZ,
             particleLightDir, particleLightColor,
-            0.18f * lights.iblIntensity);
+            particleAmbient, m_preExposure,
+            ToneMap::SelfLitScale(m_preExposure, ToneMap::k_defaultEmissiveExposureWeight));
 }
 
 // --- Post-process ------------------------------------------------------------
@@ -2193,6 +2439,9 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     ID3D11DeviceContext* ctx = m_renderer->GetContext();
     m_outputWidth  = outputWidth;
     m_outputHeight = outputHeight;
+    volFog.referenceLuminance = (std::max)(lights.lightIntensity, 1e-3f) / XM_PI;
+    volFog.preExposure = m_preExposure;
+    volFog.envDecode   = 1.0f / environmentLighting.GetStorageScale();
 
     const uint32_t w = outputWidth, h = outputHeight;
 
@@ -2215,15 +2464,14 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     }
 
     const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
-    // Screen-space contact shadows (near-field grounding along sun direction).
+    // Screen-space contact shadows (near-field grounding along active directional light).
     if (contactShadows.enabled && lights.sunEnabled && litView && !camera->orthographic)
     {
         GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuContactShadows);
-        const float er = XMConvertToRadians(lights.elevDeg);
-        const float ar = XMConvertToRadians(lights.azimDeg);
-        const XMFLOAT3 sunDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
+        XMFLOAT3 activeDir, activeColor;
+        GetActiveDirectionalLight(activeDir, activeColor);
         contactShadows.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_normalRT.GetSRV(),
-                             m_cachedView, m_cachedProj, sunDir, m_cutoutFrameIndex);
+                             m_cachedView, m_cachedProj, activeDir, m_cutoutFrameIndex);
     }
 
     // These effects currently reconstruct perspective rays. Utility ortho
@@ -2238,13 +2486,8 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     if (volFog.enabled && litView && !camera->orthographic)
     {
         GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuFog);
-        float er = XMConvertToRadians(lights.elevDeg);
-        float ar = XMConvertToRadians(lights.azimDeg);
-        XMFLOAT3 lightDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
-        const float sunScale = lights.sunEnabled ? lights.lightIntensity : 0.0f;
-        XMFLOAT3 lightColor = { lights.lightColor[0] * sunScale,
-                                lights.lightColor[1] * sunScale,
-                                lights.lightColor[2] * sunScale };
+        XMFLOAT3 lightDir, lightColor;
+        GetActiveDirectionalLight(lightDir, lightColor);
         XMMATRIX cascadeVP[4] = { shadowMap.GetCascadeVP(0),
                                   shadowMap.GetCascadeVP(1),
                                   shadowMap.GetCascadeVP(2),
@@ -2254,9 +2497,11 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
         XMFLOAT3 spotColor = { spotLight.color.x * spotLight.intensity,
                                spotLight.color.y * spotLight.intensity,
                                spotLight.color.z * spotLight.intensity };
+        ID3D11ShaderResourceView* fogSkySRV = environmentLighting.GetIrradianceSRV();
+        if (!fogSkySRV) fogSkySRV = m_assets->GetDefaultBlack()->GetSRV();
         volFog.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(),
                      shadowMap.GetShadowSRV(), shadowMap.GetShadowSampler(),
-                     iblTexture ? iblTexture->GetSRV() : skybox.GetPanoramaSRV(),
+                     fogSkySRV,
                      localShadowAtlas.GetAtlasSRV(), localShadowAtlas.GetComparisonSampler(),
                      localShadowAtlas.GetSpotTileUVRect(),
                      m_cachedView, m_cachedProj, camera->eye,
@@ -2288,9 +2533,10 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
         GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuTemporal);
         XMMATRIX invVP = XMMatrixInverse(nullptr, m_viewProjNoJitter);
         taa.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_velocityRT.GetSRV(),
-                  invVP, prevViewProj);
+                  invVP, prevViewProj, m_preExposure / m_prevPreExposure);
     }
     m_prevViewProjNoJitter = m_viewProjNoJitter;
+    m_prevSkyViewProjNoJitter = m_skyViewProjNoJitter;
 
     RenderTarget& outRT = useFsr ? m_fsrOutputRT : hdrRT;
 
@@ -2302,6 +2548,11 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
         m_motionBlur.Apply(ctx, outRT, m_velocityRT.GetSRV(), hdrRT.GetDepthSRV(),
                            motionBlur, invVP, prevViewProj, camera->nearZ, camera->farZ);
     }
+
+    // Metered before bloom, so glow around lamps and emissives does not feed exposure.
+    toneMap.MeterExposure(ctx, outRT.GetSRV(), outRT.GetWidth(), outRT.GetHeight(), frameDt,
+                          camera->orthographic ? nullptr : hdrRT.GetDepthSRV(),
+                          hdrRT.GetWidth(), hdrRT.GetHeight(), camera->nearZ, camera->farZ);
 
     if (bloom.enabled && litView)
     {
@@ -2358,7 +2609,7 @@ void SceneRuntime::ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uin
     ssao.Resize(dev, rw, rh);
     volFog.Resize(dev, rw, rh);
     m_ldrRT.Shutdown();
-    m_ldrRT.Init(dev, w, h, DXGI_FORMAT_R8G8B8A8_UNORM);
+    m_ldrRT.Init(dev, w, h, Renderer::k_displayFormat);
     if (m_planarObjectIndex >= 0)
     {
         m_planarReflectionRT.Shutdown();
@@ -2415,6 +2666,7 @@ void SceneRuntime::DispatchFsr(ID3D11DeviceContext* ctx, float frameDt)
     p.cameraFovY       = XMConvertToRadians(camera->fovDeg);
     p.sharpen          = fsrSharpen;
     p.sharpness        = fsrSharpness;
+    p.preExposure      = m_preExposure;
     fsr.Dispatch(ctx, p);
 }
 

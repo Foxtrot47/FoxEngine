@@ -18,7 +18,8 @@ cbuffer TAACB : register(b0)
     float  BlendFactor; // history weight (e.g. 0.9)
     float  Reset;       // 1 = discard history this frame
     float  ClampGamma;  // variance clip width in stddevs (higher = calmer, more ghosting)
-    float3 _pad;
+    float  HistoryScale; // pre-exposure now / when the history was written
+    float2 _pad;
 };
 
 struct VSOutput
@@ -113,7 +114,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     float3 boxMin = mean - ClampGamma * sigma;
     float3 boxMax = mean + ClampGamma * sigma;
 
-    float3 history = TonemapWeight(g_history.SampleLevel(g_linear, prevUV, 0).rgb);
+    float3 history = TonemapWeight(g_history.SampleLevel(g_linear, prevUV, 0).rgb * HistoryScale);
     history = clamp(history, boxMin, boxMax);
 
     float3 result = lerp(currT, history, BlendFactor);

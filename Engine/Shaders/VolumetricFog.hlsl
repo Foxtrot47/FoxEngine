@@ -26,13 +26,14 @@ cbuffer FogCB : register(b0)
     float3 FogAmbient;  float AmbientIntensity;
     float2 ScreenSize;  float MaxDistance; float ScatterIntensity;
     float  HeightFalloff; float HeightBase; float NoiseStrength; float NoiseScale;
-    float  NoiseTime; float NearClearDistance; float DistanceDensity; float _pad2;
+    float  NoiseTime; float NearClearDistance; float DistanceDensity; float ReferenceLuminance; // sunlit white (sun intensity / PI)
     row_major matrix SpotViewProj;
     float3 SpotPosition; float SpotRange;
     float3 SpotDirection; float SpotOuterCos;
     float3 SpotColor; float SpotInnerCos;
     float SpotShadowBias; float SpotVolumetricIntensity; int SpotEnabled; float _pad3;
     float4 SpotAtlasRect; // xy = offset, zw = scale in local shadow atlas
+    float PreExposure; float EnvDecode; float2 _pad4; // in-scatter output scale; 1 / sky map storage scale
 };
 
 struct VSOutput
@@ -84,12 +85,7 @@ float3 SampleSkyAmbient(float3 rayDir)
     float3 upColor = g_sky.SampleLevel(g_skySampler, DirToEnvUV(float3(0.0f, 1.0f, 0.0f)), mip).rgb;
     float3 rayColor = g_sky.SampleLevel(g_skySampler, DirToEnvUV(rayDir), mip).rgb;
     float horizon = 1.0f - abs(normalize(rayDir).y);
-    float3 skyColor = lerp(upColor, rayColor, 0.35f + 0.35f * horizon);
-    skyColor = skyColor / (1.0f + max(max(skyColor.r, skyColor.g), skyColor.b));
-
-    // Use the skybox as an ambient energy estimate, not as the fog color.
-    float luminance = dot(skyColor, float3(0.2126f, 0.7152f, 0.0722f));
-    return float3(luminance, luminance, luminance);
+    return max(lerp(upColor, rayColor, 0.35f + 0.35f * horizon), 0.0f);
 }
 
 // Interleaved gradient noise — per-pixel dither to break ray-march banding.
@@ -276,16 +272,26 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     float stepLen  = marchDist / (float)steps;
     float dither   = IGN(input.pos.xy);
 
-    float cosTheta = dot(LightDir, rayDir);
-    float phase    = PhaseHG(cosTheta, Anisotropy);
+    float cosTheta   = dot(LightDir, rayDir);
+    float rawPhase   = PhaseHG(cosTheta, Anisotropy);
+    // Softly compress the forward Mie peak so low-sun shafts do not blow out into
+    // noisy neon walls on dark silhouettes.
+    float phase      = rawPhase / (1.0f + 0.6f * rawPhase);
+    // Fade direct sun shafts cleanly as the sun dips to/below the horizon.
+    float sunHorizon = smoothstep(-0.01f, 0.14f, LightDir.y);
 
-    // Fog in-scatter is dominated by a bright, uniform grey — the Silent Hill
-    // "aerial perspective" look. The authored fog color acts as the scattering
-    // albedo, grounded by sky luminance but with a floor so the haze reads as a
-    // luminous overcast grey instead of collapsing to black away from the sun.
-    float  skyLum     = SampleSkyAmbient(rayDir).r;
-    float  ambLight   = lerp(0.7f, 1.0f, skyLum);
-    float3 skyAmbient = FogAmbient * ambLight;
+    // Ground fog ambient in the filtered sky irradiance (luminance + directional sky tint).
+    // Linear in the sky's radiance, capped at 0.8 * ReferenceLuminance for a bright day sky:
+    // the fog stays in scene radiance units and keeps the same proportion to the ambient-lit
+    // scene at every time of day and sun intensity. (A curve that saturates by day but stays
+    // linear at night left moonlit fog several times brighter than the moonlit city, so night
+    // read as a hazy day.)
+    float3 skyColor   = SampleSkyAmbient(rayDir) * EnvDecode;
+    float  skyLum     = max(dot(skyColor, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f);
+    float  refLum     = max(ReferenceLuminance, 1e-6f);
+    float  ambLight   = min(skyLum / (0.6f * refLum), 1.0f) * (0.8f * refLum);
+    float3 skyTint    = (skyLum > 1e-9f) ? (skyColor / skyLum) : float3(1.0f, 1.0f, 1.0f);
+    float3 skyAmbient = FogAmbient * lerp(float3(1.0f, 1.0f, 1.0f), skyTint, 0.65f) * ambLight;
 
     float3 inScatter    = float3(0, 0, 0);
     float  transmittance = 1.0f;
@@ -319,17 +325,19 @@ float4 PS_Main(VSOutput input) : SV_TARGET
         float3 ambientFog = skyAmbient * AmbientIntensity * lerp(0.65f, 1.35f, farFog);
         float shaftMask = smoothstep(0.15f, 0.95f, vis);
         float shaftFade = saturate(1.0f - farFog * 0.35f);
-        float3 sunShaft = LightColor * (phase * ScatterIntensity) * shaftMask * shaftFade;
+        float3 sunShaft = LightColor * (phase * ScatterIntensity * sunHorizon) * shaftMask * shaftFade;
         float3 spotShaft = SampleSpotScattering(pos, rayDir);
         float3 lit = ambientFog + sunShaft + spotShaft;
 
-        inScatter += transmittance * lit * stepOptical;
-        transmittance *= exp(-stepOptical);
+        // Energy-conserving analytic step integration (prevents blowout at high step optical depth).
+        float stepT = exp(-stepOptical);
+        inScatter += transmittance * lit * (1.0f - stepT);
+        transmittance *= stepT;
 
         pos += rayDir * stepLen;
 
         if (transmittance < 0.003f) break;
     }
 
-    return float4(inScatter, transmittance);
+    return float4(inScatter * PreExposure, transmittance);
 }

@@ -1,7 +1,10 @@
 #include "Engine/Renderer/SkyboxRenderer.h"
 #include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Core/Logger.h"
+#include "Engine/Core/ProjectRoot.h"
 #include <d3dcompiler.h>
+#include <algorithm>
+#include <cmath>
 
 namespace SE {
 
@@ -64,6 +67,24 @@ bool SkyboxRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderL
     sd.MaxLOD        = D3D11_FLOAT32_MAX;
     SE_HR(device->CreateSamplerState(&sd, &m_sampler));
 
+    // Sun/moon disc and starfield textures (engine resources, shared by every
+    // project; see Engine/Textures/Sky/ATTRIBUTION.md).
+    auto loadSkyTexture = [device](const wchar_t* relativePath, Texture2D& outTex) {
+        TextureSourceData src;
+        std::string error;
+        const std::wstring path = EnginePath(relativePath).wstring();
+        if (!Texture2D::Decode(path.c_str(), src, TextureDecodeMode::Color, &error))
+        {
+            SE_LOG_ERROR("SkyboxRenderer: failed to decode %ls: %s", relativePath, error.c_str());
+            return false;
+        }
+        return outTex.Upload(device, src);
+    };
+    if (!loadSkyTexture(L"Engine/Textures/Sky/Sun.jpg", m_sunTexture) ||
+        !loadSkyTexture(L"Engine/Textures/Sky/Moon.jpg", m_moonTexture) ||
+        !loadSkyTexture(L"Engine/Textures/Sky/StarsMilkyWay.jpg", m_starsTexture))
+        return false;
+
     return true;
 }
 
@@ -72,19 +93,45 @@ void SkyboxRenderer::SetPanorama(ID3D11ShaderResourceView* panorama)
     m_panoramaSRV = panorama;
 }
 
-void SkyboxRenderer::Draw(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, DirectX::XMMATRIX proj)
+void SkyboxRenderer::Draw(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
+                          const DirectX::XMMATRIX* currViewProjNoJitter,
+                          const DirectX::XMMATRIX* prevViewProjNoJitter)
 {
     if (!m_panoramaSRV) return;
 
     // Remove camera translation from view — sky rotates with camera but doesn't translate
     DirectX::XMMATRIX viewRot = view;
     viewRot.r[3] = DirectX::XMVectorSet(0.0f, 0.0f, 0.0f, 1.0f);
+    const DirectX::XMMATRIX vp = viewRot * proj;
 
-    SkyboxCB cb;
-    DirectX::XMStoreFloat4x4(&cb.viewProjNoTrans,
-        DirectX::XMMatrixTranspose(viewRot * proj));
+    SkyboxCB cb = {};
+    DirectX::XMStoreFloat4x4(&cb.viewProjNoTrans, DirectX::XMMatrixTranspose(vp));
+    DirectX::XMStoreFloat4x4(&cb.currViewProjNoJitter,
+        DirectX::XMMatrixTranspose(currViewProjNoJitter ? *currViewProjNoJitter : vp));
+    DirectX::XMStoreFloat4x4(&cb.prevViewProjNoJitter,
+        DirectX::XMMatrixTranspose(prevViewProjNoJitter ? *prevViewProjNoJitter : vp));
+    const float rad = useRotation ? DirectX::XMConvertToRadians(rotationDegrees) : 0.0f;
+    cb.rotationCos = std::cos(rad);
+    cb.rotationSin = std::sin(rad);
+    cb.intensity   = (std::max)(0.0f, intensity);
+    cb.showDiscs   = showDiscs ? 1.0f : 0.0f;
+    cb.panoramaScale = panoramaScale;
+    cb.selfLitScale  = selfLitScale;
+    cb.preExposure   = preExposure;
+    if (showDiscs)
+    {
+        DirectX::XMStoreFloat3(&cb.sunDir, DirectX::XMVector3Normalize(DirectX::XMLoadFloat3(&sunDir)));
+        DirectX::XMStoreFloat3(&cb.moonDir, DirectX::XMVector3Normalize(DirectX::XMLoadFloat3(&moonDir)));
+        cb.sunCosRadius  = std::cos(DirectX::XMConvertToRadians((std::max)(0.05f, sunAngularRadiusDeg)));
+        cb.moonCosRadius = std::cos(DirectX::XMConvertToRadians((std::max)(0.05f, moonAngularRadiusDeg)));
+        cb.sunColor     = sunColor;
+        cb.moonColor    = moonColor;
+        cb.starScale    = (std::max)(0.0f, starScale);
+        cb.skyTurbidity = (std::max)(0.15f, skyTurbidity);
+    }
     m_cb.Update(ctx, cb);
     m_cb.BindVS(ctx, 0);
+    m_cb.BindPS(ctx, 0);
 
     ctx->OMSetDepthStencilState(m_depthState, 0);
     ctx->RSSetState(m_rsState);
@@ -98,14 +145,20 @@ void SkyboxRenderer::Draw(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Dire
     ID3D11ShaderResourceView* srv = m_panoramaSRV.Get();
     ctx->PSSetShaderResources(0, 1, &srv);
     ctx->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
+    if (showDiscs)
+    {
+        m_sunTexture.BindPSSrgb(ctx, 1);
+        m_moonTexture.BindPSSrgb(ctx, 2);
+        m_starsTexture.BindPSSrgb(ctx, 3);
+    }
 
     ctx->DrawIndexed(36, 0, 0);
 
     // Restore defaults so subsequent scene draws are unaffected
     ctx->OMSetDepthStencilState(nullptr, 0);
     ctx->RSSetState(nullptr);
-    ID3D11ShaderResourceView* nullSrv = nullptr;
-    ctx->PSSetShaderResources(0, 1, &nullSrv);
+    ID3D11ShaderResourceView* nullSrvs[4] = {};
+    ctx->PSSetShaderResources(0, showDiscs ? 4u : 1u, nullSrvs);
 }
 
 } // namespace SE

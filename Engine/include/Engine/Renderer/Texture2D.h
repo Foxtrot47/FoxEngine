@@ -50,6 +50,7 @@ public:
     bool IsValid() const { return m_srv != nullptr; }
     bool HasAlpha() const { return m_hasAlpha; }
     ID3D11ShaderResourceView* GetSRV() const { return m_srv.Get(); }
+    ID3D11ShaderResourceView* GetSrgbSRV() const { return m_srvSrgb ? m_srvSrgb.Get() : m_srv.Get(); }
 
 private:
     bool CreateSRV(ID3D11Device* device, ID3D11DeviceContext* ctx,

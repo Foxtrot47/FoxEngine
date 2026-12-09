@@ -38,7 +38,9 @@ public:
     void Bind(ID3D11DeviceContext* ctx, DirectX::XMFLOAT3 cameraPos,
               DirectX::XMMATRIX lightViewProj = DirectX::XMMatrixIdentity(),
               const PointLight* extraLights = nullptr, int extraCount = 0,
-              const int pointShadowTiles[48] = nullptr);
+              const int pointShadowTiles[48] = nullptr,
+              const DirectX::XMFLOAT3* overrideDir = nullptr,
+              const DirectX::XMFLOAT3* overrideColor = nullptr);
 
 private:
     struct LightCBData

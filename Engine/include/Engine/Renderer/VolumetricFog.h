@@ -73,6 +73,13 @@ public:
     float noiseSpeed       = 0.35f;   // animated drift speed
     float nearClearDistance = 0.0f;   // radius around camera kept fog-free (fog then ramps up to maxDistance)
     float distanceDensity   = 0.0f;   // extra density multiplier reached at maxDistance (aerial perspective)
+    // Radiance of a white surface under the full sun (sun intensity / PI), set by the scene
+    // each frame; the fog's sky ambient is measured against it.
+    float referenceLuminance = 1.0f;
+    // Set by the scene each frame: the in-scatter is written pre-exposed, and the sky
+    // irradiance map is decoded by 1 / its storage scale.
+    float preExposure = 1.0f;
+    float envDecode   = 1.0f;
 
 private:
     struct alignas(16) FogCBData
@@ -87,13 +94,14 @@ private:
         DirectX::XMFLOAT3   fogAmbient;  float ambientIntensity; // 16
         DirectX::XMFLOAT2   screenSize;  float maxDistance; float scatterIntensity; // 16
         float heightFalloff; float heightBase; float noiseStrength; float noiseScale; // 16
-        float noiseTime; float nearClearDistance; float distanceDensity; float _pad2; // 16
+        float noiseTime; float nearClearDistance; float distanceDensity; float referenceLuminance; // 16
         DirectX::XMFLOAT4X4 spotViewProj;                                            // 64
         DirectX::XMFLOAT3 spotPosition; float spotRange;                             // 16
         DirectX::XMFLOAT3 spotDirection; float spotOuterCos;                         // 16
         DirectX::XMFLOAT3 spotColor; float spotInnerCos;                             // 16
         float spotShadowBias; float spotVolumetricIntensity; int spotEnabled; float _pad3; // 16
         DirectX::XMFLOAT4 spotAtlasRect;                                             // 16 (xy offset, zw scale)
+        float preExposure; float envDecode; float _pad4[2];                          // 16
     };
 
     struct alignas(16) UpsampleCBData

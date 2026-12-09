@@ -127,9 +127,11 @@ bool Texture2D::Decode(const wchar_t* path, TextureSourceData& output,
     TexMetadata meta = {};
     const std::wstring file(path ? path : L"");
     const bool dds = file.size() >= 4 && _wcsicmp(file.c_str() + file.size() - 4, L".dds") == 0;
-    HRESULT hr = dds
-        ? LoadFromDDSFile(path, DDS_FLAGS_NONE, &meta, image)
-        : LoadWICPerThread(path, meta, image);
+    const bool hdr = file.size() >= 4 && _wcsicmp(file.c_str() + file.size() - 4, L".hdr") == 0;
+    HRESULT hr = E_FAIL;
+    if (dds)      hr = LoadFromDDSFile(path, DDS_FLAGS_NONE, &meta, image);
+    else if (hdr) hr = LoadFromHDRFile(path, &meta, image);
+    else          hr = LoadWICPerThread(path, meta, image);
     if (FAILED(hr))
     {
         if (error) *error = "decode failed (HRESULT " + std::to_string(static_cast<unsigned>(hr)) + ")";
@@ -152,8 +154,12 @@ bool Texture2D::Decode(const wchar_t* path, TextureSourceData& output,
     if (image.GetMetadata().mipLevels == 1)
     {
         ScratchImage mipped;
+        const TEX_FILTER_FLAGS flags =
+            (mode == TextureDecodeMode::Environment && !dds && !hdr)
+                ? (TEX_FILTER_LINEAR | TEX_FILTER_SRGB)
+                : TEX_FILTER_LINEAR;
         hr = GenerateMipMaps(image.GetImages(), image.GetImageCount(), image.GetMetadata(),
-                             TEX_FILTER_LINEAR, 0, mipped);
+                             flags, 0, mipped);
         if (SUCCEEDED(hr)) image = std::move(mipped);
     }
     return CopyScratch(image, output);

@@ -25,6 +25,8 @@ struct SceneDescriptor
         bool receiveShadows = true;
         bool collision = false; // static triangle collision, built at level load
         bool visible = true;    // false: collider only, never drawn
+        float emissiveIntensity = 1.0f;     // multiplies its emissive materials (0 = off)
+        float emissiveExposureWeight = k_defaultEmissiveExposureWeight;
     };
     std::vector<MeshEntry> meshes;
 
@@ -42,8 +44,13 @@ struct SceneDescriptor
     using SunDesc = LevelDirectionalLightDefinition;
     SunDesc sun;
 
+    enum class SkyMode { Panorama = 0, Procedural = 1 };
+    SkyMode skyMode = SkyMode::Panorama;
     float iblIntensity = 1.0f;
     float diffuseIBLSaturation = 1.0f;
+    float skyIntensity = 1.0f;
+    float skyRotation  = 0.0f;
+    float skyTurbidity = 1.0f;
 
     // Range of the cascaded shadow maps in metres; 0 keeps the camera far plane.
     struct ShadowsDesc {
@@ -72,8 +79,16 @@ struct SceneDescriptor
 
     // Tone mapping
     struct ToneMappingDesc {
-        int   op           = 1; // 0=Reinhard, 1=ACES
-        float exposure     = 1.0f;
+        int   op             = 1; // 0=Reinhard, 1=ACES
+        float exposure       = 1.0f;
+        bool  autoExposure   = true;  // false: `exposure` is an absolute multiplier
+        float minEV100       = -5.0f;  // auto-exposure adaptation limits
+        float maxEV100       = 20.0f;
+        // Compensation curve (EV100, EV) points, ascending; empty = engine default.
+        std::vector<std::array<float, 2>> exposureCurve;
+        float adaptSpeedUp   = 3.0f;
+        float adaptSpeedDown = 1.5f;
+        float purkinje       = 0.6f;
     };
     ToneMappingDesc toneMapping;
 

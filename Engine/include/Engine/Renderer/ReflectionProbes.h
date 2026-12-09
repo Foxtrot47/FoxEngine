@@ -50,7 +50,8 @@ public:
 
     // ReflectionProbeCB (b9) + probe array (t28). withProbes = false binds a zero
     // probe count, so capture passes sample only the global environment.
-    void Bind(ID3D11DeviceContext* ctx, bool withProbes);
+    // radianceScale multiplies the captured probes (sky brightness now / at capture).
+    void Bind(ID3D11DeviceContext* ctx, bool withProbes, float radianceScale = 1.0f);
 
 private:
     // Mirrors Basic.hlsl ReflectionProbeCB (b9).
@@ -58,7 +59,7 @@ private:
     {
         DirectX::XMFLOAT4 center[k_maxReflectionProbes];
         DirectX::XMFLOAT4 extents[k_maxReflectionProbes]; // xyz half extents, w blendDistance
-        DirectX::XMFLOAT4 info;                           // x count, y mip count
+        DirectX::XMFLOAT4 info;                           // x count, y mip count, z radiance scale
     };
     static_assert(sizeof(ProbeCBData) == 272, "ProbeCBData must match Basic.hlsl ReflectionProbeCB");
 

@@ -648,6 +648,110 @@ static void TestReflectionProbeSchema()
             "negative probe blend distance was not diagnosed");
 }
 
+// Low-light environment and tone-mapping fields round-trip cleanly and omit defaults.
+static void TestLowLightEnvironmentSchema()
+{
+    const json level = {
+        { "format", "FoxLevel" },
+        { "version", 2 },
+        { "name", "NightTest" },
+        { "settings", {
+            { "environment", {
+                { "skyMode", "procedural" },
+                { "iblIntensity", 1.0f },
+                { "skyIntensity", 0.04f },
+                { "skyRotation", 135.0f },
+                { "skyTurbidity", 1.8f }
+            } },
+            { "toneMapping", {
+                { "operator", "ACES" },
+                { "exposure", 1.25f },
+                { "autoExposure", true },
+                { "minEV100", -2.0f },
+                { "maxEV100", 18.0f },
+                { "exposureCurve", json::array({ json::array({ 0.0f, -3.0f }), json::array({ 12.0f, 0.0f }) }) },
+                { "adaptSpeedUp", 4.0f },
+                { "adaptSpeedDown", 1.0f },
+                { "purkinje", 0.45f }
+            } }
+        } },
+        { "entities", json::array() }
+    };
+    const auto parsed = LevelAssetLoader::Parse(level, "nightTest");
+    Require(parsed.Succeeded(), "valid night environment settings failed to parse");
+    SE::SceneDescriptor desc;
+    Require(SE::SceneLoader::BuildDescriptor(parsed.asset, desc),
+            "night environment settings failed to build descriptor");
+    const auto check = [](const SE::SceneDescriptor& d, const char* msg) {
+        Require(d.skyMode == SE::SceneDescriptor::SkyMode::Procedural, msg);
+        Require(std::fabs(d.skyIntensity - 0.04f) < 1e-5f, msg);
+        Require(std::fabs(d.skyRotation - 135.0f) < 1e-5f, msg);
+        Require(std::fabs(d.skyTurbidity - 1.8f) < 1e-5f, msg);
+        Require(d.toneMapping.autoExposure, msg);
+        Require(std::fabs(d.toneMapping.minEV100 + 2.0f) < 1e-5f, msg);
+        Require(std::fabs(d.toneMapping.maxEV100 - 18.0f) < 1e-5f, msg);
+        Require(d.toneMapping.exposureCurve.size() == 2 &&
+                d.toneMapping.exposureCurve[0][0] == 0.0f && d.toneMapping.exposureCurve[0][1] == -3.0f &&
+                d.toneMapping.exposureCurve[1][0] == 12.0f && d.toneMapping.exposureCurve[1][1] == 0.0f, msg);
+        Require(std::fabs(d.toneMapping.adaptSpeedUp - 4.0f) < 1e-5f, msg);
+        Require(std::fabs(d.toneMapping.adaptSpeedDown - 1.0f) < 1e-5f, msg);
+        Require(std::fabs(d.toneMapping.purkinje - 0.45f) < 1e-5f, msg);
+    };
+    check(desc, "night environment settings did not parse");
+    const std::string text = SE::SceneSaver::ToJson(desc);
+    const auto reparsed = LevelAssetLoader::Parse(json::parse(text), "nightTest");
+    Require(reparsed.Succeeded(), "saved night environment failed to reparse");
+    SE::SceneDescriptor loaded;
+    Require(SE::SceneLoader::BuildDescriptor(reparsed.asset, loaded),
+            "saved night environment failed to rebuild descriptor");
+    check(loaded, "night environment settings did not survive round trip");
+
+    SE::SceneDescriptor defaults;
+    const std::string defaultText = SE::SceneSaver::ToJson(defaults);
+    Require(defaultText.find("\"skyMode\"") == std::string::npos,
+            "default skyMode must not be serialized");
+    Require(defaultText.find("\"skyIntensity\"") == std::string::npos,
+            "default skyIntensity must not be serialized");
+    Require(defaultText.find("\"autoExposure\"") == std::string::npos,
+            "default autoExposure must not be serialized");
+    Require(defaultText.find("\"purkinje\"") == std::string::npos,
+            "default purkinje must not be serialized");
+
+    SE::SceneDescriptor manual;
+    manual.toneMapping.autoExposure = false;
+    const auto manualParsed = LevelAssetLoader::Parse(json::parse(SE::SceneSaver::ToJson(manual)), "manual");
+    Require(manualParsed.Succeeded(), "saved manual exposure failed to reparse");
+    SE::SceneDescriptor manualLoaded;
+    Require(SE::SceneLoader::BuildDescriptor(manualParsed.asset, manualLoaded),
+            "saved manual exposure failed to rebuild descriptor");
+    Require(!manualLoaded.toneMapping.autoExposure, "manual exposure did not survive round trip");
+
+    const auto curveLevel = [](json curve) {
+        return json{ { "format", "FoxLevel" }, { "version", 2 }, { "name", "Curve" },
+                     { "settings", { { "toneMapping", { { "exposureCurve", std::move(curve) } } } } },
+                     { "entities", json::array() } };
+    };
+    Require(!LevelAssetLoader::Parse(curveLevel(json::array({ json::array({ 10.0f, 0.0f }),
+                                                              json::array({ 5.0f, -1.0f }) })),
+                                     "descendingCurve").Succeeded(),
+            "descending exposureCurve unexpectedly succeeded");
+    Require(!LevelAssetLoader::Parse(curveLevel(json::array({ json::array({ 10.0f }) })),
+                                     "shortPoint").Succeeded(),
+            "exposureCurve point without compensation unexpectedly succeeded");
+    Require(!LevelAssetLoader::Parse(curveLevel(json::array()), "emptyCurve").Succeeded(),
+            "empty exposureCurve unexpectedly succeeded");
+
+    const json badSky = {
+        { "format", "FoxLevel" },
+        { "version", 2 },
+        { "name", "BadSky" },
+        { "settings", { { "environment", { { "skyIntensity", -0.5f } } } } },
+        { "entities", json::array() }
+    };
+    Require(!LevelAssetLoader::Parse(badSky, "badSky").Succeeded(),
+            "negative skyIntensity unexpectedly succeeded");
+}
+
 static void TestBistroRuntimeDescriptor()
 {
     SE::SceneDescriptor descriptor;
@@ -2120,6 +2224,7 @@ static void RunTests()
     TestShadowDistanceRoundTrip();
     TestMotionBlurRoundTrip();
     TestReflectionProbeSchema();
+    TestLowLightEnvironmentSchema();
     TestBistroRuntimeDescriptor();
     TestScriptParsing();
     TestDescriptorStamping();

@@ -312,7 +312,8 @@ void ParticleSystem::Render(ID3D11DeviceContext* ctx,
                                ID3D11ShaderResourceView* depthSRV,
                                float nearZ, float farZ,
                                XMFLOAT3 lightDirection, XMFLOAT3 lightColor,
-                               float ambientIntensity)
+                               float ambientIntensity,
+                               float preExposure, float selfLitScale)
 {
     if (!enabled) return;
 
@@ -342,6 +343,8 @@ void ParticleSystem::Render(ID3D11DeviceContext* ctx,
     cb.lightingInfluence = config.lightingInfluence;
     cb.lightColor = lightColor;
     cb.ambientIntensity = ambientIntensity;
+    cb.preExposure = preExposure;
+    cb.selfLitScale = selfLitScale;
     m_cameraCB.Update(ctx, cb);
     m_cameraCB.BindVS(ctx, 0);
     m_cameraCB.BindPS(ctx, 0);

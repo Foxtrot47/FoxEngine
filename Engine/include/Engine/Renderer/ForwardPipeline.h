@@ -12,6 +12,7 @@
 #include "Engine/Renderer/RenderQueue.h"
 #include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/Mesh.h"
+#include "Engine/Renderer/ToneMap.h"
 
 namespace SE {
 
@@ -89,6 +90,10 @@ public:
         float     clearcoatRoughness = 0.0f;
         bool      clearcoatMaskFromAlbedoAlpha = false;
         bool      billboard = false; // cylindrical billboard: VS turns the card about +Y to the camera
+        // Emissive multiplier (0 switches a lamp off) and how physically the emission
+        // follows exposure (ToneMap::SelfLitScale weight).
+        float     emissiveIntensity = 1.0f;
+        float     emissiveExposureWeight = ToneMap::k_defaultEmissiveExposureWeight;
     };
 
     bool Init(ID3D11Device* device, AssetManager& assets, ShaderLibrary& shaders);
@@ -118,6 +123,12 @@ public:
     // with interleaved gradient noise by up to width, animated by frameIndex.
     // Use a non-zero width only while a temporal resolve (TAA or FSR) is active.
     void SetCutoutDither(uint32_t frameIndex, float width);
+
+    // Per-frame radiance scales (b4): the lit output is multiplied by preExposure
+    // (ToneMap::BeginFrame); envDecode undoes the storage scale of the global IBL
+    // maps (EnvironmentLighting::GetStorageScale). Planar reflections rendered this
+    // frame are already pre-exposed. Applies from the next Begin().
+    void SetRadianceScales(float preExposure, float envDecode);
 
     // Upload and bind MaterialParamsCB (b3).
     void SetMaterialParams(ID3D11DeviceContext* ctx,
@@ -199,7 +210,10 @@ private:
     {
         float frameIndex;        // dither animation step for cutout coverage
         float cutoutDitherWidth; // 0 disables the dithered cutout threshold
-        float pad[2];
+        float preExposure;       // lit output multiplier (ToneMap pre-exposure)
+        float envDecode;         // 1 / global IBL storage scale
+        float selfLitRefExposure; // ToneMap::SelfLitRefExposure
+        float pad[3];
     };
 
     struct TransformCBData
@@ -242,7 +256,7 @@ private:
         DirectX::XMFLOAT4 clearcoat = { 0.0f, 0.0f, 0.0f, 0.0f }; // x factor, y roughness, z maskFromAlbedoAlpha, w hasTextures (1 coat, 2 rough)
         DirectX::XMFLOAT4 clearcoatST[2] = { { 1, 1, 0, 0 }, { 1, 1, 0, 0 } }; // 0 coat, 1 coat roughness: xy scale, zw offset
         DirectX::XMFLOAT4 clearcoatUV = { 0.0f, 0.0f, 0.0f, 0.0f }; // x coat uv set, y coat-roughness uv set
-        DirectX::XMFLOAT4 billboardParams = { 0.0f, 0.0f, 0.0f, 0.0f }; // x = 1 cylindrical billboard (VS)
+        DirectX::XMFLOAT4 extraParams = { 0.0f, 0.0f, 0.0f, 0.0f }; // x = 1 cylindrical billboard (VS), y emissive exposure weight
     };
     static_assert(sizeof(MaterialParamsCBData) == 384, "MaterialParamsCBData must match Basic.hlsl MaterialCB");
     struct PlanarReflectionCBData
@@ -325,6 +339,8 @@ private:
     ConstantBuffer<ForwardShadowCBData>       m_shadowCB;
     uint32_t                                  m_cutoutFrameIndex  = 0;
     float                                     m_cutoutDitherWidth = 0.0f;
+    float                                     m_preExposure = 1.0f;
+    float                                     m_envDecode = 1.0f;
     ConstantBuffer<PlanarReflectionCBData>    m_planarCB;
     SamplerState                              m_sampler;
     SplitMeshVB                          m_sphereVB;

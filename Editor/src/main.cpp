@@ -660,7 +660,7 @@ private:
             m_viewportRT.GetHeight() == h)
             return;
         m_viewportRT.Shutdown();
-        m_viewportRT.Init(GetRenderer().GetDevice(), w, h, DXGI_FORMAT_R8G8B8A8_UNORM);
+        m_viewportRT.Init(GetRenderer().GetDevice(), w, h, SE::Renderer::k_displayFormat);
     }
 
     void DrawUI(bool sceneActive)

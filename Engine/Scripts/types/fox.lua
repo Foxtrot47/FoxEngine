@@ -856,7 +856,9 @@ function fox.physics.remove_balls() end
 ---@field contact_shadows boolean Screen-space contact shadows (reset by scene loads).
 ---@field volumetric_fog boolean Volumetric fog and light shafts (reset by scene loads).
 ---@field fog_density number Volumetric fog density (reset by scene loads).
----@field exposure number Tone-mapping exposure multiplier (reset by scene loads).
+---@field exposure number Tone-mapping exposure multiplier (or bias when auto_exposure is on; reset by scene loads).
+---@field auto_exposure boolean GPU histogram eye adaptation (reset by scene loads).
+---@field purkinje number Low-light scotopic blue-shift strength (0..1; reset by scene loads).
 ---@field saturation number Colour saturation (1 = neutral; reset by scene loads).
 ---@field vignette number Vignette strength (0..1; reset by scene loads).
 fox.graphics = {}
@@ -869,6 +871,10 @@ fox.graphics = {}
 ---@field sun_intensity number Multiplier on sun_color.
 ---@field sun_color fox.Vec3 Linear RGB.
 ---@field ambient_intensity number Image-based ambient light multiplier.
+---@field sky_intensity number Linear radiance multiplier on the skybox and its IBL.
+---@field sky_rotation number Yaw of the skybox and its IBL in degrees.
+---@field sky_mode string Sky source: 'panorama' or 'procedural' (driven by sun elevation/azimuth).
+---@field sky_turbidity number Atmospheric haze multiplier for procedural sky (0.2..5.0).
 fox.lighting = {}
 
 ---A wheeled vehicle spawned at runtime (meshes load asynchronously; `ready`
@@ -895,7 +901,6 @@ fox.lighting = {}
 ---@field traction_control boolean Traction control (on by default).
 ---@field abs boolean Anti-lock brakes (on by default).
 ---@field onboard_sound boolean True while the camera rides one of the car's camera mounts (driver, bumper): the engine plays its inside sound bank head-locked, as LMU's onboard cameras do. False (default) for every other camera, which hears the outside bank in 3D.
----@field headlights boolean True while the car's headlight spot lights are on (defaults to true when the vehicle definition has headlights).
 ---@field steering_wheel number Visual steering wheel turn in -1..1 (+ = right/clockwise). Updated by set_input, or set directly by the car script.
 fox.Vehicle = {}
 

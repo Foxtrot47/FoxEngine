@@ -13,20 +13,35 @@ bool LightEnvironment::Init(ID3D11Device* device)
 void LightEnvironment::Bind(ID3D11DeviceContext* ctx, DirectX::XMFLOAT3 cameraPos,
                             DirectX::XMMATRIX lightViewProj,
                             const PointLight* extraLights, int extraCount,
-                            const int pointShadowTiles[48])
+                            const int pointShadowTiles[48],
+                            const DirectX::XMFLOAT3* overrideDir,
+                            const DirectX::XMFLOAT3* overrideColor)
 {
     using namespace DirectX;
 
-    float er = XMConvertToRadians(elevDeg);
-    float ar = XMConvertToRadians(azimDeg);
-
     LightCBData lc;
-    lc.lightDir      = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
+    if (overrideDir)
+    {
+        lc.lightDir = *overrideDir;
+    }
+    else
+    {
+        const float er = XMConvertToRadians(elevDeg);
+        const float ar = XMConvertToRadians(azimDeg);
+        lc.lightDir = { cosf(er) * sinf(ar), sinf(er), cosf(er) * cosf(ar) };
+    }
     lc.iblIntensity  = iblIntensity;
-    const float sunScale = sunEnabled ? lightIntensity : 0.0f;
-    lc.lightColor    = { lightColor[0] * sunScale,
-                         lightColor[1] * sunScale,
-                         lightColor[2] * sunScale };
+    if (overrideColor)
+    {
+        lc.lightColor = *overrideColor;
+    }
+    else
+    {
+        const float sunScale = sunEnabled ? lightIntensity : 0.0f;
+        lc.lightColor = { lightColor[0] * sunScale,
+                          lightColor[1] * sunScale,
+                          lightColor[2] * sunScale };
+    }
     lc.diffuseIBLSaturation = diffuseIBLSaturation;
     lc.cameraPos     = cameraPos;
     lc.debugLightMode = debugLightMode;

@@ -65,7 +65,8 @@ static json BuildSettingsJson(const LevelAsset& asset)
     if (asset.settings.contains("environment") && asset.settings["environment"].is_object())
     {
         const auto& environment = asset.settings["environment"];
-        for (const char* field : { "skybox", "reflectionPanorama", "iblIntensity", "diffuseIBLSaturation" })
+        for (const char* field : { "skybox", "reflectionPanorama", "iblIntensity", "diffuseIBLSaturation",
+                                   "skyIntensity", "skyRotation", "skyMode", "skyTurbidity" })
             if (environment.contains(field))
                 root[field] = environment[field];
     }
@@ -118,6 +119,8 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
             mesh.receiveShadows = entity.meshRenderer->receiveShadows;
             mesh.collision = entity.meshRenderer->collision;
             mesh.visible = entity.meshRenderer->visible;
+            mesh.emissiveIntensity = entity.meshRenderer->emissiveIntensity;
+            mesh.emissiveExposureWeight = entity.meshRenderer->emissiveExposureWeight;
             if (entity.transform)
             {
                 mesh.position = entity.transform->position;
@@ -226,6 +229,16 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
     if (root.contains("iblIntensity")) out.iblIntensity = root["iblIntensity"].get<float>();
     if (root.contains("diffuseIBLSaturation"))
         out.diffuseIBLSaturation = root["diffuseIBLSaturation"].get<float>();
+    if (root.contains("skyIntensity")) out.skyIntensity = root["skyIntensity"].get<float>();
+    if (root.contains("skyRotation"))  out.skyRotation  = root["skyRotation"].get<float>();
+    if (root.contains("skyTurbidity")) out.skyTurbidity = root["skyTurbidity"].get<float>();
+    if (root.contains("skyMode"))
+    {
+        const std::string mode = root["skyMode"].get<std::string>();
+        out.skyMode = (mode == "procedural")
+            ? SceneDescriptor::SkyMode::Procedural
+            : SceneDescriptor::SkyMode::Panorama;
+    }
 
     // Physics
     if (root.contains("physics"))
@@ -252,7 +265,16 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
             std::string op = tm["operator"].get<std::string>();
             out.toneMapping.op = (op == "Reinhard") ? 0 : 1;
         }
-        if (tm.contains("exposure"))     out.toneMapping.exposure     = tm["exposure"].get<float>();
+        if (tm.contains("exposure"))       out.toneMapping.exposure       = tm["exposure"].get<float>();
+        if (tm.contains("autoExposure"))   out.toneMapping.autoExposure   = tm["autoExposure"].get<bool>();
+        if (tm.contains("minEV100"))       out.toneMapping.minEV100       = tm["minEV100"].get<float>();
+        if (tm.contains("maxEV100"))       out.toneMapping.maxEV100       = tm["maxEV100"].get<float>();
+        if (tm.contains("exposureCurve"))
+            for (const auto& point : tm["exposureCurve"])
+                out.toneMapping.exposureCurve.push_back({ point[0].get<float>(), point[1].get<float>() });
+        if (tm.contains("adaptSpeedUp"))   out.toneMapping.adaptSpeedUp   = tm["adaptSpeedUp"].get<float>();
+        if (tm.contains("adaptSpeedDown")) out.toneMapping.adaptSpeedDown = tm["adaptSpeedDown"].get<float>();
+        if (tm.contains("purkinje"))       out.toneMapping.purkinje       = tm["purkinje"].get<float>();
     }
 
     // Color grading

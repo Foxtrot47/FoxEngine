@@ -187,7 +187,7 @@ void FSRUpscaler::Dispatch(ID3D11DeviceContext* ctx, const DispatchParams& param
     d.enableSharpening = params.sharpen;
     d.sharpness        = params.sharpness;
     d.frameTimeDelta   = params.frameTimeSeconds * 1000.0f;
-    d.preExposure      = 1.0f;
+    d.preExposure      = params.preExposure;
     d.reset            = m_reset;
     d.cameraNear       = params.cameraNear;
     d.cameraFar        = params.cameraFar;

@@ -1040,10 +1040,22 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
             [&ctx](double value) {
                 RequireRuntime(ctx, "fox.graphics").volFog.density = Clamped(value, 0.0, 10.0, "fox.graphics.fog_density");
             })
-        .Property("exposure", "number", "Tone-mapping exposure multiplier (reset by scene loads).",
+        .Property("exposure", "number", "Tone-mapping exposure multiplier (or bias when auto_exposure is on; reset by scene loads).",
             [&ctx] { return static_cast<double>(RequireRuntime(ctx, "fox.graphics").toneMap.exposure); },
             [&ctx](double value) {
                 RequireRuntime(ctx, "fox.graphics").toneMap.exposure = Clamped(value, 0.0, 100.0, "fox.graphics.exposure");
+            })
+        .Property("auto_exposure", "boolean", "GPU histogram eye adaptation (reset by scene loads).",
+            [&ctx] { return RequireRuntime(ctx, "fox.graphics").toneMap.autoExposure; },
+            [&ctx](bool value) {
+                auto& tm = RequireRuntime(ctx, "fox.graphics").toneMap;
+                tm.autoExposure = value;
+                if (value) tm.ResetAutoExposure();
+            })
+        .Property("purkinje", "number", "Low-light scotopic blue-shift strength (0..1; reset by scene loads).",
+            [&ctx] { return static_cast<double>(RequireRuntime(ctx, "fox.graphics").toneMap.purkinje); },
+            [&ctx](double value) {
+                RequireRuntime(ctx, "fox.graphics").toneMap.purkinje = Clamped(value, 0.0, 1.0, "fox.graphics.purkinje");
             })
         .Property("saturation", "number", "Colour saturation (1 = neutral; reset by scene loads).",
             [&ctx] { return static_cast<double>(RequireRuntime(ctx, "fox.graphics").toneMap.saturation); },
@@ -1093,6 +1105,37 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
             [&ctx] { return static_cast<double>(RequireRuntime(ctx, "fox.lighting").lights.iblIntensity); },
             [&ctx](double value) {
                 RequireRuntime(ctx, "fox.lighting").lights.iblIntensity = Clamped(value, 0.0, 100.0, "fox.lighting.ambient_intensity");
+            })
+        .Property("sky_intensity", "number", "Linear radiance multiplier on the skybox and its IBL.",
+            [&ctx] { return static_cast<double>(RequireRuntime(ctx, "fox.lighting").skybox.intensity); },
+            [&ctx](double value) {
+                RequireRuntime(ctx, "fox.lighting").skybox.intensity = Clamped(value, 0.0, 100.0, "fox.lighting.sky_intensity");
+            })
+        .Property("sky_rotation", "number", "Yaw of the skybox and its IBL in degrees.",
+            [&ctx] { return static_cast<double>(RequireRuntime(ctx, "fox.lighting").skybox.rotationDegrees); },
+            [&ctx](double value) {
+                RequireRuntime(ctx, "fox.lighting").skybox.rotationDegrees =
+                    static_cast<float>(std::remainder(Clamped(value, -1e6, 1e6, "fox.lighting.sky_rotation"), 360.0));
+            })
+        .Property("sky_mode", "string", "Sky source: 'panorama' or 'procedural' (driven by sun elevation/azimuth).",
+            [&ctx] {
+                return RequireRuntime(ctx, "fox.lighting").skyMode == SceneDescriptor::SkyMode::Procedural
+                    ? std::string("procedural") : std::string("panorama");
+            },
+            [&ctx](const std::string& value) {
+                auto& rt = RequireRuntime(ctx, "fox.lighting");
+                if (value == "procedural")
+                    rt.skyMode = SceneDescriptor::SkyMode::Procedural;
+                else if (value == "panorama")
+                    rt.skyMode = SceneDescriptor::SkyMode::Panorama;
+                else
+                    Raise("fox.lighting.sky_mode: expected 'panorama' or 'procedural', got '%s'", value.c_str());
+            })
+        .Property("sky_turbidity", "number", "Atmospheric haze multiplier for procedural sky (0.2..5.0).",
+            [&ctx] { return static_cast<double>(RequireRuntime(ctx, "fox.lighting").skyTurbidity); },
+            [&ctx](double value) {
+                RequireRuntime(ctx, "fox.lighting").skyTurbidity =
+                    Clamped(value, 0.2, 5.0, "fox.lighting.sky_turbidity");
             });
 }
 

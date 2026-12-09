@@ -144,7 +144,7 @@ void ReflectionProbes::ResolveProbe(ID3D11DeviceContext* ctx, uint32_t probe,
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
 }
 
-void ReflectionProbes::Bind(ID3D11DeviceContext* ctx, bool withProbes)
+void ReflectionProbes::Bind(ID3D11DeviceContext* ctx, bool withProbes, float radianceScale)
 {
     ProbeCBData data = {};
     const uint32_t count = withProbes ? GetCount() : 0;
@@ -154,7 +154,7 @@ void ReflectionProbes::Bind(ID3D11DeviceContext* ctx, bool withProbes)
         data.center[i]  = { p.position.x, p.position.y, p.position.z, 0.0f };
         data.extents[i] = { p.extents.x, p.extents.y, p.extents.z, p.blendDistance };
     }
-    data.info = { static_cast<float>(count), static_cast<float>(k_mipCount), 0.0f, 0.0f };
+    data.info = { static_cast<float>(count), static_cast<float>(k_mipCount), radianceScale, 0.0f };
     m_cb.Update(ctx, data);
     m_cb.BindPS(ctx, 9);
     ID3D11ShaderResourceView* srv = count > 0 ? m_arraySRV.Get() : nullptr;

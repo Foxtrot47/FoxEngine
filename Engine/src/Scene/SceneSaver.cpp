@@ -33,6 +33,14 @@ ojson WriteEnvironment(const SceneDescriptor& desc)
         environment["reflectionPanorama"] = desc.reflectionPanorama;
     environment["iblIntensity"] = desc.iblIntensity;
     environment["diffuseIBLSaturation"] = desc.diffuseIBLSaturation;
+    if (desc.skyMode == SceneDescriptor::SkyMode::Procedural)
+        environment["skyMode"] = "procedural";
+    if (desc.skyIntensity != 1.0f)
+        environment["skyIntensity"] = desc.skyIntensity;
+    if (desc.skyRotation != 0.0f)
+        environment["skyRotation"] = desc.skyRotation;
+    if (desc.skyTurbidity != 1.0f)
+        environment["skyTurbidity"] = desc.skyTurbidity;
     return environment;
 }
 
@@ -50,10 +58,29 @@ ojson WriteSettings(const SceneDescriptor& desc)
         { "characterSpawn", desc.physics.characterSpawn },
         { "gravity", desc.physics.gravity }
     };
-    settings["toneMapping"] = {
+    ojson toneMapping = {
         { "operator", desc.toneMapping.op == 0 ? "Reinhard" : "ACES" },
         { "exposure", desc.toneMapping.exposure }
     };
+    const SceneDescriptor::ToneMappingDesc defaultTm;
+    if (!desc.toneMapping.autoExposure)
+        toneMapping["autoExposure"] = false;
+    else
+    {
+        if (desc.toneMapping.minEV100 != defaultTm.minEV100)
+            toneMapping["minEV100"] = desc.toneMapping.minEV100;
+        if (desc.toneMapping.maxEV100 != defaultTm.maxEV100)
+            toneMapping["maxEV100"] = desc.toneMapping.maxEV100;
+        if (!desc.toneMapping.exposureCurve.empty())
+            toneMapping["exposureCurve"] = desc.toneMapping.exposureCurve;
+        if (desc.toneMapping.adaptSpeedUp != defaultTm.adaptSpeedUp)
+            toneMapping["adaptSpeedUp"] = desc.toneMapping.adaptSpeedUp;
+        if (desc.toneMapping.adaptSpeedDown != defaultTm.adaptSpeedDown)
+            toneMapping["adaptSpeedDown"] = desc.toneMapping.adaptSpeedDown;
+    }
+    if (desc.toneMapping.purkinje != defaultTm.purkinje)
+        toneMapping["purkinje"] = desc.toneMapping.purkinje;
+    settings["toneMapping"] = std::move(toneMapping);
     settings["colorGrading"] = {
         { "temperature", desc.colorGrading.temperature },
         { "tint", desc.colorGrading.tint },
@@ -138,6 +165,11 @@ ojson WriteMeshComponents(const SceneDescriptor::MeshEntry& mesh)
         { "collision", mesh.collision },
         { "visible", mesh.visible }
     };
+    // Written only when set, so existing levels keep their files.
+    if (mesh.emissiveIntensity != 1.0f)
+        components["meshRenderer"]["emissiveIntensity"] = mesh.emissiveIntensity;
+    if (mesh.emissiveExposureWeight != k_defaultEmissiveExposureWeight)
+        components["meshRenderer"]["emissiveExposureWeight"] = mesh.emissiveExposureWeight;
     return components;
 }
 

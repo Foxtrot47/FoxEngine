@@ -40,6 +40,9 @@ cbuffer ParticleCameraCB : register(b0)
     float LightingInfluence;
     float3 LightColor;
     float AmbientIntensity;
+    float PreExposure;  // lit colour -> pre-exposed HDR
+    float SelfLitScale; // unlit (self-lit) colour -> pre-exposed HDR (ToneMap::SelfLitScale)
+    float2 _pad3;
 };
 
 struct VSInput
@@ -196,12 +199,13 @@ float4 PS_Main(PSInput input) : SV_TARGET
         result.a *= fade;
     }
 
+    float3 lighting = float3(1.0f, 1.0f, 1.0f);
     if (LightingInfluence > 0.0f)
     {
         float ndotl = saturate(dot(normalize(input.normal), normalize(LightDirection)));
-        float3 lighting = AmbientIntensity.xxx + LightColor * ndotl;
-        result.rgb *= lerp(1.0f.xxx, lighting, saturate(LightingInfluence));
+        lighting = AmbientIntensity.xxx + LightColor * ndotl;
     }
+    result.rgb *= lerp(SelfLitScale.xxx, lighting * PreExposure, saturate(LightingInfluence));
 
     return result;
 }

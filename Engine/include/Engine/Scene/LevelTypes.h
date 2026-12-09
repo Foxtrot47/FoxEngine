@@ -35,6 +35,9 @@ struct LevelTransformDefinition
     std::array<float, 3> scale = { 1.0f, 1.0f, 1.0f };
 };
 
+// Default meshRenderer emissiveExposureWeight (ToneMap::k_defaultEmissiveExposureWeight).
+inline constexpr float k_defaultEmissiveExposureWeight = 0.1f;
+
 struct LevelMeshRendererDefinition
 {
     std::string mesh;
@@ -43,6 +46,10 @@ struct LevelMeshRendererDefinition
     bool receiveShadows = true;
     bool collision = false; // static triangle-mesh collider for physics
     bool visible = true;    // false keeps only the collider (invisible walls)
+    // Multiplies the mesh's emissive materials (0 switches its lamps off).
+    float emissiveIntensity = 1.0f;
+    // How physically its emission follows exposure (ToneMap::SelfLitScale weight).
+    float emissiveExposureWeight = k_defaultEmissiveExposureWeight;
 };
 
 struct LevelCameraDefinition

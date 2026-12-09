@@ -1,5 +1,6 @@
 #include "Engine/Renderer/EnvironmentLighting.h"
 #include "Engine/Core/Logger.h"
+#include <DirectXPackedVector.h>
 #include <algorithm>
 #include <cmath>
 
@@ -20,7 +21,19 @@ bool EnvironmentLighting::Init(ID3D11Device* device, ShaderLibrary& shaders)
     if (FAILED(device->CreateSamplerState(&desc, &m_sampler)))
         return false;
 
-    return CreateBRDFLut(device, nullptr);
+    m_brdfLutReady = false;
+    return CreateBRDFLut(device);
+}
+
+EnvironmentLighting::FilterCB EnvironmentLighting::MakeCB(const Params& params, float sourceMips)
+{
+    FilterCB cb = {};
+    const float rad = DirectX::XMConvertToRadians(params.rotationDegrees);
+    cb.sourceMipCount = sourceMips;
+    cb.rotationCos = std::cos(rad);
+    cb.rotationSin = std::sin(rad);
+    cb.intensity = (std::max)(0.0f, params.intensity);
+    return cb;
 }
 
 bool EnvironmentLighting::CreateFilteredTarget(
@@ -61,7 +74,7 @@ bool EnvironmentLighting::CreateFilteredTarget(
     return true;
 }
 
-bool EnvironmentLighting::CreateBRDFLut(ID3D11Device* device, ID3D11DeviceContext*)
+bool EnvironmentLighting::CreateBRDFLut(ID3D11Device* device)
 {
     D3D11_TEXTURE2D_DESC td = {};
     td.Width = 128;
@@ -98,20 +111,104 @@ void EnvironmentLighting::DrawFilter(ID3D11DeviceContext* ctx, ID3D11RenderTarge
     ctx->PSSetShaderResources(0, 1, &nullSRV);
 }
 
-bool EnvironmentLighting::Build(ID3D11Device* device, ID3D11DeviceContext* ctx,
-                                ID3D11ShaderResourceView* panorama)
+void EnvironmentLighting::QueueAverageReadback(ID3D11Device* device, ID3D11DeviceContext* ctx)
 {
-    Clear();
+    if (!m_avgStaging[0])
+    {
+        D3D11_TEXTURE2D_DESC stageDesc = {};
+        m_irradianceTexture->GetDesc(&stageDesc);
+        stageDesc.Usage = D3D11_USAGE_STAGING;
+        stageDesc.BindFlags = 0;
+        stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        stageDesc.MiscFlags = 0;
+        for (auto& staging : m_avgStaging)
+            if (FAILED(device->CreateTexture2D(&stageDesc, nullptr, &staging)))
+            {
+                for (auto& s : m_avgStaging) s.Reset();
+                return;
+            }
+    }
+
+    // Round robin: when every slot is still unread, the oldest copy is replaced.
+    ctx->CopyResource(m_avgStaging[m_avgWriteIdx].Get(), m_irradianceTexture.Get());
+    m_avgSlotSeq[m_avgWriteIdx] = m_avgNextSeq++;
+    m_avgSlotScale[m_avgWriteIdx] = m_storageScale;
+    m_avgWriteIdx = (m_avgWriteIdx + 1) % k_avgSlots;
+}
+
+void EnvironmentLighting::PollAverageIrradiance(ID3D11DeviceContext* ctx, bool wait)
+{
+    // Unread slots, newest first. When the newest copy is not finished yet an older
+    // finished one is used, so a sky that changes every frame still updates.
+    uint32_t order[k_avgSlots];
+    uint32_t pending = 0;
+    for (uint32_t i = 0; i < k_avgSlots; ++i)
+        if (m_avgSlotSeq[i] > m_avgReadSeq)
+            order[pending++] = i;
+    std::sort(order, order + pending,
+              [this](uint32_t a, uint32_t b) { return m_avgSlotSeq[a] > m_avgSlotSeq[b]; });
+
+    for (uint32_t n = 0; n < pending; ++n)
+    {
+        const uint32_t slot = order[n];
+        const UINT flags = (wait && n == 0) ? 0u : D3D11_MAP_FLAG_DO_NOT_WAIT;
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(ctx->Map(m_avgStaging[slot].Get(), 0, D3D11_MAP_READ, flags, &mapped)))
+            continue;
+
+        D3D11_TEXTURE2D_DESC desc = {};
+        m_avgStaging[slot]->GetDesc(&desc);
+        double sumR = 0.0, sumG = 0.0, sumB = 0.0, sumW = 0.0;
+        const uint8_t* rows = static_cast<const uint8_t*>(mapped.pData);
+        for (uint32_t y = 0; y < desc.Height; ++y)
+        {
+            const float lat = (0.5f - (static_cast<float>(y) + 0.5f) / static_cast<float>(desc.Height)) * DirectX::XM_PI;
+            const double w = static_cast<double>(std::cos(lat));
+            const auto* px = reinterpret_cast<const DirectX::PackedVector::HALF*>(rows + y * mapped.RowPitch);
+            for (uint32_t x = 0; x < desc.Width; ++x)
+            {
+                const float r = DirectX::PackedVector::XMConvertHalfToFloat(px[x * 4 + 0]);
+                const float g = DirectX::PackedVector::XMConvertHalfToFloat(px[x * 4 + 1]);
+                const float b = DirectX::PackedVector::XMConvertHalfToFloat(px[x * 4 + 2]);
+                if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b))
+                {
+                    sumR += static_cast<double>((std::max)(0.0f, r)) * w;
+                    sumG += static_cast<double>((std::max)(0.0f, g)) * w;
+                    sumB += static_cast<double>((std::max)(0.0f, b)) * w;
+                    sumW += w;
+                }
+            }
+        }
+        ctx->Unmap(m_avgStaging[slot].Get(), 0);
+
+        const double inv = 1.0 / static_cast<double>(m_avgSlotScale[slot]);
+        if (sumW > 0.0)
+            m_averageIrradiance = { static_cast<float>(sumR / sumW * inv),
+                                    static_cast<float>(sumG / sumW * inv),
+                                    static_cast<float>(sumB / sumW * inv) };
+        m_avgReadSeq = m_avgSlotSeq[slot]; // older slots are now stale too
+        return;
+    }
+}
+
+bool EnvironmentLighting::Build(ID3D11Device* device, ID3D11DeviceContext* ctx,
+                                ID3D11ShaderResourceView* panorama, const Params& params)
+{
     if (!device || !ctx || !panorama)
+    {
+        Clear();
         return false;
+    }
 
     constexpr uint32_t specWidth = 512;
     constexpr uint32_t specHeight = 256;
     constexpr uint32_t specMips = 9;
-    if (!CreateFilteredTarget(device, 64, 32, 1, m_irradianceTexture,
-                              m_irradianceSRV, m_irradianceRTVs) ||
-        !CreateFilteredTarget(device, specWidth, specHeight, specMips, m_specularTexture,
-                              m_specularSRV, m_specularRTVs))
+    if ((!m_irradianceTexture &&
+         !CreateFilteredTarget(device, 64, 32, 1, m_irradianceTexture,
+                               m_irradianceSRV, m_irradianceRTVs)) ||
+        (!m_specularTexture &&
+         !CreateFilteredTarget(device, specWidth, specHeight, specMips, m_specularTexture,
+                               m_specularSRV, m_specularRTVs)))
     {
         Clear();
         return false;
@@ -124,36 +221,59 @@ bool EnvironmentLighting::Build(ID3D11Device* device, ID3D11DeviceContext* ctx,
     ctx->OMGetRenderTargets(1, &savedRTV, &savedDSV);
     ctx->RSGetViewports(&viewportCount, &savedVP);
 
-    D3D11_SHADER_RESOURCE_VIEW_DESC sourceDesc = {};
-    panorama->GetDesc(&sourceDesc);
-    const float sourceMips = static_cast<float>((std::max)(1u, sourceDesc.Texture2D.MipLevels));
-    DrawFilter(ctx, m_irradianceRTVs[0].Get(), 64, 32, panorama,
-               { 1.0f, 1, 128, sourceMips });
-    FilterSpecular(ctx, panorama, m_specularRTVs.data(), specWidth, specHeight, specMips);
-    DrawFilter(ctx, m_brdfLutRTV.Get(), 128, 128, nullptr, { 0.0f, 2, 128, 1.0f });
+    // The previous build's maps stay bound to the lit pass (t4 irradiance, t10
+    // specular); unbind them before rendering into the same textures.
+    ID3D11ShaderResourceView* nullSRV = nullptr;
+    ctx->PSSetShaderResources(4, 1, &nullSRV);
+    ctx->PSSetShaderResources(10, 1, &nullSRV);
+    FilterIrradiance(ctx, panorama, m_irradianceRTVs[0].Get(), 64, 32, params);
+    FilterSpecular(ctx, panorama, m_specularRTVs.data(), specWidth, specHeight, specMips, params);
+    if (!m_brdfLutReady)
+    {
+        FilterCB brdfCB = {};
+        brdfCB.mode = 2;
+        brdfCB.sampleCount = 128;
+        DrawFilter(ctx, m_brdfLutRTV.Get(), 128, 128, nullptr, brdfCB);
+        m_brdfLutReady = true;
+    }
 
     ctx->OMSetRenderTargets(1, &savedRTV, savedDSV);
     if (viewportCount > 0) ctx->RSSetViewports(1, &savedVP);
     if (savedRTV) savedRTV->Release();
     if (savedDSV) savedDSV->Release();
+    m_storageScale = (std::max)(params.storageScale, 1e-12f);
+    QueueAverageReadback(device, ctx);
     SE_LOG_INFO("EnvironmentLighting: generated irradiance, GGX specular, and BRDF LUT");
     return true;
 }
 
+void EnvironmentLighting::FilterIrradiance(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* source,
+                                           ID3D11RenderTargetView* rtv, uint32_t width, uint32_t height,
+                                           const Params& params)
+{
+    FilterCB cb = MakeCB(params, 1.0f);
+    cb.mode = 1;
+    DrawFilter(ctx, rtv, width, height, source, cb);
+}
+
 void EnvironmentLighting::FilterSpecular(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* source,
                                          const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>* mipRTVs,
-                                         uint32_t width, uint32_t height, uint32_t mipCount)
+                                         uint32_t width, uint32_t height, uint32_t mipCount,
+                                         const Params& params)
 {
     D3D11_SHADER_RESOURCE_VIEW_DESC sourceDesc = {};
     source->GetDesc(&sourceDesc);
     const float sourceMips = static_cast<float>((std::max)(1u, sourceDesc.Texture2D.MipLevels));
+    FilterCB cb = MakeCB(params, sourceMips);
     for (uint32_t mip = 0; mip < mipCount; ++mip)
     {
-        const float roughness = mipCount > 1
+        const uint32_t mw = (std::max)(1u, width >> mip);
+        const uint32_t mh = (std::max)(1u, height >> mip);
+        cb.roughness = mipCount > 1
             ? static_cast<float>(mip) / static_cast<float>(mipCount - 1) : 0.0f;
-        DrawFilter(ctx, mipRTVs[mip].Get(),
-                   (std::max)(1u, width >> mip), (std::max)(1u, height >> mip),
-                   source, { roughness, 0, mip == 0 ? 1 : 96, sourceMips });
+        cb.sampleCount = mip == 0 ? 1 : 128;
+        cb.outputWidth = static_cast<float>(mw);
+        DrawFilter(ctx, mipRTVs[mip].Get(), mw, mh, source, cb);
     }
 }
 
@@ -165,6 +285,15 @@ void EnvironmentLighting::Clear()
     m_specularRTVs.clear();
     m_specularSRV.Reset();
     m_specularTexture.Reset();
+    for (uint32_t i = 0; i < k_avgSlots; ++i)
+    {
+        m_avgStaging[i].Reset();
+        m_avgSlotSeq[i] = 0;
+    }
+    m_avgWriteIdx = 0;
+    m_avgNextSeq = 1;
+    m_avgReadSeq = 0;
+    m_averageIrradiance = { 0.0f, 0.0f, 0.0f };
 }
 
 } // namespace SE
