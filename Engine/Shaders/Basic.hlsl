@@ -153,6 +153,7 @@ Texture2D                      g_irradiance         : register(t4);
 Texture2D                      g_localShadowAtlas   : register(t5);  // Unified Reversed-Z local shadow atlas
 StructuredBuffer<LocalShadowTile> g_localShadowTiles : register(t6); // Local shadow tile metadata
 Texture2D                      g_metallic           : register(t7);  // metallic map (R channel)
+Texture2DArray                 g_probeIrradiance    : register(t8);  // local diffuse irradiance per probe
 Texture2D                      g_emissive           : register(t9);  // emissive map
 Texture2D                      g_prefilteredEnv     : register(t10);
 Texture2D                      g_brdfLut            : register(t11);
@@ -403,8 +404,42 @@ float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness)
     return envColor;
 }
 
+// Global irradiance blended with probe irradiance slices, weighted like the specular probes.
+float3 SampleDiffuseEnv(float3 N, float3 worldPos)
+{
+    float2 uv = DirToEnvUV(N);
+    float3 irradiance = g_irradiance.SampleLevel(g_sampler, uv, 0).rgb * EnvDecode;
+
+    int probeCount = (int)ProbeInfo.x;
+    if (probeCount > 0)
+    {
+        float3 probeSum  = 0.0f;
+        float  weightSum = 0.0f;
+        [loop] for (int p = 0; p < probeCount; ++p)
+        {
+            float3 center  = ProbeCenter[p].xyz;
+            float3 extents = ProbeExtents[p].xyz;
+            float3 inside  = extents - abs(worldPos - center);
+            float  margin  = min(inside.x, min(inside.y, inside.z));
+            if (margin <= 0.0f)
+                continue;
+            float w = saturate(margin / max(ProbeExtents[p].w, 1e-3f));
+            probeSum  += w * g_probeIrradiance.SampleLevel(
+                g_sampler, float3(uv, (float)p), 0).rgb;
+            weightSum += w;
+        }
+        if (weightSum > 1.0f)
+        {
+            probeSum /= weightSum;
+            weightSum = 1.0f;
+        }
+        irradiance = probeSum * ProbeInfo.z + (1.0f - weightSum) * irradiance;
+    }
+    return irradiance;
+}
+
 // IBL ambient:
-//   Diffuse  — cosine-convolved irradiance of the global environment.
+//   Diffuse  — global + local probe cosine-convolved irradiance.
 //   Specular — split-sum approximation: prefiltered env × BRDF(NdotV, roughness).
 float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,
            float roughness, float metallic, float3 F0)
@@ -413,7 +448,7 @@ float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,
     float3 F    = F_SchlickRoughness(NdotV, F0, roughness);
     float3 kD   = (1.0f - F) * (1.0f - metallic);
 
-    float3 irradiance = g_irradiance.SampleLevel(g_sampler, DirToEnvUV(N), 0).rgb * EnvDecode;
+    float3 irradiance = SampleDiffuseEnv(N, worldPos);
     float irradianceLuma = dot(irradiance, float3(0.2126f, 0.7152f, 0.0722f));
     irradiance = lerp(irradianceLuma.xxx, irradiance, saturate(DiffuseIBLSaturation));
     float3 diffuse    = kD * irradiance * albedo * IBLIntensity;
