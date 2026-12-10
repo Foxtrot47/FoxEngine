@@ -689,6 +689,10 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     // Billboards already compute a camera-facing normal in the VS.
     float  faceSign = (isFrontFace || ExtraParams.x > 0.5f) ? 1.0f : -1.0f;
     float3 N        = normalize(mul(tbn_n, TBN)) * faceSign;
+    // A zero T or B (bad importer tangents) makes N NaN and the pixel black.
+    if (dot(input.T, input.T) < 1e-12f || dot(input.B, input.B) < 1e-12f ||
+        !(dot(N, N) > 0.5f))
+        N = normalize(input.N) * faceSign;
 
     float3 V        = normalize(CameraPos - input.WorldPos);
 #if !FOX_TERRAIN
