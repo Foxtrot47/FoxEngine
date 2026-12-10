@@ -116,7 +116,9 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     // Grade in LDR: saturation, then contrast around mid gray.
     float luma = dot(ldr, float3(0.2126f, 0.7152f, 0.0722f));
     ldr = lerp(luma.xxx, ldr, Saturation);
-    ldr = saturate((ldr - 0.5f) * Contrast + 0.5f);
+    // Power curve around linear mid grey: a linear pivot at 0.5 clips everything
+    // below 0.5 - 0.5 / Contrast to black.
+    ldr = saturate(0.18f * pow(max(ldr, 0.0f) / 0.18f, Contrast));
 
     // Vignette: 0 at center, 1 at corners.
     float dist = length(input.uv - 0.5f) * 1.4142f;
