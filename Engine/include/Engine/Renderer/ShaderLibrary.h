@@ -2,6 +2,8 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
+#include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -14,11 +16,20 @@ struct ShaderDefine
     std::string value;
 };
 
+// Cached shaders keep their address for the library's lifetime; hot reload swaps
+// the D3D objects inside, so hold the pointer and read vs/ps/cs at bind time
+// (never copy them out).
 struct ShaderPermutation
 {
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;
     Microsoft::WRL::ComPtr<ID3D11PixelShader>  ps;
     Microsoft::WRL::ComPtr<ID3DBlob>           vsBlob;
+};
+
+struct ComputeShader
+{
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> cs;
+    ID3D11ComputeShader* Get() const { return cs.Get(); }
 };
 
 class ShaderLibrary
@@ -33,20 +44,42 @@ public:
                                   const std::vector<ShaderDefine>& defines = {});
 
     // Compile and cache a compute shader. Returns nullptr on failure.
-    ID3D11ComputeShader* GetCS(const std::wstring& hlslFile,
+    const ComputeShader* GetCS(const std::wstring& hlslFile,
                                const char* entryPoint = "CS_Main",
                                const std::vector<ShaderDefine>& defines = {});
 
-    // Remove all cached permutations (e.g. for hot-reload).
-    void Clear();
+    // Hot reload: call once per frame. Twice a second it checks the source and
+    // every #include of each cached shader, and recompiles those that changed in
+    // place. A failed compile logs the error and keeps the previous shader. A
+    // vertex shader whose input signature changes needs a restart (input layouts
+    // are built once from the original blob).
+    void PollHotReload(float deltaTime);
+    bool hotReload = true;
 
 private:
+    struct Entry
+    {
+        std::wstring              file;
+        std::vector<ShaderDefine> defines;
+        std::string               entryPoint; // compute only
+        std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>> sources;
+    };
+
     std::string MakeKey(const std::wstring& file,
                         const std::vector<ShaderDefine>& defines) const;
+    bool Compile(const Entry& entry, const char* entryPoint, const char* target,
+                 Microsoft::WRL::ComPtr<ID3DBlob>& outBlob,
+                 std::vector<std::filesystem::path>* outSources) const;
+    static void StampSources(Entry& entry, const std::vector<std::filesystem::path>& files);
+    static bool SourcesChanged(const Entry& entry);
+    bool ReloadPermutation(Entry& entry, ShaderPermutation& perm);
+    bool ReloadCompute(Entry& entry, ComputeShader& cs);
 
     ID3D11Device* m_device = nullptr;
-    std::unordered_map<std::string, ShaderPermutation> m_cache;
-    std::unordered_map<std::string, Microsoft::WRL::ComPtr<ID3D11ComputeShader>> m_csCache;
+    // unique_ptr keeps returned addresses stable.
+    std::unordered_map<std::string, std::pair<Entry, std::unique_ptr<ShaderPermutation>>> m_cache;
+    std::unordered_map<std::string, std::pair<Entry, std::unique_ptr<ComputeShader>>>     m_csCache;
+    float m_pollTimer = 0.0f;
 };
 
 } // namespace SE

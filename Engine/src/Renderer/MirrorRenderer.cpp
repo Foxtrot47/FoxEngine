@@ -108,8 +108,7 @@ bool MirrorRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderL
         SE_LOG_ERROR("MirrorRenderer: failed to compile Mirror.hlsl via ShaderLibrary");
         return false;
     }
-    m_vs = perm->vs;
-    m_ps = perm->ps;
+    m_shaderPerm = perm;
     if (!m_cb.Create(device))
         return false;
 
@@ -175,8 +174,8 @@ void MirrorRenderer::Draw(ID3D11DeviceContext* ctx, XMMATRIX viewProj, const Mir
 
     ctx->OMSetDepthStencilState(m_depthState, 0);
     ctx->RSSetState(m_rsState);
-    ctx->VSSetShader(m_vs.Get(), nullptr, 0);
-    ctx->PSSetShader(m_ps.Get(), nullptr, 0);
+    ctx->VSSetShader(m_shaderPerm->vs.Get(), nullptr, 0);
+    ctx->PSSetShader(m_shaderPerm->ps.Get(), nullptr, 0);
     ctx->IASetInputLayout(nullptr);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     ctx->PSSetShaderResources(0, 1, &image);

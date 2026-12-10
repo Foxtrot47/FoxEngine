@@ -100,15 +100,14 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
         SE_LOG_ERROR("ForwardPipeline: failed to compile Basic.hlsl via ShaderLibrary");
         return false;
     }
-    m_vs = perm->vs;
-    m_ps = perm->ps;
+    m_perm = perm;
     const ShaderPermutation* terrainPerm = shaders.Get(L"Engine/Shaders/Basic.hlsl", { { "FOX_TERRAIN", "1" } });
     if (!terrainPerm)
     {
         SE_LOG_ERROR("ForwardPipeline: failed to compile Basic.hlsl (FOX_TERRAIN) via ShaderLibrary");
         return false;
     }
-    m_terrainPerm = *terrainPerm;
+    m_terrainPerm = terrainPerm;
 
     SE_HR(device->CreateInputLayout(k_meshInputLayout, static_cast<UINT>(std::size(k_meshInputLayout)),
         perm->vsBlob->GetBufferPointer(), perm->vsBlob->GetBufferSize(), &m_layout));
@@ -231,8 +230,8 @@ void ForwardPipeline::Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Di
     m_sampler.BindPS(ctx, 0);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->IASetInputLayout(m_layout.Get());
-    ctx->VSSetShader(m_vs.Get(), nullptr, 0);
-    ctx->PSSetShader(m_ps.Get(), nullptr, 0);
+    ctx->VSSetShader(m_perm->vs.Get(), nullptr, 0);
+    ctx->PSSetShader(m_perm->ps.Get(), nullptr, 0);
 
     // Bind default black to t7 (metallic = 0 → dielectric). Draw calls with a metallic map override it.
     m_defaultBlack->BindPS(ctx, 7);
@@ -560,8 +559,8 @@ void ForwardPipeline::ApplyMaterialState(ID3D11DeviceContext* ctx, AlphaMode mod
     if (kind != boundKind)
     {
         const bool terrain = kind == MaterialKind::Terrain;
-        ctx->VSSetShader(terrain ? m_terrainPerm.vs.Get() : m_vs.Get(), nullptr, 0);
-        ctx->PSSetShader(terrain ? m_terrainPerm.ps.Get() : m_ps.Get(), nullptr, 0);
+        ctx->VSSetShader(terrain ? m_terrainPerm->vs.Get() : m_perm->vs.Get(), nullptr, 0);
+        ctx->PSSetShader(terrain ? m_terrainPerm->ps.Get() : m_perm->ps.Get(), nullptr, 0);
         boundKind = kind;
     }
 }
@@ -762,8 +761,8 @@ void ForwardPipeline::Flush(ID3D11DeviceContext* ctx)
         ApplyAlphaModeState(ctx, AlphaMode::Opaque);
     if (boundKind != MaterialKind::Standard)
     {
-        ctx->VSSetShader(m_vs.Get(), nullptr, 0);
-        ctx->PSSetShader(m_ps.Get(), nullptr, 0);
+        ctx->VSSetShader(m_perm->vs.Get(), nullptr, 0);
+        ctx->PSSetShader(m_perm->ps.Get(), nullptr, 0);
     }
 }
 

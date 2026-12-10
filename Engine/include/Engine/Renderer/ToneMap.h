@@ -162,8 +162,8 @@ private:
     ConstantBuffer<CBData>     m_cb;
     FullscreenQuad             m_quad;
 
-    ID3D11ComputeShader*                   m_histCS = nullptr;
-    ID3D11ComputeShader*                   m_adaptCS = nullptr;
+    const ComputeShader*                   m_histCS = nullptr;
+    const ComputeShader*                   m_adaptCS = nullptr;
     ConstantBuffer<AutoExposureCBData>     m_autoCB;
     ComPtr<ID3D11Buffer>                   m_histBuffer;
     ComPtr<ID3D11ShaderResourceView>       m_histSRV;

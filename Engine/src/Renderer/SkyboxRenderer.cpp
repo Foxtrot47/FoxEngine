@@ -16,8 +16,7 @@ bool SkyboxRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderL
         SE_LOG_ERROR("SkyboxRenderer: failed to compile Skybox.hlsl via ShaderLibrary");
         return false;
     }
-    m_vs = perm->vs;
-    m_ps = perm->ps;
+    m_shaderPerm = perm;
 
     D3D11_INPUT_ELEMENT_DESC layoutDesc[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
@@ -135,8 +134,8 @@ void SkyboxRenderer::Draw(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Dire
 
     ctx->OMSetDepthStencilState(m_depthState, 0);
     ctx->RSSetState(m_rsState);
-    ctx->VSSetShader(m_vs.Get(), nullptr, 0);
-    ctx->PSSetShader(m_ps.Get(), nullptr, 0);
+    ctx->VSSetShader(m_shaderPerm->vs.Get(), nullptr, 0);
+    ctx->PSSetShader(m_shaderPerm->ps.Get(), nullptr, 0);
     ctx->IASetInputLayout(m_layout.Get());
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     m_cubeVB.Bind(ctx, 0);

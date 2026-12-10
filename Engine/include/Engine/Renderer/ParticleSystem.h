@@ -163,9 +163,9 @@ private:
     float m_time      = 0.0f;
 
     // Compute shaders
-    ID3D11ComputeShader* m_csEmit      = nullptr;
-    ID3D11ComputeShader* m_csUpdate    = nullptr;
-    ID3D11ComputeShader* m_csResetArgs = nullptr;
+    const ComputeShader* m_csEmit      = nullptr;
+    const ComputeShader* m_csUpdate    = nullptr;
+    const ComputeShader* m_csResetArgs = nullptr;
 
     // GPU buffers
     ComPtr<ID3D11Buffer> m_particleBuffer;

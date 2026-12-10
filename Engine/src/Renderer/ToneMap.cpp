@@ -178,7 +178,7 @@ void ToneMap::MeterExposure(ID3D11DeviceContext* ctx,
 
     // Pass 1: histogram
     m_autoCB.BindCS(ctx, 0);
-    ctx->CSSetShader(m_histCS, nullptr, 0);
+    ctx->CSSetShader(m_histCS->Get(), nullptr, 0);
     ID3D11ShaderResourceView* histInputs[2] = { hdrSRV, cb.depthWidth ? depthSRV : nullptr };
     ctx->CSSetShaderResources(0, 2, histInputs);
     ctx->CSSetUnorderedAccessViews(0, 1, m_histUAV.GetAddressOf(), nullptr);
@@ -190,7 +190,7 @@ void ToneMap::MeterExposure(ID3D11DeviceContext* ctx,
     ctx->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
 
     // Pass 2: adapt exposure
-    ctx->CSSetShader(m_adaptCS, nullptr, 0);
+    ctx->CSSetShader(m_adaptCS->Get(), nullptr, 0);
     ctx->CSSetShaderResources(0, 1, m_histSRV.GetAddressOf());
     ctx->CSSetUnorderedAccessViews(0, 1, m_exposureUAV.GetAddressOf(), nullptr);
     ctx->Dispatch(1u, 1u, 1u);

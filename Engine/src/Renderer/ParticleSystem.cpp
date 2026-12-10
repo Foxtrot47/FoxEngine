@@ -237,7 +237,7 @@ void ParticleSystem::Update(ID3D11DeviceContext* ctx, float dt)
     m_worldPos = config.position;
 
     // 1) Reset draw args (instanceCount = 0)
-    ctx->CSSetShader(m_csResetArgs, nullptr, 0);
+    ctx->CSSetShader(m_csResetArgs->Get(), nullptr, 0);
     // CS_ResetArgs uses u3 = drawArgs
     ID3D11UnorderedAccessView* resetUAVs[5] = { nullptr, nullptr, nullptr, m_drawArgsUAV.Get(), nullptr };
     ctx->CSSetUnorderedAccessViews(0, 5, resetUAVs, nullptr);
@@ -269,7 +269,7 @@ void ParticleSystem::Update(ID3D11DeviceContext* ctx, float dt)
         m_emitCB.Update(ctx, ecb);
         m_emitCB.BindCS(ctx, 0);
 
-        ctx->CSSetShader(m_csEmit, nullptr, 0);
+        ctx->CSSetShader(m_csEmit->Get(), nullptr, 0);
         // CS_Emit uses u0=particles, u1=counters, u4=deadList
         ID3D11UnorderedAccessView* emitUAVs[5] = {
             m_particleUAV.Get(), m_countersUAV.Get(), nullptr, nullptr, m_deadListUAV.Get()
@@ -289,7 +289,7 @@ void ParticleSystem::Update(ID3D11DeviceContext* ctx, float dt)
         m_updateCB.Update(ctx, ucb);
         m_updateCB.BindCS(ctx, 0);
 
-        ctx->CSSetShader(m_csUpdate, nullptr, 0);
+        ctx->CSSetShader(m_csUpdate->Get(), nullptr, 0);
         // CS_Update uses u0=particles, u1=counters, u2=instances, u3=drawArgs, u4=deadList
         ID3D11UnorderedAccessView* updateUAVs[5] = {
             m_particleUAV.Get(), m_countersUAV.Get(), m_instanceUAV.Get(),

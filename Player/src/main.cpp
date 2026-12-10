@@ -134,6 +134,7 @@ public:
         m_title = project.window.title.empty() ? project.name : project.window.title;
         // Development runs show frame timings in the title; published games do not.
         SetTitleStats(!project.published);
+        GetShaders().hotReload = !project.published;
         SetTitleBase(Widen(m_title));
         if (project.window.fullscreen)
             GetWindow().ToggleFullscreen();

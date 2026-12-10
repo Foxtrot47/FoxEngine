@@ -73,8 +73,7 @@ private:
     };
     static_assert(sizeof(SkyboxCB) == 288, "SkyboxCB must match Skybox.hlsl");
 
-    Microsoft::WRL::ComPtr<ID3D11VertexShader>      m_vs;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader>       m_ps;
+    const ShaderPermutation* m_shaderPerm = nullptr; // vs/ps read at bind time (hot reload)
     Microsoft::WRL::ComPtr<ID3D11InputLayout>       m_layout;
     ConstantBuffer<SkyboxCB>                         m_cb;
     VertexBuffer                                     m_cubeVB;

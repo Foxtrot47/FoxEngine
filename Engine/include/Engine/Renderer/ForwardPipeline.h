@@ -307,9 +307,8 @@ private:
         float    depth;         // nearest member's sort depth
     };
 
-    Microsoft::WRL::ComPtr<ID3D11VertexShader> m_vs;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader>  m_ps;
-    ShaderPermutation                          m_terrainPerm; // Basic.hlsl with FOX_TERRAIN=1
+    const ShaderPermutation*                   m_perm = nullptr;        // Basic.hlsl
+    const ShaderPermutation*                   m_terrainPerm = nullptr; // Basic.hlsl with FOX_TERRAIN=1
     Microsoft::WRL::ComPtr<ID3D11InputLayout>  m_layout;
     Microsoft::WRL::ComPtr<ID3D11Buffer>       m_lineBuffer;
 

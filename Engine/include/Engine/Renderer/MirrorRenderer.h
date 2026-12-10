@@ -83,8 +83,7 @@ private:
         DirectX::XMFLOAT4   outline[k_maxMirrorOutline / 2]; // two corners (xy, zw) each
     };
 
-    Microsoft::WRL::ComPtr<ID3D11VertexShader> m_vs;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader>  m_ps;
+    const ShaderPermutation* m_shaderPerm = nullptr; // vs/ps read at bind time (hot reload)
     Microsoft::WRL::ComPtr<ID3D11SamplerState> m_sampler;
     ConstantBuffer<MirrorCB>                   m_cb;
     ID3D11DepthStencilState* m_depthState = nullptr; // non-owning; owned by RenderStateCache
