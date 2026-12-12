@@ -1,37 +1,153 @@
 #include "EditorDetails.h"
+#include "EditorEntityOps.h"
+#include "EditorIcons.h"
+#include "EditorOutliner.h"
 #include "EditorPanels.h"
+#include "EditorPropertyGrid.h"
 #include "EditorPropertyUndo.h"
 #include "EditorScripts.h"
 #include "EditorSettings.h"
+#include "EditorWidgets.h"
 
+#include "Engine/Renderer/Mesh.h"
 #include "Engine/Scene/SceneRuntime.h"
+
+#include <imgui_internal.h>
+#include <algorithm>
+#include <cstdio>
+#include <string>
 
 namespace Editor {
 
 namespace {
 
+namespace PG = PropertyGrid;
+using Kind = Selection::Kind;
+
+constexpr float k_zero3[3] = { 0.0f, 0.0f, 0.0f };
+constexpr float k_one3[3]  = { 1.0f, 1.0f, 1.0f };
+constexpr ImVec4 k_errorColor = { 1.0f, 0.35f, 0.35f, 1.0f };
+constexpr ImVec4 k_playColor  = { 0.45f, 0.8f, 1.0f, 1.0f };
+
 ImGuiTextFilter     s_detailsFilter;
 PropertyUndoTracker s_propertyUndo;
 
-// The search filters coherent property groups, so dependencies (e.g. enable
-// toggles and the settings they reveal) stay together.
-bool DetailsMatch(Selection::Kind kind)
+// Inline name field: the buffer mirrors the entity's name while the field
+// is inactive; the entity edited is the one selected when typing started.
+char      s_nameBuffer[256] = {};
+Selection s_nameTarget;
+
+// Level entity id (assigned on first save; 0 = not saved yet).
+uint64_t LevelId(const SE::SceneRuntime& scene, const Selection& s)
 {
-    using Kind = Selection::Kind;
-    switch (kind)
+    const int i = s.index;
+    auto in = [i](const auto& v) { return i >= 0 && i < static_cast<int>(v.size()); };
+    switch (s.kind)
     {
-    case Kind::World: return true; // world categories filter individually
-    case Kind::Camera: return s_detailsFilter.PassFilter("Camera FOV Near Far Eye Projection");
-    case Kind::Sun: return s_detailsFilter.PassFilter("Sun Lighting Elevation Azimuth Intensity Color IBL Shadow");
-    case Kind::SpotLight: return s_detailsFilter.PassFilter("Spot Light Position Direction Color Range Angle Intensity Shadow");
-    case Kind::PointLight: return s_detailsFilter.PassFilter("Point Light Position Color Radius Flicker Shadow");
-    case Kind::Mesh: return s_detailsFilter.PassFilter("Mesh Transform Position Rotation Scale Rendering Shadows");
-    case Kind::Object: return s_detailsFilter.PassFilter("Object Transform Position Size Radius Material Tint Metallic Roughness Emissive");
-    case Kind::Emitter: return s_detailsFilter.PassFilter("Emitter Particles Preset Emission Transform Lifetime Size Color Velocity Physics Texture");
-    case Kind::Empty: return s_detailsFilter.PassFilter("Empty Transform Position Rotation Scale");
-    case Kind::Actor: return s_detailsFilter.PassFilter("Actor Class Transform Position Rotation Scale Properties Components Scripts");
-    default: return true;
+    case Kind::Camera:     return scene.currentDesc.camera.sourceEntityID;
+    case Kind::Sun:        return scene.currentDesc.sun.sourceEntityID;
+    case Kind::PointLight: return in(scene.pointLightDescs) ? scene.pointLightDescs[i].sourceEntityID : 0;
+    case Kind::SpotLight:  return in(scene.spotLightDescs) ? scene.spotLightDescs[i].sourceEntityID : 0;
+    case Kind::Mesh:       return in(scene.loadedMeshes) ? scene.loadedMeshes[i].def.sourceEntityID : 0;
+    case Kind::Object:     return in(scene.sceneObjects) ? scene.sceneObjects[i].def.sourceEntityID : 0;
+    case Kind::Emitter:    return in(scene.particleEmitterDescs) ? scene.particleEmitterDescs[i].sourceEntityID : 0;
+    case Kind::Empty:      return in(scene.emptyEntities) ? scene.emptyEntities[i].def.sourceEntityID : 0;
+    case Kind::Actor:      return in(scene.actors) ? scene.actors[i].def.sourceEntityID : 0;
+    default:               return 0;
     }
+}
+
+// --- Header ----------------------------------------------------------------------
+
+void DrawNameField(SE::SceneRuntime& scene, UndoStack& undo, const Selection& primary,
+                   std::string& name)
+{
+    const ImGuiID id = ImGui::GetID("##name");
+    if (ImGui::GetActiveID() != id)
+        snprintf(s_nameBuffer, sizeof(s_nameBuffer), "%s", name.c_str());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##name", "Name", s_nameBuffer, sizeof(s_nameBuffer),
+                             ImGuiInputTextFlags_AutoSelectAll);
+    if (ImGui::IsItemActivated())
+        s_nameTarget = primary;
+    Widgets::Tooltip("Rename (F2 in the outliner)");
+    if (ImGui::IsItemDeactivatedAfterEdit())
+        RenameEntity(scene, undo, s_nameTarget, s_nameBuffer);
+}
+
+void DrawHeader(SE::SceneRuntime& scene, const SelectionSet& sel, UndoStack& undo)
+{
+    const Selection primary = sel.Primary();
+    const ImGuiStyle& style = ImGui::GetStyle();
+
+    // Kind icon tile.
+    const float fh = ImGui::GetFrameHeight();
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const char* icon = EntityIcon(scene, primary);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(pos, { pos.x + fh, pos.y + fh }, ImGui::GetColorU32(ImGuiCol_FrameBg),
+                      style.FrameRounding);
+    const ImVec2 glyph = ImGui::CalcTextSize(icon);
+    dl->AddText({ pos.x + (fh - glyph.x) * 0.5f, pos.y + (fh - glyph.y) * 0.5f },
+                ImGui::GetColorU32(EntityColor(scene, primary)), icon);
+    ImGui::Dummy({ fh, fh });
+    ImGui::SameLine();
+
+    std::string* name = IsSpawnedActor(scene, primary) ? nullptr
+                      : EntityName(scene, primary.kind, primary.index);
+    if (name)
+        DrawNameField(scene, undo, primary, *name);
+    else
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(EntityDisplayName(scene, primary).c_str());
+    }
+
+    // Type and level id (or parent actor for component parts), then multi-selection note.
+    std::string type = primary.kind == Kind::World ? std::string("World Settings")
+                                                   : EntityTypeName(scene, primary);
+    if (primary.kind == Kind::ActorPart && primary.index >= 0 &&
+        primary.index < static_cast<int>(scene.actors.size()))
+    {
+        type += "  (" + EntityDisplayName(scene, { Kind::Actor, primary.index }) + ")";
+    }
+    const uint64_t id = LevelId(scene, primary);
+    if (id != 0)
+    {
+        ImGui::TextDisabled("%s   " ICON_MD_INFO_OUTLINE " %016llx", type.c_str(),
+                            static_cast<unsigned long long>(id));
+        Widgets::Tooltip("Level entity id");
+    }
+    else
+        ImGui::TextDisabled("%s", type.c_str());
+    if (sel.Count() > 1)
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Widgets::k_selectionColor),
+                           "%zu selected \xE2\x80\x94 editing %s", sel.Count(),
+                           EntityDisplayName(scene, primary).c_str());
+}
+
+void DrawSearchBox()
+{
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputTextWithHint("##search", ICON_MD_SEARCH "  Search Details",
+                                 s_detailsFilter.InputBuf, IM_ARRAYSIZE(s_detailsFilter.InputBuf)))
+        s_detailsFilter.Build();
+}
+
+// --- Per-kind details ------------------------------------------------------------
+
+bool DrawTransformCategory(SE::TransformComponent& t)
+{
+    bool changed = false;
+    if (PG::BeginCategory("Transform", { ICON_MD_OPEN_WITH, "Location Move Rotate" }))
+    {
+        changed |= PG::Vector("Position", &t.position.x, 3, k_zero3, 0.05f);
+        changed |= PG::Vector("Rotation", &t.eulerDeg.x, 3, k_zero3, 0.5f, 0.0f, 0.0f, "%.1f",
+                              "Pitch (X), yaw (Y), roll (Z) in degrees.");
+        changed |= PG::Scale("Scale", &t.scale.x, k_one3, 0.01f);
+    }
+    PG::EndCategory();
+    return changed;
 }
 
 // Keeps the serializable mesh definition in sync with the live transform.
@@ -45,79 +161,143 @@ void SyncMeshDef(SE::SceneRuntime::LoadedMesh& loaded)
 
 void DrawMeshDetails(SE::SceneRuntime& scene, int index)
 {
-    if (index < 0 || index >= static_cast<int>(scene.loadedMeshes.size())) return;
-    auto& loaded = scene.loadedMeshes[index];
-    auto* t      = loaded.transform;
-    if (!t)
+    if (index < 0 || index >= static_cast<int>(scene.loadedMeshes.size()))
         return;
+    auto& loaded = scene.loadedMeshes[index];
+    if (!loaded.transform)
+        return;
+    static const SE::SceneDescriptor::MeshEntry d;
 
-    ImGui::Text("%s", loaded.def.name.c_str());
-    ImGui::TextDisabled("%s", loaded.def.path.c_str());
-    ImGui::Separator();
+    if (DrawTransformCategory(*loaded.transform))
+        SyncMeshDef(loaded);
 
-    ImGui::DragFloat3("Position", &t->position.x, 0.1f);
-    ImGui::DragFloat3("Rotation", &t->eulerDeg.x, 0.5f);
-    ImGui::DragFloat3("Scale", &t->scale.x, 0.01f);
-    SyncMeshDef(loaded);
+    if (PG::BeginCategory("Static Mesh", { ICON_MD_CATEGORY, "Asset Bounds Materials" }))
+    {
+        PG::Path("Mesh", loaded.def.path);
+        if (loaded.mesh)
+        {
+            PG::TextF("Sub Meshes", "%u", loaded.mesh->GetSubMeshCount());
+            const SE::AABB& b = loaded.mesh->GetBounds();
+            PG::TextF("Bounds Size", "%.2f x %.2f x %.2f m", b.max.x - b.min.x, b.max.y - b.min.y,
+                      b.max.z - b.min.z);
+        }
+        else
+            PG::Text("Sub Meshes", "Not loaded");
+        PG::TextF("Materials", "%zu", loaded.materials.size());
+    }
+    PG::EndCategory();
 
-    ImGui::Separator();
-    ImGui::Checkbox("Cast Shadows", &loaded.def.castShadows);
-    if (ImGui::Checkbox("Receive Shadows", &loaded.def.receiveShadows))
-        for (auto& material : loaded.materials)
-            material.receiveShadows = loaded.def.receiveShadows;
-    ImGui::Checkbox("Visible (off = collider only)", &loaded.def.visible);
+    if (PG::BeginCategory("Rendering", { ICON_MD_BRIGHTNESS_7, "Shadows Emissive Visibility" }))
+    {
+        PG::Bool("Visible", loaded.def.visible, d.visible, "Off keeps only the collider (invisible walls).");
+        PG::Bool("Cast Shadows", loaded.def.castShadows, d.castShadows);
+        if (PG::Bool("Receive Shadows", loaded.def.receiveShadows, d.receiveShadows))
+            for (auto& material : loaded.materials)
+                material.receiveShadows = loaded.def.receiveShadows;
+        bool emissiveChanged = PG::Float("Emissive Intensity", loaded.def.emissiveIntensity,
+                                         d.emissiveIntensity, 0.01f, 0.0f, 100.0f, "%.2f", 0,
+                                         "Multiplies the mesh's emissive materials (0 switches its lamps off).");
+        emissiveChanged |= PG::Slider("Emissive Exposure Weight", loaded.def.emissiveExposureWeight,
+                                      d.emissiveExposureWeight, 0.0f, 1.0f, "%.2f", 0,
+                                      "1 = emission follows exposure physically; lower keeps lamps from "
+                                      "blooming over a dark frame.");
+        if (emissiveChanged)
+            for (auto& material : loaded.materials)
+            {
+                material.emissiveIntensity      = (std::max)(0.0f, loaded.def.emissiveIntensity);
+                material.emissiveExposureWeight = loaded.def.emissiveExposureWeight;
+            }
+        if (loaded.def.alphaCutoff > 0.0f)
+            PG::TextF("Alpha Cutoff", "%.2f", loaded.def.alphaCutoff);
+    }
+    PG::EndCategory();
+
+    if (PG::BeginCategory("Collision", { ICON_MD_CROP_FREE, "Physics Collider" }))
+        PG::Text("Static Collider", loaded.def.collision ? "Yes (built at level load)" : "No",
+                 "Mesh colliders keep the pose they were added at until the level reloads.");
+    PG::EndCategory();
 }
 
 void DrawEmptyDetails(SE::SceneRuntime& scene, int index)
 {
-    if (index < 0 || index >= static_cast<int>(scene.emptyEntities.size())) return;
-    auto& empty = scene.emptyEntities[index];
-    auto* t     = empty.transform;
-    if (!t)
+    if (index < 0 || index >= static_cast<int>(scene.emptyEntities.size()))
         return;
-
-    ImGui::Text("%s", empty.def.name.c_str());
-    ImGui::TextDisabled("Empty Entity");
-    ImGui::Separator();
-
-    ImGui::DragFloat3("Position", &t->position.x, 0.1f);
-    ImGui::DragFloat3("Rotation", &t->eulerDeg.x, 0.5f);
-    ImGui::DragFloat3("Scale", &t->scale.x, 0.01f);
-    empty.def.position = { t->position.x, t->position.y, t->position.z };
-    empty.def.rotation = { t->eulerDeg.x, t->eulerDeg.y, t->eulerDeg.z };
-    empty.def.scale    = { t->scale.x, t->scale.y, t->scale.z };
+    auto& empty = scene.emptyEntities[index];
+    if (!empty.transform)
+        return;
+    if (DrawTransformCategory(*empty.transform))
+    {
+        const auto* t = empty.transform;
+        empty.def.position = { t->position.x, t->position.y, t->position.z };
+        empty.def.rotation = { t->eulerDeg.x, t->eulerDeg.y, t->eulerDeg.z };
+        empty.def.scale    = { t->scale.x, t->scale.y, t->scale.z };
+    }
 }
 
 void DrawCameraDetails(SE::SceneRuntime& scene)
 {
-    ImGui::SliderFloat("FOV",    &scene.camera->fovDeg, 20.0f, 120.0f, "%.0f deg");
-    ImGui::SliderFloat("Near Z", &scene.camera->nearZ, 0.001f, 10.0f, "%.3f");
-    ImGui::SliderFloat("Far Z",  &scene.camera->farZ, 100.0f, 20000.0f, "%.0f");
-    ImGui::Text("Eye (%.1f, %.1f, %.1f)",
-        scene.camera->eye.x, scene.camera->eye.y, scene.camera->eye.z);
+    auto& cam = *scene.camera;
+    static const SE::LevelCameraDefinition d;
+    static const SE::CameraComponent c;
+    if (PG::BeginCategory("Camera", { ICON_MD_VIDEOCAM, "Projection Clip Planes" }))
+    {
+        PG::Slider("Field of View", cam.fovDeg, c.fovDeg, 20.0f, 120.0f, "%.0f deg", 0,
+                   "Vertical field of view (not saved with the level).");
+        PG::Slider("Near Clip Plane", cam.nearZ, d.nearZ, 0.001f, 10.0f, "%.3f m",
+                   ImGuiSliderFlags_Logarithmic);
+        PG::Slider("Far Clip Plane", cam.farZ, d.farZ, 100.0f, 20000.0f, "%.0f m",
+                   ImGuiSliderFlags_Logarithmic);
+        PG::TextF("Eye", "%.2f, %.2f, %.2f", cam.eye.x, cam.eye.y, cam.eye.z);
+    }
+    PG::EndCategory();
 }
 
 void DrawObjectDetails(SE::SceneRuntime& scene, int index)
 {
-    if (index < 0 || index >= static_cast<int>(scene.sceneObjects.size())) return;
+    if (index < 0 || index >= static_cast<int>(scene.sceneObjects.size()))
+        return;
     auto& def = scene.sceneObjects[index].def;
     using Type = SE::SceneDescriptor::SceneObject::Type;
-    ImGui::Text("%s", def.type == Type::Sphere ? "Sphere" : "Plane");
-    ImGui::Separator();
-    ImGui::DragFloat3("Position", def.position.data(), 0.1f);
-    if (def.type == Type::Sphere)
-        ImGui::SliderFloat("Radius", &def.radius, 0.1f, 20.0f);
-    else
+    static const SE::SceneDescriptor::SceneObject d;
+
+    if (PG::BeginCategory("Transform", { ICON_MD_OPEN_WITH, "Location Move" }))
+        PG::Vector("Position", def.position.data(), 3, d.position.data(), 0.05f);
+    PG::EndCategory();
+
+    if (PG::BeginCategory("Shape", { ICON_MD_PANORAMA_FISH_EYE, "Size Geometry" }))
     {
-        ImGui::SliderFloat("Half Size X", &def.halfSizeX, 0.5f, 100.0f);
-        ImGui::SliderFloat("Half Size Z", &def.halfSizeZ, 0.5f, 100.0f);
+        PG::Text("Type", def.type == Type::Sphere ? "Sphere" : "Plane");
+        if (def.type == Type::Sphere)
+            PG::Slider("Radius", def.radius, d.radius, 0.1f, 20.0f, "%.2f m");
+        else
+        {
+            PG::Slider("Half Size X", def.halfSizeX, d.halfSizeX, 0.5f, 100.0f, "%.2f m");
+            PG::Slider("Half Size Z", def.halfSizeZ, d.halfSizeZ, 0.5f, 100.0f, "%.2f m");
+        }
     }
-    ImGui::Separator();
-    ImGui::ColorEdit3("Tint", def.tint.data());
-    ImGui::SliderFloat("Metallic Scale",  &def.metallicScale, 0.0f, 1.0f);
-    ImGui::SliderFloat("Roughness Scale", &def.roughnessScale, 0.0f, 2.0f);
-    ImGui::ColorEdit3("Emissive Color", def.emissiveColor.data());
-    ImGui::SliderFloat("Emissive Intensity", &def.emissiveIntensity, 0.0f, 20.0f);
+    PG::EndCategory();
+
+    if (PG::BeginCategory("Material", { ICON_MD_TEXTURE, "PBR Tint Emissive" }))
+    {
+        PG::Color("Tint", def.tint.data(), 3, d.tint.data(), false);
+        PG::Slider("Metallic Scale", def.metallicScale, d.metallicScale, 0.0f, 1.0f);
+        PG::Slider("Roughness Scale", def.roughnessScale, d.roughnessScale, 0.0f, 2.0f);
+        PG::Color("Emissive Color", def.emissiveColor.data(), 3, d.emissiveColor.data(), false);
+        PG::Slider("Emissive Intensity", def.emissiveIntensity, d.emissiveIntensity, 0.0f, 20.0f);
+        if (PG::BeginCategory("Textures", { ICON_MD_IMAGE }))
+        {
+            PG::Path("Albedo", def.albedoPath);
+            PG::Path("Normal", def.normalPath);
+            PG::Path("Roughness", def.roughnessPath);
+            PG::Path("Metallic", def.metallicPath);
+            PG::Path("Emissive", def.emissivePath);
+        }
+        PG::EndCategory();
+        if (def.planarReflection)
+            PG::TextF("Planar Reflection", "Strength %.2f, resolution x%.2f",
+                      def.reflectionStrength, def.reflectionResolutionScale);
+    }
+    PG::EndCategory();
 }
 
 // Component overrides only take effect when the actor is rebuilt, which
@@ -132,25 +312,27 @@ PendingActorRebuild s_actorRebuild;
 // Returns true when a non-widget edit (add/remove script, reset) happened.
 bool DrawActorDetails(SE::SceneRuntime& scene, int index, ScriptCatalog& catalog)
 {
-    if (index < 0 || index >= static_cast<int>(scene.actors.size())) return false;
+    if (index < 0 || index >= static_cast<int>(scene.actors.size()))
+        return false;
     auto& actor = scene.actors[index];
-    auto* t     = actor.transform;
-    if (!t)
+    if (!actor.transform)
         return false;
 
-    ImGui::Text("%s", actor.def.name.c_str());
-    ImGui::TextDisabled("%s%s", actor.def.actorClass.c_str(), actor.spawned ? " (spawned)" : "");
-    if (!actor.def.resolveError.empty())
-    {
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "%s", actor.def.resolveError.c_str());
-        ImGui::PopTextWrapPos();
-    }
-    ImGui::Separator();
+    DrawTransformCategory(*actor.transform);
 
-    ImGui::DragFloat3("Position", &t->position.x, 0.1f);
-    ImGui::DragFloat3("Rotation", &t->eulerDeg.x, 0.5f);
-    ImGui::DragFloat3("Scale", &t->scale.x, 0.01f);
+    if (PG::BeginCategory("Actor", { ICON_MD_VIEW_IN_AR, "Class Lua" }))
+    {
+        PG::Path("Class", actor.def.actorClass);
+        if (actor.spawned)
+            PG::Text("Spawned", "fox.world.spawn (not saved)");
+        if (!actor.def.resolveError.empty() && PG::FullWidth())
+        {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(k_errorColor, "%s", actor.def.resolveError.c_str());
+            ImGui::PopTextWrapPos();
+        }
+    }
+    PG::EndCategory();
 
     bool changed = DrawActorClassProperties(actor.def, catalog, scene);
 
@@ -173,27 +355,48 @@ bool DrawActorDetails(SE::SceneRuntime& scene, int index, ScriptCatalog& catalog
     return changed;
 }
 
-void DrawSelectionDetails(SE::SceneRuntime& scene, Selection& sel,
+bool DrawActorPartDetails(SE::SceneRuntime& scene, int index, int partIndex, ScriptCatalog& catalog)
+{
+    if (index < 0 || index >= static_cast<int>(scene.actors.size()))
+        return false;
+    auto& actor = scene.actors[index];
+    if (partIndex < 0 || partIndex >= static_cast<int>(actor.parts.size()))
+        return false;
+
+    ComponentTransformEdit transformEdit;
+    const bool changed = DrawActorPartComponent(actor.def, partIndex, catalog, scene, transformEdit);
+    if (changed)
+        s_actorRebuild = { true, index };
+    if (transformEdit.part >= 0 && transformEdit.part < static_cast<int>(actor.parts.size()) &&
+        actor.parts[transformEdit.part].transform)
+    {
+        auto* part = actor.parts[transformEdit.part].transform;
+        part->position = { transformEdit.position[0], transformEdit.position[1], transformEdit.position[2] };
+        part->eulerDeg = { transformEdit.rotation[0], transformEdit.rotation[1], transformEdit.rotation[2] };
+        part->scale    = { transformEdit.scale[0], transformEdit.scale[1], transformEdit.scale[2] };
+    }
+    return changed;
+}
+
+void DrawSelectionDetails(SE::SceneRuntime& scene, const Selection& sel,
                           SE::AssetManager& assets, ID3D11Device* device,
                           SE::ShaderLibrary& shaders, uint32_t outWidth, uint32_t outHeight)
 {
     switch (sel.kind)
     {
-    case Selection::Kind::World:      DrawWorldProps(scene, outWidth, outHeight, s_detailsFilter); break;
-    case Selection::Kind::Camera:     DrawCameraDetails(scene); break;
-    case Selection::Kind::Sun:        DrawSunProps(scene); break;
-    case Selection::Kind::SpotLight:  DrawSpotLightProps(scene); break;
-    case Selection::Kind::PointLight: DrawPointLightProps(scene, sel.index); break;
-    case Selection::Kind::Mesh: DrawMeshDetails(scene, sel.index); break;
-    case Selection::Kind::Object: DrawObjectDetails(scene, sel.index); break;
-    case Selection::Kind::Emitter:
-        DrawEmitterProps(scene, sel.index, assets, device, shaders);
-        break;
-    case Selection::Kind::Empty: DrawEmptyDetails(scene, sel.index); break;
-    case Selection::Kind::Actor: break; // DrawActorDetails: it needs the script catalog
-    default:
-        ImGui::TextDisabled("Nothing selected");
-        break;
+    case Kind::World:           DrawWorldProps(scene, outWidth, outHeight); break;
+    case Kind::Camera:          DrawCameraDetails(scene); break;
+    case Kind::Sun:             DrawSunProps(scene); break;
+    case Kind::SpotLight:       DrawSpotLightProps(scene, sel.index); break;
+    case Kind::PointLight:      DrawPointLightProps(scene, sel.index); break;
+    case Kind::Mesh:            DrawMeshDetails(scene, sel.index); break;
+    case Kind::Object:          DrawObjectDetails(scene, sel.index); break;
+    case Kind::Emitter:         DrawEmitterProps(scene, sel.index, assets, device, shaders); break;
+    case Kind::Empty:           DrawEmptyDetails(scene, sel.index); break;
+    case Kind::ReflectionProbe: DrawReflectionProbeProps(scene, sel.index); break;
+    case Kind::Actor:
+    case Kind::ActorPart:       break; // handled below with ScriptCatalog
+    case Kind::None:            break;
     }
 }
 
@@ -201,46 +404,65 @@ void ApplyPendingActorRebuild(SE::SceneRuntime& scene)
 {
     if (!s_actorRebuild.pending || ImGui::IsAnyItemActive())
         return;
-    scene.RebuildActor(s_actorRebuild.index);
+    if (s_actorRebuild.index >= 0 && s_actorRebuild.index < static_cast<int>(scene.actors.size()))
+        scene.RebuildActor(s_actorRebuild.index);
     s_actorRebuild = {};
 }
 
 } // namespace
 
-void DrawDetailsPanel(SE::SceneRuntime& scene, Selection& sel, UndoStack& undo,
+void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
                       SE::AssetManager& assets, ID3D11Device* device,
                       SE::ShaderLibrary& shaders, uint32_t outWidth, uint32_t outHeight,
                       ScriptCatalog& scripts, bool playing)
 {
     ImGui::Begin("Details");
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::InputTextWithHint("##search", "Search property groups...", s_detailsFilter.InputBuf,
-                                  IM_ARRAYSIZE(s_detailsFilter.InputBuf)))
-        s_detailsFilter.Build();
-    ImGui::Separator();
     if (!scene.HasScene())
-        ImGui::TextDisabled("No scene loaded");
-    else if (!DetailsMatch(sel.kind))
-        ImGui::TextDisabled("No matching property groups");
-    else
     {
-        // Play mode shows the live play-session values read-only; edits
-        // belong to the edit state restored on Stop.
-        if (playing)
-        {
-            ImGui::TextColored(ImVec4(0.45f, 0.8f, 1.0f, 1.0f), "Playing: stop (F5) to edit");
-            ImGui::BeginDisabled();
-        }
-        s_propertyUndo.Begin(scene, sel);
-        DrawSelectionDetails(scene, sel, assets, device, shaders, outWidth, outHeight);
-        if (sel.kind == Selection::Kind::Actor && DrawActorDetails(scene, sel.index, scripts))
-            s_propertyUndo.MarkEdited();
-        // Before End, so the undo entry's "after" state is the rebuilt actor.
-        ApplyPendingActorRebuild(scene);
-        s_propertyUndo.End(scene, undo, device, shaders);
-        if (playing)
-            ImGui::EndDisabled();
+        ImGui::TextDisabled("No scene loaded");
+        ImGui::End();
+        return;
     }
+    const Selection primary = sel.Primary();
+    if (primary.kind == Kind::None)
+    {
+        DrawSearchBox();
+        ImGui::Spacing();
+        ImGui::TextDisabled("Select an entity in the viewport or outliner\nto view its details.");
+        ImGui::End();
+        return;
+    }
+
+    // Play mode shows the live play-session values read-only; edits belong
+    // to the edit state restored on Stop.
+    if (playing)
+        ImGui::BeginDisabled();
+    DrawHeader(scene, sel, undo);
+    if (playing)
+        ImGui::EndDisabled();
+    DrawSearchBox();
+    if (playing)
+        ImGui::TextColored(k_playColor, ICON_MD_PLAY_ARROW "  Playing: stop (F5) to edit");
+    ImGui::Spacing();
+
+    ImGui::BeginChild("##properties", { 0.0f, 0.0f }, ImGuiChildFlags_None);
+    if (playing)
+        ImGui::BeginDisabled();
+    s_propertyUndo.Begin(scene, primary);
+    PG::Begin("details", &s_detailsFilter);
+    DrawSelectionDetails(scene, primary, assets, device, shaders, outWidth, outHeight);
+    if (primary.kind == Kind::Actor && DrawActorDetails(scene, primary.index, scripts))
+        s_propertyUndo.MarkEdited();
+    else if (primary.kind == Kind::ActorPart &&
+             DrawActorPartDetails(scene, primary.index, primary.part, scripts))
+        s_propertyUndo.MarkEdited();
+    PG::End();
+    // Before End, so the undo entry's "after" state is the rebuilt actor.
+    ApplyPendingActorRebuild(scene);
+    s_propertyUndo.End(scene, undo, device, shaders);
+    if (playing)
+        ImGui::EndDisabled();
+    ImGui::EndChild();
     ImGui::End();
 }
 

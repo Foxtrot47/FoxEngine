@@ -1,6 +1,5 @@
 #pragma once
 #include <cstdint>
-#include <imgui.h>
 
 namespace SE {
 class SceneRuntime;
@@ -8,11 +7,11 @@ class SceneRuntime;
 
 namespace Editor {
 
-// World-level properties shown in Details when the level root is selected:
-// global material overrides, world physics, lighting/debug toggles, and the
-// post-process chain (all saved with the level). outWidth/outHeight are the
+// World Settings shown in Details when the level root is selected: global
+// material overrides, lighting debug views, world physics (gravity, floor,
+// character spawn), and the post-process chain, as property-grid
+// categories. Call inside an active PropertyGrid. outWidth/outHeight are the
 // viewport dimensions used by the FSR upscaling readout.
-void DrawWorldProps(SE::SceneRuntime& scene, uint32_t outWidth, uint32_t outHeight,
-                    const ImGuiTextFilter& filter);
+void DrawWorldProps(SE::SceneRuntime& scene, uint32_t outWidth, uint32_t outHeight);
 
 } // namespace Editor

@@ -22,6 +22,7 @@
 #include "Engine/Scripting/ScriptSystem.h"
 
 #include <DirectXTex.h>
+#include <array>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -91,10 +92,13 @@ constexpr KindEntry k_kinds[] = {
     { Kind::PointLight, "point_light" }, { Kind::Mesh, "mesh" },
     { Kind::Object, "object" },        { Kind::Emitter, "emitter" },
     { Kind::Empty, "empty" },          { Kind::Actor, "actor" },
+    { Kind::ReflectionProbe, "reflection_probe" },
 };
 
 const char* KindName(Kind kind)
 {
+    if (kind == Kind::ActorPart)
+        return "actor_part";
     for (const KindEntry& entry : k_kinds)
         if (entry.kind == kind)
             return entry.name;
@@ -103,6 +107,11 @@ const char* KindName(Kind kind)
 
 bool ParseKind(const std::string& name, Kind& out)
 {
+    if (name == "actor_part")
+    {
+        out = Kind::ActorPart;
+        return true;
+    }
     for (const KindEntry& entry : k_kinds)
         if (name == entry.name)
         {
@@ -114,8 +123,7 @@ bool ParseKind(const std::string& name, Kind& out)
 
 bool IsSingleton(Kind kind)
 {
-    return kind == Kind::World || kind == Kind::Camera || kind == Kind::Sun ||
-           kind == Kind::SpotLight;
+    return kind == Kind::World || kind == Kind::Camera || kind == Kind::Sun;
 }
 
 std::string Lower(std::string s)
@@ -148,6 +156,48 @@ std::string JoinList(const std::vector<std::string>& items)
     for (const std::string& item : items)
         out += (out.empty() ? "" : ", ") + item;
     return out.empty() ? "none" : out;
+}
+
+// Replaces the selection with items in order (the last becomes primary).
+void AssignSelection(SelectionSet& set, const std::vector<Selection>& items)
+{
+    set.Clear();
+    for (const Selection& s : items)
+        set.Add(s);
+}
+
+struct BoolOption
+{
+    const char* key;
+    bool*       field;
+};
+
+// Boolean view options of set_view_options and editor_status: the toolbar
+// toggles, then every ShowFlags member as show_<snake_name>.
+std::array<BoolOption, 19> ViewBoolOptions(ViewportOptions& o, bool& showColliders)
+{
+    ShowFlags& s = o.show;
+    return { {
+        { "realtime", &o.realtime },
+        { "game_view", &o.gameView },
+        { "show_axes", &o.showAxes },
+        { "show_stats", &o.showStats },
+        { "immersive", &o.immersive },
+        { "show_colliders", &showColliders },
+        { "show_grid", &s.grid },
+        { "show_icons", &s.icons },
+        { "show_selection_outline", &s.selectionOutline },
+        { "show_light_radius", &s.lightRadius },
+        { "show_light_cones", &s.lightCones },
+        { "show_reflection_probes", &s.reflectionProbes },
+        { "show_particle_shapes", &s.particleShapes },
+        { "show_actor_components", &s.actorComponents },
+        { "show_empties", &s.empties },
+        { "show_character_spawn", &s.characterSpawn },
+        { "show_physics_floor", &s.physicsFloor },
+        { "show_bounds", &s.bounds },
+        { "show_pivot", &s.pivot },
+    } };
 }
 
 // --- Argument readers: false + error on a present value of the wrong type ---
@@ -353,14 +403,26 @@ json TargetSchema()
     return {
         { "type", "object" },
         { "description", "Entity: {kind, index} from list_entities, {id} (level id, 1-16 hex digits) "
-                         "or {name} (exact and unique). index defaults to 0 for world, camera, sun "
-                         "and spot_light." },
+                         "or {name} (exact and unique). index defaults to 0 for world, camera and "
+                         "sun. Reflection probes have no id; their name is 'Reflection Probe N'." },
         { "properties", { { "kind", { { "type", "string" }, { "enum", kinds } } },
                           { "index", { { "type", "integer" }, { "minimum", 0 } } },
                           { "id", { { "type", "string" } } },
                           { "name", { { "type", "string" } } } } },
         { "additionalProperties", false },
     };
+}
+
+Mcp::ToolSpec Spec(const char* name, bool readOnly, const char* description, json props,
+                   std::vector<std::string> required = {}, bool withTarget = false)
+{
+    if (withTarget)
+        props["target"] = TargetSchema();
+    json schema = { { "type", "object" }, { "properties", std::move(props) },
+                    { "additionalProperties", false } };
+    if (!required.empty())
+        schema["required"] = required;
+    return { name, description, std::move(schema), readOnly };
 }
 
 Mcp::ToolSpec Spec(const char* name, bool readOnly, const char* description,
@@ -373,13 +435,33 @@ Mcp::ToolSpec Spec(const char* name, bool readOnly, const char* description,
         SE_LOG_ERROR("MCP: schema of %s is not valid JSON", name);
         props = json::object();
     }
-    if (withTarget)
-        props["target"] = TargetSchema();
-    json schema = { { "type", "object" }, { "properties", props },
-                    { "additionalProperties", false } };
-    if (!required.empty())
-        schema["required"] = required;
-    return { name, description, std::move(schema), readOnly };
+    return Spec(name, readOnly, description, std::move(props), std::move(required), withTarget);
+}
+
+json SelectProperties()
+{
+    return {
+        { "clear", { { "type", "boolean" } } },
+        { "targets", { { "type", "array" }, { "items", TargetSchema() }, { "minItems", 1 },
+                       { "description", "Several entities; the last becomes the primary" } } },
+        { "mode", { { "type", "string" },
+                    { "enum", json::array({ "set", "add", "toggle", "remove" }) },
+                    { "default", "set" } } },
+    };
+}
+
+json ViewOptionsProperties()
+{
+    ViewportOptions options;
+    bool colliders = false;
+    json props = json::object();
+    for (const BoolOption& option : ViewBoolOptions(options, colliders))
+        props[option.key] = { { "type", "boolean" } };
+    props["shading"] = { { "type", "string" },
+                         { "enum", json::array({ "lit", "unlit", "wireframe" }) } };
+    props["gizmo"] = { { "type", "string" },
+                       { "enum", json::array({ "select", "translate", "rotate", "scale" }) } };
+    return props;
 }
 
 } // namespace
@@ -389,18 +471,22 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
     return {
         Spec("editor_status", true,
              "Snapshot of the editor: project, scene, dirty flag, play state, frame, load status, "
-             "selection, undo/redo, editor camera, viewport size, view options, render stats, "
+             "selection (primary entity), selected (every selected entity, primary last) and "
+             "selected_count, undo/redo, editor camera, viewport size, view options, render stats, "
              "script session, entity counts and level diagnostics.",
              "{}"),
         Spec("list_entities", true,
              "Entities of the open scene in kind order camera, sun, spot_light, point_light, mesh, "
-             "object, emitter, empty, actor. Each has {kind, index, id, name}, its transform and "
-             "kind-specific fields. Indices change when entities are added or deleted.",
+             "object, emitter, empty, actor, reflection_probe. Each has {kind, index, id, name}, its "
+             "transform and kind-specific fields (reflection probes: position, extents = half "
+             "extents, blend_distance; they have no id). Indices change when entities are added or "
+             "deleted.",
              R"({"kind":{"type":"string","description":"Only this kind; world lists the level root"},
                  "name_contains":{"type":"string","description":"Case-insensitive name filter"}})"),
         Spec("get_entity", true,
-             "One entity's description plus 'level': its FoxLevel JSON object as it would be saved. "
-             "Ids of entities that were never saved are reassigned on save.",
+             "One entity's description plus 'level': its FoxLevel JSON object as it would be saved "
+             "(for a reflection probe its settings.reflectionProbes entry: position, extents, "
+             "blendDistance). Ids of entities that were never saved are reassigned on save.",
              "{}", { "target" }, true),
         Spec("get_scene_json", true,
              "The whole scene as FoxLevel JSON (the unsaved edit state, or the running play state "
@@ -421,13 +507,17 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
                  "max_width":{"type":"integer","minimum":0,"maximum":16384,"default":1280,
                               "description":"Downscale wider images; 0 = native size"}})"),
         Spec("select", false,
-             "Select an entity (shown in Outliner/Details, gizmo target) or clear the selection. "
-             "Allowed while playing.",
-             R"({"clear":{"type":"boolean"}})", {}, true),
+             "Change the editor selection (shown in Outliner/Details; the primary, last selected "
+             "entity is the gizmo pivot). Pass target or targets with mode: set (default) replaces "
+             "the selection, add appends (the last becomes primary), toggle flips each, remove "
+             "deselects; or clear: true to deselect everything. Allowed while playing.",
+             SelectProperties(), {}, true),
         Spec("set_transform", false,
              "Move an entity (undoable). Meshes, empties and actors take position, rotation "
-             "(degrees: pitch, yaw, roll) and scale; lights, emitters and objects position only. "
-             "Mesh colliders keep their load pose until the scene is reloaded.",
+             "(degrees: pitch, yaw, roll) and scale; spot lights position and rotation (pitch, "
+             "yaw of their direction; roll is ignored); reflection probes position and scale (half "
+             "extents, > 0); point lights, emitters and objects position only. Mesh colliders keep "
+             "their load pose until the scene is reloaded.",
              R"({"position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
                  "rotation":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
                  "scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}})",
@@ -436,15 +526,19 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
              R"({"name":{"type":"string","minLength":1}})", { "target", "name" }, true),
         Spec("add_entity", false,
              "Add an entity (undoable) and select it. Meshes cannot be added here: add a mesh "
-             "entity to the get_scene_json JSON and use apply_scene_json.",
-             R"({"type":{"type":"string","enum":["point_light","particle_emitter","sphere","plane","empty","actor"]},
+             "entity to the get_scene_json JSON and use apply_scene_json. Reflection probes (at "
+             "most 8) get 4 m half extents.",
+             R"({"type":{"type":"string","enum":["point_light","spot_light","particle_emitter","sphere","plane","empty","actor","reflection_probe"]},
                  "actor_class":{"type":"string","description":"Required for actor: Assets/Scripts/....lua, a fox.actor class"},
                  "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,
                              "description":"Default: 8 m in front of the editor camera"}})",
              { "type" }),
-        Spec("duplicate_entity", false, "Duplicate an entity (undoable) and select the copy.",
+        Spec("duplicate_entity", false,
+             "Duplicate an entity (undoable) and select the copy (the copy alone).",
              "{}", { "target" }, true),
-        Spec("delete_entity", false, "Delete an entity (undoable).", "{}", { "target" }, true),
+        Spec("delete_entity", false,
+             "Delete an entity (undoable). Other selected entities stay selected.", "{}",
+             { "target" }, true),
         Spec("undo", false, "Undo the last edit.", "{}"),
         Spec("redo", false, "Redo the last undone edit.", "{}"),
         Spec("save_scene", false,
@@ -475,13 +569,13 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
         Spec("frame_entity", false, "Point the editor camera at an entity (like F).", "{}",
              { "target" }, true),
         Spec("set_view_options", false,
-             "Viewport display options (toolbar toggles, shading mode, gizmo tool).",
-             R"({"realtime":{"type":"boolean"},"game_view":{"type":"boolean"},
-                 "show_lights":{"type":"boolean"},"show_grid":{"type":"boolean"},
-                 "show_axes":{"type":"boolean"},"show_stats":{"type":"boolean"},
-                 "immersive":{"type":"boolean"},"show_colliders":{"type":"boolean"},
-                 "shading":{"type":"string","enum":["lit","unlit","wireframe"]},
-                 "gizmo":{"type":"string","enum":["select","translate","rotate","scale"]}})"),
+             "Viewport display options: toolbar toggles (realtime, game_view, show_axes, "
+             "show_stats, immersive, show_colliders), show flags (show_grid, show_icons, "
+             "show_selection_outline, show_light_radius, show_light_cones, show_reflection_probes, "
+             "show_particle_shapes, show_actor_components, show_empties, show_character_spawn, "
+             "show_physics_floor, show_bounds, show_pivot), shading mode and gizmo tool. Returns "
+             "every option.",
+             ViewOptionsProperties()),
         Spec("play", false,
              "Start or stop Play mode. Play runs the project's scripts on a copy of the unsaved "
              "edit state; Stop restores it.",
@@ -759,25 +853,6 @@ std::optional<std::string> McpTools::EditGuard() const
     return std::nullopt;
 }
 
-int McpTools::Count(Kind kind) const
-{
-    const SE::SceneRuntime& scene = *m_access.scene;
-    switch (kind)
-    {
-    case Kind::World:
-    case Kind::Camera:
-    case Kind::Sun:
-    case Kind::SpotLight:  return 1;
-    case Kind::PointLight: return scene.lights.numLights;
-    case Kind::Mesh:       return static_cast<int>(scene.loadedMeshes.size());
-    case Kind::Object:     return static_cast<int>(scene.sceneObjects.size());
-    case Kind::Emitter:    return static_cast<int>(scene.particleSystems.size());
-    case Kind::Empty:      return static_cast<int>(scene.emptyEntities.size());
-    case Kind::Actor:      return static_cast<int>(scene.actors.size());
-    default:               return 0;
-    }
-}
-
 uint64_t McpTools::EntityId(const Selection& sel) const
 {
     const SE::SceneRuntime& scene = *m_access.scene;
@@ -787,6 +862,7 @@ uint64_t McpTools::EntityId(const Selection& sel) const
     case Kind::Camera:     return scene.currentDesc.camera.sourceEntityID;
     case Kind::Sun:        return scene.currentDesc.sun.sourceEntityID;
     case Kind::PointLight: return i < scene.pointLightDescs.size() ? scene.pointLightDescs[i].sourceEntityID : 0;
+    case Kind::SpotLight:  return i < scene.spotLightDescs.size() ? scene.spotLightDescs[i].sourceEntityID : 0;
     case Kind::Mesh:       return i < scene.loadedMeshes.size() ? scene.loadedMeshes[i].def.sourceEntityID : 0;
     case Kind::Object:     return i < scene.sceneObjects.size() ? scene.sceneObjects[i].def.sourceEntityID : 0;
     case Kind::Emitter:    return i < scene.particleEmitterDescs.size() ? scene.particleEmitterDescs[i].sourceEntityID : 0;
@@ -805,7 +881,7 @@ std::string McpTools::DisplayName(const Selection& sel) const
     case Kind::World:     return "World";
     case Kind::Camera:    return scene.currentDesc.camera.name.empty() ? "Camera" : scene.currentDesc.camera.name;
     case Kind::Sun:       return scene.currentDesc.sun.name.empty() ? "Sun" : scene.currentDesc.sun.name;
-    case Kind::SpotLight: return "Spot Light";
+    case Kind::ReflectionProbe: return "Reflection Probe " + std::to_string(sel.index + 1);
     default: break;
     }
     const std::string* name = EntityName(scene, sel.kind, sel.index);
@@ -815,10 +891,17 @@ std::string McpTools::DisplayName(const Selection& sel) const
     switch (sel.kind)
     {
     case Kind::PointLight: return "Point Light " + n;
+    case Kind::SpotLight:  return "Spot Light " + n;
     case Kind::Object:     return "Object " + n;
     case Kind::Emitter:    return "Particle Emitter " + n;
     case Kind::Empty:      return "Empty";
     case Kind::Actor:      return "Actor";
+    case Kind::ActorPart:
+        if (sel.index >= 0 && sel.index < static_cast<int>(scene.actors.size()) &&
+            sel.part >= 0 && sel.part < static_cast<int>(scene.actors[sel.index].parts.size()))
+            return DisplayName({ Kind::Actor, sel.index }) + "." +
+                   scene.actors[sel.index].parts[sel.part].def.name;
+        return "Component";
     default:               return name ? *name : std::string();
     }
 }
@@ -827,8 +910,24 @@ json McpTools::SelectionRef(const Selection& sel) const
 {
     if (sel.kind == Kind::None)
         return nullptr;
-    return { { "kind", KindName(sel.kind) }, { "index", sel.index },
-             { "id", IdJson(EntityId(sel)) }, { "name", DisplayName(sel) } };
+    json ref = { { "kind", KindName(sel.kind) }, { "index", sel.index },
+                 { "id", IdJson(EntityId(sel)) }, { "name", DisplayName(sel) } };
+    if (sel.kind == Kind::ActorPart)
+        ref["part"] = sel.part;
+    return ref;
+}
+
+json McpTools::SelectionJson() const
+{
+    const SelectionSet& selection = *m_access.selection;
+    if (!m_access.scene->HasScene())
+        return { { "selection", nullptr }, { "selected", json::array() }, { "selected_count", 0 } };
+    json selected = json::array();
+    for (const Selection& sel : selection.Items())
+        selected.push_back(SelectionRef(sel));
+    return { { "selection", SelectionRef(selection.Primary()) },
+             { "selected", selected },
+             { "selected_count", selection.Count() } };
 }
 
 json McpTools::Describe(const Selection& sel) const
@@ -839,11 +938,10 @@ json McpTools::Describe(const Selection& sel) const
     if (CaptureTransform(scene, sel, t))
     {
         d["position"] = Vec(t.position);
-        if (HasFullTransform(sel.kind))
-        {
+        if (SupportsGizmoOp(sel.kind, GizmoOp::Rotate))
             d["rotation"] = Vec(t.euler);
+        if (HasFullTransform(sel.kind))
             d["scale"] = Vec(t.scale);
-        }
     }
     const size_t i = static_cast<size_t>(sel.index);
     switch (sel.kind)
@@ -862,7 +960,7 @@ json McpTools::Describe(const Selection& sel) const
             ? "plane" : "sphere";
         break;
     case Kind::SpotLight:
-        d["enabled"] = scene.spotLight.enabled;
+        d["enabled"] = scene.spotLights[i].enabled;
         break;
     case Kind::Sun:
         d["elevation"] = scene.lights.elevDeg;
@@ -872,6 +970,23 @@ json McpTools::Describe(const Selection& sel) const
         d["class"] = scene.actors[i].def.actorClass;
         d["spawned"] = scene.actors[i].spawned;
         break;
+    case Kind::ActorPart:
+        if (sel.part >= 0 && sel.part < static_cast<int>(scene.actors[i].parts.size()))
+        {
+            const auto& part = scene.actors[i].parts[sel.part];
+            d["actor_index"] = sel.index;
+            d["part"] = sel.part;
+            d["part_name"] = part.def.name;
+            d["part_type"] = SE::ActorComponentTypeName(part.def.type);
+        }
+        break;
+    case Kind::ReflectionProbe:
+    {
+        const SE::SceneDescriptor::ReflectionProbeDesc& probe = scene.ReflectionProbeDescs()[i];
+        d["extents"] = probe.extents;
+        d["blend_distance"] = probe.blendDistance;
+        break;
+    }
     default:
         break;
     }
@@ -906,7 +1021,7 @@ bool McpTools::ResolveTarget(const json& target, Selection& out, std::string& er
             !ParseKind(target["kind"].get<std::string>(), kind))
         {
             error = "target kind must be one of world, camera, sun, spot_light, point_light, mesh, "
-                    "object, emitter, empty, actor";
+                    "object, emitter, empty, actor, reflection_probe";
             return false;
         }
         int index = 0;
@@ -924,7 +1039,32 @@ bool McpTools::ResolveTarget(const json& target, Selection& out, std::string& er
             error = std::string(KindName(kind)) + " target needs an index";
             return false;
         }
-        const int count = Count(kind);
+        if (kind == Kind::ActorPart)
+        {
+            const int actorCount = EntityCount(*m_access.scene, Kind::Actor);
+            if (index < 0 || index >= actorCount)
+            {
+                error = "actor index " + std::to_string(index) + " out of range (" +
+                        std::to_string(actorCount) + " entities)";
+                return false;
+            }
+            if (!target.contains("part") || !target["part"].is_number_integer())
+            {
+                error = "actor_part target needs an integer part";
+                return false;
+            }
+            const int part = target["part"].get<int>();
+            const int partCount = static_cast<int>(m_access.scene->actors[index].parts.size());
+            if (part < 0 || part >= partCount)
+            {
+                error = "actor_part part " + std::to_string(part) + " out of range (" +
+                        std::to_string(partCount) + " parts)";
+                return false;
+            }
+            out.Set(kind, index, part);
+            return true;
+        }
+        const int count = EntityCount(*m_access.scene, kind);
         if (index < 0 || index >= count)
         {
             error = std::string(KindName(kind)) + " index " + std::to_string(index) +
@@ -947,7 +1087,7 @@ bool McpTools::ResolveTarget(const json& target, Selection& out, std::string& er
         }
         const uint64_t id = std::strtoull(text.c_str(), nullptr, 16);
         for (const KindEntry& entry : k_kinds)
-            for (int i = 0; id != 0 && i < Count(entry.kind); ++i)
+            for (int i = 0; id != 0 && i < EntityCount(*m_access.scene, entry.kind); ++i)
                 if (EntityId({ entry.kind, i }) == id)
                 {
                     out.Set(entry.kind, i);
@@ -963,7 +1103,7 @@ bool McpTools::ResolveTarget(const json& target, Selection& out, std::string& er
     {
         if (entry.kind == Kind::World)
             continue;
-        for (int i = 0; i < Count(entry.kind); ++i)
+        for (int i = 0; i < EntityCount(*m_access.scene, entry.kind); ++i)
             if (DisplayName({ entry.kind, i }) == name)
                 matches.push_back({ entry.kind, i });
     }
@@ -1002,7 +1142,6 @@ json McpTools::CameraJson() const
 
 json McpTools::ViewOptionsJson() const
 {
-    const ViewportOptions& o = *m_access.viewOptions;
     const char* shading = "lit";
     switch (m_access.scene->pipeline.viewShading)
     {
@@ -1018,11 +1157,10 @@ json McpTools::ViewOptionsJson() const
     case GizmoOp::Scale:     gizmo = "scale"; break;
     default: break;
     }
-    return { { "realtime", o.realtime },       { "game_view", o.gameView },
-             { "show_lights", o.showLights },  { "show_grid", o.showGrid },
-             { "show_axes", o.showAxes },      { "show_stats", o.showStats },
-             { "immersive", o.immersive },     { "show_colliders", m_access.scene->showColliders },
-             { "shading", shading },           { "gizmo", gizmo } };
+    json options = { { "shading", shading }, { "gizmo", gizmo } };
+    for (const BoolOption& option : ViewBoolOptions(*m_access.viewOptions, m_access.scene->showColliders))
+        options[option.key] = *option.field;
+    return options;
 }
 
 McpTools::Poll McpTools::SceneLoadWaiter(std::function<ToolResult()> onReady)
@@ -1070,13 +1208,17 @@ McpTools::Outcome McpTools::EditorStatus()
         diagnostics.push_back({ { "severity", d.severity == SE::LevelDiagnosticSeverity::Error ? "error" : "warning" },
                                 { "path", d.path }, { "message", d.message } });
     }
-    const bool hasScene = scene.HasScene();
     const SE::ScriptSystem& scripts = *m_access.scripts;
     // Smoothed GPU ms per render scope, plus the whole Render-to-PostProcess frame.
     json gpuMs = json::object();
     for (const auto& [name, ms] : scene.GetGpuTimings())
         gpuMs[name] = ms;
     gpuMs["frame"] = scene.GetGpuFrameMs();
+    // Auto-exposure state (null while auto-exposure is off or not yet read back).
+    json exposure = nullptr;
+    if (const SE::ToneMap::ExposureStats& ae = scene.toneMap.GetExposureStats(); ae.valid)
+        exposure = { { "metered_ev100", ae.meteredEV100 }, { "adapted_ev100", ae.adaptedEV100 },
+                     { "compensation_ev", ae.compensationEV }, { "exposure", ae.exposure } };
     json status = {
         { "project", m_projectName },
         { "scene", scene.currentScenePath },
@@ -1086,7 +1228,6 @@ McpTools::Outcome McpTools::EditorStatus()
         { "loading", { { "state", loadState }, { "progress", load.progress },
                        { "current_asset", load.currentAsset }, { "failure", load.failureReason } } },
         { "scene_load_error", scene.sceneLoadError },
-        { "selection", hasScene ? SelectionRef(*m_access.selection) : json(nullptr) },
         { "undo", { { "can_undo", undo.CanUndo() }, { "undo_label", undo.UndoLabel() },
                     { "can_redo", undo.CanRedo() }, { "redo_label", undo.RedoLabel() } } },
         { "camera", CameraJson() },
@@ -1103,17 +1244,23 @@ McpTools::Outcome McpTools::EditorStatus()
                      { "instanced_draws", scene.pipeline.GetLastInstancedDraws() },
                      { "instanced_items", scene.pipeline.GetLastInstancedItems() },
                      { "gpu_ms", gpuMs },
+                     { "exposure", exposure },
                      { "cached_meshes", m_access.assets->CachedMeshCount() },
                      { "cached_textures", m_access.assets->CachedTextureCount() } } },
         { "scripts", { { "running", scripts.IsRunning() },
                        { "error_count", scripts.IsRunning() ? scripts.ErrorCount() : 0u } } },
         { "counts", { { "mesh", scene.loadedMeshes.size() }, { "point_light", scene.lights.numLights },
+                      { "spot_light", scene.spotLights.size() },
                       { "object", scene.sceneObjects.size() }, { "emitter", scene.particleSystems.size() },
                       { "empty", scene.emptyEntities.size() }, { "actor", scene.actors.size() },
+                      { "reflection_probe", scene.ReflectionProbeDescs().size() },
                       { "vehicle", scene.vehicles.size() } } },
         { "diagnostics", diagnostics },
         { "mcp_port", m_port },
     };
+    const json selection = SelectionJson();
+    for (const auto& item : selection.items())
+        status[item.key()] = item.value();
     return Ok(status);
 }
 
@@ -1134,7 +1281,7 @@ McpTools::Outcome McpTools::ListEntities(const json& args)
     {
         if (only == Kind::None ? entry.kind == Kind::World : entry.kind != only)
             continue;
-        for (int i = 0; i < Count(entry.kind); ++i)
+        for (int i = 0; i < EntityCount(*m_access.scene, entry.kind); ++i)
         {
             const Selection sel{ entry.kind, i };
             if (!needle.empty() && Lower(DisplayName(sel)).find(needle) == std::string::npos)
@@ -1154,14 +1301,15 @@ McpTools::Outcome McpTools::GetEntity(const json& args)
     SE::SceneRuntime& scene = *m_access.scene;
     json d = Describe(sel);
 
-    // WriteEntities order: meshes, camera, sun, point lights, objects,
-    // emitters, empties, placed actors.
+    // WriteEntities order: meshes, camera, sun, point lights, spot lights,
+    // objects, emitters, empties, placed actors. Reflection probes live in
+    // settings.reflectionProbes.
     const SE::SceneDescriptor& desc = scene.currentDesc;
     size_t index = 0;
     bool inLevel = true;
     scene.SyncDescriptorFromRuntime();
-    const size_t m = desc.meshes.size(), p = desc.pointLights.size(), o = desc.objects.size(),
-                 e = desc.particles.size(), y = desc.empties.size();
+    const size_t m = desc.meshes.size(), p = desc.pointLights.size(), s = desc.spotLights.size(),
+                 o = desc.objects.size(), e = desc.particles.size(), y = desc.empties.size();
     const size_t i = static_cast<size_t>(sel.index);
     switch (sel.kind)
     {
@@ -1169,9 +1317,10 @@ McpTools::Outcome McpTools::GetEntity(const json& args)
     case Kind::Camera:     index = m; break;
     case Kind::Sun:        index = m + 1; break;
     case Kind::PointLight: index = m + 2 + i; break;
-    case Kind::Object:     index = m + 2 + p + i; break;
-    case Kind::Emitter:    index = m + 2 + p + o + i; break;
-    case Kind::Empty:      index = m + 2 + p + o + e + i; break;
+    case Kind::SpotLight:  index = m + 2 + p + i; break;
+    case Kind::Object:     index = m + 2 + p + s + i; break;
+    case Kind::Emitter:    index = m + 2 + p + s + o + i; break;
+    case Kind::Empty:      index = m + 2 + p + s + o + e + i; break;
     case Kind::Actor:
     {
         if (scene.actors[i].spawned)
@@ -1182,9 +1331,11 @@ McpTools::Outcome McpTools::GetEntity(const json& args)
         size_t placed = 0;
         for (size_t a = 0; a < i; ++a)
             placed += scene.actors[a].spawned ? 0 : 1;
-        index = m + 2 + p + o + e + y + placed;
+        index = m + 2 + p + s + o + e + y + placed;
         break;
     }
+    case Kind::ReflectionProbe:
+        break;
     default:
         inLevel = false;
         break;
@@ -1192,13 +1343,28 @@ McpTools::Outcome McpTools::GetEntity(const json& args)
     if (inLevel)
     {
         const json level = json::parse(SE::SceneSaver::ToJson(desc), nullptr, false);
-        const json* entity = nullptr;
-        if (level.is_object() && level.contains("entities") && index < level["entities"].size())
-            entity = &level["entities"][index];
-        if (entity && entity->value("name", std::string()) == d["name"].get<std::string>())
-            d["level"] = *entity;
+        if (sel.kind == Kind::ReflectionProbe)
+        {
+            const json* probe = nullptr;
+            if (level.is_object() && level.contains("settings") &&
+                level["settings"].contains("reflectionProbes") &&
+                i < level["settings"]["reflectionProbes"].size())
+                probe = &level["settings"]["reflectionProbes"][i];
+            if (probe)
+                d["level"] = *probe;
+            else
+                d["level_error"] = "level JSON has no matching reflection probe";
+        }
         else
-            d["level_error"] = "level JSON order did not match the runtime";
+        {
+            const json* entity = nullptr;
+            if (level.is_object() && level.contains("entities") && index < level["entities"].size())
+                entity = &level["entities"][index];
+            if (entity && entity->value("name", std::string()) == d["name"].get<std::string>())
+                d["level"] = *entity;
+            else
+                d["level_error"] = "level JSON order did not match the runtime";
+        }
     }
     return Ok(d);
 }
@@ -1294,21 +1460,69 @@ McpTools::Outcome McpTools::Select(const json& args)
 {
     std::string error;
     std::optional<bool> clear;
-    if (!ReadBool(args, "clear", clear, error))
+    std::optional<std::string> mode;
+    if (!ReadBool(args, "clear", clear, error) || !ReadString(args, "mode", mode, error))
         return Fail(error);
-    const bool hasTarget = Arg(args, "target") != nullptr;
-    if (clear.value_or(false) == hasTarget)
-        return Fail("pass either target or clear: true");
-    if (clear.value_or(false))
+    const json* target = Arg(args, "target");
+    const json* targets = Arg(args, "targets");
+    const bool clearing = clear.value_or(false);
+    if (int(clearing) + int(target != nullptr) + int(targets != nullptr) != 1)
+        return Fail("pass exactly one of target, targets or clear: true");
+    SelectionSet& selection = *m_access.selection;
+    if (clearing)
     {
-        m_access.selection->Clear();
-        return Ok({ { "selection", nullptr } });
+        if (mode)
+            return Fail("mode applies to target or targets, not clear");
+        selection.Clear();
+        return Ok(SelectionJson());
     }
-    Selection sel;
-    if (!ResolveTarget(args["target"], sel, error))
-        return Fail(error);
-    *m_access.selection = sel;
-    return Ok({ { "selection", SelectionRef(sel) } });
+
+    enum class Mode { Set, Add, Toggle, Remove };
+    static const std::pair<const char*, Mode> k_modes[] = {
+        { "set", Mode::Set }, { "add", Mode::Add }, { "toggle", Mode::Toggle }, { "remove", Mode::Remove },
+    };
+    const std::string modeName = mode.value_or("set");
+    const auto modeIt = std::find_if(std::begin(k_modes), std::end(k_modes),
+                                     [&](const auto& m) { return modeName == m.first; });
+    if (modeIt == std::end(k_modes))
+        return Fail("mode must be set, add, toggle or remove");
+
+    // Resolve every target before touching the selection.
+    std::vector<Selection> resolved;
+    if (target)
+    {
+        Selection sel;
+        if (!ResolveTarget(*target, sel, error))
+            return Fail(error);
+        resolved.push_back(sel);
+    }
+    else
+    {
+        if (!targets->is_array() || targets->empty())
+            return Fail("'targets' must be a non-empty array of targets");
+        resolved.reserve(targets->size());
+        for (size_t i = 0; i < targets->size(); ++i)
+        {
+            Selection sel;
+            if (!ResolveTarget((*targets)[i], sel, error))
+                return Fail("targets[" + std::to_string(i) + "]: " + error);
+            resolved.push_back(sel);
+        }
+    }
+
+    if (modeIt->second == Mode::Set)
+        selection.Clear();
+    for (const Selection& sel : resolved)
+    {
+        switch (modeIt->second)
+        {
+        case Mode::Set:
+        case Mode::Add:    selection.Add(sel); break;
+        case Mode::Toggle: selection.Toggle(sel); break;
+        case Mode::Remove: selection.Remove(sel); break;
+        }
+    }
+    return Ok(SelectionJson());
 }
 
 McpTools::Outcome McpTools::SetTransform(const json& args)
@@ -1329,11 +1543,19 @@ McpTools::Outcome McpTools::SetTransform(const json& args)
     TransformSnapshot before;
     if (!CaptureTransform(scene, sel, before))
         return Fail(std::string(KindName(sel.kind)) + " has no transform");
-    if ((rotation || scale) && !HasFullTransform(sel.kind))
-        return Fail(std::string(KindName(sel.kind)) + " supports position only");
+    if (rotation && !SupportsGizmoOp(sel.kind, GizmoOp::Rotate))
+        return Fail(std::string(KindName(sel.kind)) + " takes no rotation");
+    if (scale && !SupportsGizmoOp(sel.kind, GizmoOp::Scale))
+        return Fail(std::string(KindName(sel.kind)) + " takes no scale");
+    if (scale && sel.kind == Kind::ReflectionProbe &&
+        (scale->x <= 0.0f || scale->y <= 0.0f || scale->z <= 0.0f))
+        return Fail("reflection probe scale (half extents) must be > 0");
     TransformSnapshot after = before;
     if (position) after.position = *position;
-    if (rotation) after.euler = *rotation;
+    // Spot lights aim by pitch and yaw; a zero roll keeps the snapshot canonical.
+    if (rotation)
+        after.euler = sel.kind == Kind::SpotLight ? DirectX::XMFLOAT3{ rotation->x, rotation->y, 0.0f }
+                                                  : *rotation;
     if (scale) after.scale = *scale;
     ApplyTransform(scene, sel, after);
     PushTransformUndo(scene, *m_access.undo, sel, before, after);
@@ -1378,6 +1600,14 @@ McpTools::Outcome McpTools::AddEntity(const json& args)
             return Fail("could not add a point light");
         spawned.Set(Kind::PointLight, scene.lights.numLights - 1);
     }
+    else if (*type == "spot_light")
+    {
+        if (static_cast<int>(scene.spotLights.size()) >= SE::SpotLight::k_maxSpotLights)
+            return Fail("at most 8 spot lights");
+        if (!scene.AddSpotLight(at))
+            return Fail("could not add a spot light");
+        spawned.Set(Kind::SpotLight, static_cast<int>(scene.spotLights.size()) - 1);
+    }
     else if (*type == "particle_emitter")
     {
         if (!scene.AddParticleEmitter(at))
@@ -1410,10 +1640,18 @@ McpTools::Outcome McpTools::AddEntity(const json& args)
             return Fail("could not place actor " + path + " (see get_logs)");
         spawned.Set(Kind::Actor, index);
     }
+    else if (*type == "reflection_probe")
+    {
+        const int index = AddReflectionProbe(scene, at);
+        if (index < 0)
+            return Fail("at most 8 reflection probes");
+        spawned.Set(Kind::ReflectionProbe, index);
+    }
     else
-        return Fail("type must be point_light, particle_emitter, sphere, plane, empty or actor");
+        return Fail("type must be point_light, spot_light, particle_emitter, sphere, plane, empty, "
+                    "actor or reflection_probe");
 
-    *m_access.selection = spawned;
+    m_access.selection->Set(spawned);
     PushSpawnUndo(scene, *m_access.undo, *m_access.selection, spawned, "Add");
     return Ok(Describe(spawned));
 }
@@ -1426,10 +1664,17 @@ McpTools::Outcome McpTools::DuplicateEntity(const json& args)
     std::string error;
     if (!ResolveTarget(args["target"], sel, error))
         return Fail(error);
-    *m_access.selection = sel;
-    if (!DuplicateSelection(*m_access.scene, *m_access.selection, *m_access.undo))
+    // The ops run on the editor selection narrowed to the target: their undo
+    // entries keep a reference to the set they ran on, so it must outlive them.
+    SelectionSet& selection = *m_access.selection;
+    const std::vector<Selection> kept = selection.Items();
+    selection.Set(sel);
+    if (!DuplicateSelection(*m_access.scene, selection, *m_access.undo))
+    {
+        AssignSelection(selection, kept);
         return Fail(std::string(KindName(sel.kind)) + " cannot be duplicated");
-    return Ok(Describe(*m_access.selection));
+    }
+    return Ok(Describe(selection.Primary()));
 }
 
 McpTools::Outcome McpTools::DeleteEntity(const json& args)
@@ -1441,9 +1686,15 @@ McpTools::Outcome McpTools::DeleteEntity(const json& args)
     if (!ResolveTarget(args["target"], sel, error))
         return Fail(error);
     const json deleted = SelectionRef(sel);
-    *m_access.selection = sel;
-    if (!DeleteSelection(*m_access.scene, *m_access.selection, *m_access.undo))
+    // See DuplicateEntity; the other selected entities stay selected.
+    SelectionSet& selection = *m_access.selection;
+    const std::vector<Selection> kept = selection.Items();
+    selection.Set(sel);
+    const bool removed = DeleteSelection(*m_access.scene, selection, *m_access.undo);
+    AssignSelection(selection, kept);
+    if (!removed)
         return Fail(std::string(KindName(sel.kind)) + " cannot be deleted");
+    selection.OnRemoved(sel);
     return Ok({ { "deleted", deleted } });
 }
 
@@ -1644,16 +1895,9 @@ McpTools::Outcome McpTools::FrameEntity(const json& args)
 
 McpTools::Outcome McpTools::SetViewOptions(const json& args)
 {
-    ViewportOptions& o = *m_access.viewOptions;
     std::string error;
-    struct BoolOption { const char* key; bool* field; };
-    const BoolOption options[] = {
-        { "realtime", &o.realtime },     { "game_view", &o.gameView },
-        { "show_lights", &o.showLights }, { "show_grid", &o.showGrid },
-        { "show_axes", &o.showAxes },    { "show_stats", &o.showStats },
-        { "immersive", &o.immersive },   { "show_colliders", &m_access.scene->showColliders },
-    };
-    std::optional<bool> values[std::size(options)];
+    const auto options = ViewBoolOptions(*m_access.viewOptions, m_access.scene->showColliders);
+    std::optional<bool> values[std::tuple_size_v<decltype(options)>];
     for (size_t i = 0; i < std::size(options); ++i)
         if (!ReadBool(args, options[i].key, values[i], error))
             return Fail(error);

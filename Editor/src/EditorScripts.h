@@ -58,19 +58,23 @@ private:
     std::vector<std::string> m_scenes;
 };
 
-// Draws the Scripts section of one actor: a header per script with open
-// and remove buttons, its property widgets (overrides of the declared
-// defaults) and an "Add Script" picker. Returns true when anything changed.
+// Details sections of an actor, drawn as categories of the active
+// PropertyGrid (see EditorPropertyGrid.h).
+
+// "Scripts" category: a sub-category per script with open and remove header
+// buttons, its property rows (overrides of the declared defaults, reset
+// arrows remove them) and an "Add Script" picker. Returns true when anything
+// changed.
 bool DrawScriptComponents(std::vector<SE::LevelScriptDefinition>& scripts,
                           ScriptCatalog& catalog, const SE::SceneRuntime& scene);
 
-// Property overrides of an actor placement against its class's declared
-// properties. Returns true when anything changed.
+// "Properties" category: overrides of an actor placement against its
+// class's declared properties. Returns true when anything changed.
 bool DrawActorClassProperties(SE::SceneDescriptor::ActorEntry& actor, ScriptCatalog& catalog,
                               const SE::SceneRuntime& scene);
 
-// Component overrides of an actor placement: one section per class component
-// with its fields (class values until overridden; reset restores them).
+// "Components" category: one sub-category per class component with its fields
+// (class values until overridden; reset restores them).
 // Edits change actor.components; returns true when anything changed.
 // When a position/rotation/scale changed, transformEdit receives the part
 // index and its new local transform so the caller can preview it before the
@@ -82,5 +86,11 @@ struct ComponentTransformEdit
 };
 bool DrawActorComponents(SE::SceneDescriptor::ActorEntry& actor, ScriptCatalog& catalog,
                          const SE::SceneRuntime& scene, ComponentTransformEdit& transformEdit);
+
+// Single component view for an ActorPart selection: draws a "Transform"
+// category and a component-settings category for partIndex.
+bool DrawActorPartComponent(SE::SceneDescriptor::ActorEntry& actor, int partIndex,
+                            ScriptCatalog& catalog, const SE::SceneRuntime& scene,
+                            ComponentTransformEdit& transformEdit);
 
 } // namespace Editor

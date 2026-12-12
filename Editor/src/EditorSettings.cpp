@@ -1,245 +1,358 @@
 #include "EditorSettings.h"
+#include "EditorIcons.h"
+#include "EditorPropertyGrid.h"
 
 #include "Engine/Scene/SceneRuntime.h"
 #include <imgui.h>
+#include <algorithm>
 
 namespace Editor {
 
+namespace PG = PropertyGrid;
+
 namespace {
 
-void DrawToneMapSection(SE::SceneRuntime& scene)
+// Level defaults (what a level without the setting loads with).
+const SE::SceneDescriptor& LevelDefaults()
 {
-    ImGui::SliderFloat("Exposure", &scene.toneMap.exposure, 0.01f, 10.0f, "%.2f");
-    int op = static_cast<int>(scene.toneMap.op);
-    ImGui::RadioButton("Reinhard", &op, 0); ImGui::SameLine();
-    ImGui::RadioButton("ACES",     &op, 1);
-    scene.toneMap.op = static_cast<SE::ToneMap::Operator>(op);
+    static const SE::SceneDescriptor desc;
+    return desc;
 }
 
-void DrawColorGradingSection(SE::SceneRuntime& scene)
+void DrawMaterialsCategory(SE::SceneRuntime& scene)
 {
-    auto& tm = scene.toneMap;
-    ImGui::SliderFloat("Temperature", &tm.temperature, -1.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Tint",        &tm.tint,        -1.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Saturation",  &tm.saturation,   0.0f, 2.0f, "%.2f");
-    ImGui::SliderFloat("Contrast",    &tm.contrast,     0.5f, 1.5f, "%.2f");
-    ImGui::SliderFloat("Vignette",    &tm.vignette,     0.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Vig Feather", &tm.vignetteFeather, 0.05f, 1.0f, "%.2f");
-}
-
-void DrawBloomSection(SE::SceneRuntime& scene)
-{
-    auto& bloom = scene.bloom;
-    ImGui::Checkbox("Enable Bloom", &bloom.enabled);
-    if (!bloom.enabled)
-        return;
-    ImGui::SliderFloat("Threshold", &bloom.threshold, 0.0f, 4.0f,  "%.2f");
-    ImGui::SliderFloat("Strength",  &bloom.intensity, 0.0f, 0.5f,  "%.3f");
-    ImGui::SliderFloat("Scatter",   &bloom.scatter,   0.0f, 1.0f,  "%.2f");
-}
-void DrawMotionBlurSection(SE::SceneRuntime& scene)
-{
-    auto& mb = scene.motionBlur;
-    ImGui::Checkbox("Enable Motion Blur", &mb.enabled);
-    if (!mb.enabled)
-        return;
-    ImGui::SliderFloat("Shutter Angle",   &mb.shutterAngle,  1.0f, 360.0f, "%.0f deg");
-    ImGui::SliderFloat("Max Blur Pixels", &mb.maxBlurPixels, 1.0f, 128.0f, "%.0f px");
-    ImGui::SliderInt("Samples",           &mb.samples,       4, 32);
-}
-
-void DrawShadowsSection(SE::SceneRuntime& scene)
-{
-    auto& distance = scene.ShadowDistance();
-    ImGui::DragFloat("Distance (0 = far plane)", &distance, 1.0f, 0.0f, 20000.0f);
-    ImGui::Checkbox("Contact Shadows", &scene.contactShadows.enabled);
-}
-
-void DrawSsaoSection(SE::SceneRuntime& scene)
-{
-    auto& ssao = scene.ssao;
-    ImGui::Checkbox("Enable SSAO", &ssao.enabled);
-    if (!ssao.enabled)
-        return;
-    ImGui::SliderFloat("AO Radius", &ssao.radius, 0.01f, 5.0f, "%.2f");
-    ImGui::SliderFloat("AO Bias",   &ssao.bias,   0.001f, 0.1f, "%.3f");
-    ImGui::SliderFloat("AO Power",  &ssao.power,  0.5f, 8.0f,   "%.1f");
-}
-
-void DrawFogSection(SE::SceneRuntime& scene)
-{
-    auto& volFog = scene.volFog;
-    ImGui::Checkbox("Enable Fog", &volFog.enabled);
-    if (!volFog.enabled)
-        return;
-    ImGui::SliderFloat("Density",       &volFog.density,          0.0f, 0.5f,  "%.3f");
-    ImGui::SliderFloat("Anisotropy",    &volFog.anisotropy,      -0.9f, 0.95f, "%.2f");
-    ImGui::SliderFloat("Sun Scatter",   &volFog.scatterIntensity, 0.0f, 5.0f,  "%.2f");
-    ImGui::SliderInt("Steps",           &volFog.steps,            8, 128);
-    ImGui::SliderFloat("Max Distance",  &volFog.maxDistance,      5.0f, 300.0f, "%.0f");
-    ImGui::ColorEdit3("Fog Tint",       volFog.ambientColor);
-    ImGui::SliderFloat("Ambient Fog",   &volFog.ambientIntensity, 0.0f, 2.0f,  "%.3f");
-    ImGui::SliderFloat("Height Falloff",&volFog.heightFalloff,    0.0f, 1.0f,  "%.3f");
-    ImGui::SliderFloat("Height Base",   &volFog.heightBase,      -10.0f, 20.0f, "%.1f");
-    ImGui::SliderFloat("Noise",         &volFog.noiseStrength,    0.0f, 1.0f,  "%.2f");
-    ImGui::SliderFloat("Noise Scale",   &volFog.noiseScale,       0.001f, 1.0f, "%.3f");
-    ImGui::SliderFloat("Noise Drift",   &volFog.noiseSpeed,       0.0f, 2.0f,  "%.2f");
-    ImGui::SliderFloat("Near Clear Radius", &volFog.nearClearDistance, 0.0f, 1000.0f, "%.1f");
-    ImGui::SliderFloat("Distance Density", &volFog.distanceDensity, 0.0f, 8.0f, "%.2f");
-}
-
-void DrawFsrSection(SE::SceneRuntime& scene, uint32_t outWidth, uint32_t outHeight)
-{
-    const char* modes[] = { "Quality (1.5x)", "Balanced (1.7x)",
-                            "Performance (2.0x)", "Native AA (1.0x)" };
-    ImGui::Combo("Mode", &scene.fsrQuality, modes, IM_ARRAYSIZE(modes));
-    ImGui::Checkbox("Sharpen", &scene.fsrSharpen);
-    if (scene.fsrSharpen)
-        ImGui::SliderFloat("Sharpness", &scene.fsrSharpness, 0.0f, 1.0f, "%.2f");
-    if (ImGui::SliderFloat("Velocity Factor", &scene.fsrVelocityFactor, 0.0f, 1.0f, "%.2f"))
-        scene.fsr.SetVelocityFactor(scene.fsrVelocityFactor);
-    ImGui::Text("Render: %ux%u -> %ux%u",
-                scene.fsr.RenderWidth(), scene.fsr.RenderHeight(),
-                outWidth, outHeight);
-}
-
-void DrawTaaSection(SE::SceneRuntime& scene)
-{
-    ImGui::SliderFloat("History Blend", &scene.taa.blendFactor, 0.5f, 0.98f, "%.2f");
-    ImGui::SliderFloat("Clamp Width", &scene.taa.clampGamma, 0.5f, 2.5f, "%.2f");
-    if (ImGui::Button("Reset History"))
-        scene.taa.ResetHistory();
-}
-
-// FSR 3.1 and the engine TAA are mutually exclusive temporal AA paths.
-void DrawTemporalAASection(SE::SceneRuntime& scene, uint32_t outWidth, uint32_t outHeight)
-{
-    int method = scene.fsrEnabled ? 1 : (scene.taa.enabled ? 2 : 0);
-    const char* methods[] = { "Off", "FSR 3.1", "Engine TAA" };
-    if (ImGui::Combo("Method", &method, methods, IM_ARRAYSIZE(methods)))
+    if (PG::BeginCategory("Materials", { ICON_MD_TEXTURE, "Global Overrides" }))
     {
-        scene.fsrEnabled  = method == 1;
-        scene.taa.enabled = method == 2;
-        scene.taa.ResetHistory();
+        const float white[3] = { 1.0f, 1.0f, 1.0f };
+        PG::Color("Albedo Tint", scene.matTint, 3, white, false);
+        PG::Slider("Roughness Scale", scene.roughnessScale, 1.0f, 0.0f, 2.0f);
+        PG::Slider("Metallic Scale", scene.metallic, 1.0f, 0.0f, 1.0f);
     }
-    if (scene.fsrEnabled)
-        DrawFsrSection(scene, outWidth, outHeight);
-    else if (scene.taa.enabled)
-        DrawTaaSection(scene);
+    PG::EndCategory();
 }
 
-void DrawFxaaSection(SE::SceneRuntime& scene)
+void DrawLightingCategory(SE::SceneRuntime& scene)
 {
-    auto& fxaa = scene.fxaa;
-    ImGui::Checkbox("Enable FXAA", &fxaa.enabled);
-    if (!fxaa.enabled)
-        return;
-    ImGui::SliderFloat("Subpix Quality", &fxaa.subpixQuality, 0.0f, 1.0f, "%.2f");
-    ImGui::SliderFloat("Edge Threshold", &fxaa.edgeThreshold, 0.063f, 0.333f, "%.3f");
-    ImGui::SliderFloat("Edge Min",       &fxaa.edgeThresholdMin, 0.0f, 0.1f, "%.4f");
+    if (PG::BeginCategory("Lighting", { ICON_MD_LIGHTBULB_OUTLINE, "Debug View Reflection Probes" }))
+    {
+        int mode = static_cast<int>(scene.lights.debugLightMode);
+        const char* modes[] = { "Normal", "Force Lit", "NdotL", "Roughness" };
+        if (PG::Combo("Debug View", mode, 0, modes, IM_ARRAYSIZE(modes)))
+            scene.lights.debugLightMode = static_cast<float>(mode);
+        PG::Bool("Show Shadow Factor", scene.debugShadow, false);
+        if (PG::Button("Reflection Probes", ICON_MD_REFRESH "  Recapture All",
+                       "Re-render every level reflection probe."))
+            scene.RecaptureReflectionProbes();
+    }
+    PG::EndCategory();
 }
 
-void DrawWorldMaterialSection(SE::SceneRuntime& scene)
+void DrawShadowsCategory(SE::SceneRuntime& scene)
 {
-    ImGui::ColorEdit3("Albedo Tint",      scene.matTint);
-    ImGui::SliderFloat("Roughness Scale", &scene.roughnessScale, 0.0f, 2.0f);
-    ImGui::SliderFloat("Metallic",        &scene.metallic,       0.0f, 1.0f);
+    const auto& d = LevelDefaults().shadows;
+    if (PG::BeginCategory("Shadows", { ICON_MD_TONALITY, "Cascaded Contact Shadow" }))
+    {
+        PG::Float("Shadow Distance", scene.ShadowDistance(), d.distance, 1.0f, 0.0f, 20000.0f,
+                  "%.0f m", 0, "Range of the sun's cascaded shadows; 0 = camera far plane.");
+        PG::Bool("Contact Shadows", scene.contactShadows.enabled, d.contactShadows);
+    }
+    PG::EndCategory();
 }
 
-void DrawWorldLightingSection(SE::SceneRuntime& scene)
+// The physics floor slab: x/z extents from the level, top at floorY,
+// thickness kept.
+void RebuildFloor(SE::SceneRuntime& scene)
 {
-    ImGui::SliderInt("Active Point Lights", &scene.lights.numLights, 0, 8);
-    ImGui::Checkbox("Show Shadow Factor", &scene.debugShadow);
-    int dlm = (int)scene.lights.debugLightMode;
-    ImGui::RadioButton("Normal",    &dlm, 0); ImGui::SameLine();
-    ImGui::RadioButton("Force Lit", &dlm, 1); ImGui::SameLine();
-    ImGui::RadioButton("NdotL",     &dlm, 2); ImGui::SameLine();
-    ImGui::RadioButton("Roughness", &dlm, 3);
-    scene.lights.debugLightMode = (float)dlm;
-    if (ImGui::Button("Recapture Reflection Probes"))
-        scene.RecaptureReflectionProbes();
+    auto& floor = scene.currentDesc.physics.floor;
+    float thickness = floor.max[1] - floor.min[1];
+    if (thickness <= 0.0f)
+        thickness = 0.5f;
+    floor.max[1] = scene.floorY;
+    floor.min[1] = scene.floorY - thickness;
+    scene.obbFloor = SE::OBB::FromAABB({ floor.min[0], floor.min[1], floor.min[2] },
+                                       { floor.max[0], floor.max[1], floor.max[2] });
+    scene.physicsWorld.RemoveBody(scene.floorBody);
+    scene.floorBody = scene.physicsWorld.AddStaticBox(scene.obbFloor, floor.friction, floor.restitution);
 }
 
 void DrawRaycastReadout(SE::SceneRuntime& scene)
 {
-    ImGui::Text("Raycast");
-    if (scene.rayHitValid)
+    if (!scene.rayHitValid)
     {
-        const auto& hit = scene.rayHit;
-        using Kind = SE::PhysicsWorld::RaycastHit::Kind;
-        const char* what = hit.kind == Kind::Sphere ? "Sphere"
-                         : hit.kind == Kind::Box    ? "Box"
-                         : hit.kind == Kind::Convex ? "Convex" : "Mesh";
-        ImGui::Text("Hit: %s  t=%.2f", what, hit.t);
-        ImGui::Text("pos  (%.1f, %.1f, %.1f)",
-            hit.point.x,  hit.point.y,  hit.point.z);
-        ImGui::Text("norm (%.2f, %.2f, %.2f)",
-            hit.normal.x, hit.normal.y, hit.normal.z);
+        PG::Text("Hit", "None");
+        return;
     }
-    else
-    {
-        ImGui::TextDisabled("no hit");
-    }
+    const auto& hit = scene.rayHit;
+    using Kind = SE::PhysicsWorld::RaycastHit::Kind;
+    const char* what = hit.kind == Kind::Sphere ? "Sphere"
+                     : hit.kind == Kind::Box    ? "Box"
+                     : hit.kind == Kind::Convex ? "Convex" : "Mesh";
+    PG::TextF("Hit", "%s  t = %.2f", what, hit.t);
+    PG::TextF("Hit Position", "%.2f, %.2f, %.2f", hit.point.x, hit.point.y, hit.point.z);
+    PG::TextF("Hit Normal", "%.2f, %.2f, %.2f", hit.normal.x, hit.normal.y, hit.normal.z);
 }
 
-void DrawWorldPhysicsSection(SE::SceneRuntime& scene)
+void DrawPhysicsCategory(SE::SceneRuntime& scene)
 {
-    if (ImGui::Checkbox("Gravity", &scene.gravityEnabled))
+    const auto& d = LevelDefaults().physics;
+    if (PG::BeginCategory("Physics", { ICON_MD_DIRECTIONS_RUN, "Gravity Character Spawn" }))
     {
-        scene.cc.gravityEnabled = scene.gravityEnabled;
-        for (auto& ball : scene.balls)
-            ball.body->useGravity = scene.gravityEnabled;
+        if (PG::Bool("Gravity", scene.gravityEnabled, d.gravity))
+        {
+            scene.cc.gravityEnabled = scene.gravityEnabled;
+            for (auto& ball : scene.balls)
+                ball.body->useGravity = scene.gravityEnabled;
+        }
+        // Saved from currentDesc as is (SyncDescriptorFromRuntime leaves it);
+        // the character controller follows so the spawn is visible right away.
+        auto& spawn = scene.currentDesc.physics.characterSpawn;
+        if (PG::Vector("Character Spawn", spawn.data(), 3, d.characterSpawn.data(), 0.05f, 0.0f, 0.0f,
+                       "%.2f", "Where fox.character starts (feet position)."))
+            scene.cc.position = { spawn[0], spawn[1], spawn[2] };
+        PG::Bool("Raycast", scene.castRay, false, "Cast a debug ray from the camera each frame.");
+        if (scene.castRay)
+            DrawRaycastReadout(scene);
     }
-    if (ImGui::SliderFloat("Floor Y", &scene.floorY, -50.0f, 50.0f))
+    PG::EndCategory();
+
+    if (PG::BeginCategory("Floor", { ICON_MD_CROP_LANDSCAPE, "Physics Ground Collider" }))
     {
-        scene.obbFloor = SE::OBB::FromAABB({ -30.0f, scene.floorY - 0.5f, -30.0f },
-                                           {  30.0f, scene.floorY,        30.0f });
-        const auto& floor = scene.currentDesc.physics.floor;
-        scene.physicsWorld.RemoveBody(scene.floorBody);
-        scene.floorBody = scene.physicsWorld.AddStaticBox(scene.obbFloor, floor.friction,
-                                                          floor.restitution);
+        auto& floor = scene.currentDesc.physics.floor;
+        const auto& df = d.floor;
+        bool changed = PG::Float("Height", scene.floorY, df.max[1], 0.05f, -1000.0f, 1000.0f, "%.2f m",
+                                 0, "Top of the floor collider.");
+        float minXZ[2] = { floor.min[0], floor.min[2] };
+        float maxXZ[2] = { floor.max[0], floor.max[2] };
+        const float defMin[2] = { df.min[0], df.min[2] };
+        const float defMax[2] = { df.max[0], df.max[2] };
+        if (PG::Vector("Min (X, Z)", minXZ, 2, defMin, 0.1f, 0.0f, 0.0f, "%.1f"))
+        {
+            floor.min[0] = (std::min)(minXZ[0], floor.max[0] - 0.1f);
+            floor.min[2] = (std::min)(minXZ[1], floor.max[2] - 0.1f);
+            changed = true;
+        }
+        if (PG::Vector("Max (X, Z)", maxXZ, 2, defMax, 0.1f, 0.0f, 0.0f, "%.1f"))
+        {
+            floor.max[0] = (std::max)(maxXZ[0], floor.min[0] + 0.1f);
+            floor.max[2] = (std::max)(maxXZ[1], floor.min[2] + 0.1f);
+            changed = true;
+        }
+        float thickness = floor.max[1] - floor.min[1];
+        if (PG::Float("Thickness", thickness, df.max[1] - df.min[1], 0.01f, 0.01f, 100.0f, "%.2f m"))
+        {
+            floor.min[1] = floor.max[1] - thickness;
+            changed = true;
+        }
+        changed |= PG::Slider("Friction", floor.friction, df.friction, 0.0f, 2.0f);
+        changed |= PG::Slider("Restitution", floor.restitution, df.restitution, 0.0f, 1.0f);
+        if (changed)
+            RebuildFloor(scene);
     }
-    ImGui::Checkbox("Show Colliders", &scene.showColliders);
-    ImGui::SameLine();
-    ImGui::Checkbox("Raycast", &scene.castRay);
-    if (scene.castRay)
-        DrawRaycastReadout(scene);
+    PG::EndCategory();
+}
+
+void DrawToneMapCategory(SE::SceneRuntime& scene)
+{
+    const auto& d = LevelDefaults().toneMapping;
+    auto& tm = scene.toneMap;
+    if (PG::BeginCategory("Tone Mapping", { ICON_MD_HDR_STRONG, "Exposure Auto Eye Adaptation" }))
+    {
+        int op = static_cast<int>(tm.op);
+        const char* ops[] = { "Reinhard", "ACES" };
+        if (PG::Combo("Operator", op, d.op, ops, IM_ARRAYSIZE(ops)))
+            tm.op = static_cast<SE::ToneMap::Operator>(op);
+        if (PG::Bool("Auto Exposure", tm.autoExposure, d.autoExposure) && tm.autoExposure)
+            tm.ResetAutoExposure();
+        PG::Slider(tm.autoExposure ? "Exposure Bias" : "Exposure", tm.exposure, d.exposure,
+                   0.01f, 10.0f, "%.2f");
+        ImGui::BeginDisabled(!tm.autoExposure);
+        PG::Slider("Min EV100", tm.minEV100, d.minEV100, -10.0f, 10.0f, "%.1f");
+        if (PG::Slider("Max EV100", tm.maxEV100, d.maxEV100, 5.0f, 24.0f, "%.1f") &&
+            tm.maxEV100 < tm.minEV100)
+            tm.maxEV100 = tm.minEV100;
+        PG::Slider("Adapt Bright", tm.adaptSpeedUp, d.adaptSpeedUp, 0.1f, 10.0f, "%.1f");
+        PG::Slider("Adapt Dark", tm.adaptSpeedDown, d.adaptSpeedDown, 0.1f, 10.0f, "%.1f");
+        if (tm.autoExposure)
+        {
+            const SE::ToneMap::ExposureStats& stats = tm.GetExposureStats();
+            if (stats.valid)
+                PG::TextF("Metered", "EV100 %.1f, adapted %.1f, %+.1f EV",
+                          stats.meteredEV100, stats.adaptedEV100, stats.compensationEV);
+            PG::Text("Compensation Curve", tm.exposureCurve.empty() ? "Engine default"
+                                                                    : "Level exposureCurve");
+        }
+        ImGui::EndDisabled();
+        PG::Slider("Purkinje (Low Light)", tm.purkinje, d.purkinje, 0.0f, 1.0f, "%.2f");
+    }
+    PG::EndCategory();
+}
+
+void DrawColorGradingCategory(SE::SceneRuntime& scene)
+{
+    const auto& d = LevelDefaults().colorGrading;
+    auto& tm = scene.toneMap;
+    if (PG::BeginCategory("Color Grading", { ICON_MD_GRADIENT, "White Balance Vignette" }))
+    {
+        PG::Slider("Temperature", tm.temperature, d.temperature, -1.0f, 1.0f, "%.2f");
+        PG::Slider("Tint", tm.tint, d.tint, -1.0f, 1.0f, "%.2f");
+        PG::Slider("Saturation", tm.saturation, d.saturation, 0.0f, 2.0f, "%.2f");
+        PG::Slider("Contrast", tm.contrast, d.contrast, 0.5f, 1.5f, "%.2f");
+        PG::Slider("Vignette", tm.vignette, d.vignette, 0.0f, 1.0f, "%.2f");
+        PG::Slider("Vignette Feather", tm.vignetteFeather, d.vignetteFeather, 0.05f, 1.0f, "%.2f");
+    }
+    PG::EndCategory();
+}
+
+void DrawBloomCategory(SE::SceneRuntime& scene)
+{
+    const auto& d = LevelDefaults().bloom;
+    auto& bloom = scene.bloom;
+    if (PG::BeginCategory("Bloom", { ICON_MD_FLARE, "Glow" }))
+    {
+        PG::Bool("Enabled", bloom.enabled, d.enabled);
+        ImGui::BeginDisabled(!bloom.enabled);
+        PG::Slider("Threshold", bloom.threshold, d.threshold, 0.0f, 4.0f, "%.2f");
+        PG::Slider("Intensity", bloom.intensity, d.intensity, 0.0f, 0.5f, "%.3f");
+        PG::Slider("Scatter", bloom.scatter, d.scatter, 0.0f, 1.0f, "%.2f");
+        ImGui::EndDisabled();
+    }
+    PG::EndCategory();
+}
+
+void DrawMotionBlurCategory(SE::SceneRuntime& scene)
+{
+    const auto& d = LevelDefaults().motionBlur;
+    auto& mb = scene.motionBlur;
+    if (PG::BeginCategory("Motion Blur", { ICON_MD_SPEED }))
+    {
+        PG::Bool("Enabled", mb.enabled, d.enabled);
+        ImGui::BeginDisabled(!mb.enabled);
+        PG::Slider("Shutter Angle", mb.shutterAngle, d.shutterAngle, 1.0f, 360.0f, "%.0f deg");
+        PG::Slider("Max Blur", mb.maxBlurPixels, d.maxBlurPixels, 1.0f, 128.0f, "%.0f px");
+        PG::SliderInt("Samples", mb.samples, d.samples, 4, 32);
+        ImGui::EndDisabled();
+    }
+    PG::EndCategory();
+}
+
+void DrawSsaoCategory(SE::SceneRuntime& scene)
+{
+    // Not saved with the level: the SSAO class defaults apply.
+    static const SE::SSAO d{};
+    auto& ssao = scene.ssao;
+    if (PG::BeginCategory("Ambient Occlusion", { ICON_MD_BLUR_ON, "SSAO" }))
+    {
+        PG::Bool("Enabled", ssao.enabled, d.enabled);
+        ImGui::BeginDisabled(!ssao.enabled);
+        PG::Slider("Radius", ssao.radius, d.radius, 0.01f, 5.0f, "%.2f");
+        PG::Slider("Bias", ssao.bias, d.bias, 0.001f, 0.1f, "%.3f");
+        PG::Slider("Power", ssao.power, d.power, 0.5f, 8.0f, "%.1f");
+        ImGui::EndDisabled();
+    }
+    PG::EndCategory();
+}
+
+void DrawFogCategory(SE::SceneRuntime& scene)
+{
+    const auto& d = LevelDefaults().fog;
+    auto& fog = scene.volFog;
+    if (PG::BeginCategory("Volumetric Fog", { ICON_MD_CLOUD, "Height Noise Scattering" }))
+    {
+        PG::Bool("Enabled", fog.enabled, d.enabled);
+        ImGui::BeginDisabled(!fog.enabled);
+        PG::Slider("Density", fog.density, d.density, 0.0f, 0.5f, "%.3f");
+        PG::Slider("Anisotropy", fog.anisotropy, d.anisotropy, -0.9f, 0.95f, "%.2f");
+        PG::Slider("Sun Scatter", fog.scatterIntensity, d.scatterIntensity, 0.0f, 5.0f, "%.2f");
+        PG::SliderInt("Steps", fog.steps, d.steps, 8, 128);
+        PG::Slider("Max Distance", fog.maxDistance, d.maxDistance, 5.0f, 300.0f, "%.0f m");
+        PG::Color("Fog Tint", fog.ambientColor, 3, d.ambientColor, false);
+        PG::Slider("Ambient Fog", fog.ambientIntensity, d.ambientIntensity, 0.0f, 2.0f, "%.3f");
+        PG::Slider("Height Falloff", fog.heightFalloff, d.heightFalloff, 0.0f, 1.0f, "%.3f");
+        PG::Slider("Height Base", fog.heightBase, d.heightBase, -10.0f, 20.0f, "%.1f m");
+        PG::Slider("Noise", fog.noiseStrength, d.noiseStrength, 0.0f, 1.0f, "%.2f");
+        PG::Slider("Noise Scale", fog.noiseScale, d.noiseScale, 0.001f, 1.0f, "%.3f");
+        PG::Slider("Noise Drift", fog.noiseSpeed, d.noiseSpeed, 0.0f, 2.0f, "%.2f");
+        PG::Slider("Near Clear Radius", fog.nearClearDistance, d.nearClearDistance, 0.0f, 1000.0f,
+                   "%.1f m");
+        PG::Slider("Distance Density", fog.distanceDensity, d.distanceDensity, 0.0f, 8.0f, "%.2f");
+        ImGui::EndDisabled();
+    }
+    PG::EndCategory();
+}
+
+// FSR 3.1 and the engine TAA are mutually exclusive temporal AA paths.
+void DrawTemporalAACategory(SE::SceneRuntime& scene, uint32_t outWidth, uint32_t outHeight)
+{
+    if (PG::BeginCategory("Temporal AA / Upscaling", { ICON_MD_ASPECT_RATIO, "FSR TAA Anti Aliasing Sharpening" }))
+    {
+        int method = scene.fsrEnabled ? 1 : (scene.taa.enabled ? 2 : 0);
+        const char* methods[] = { "Off", "FSR 3.1", "Engine TAA" };
+        if (PG::Combo("Method", method, 1, methods, IM_ARRAYSIZE(methods)))
+        {
+            scene.fsrEnabled  = method == 1;
+            scene.taa.enabled = method == 2;
+            scene.taa.ResetHistory();
+        }
+        if (scene.fsrEnabled)
+        {
+            const char* modes[] = { "Quality (1.5x)", "Balanced (1.7x)",
+                                    "Performance (2.0x)", "Native AA (1.0x)" };
+            PG::Combo("Mode", scene.fsrQuality, 3, modes, IM_ARRAYSIZE(modes));
+            PG::Bool("Sharpen", scene.fsrSharpen, true);
+            ImGui::BeginDisabled(!scene.fsrSharpen);
+            PG::Slider("Sharpness", scene.fsrSharpness, 0.4f, 0.0f, 1.0f, "%.2f");
+            ImGui::EndDisabled();
+            if (PG::Slider("Velocity Factor", scene.fsrVelocityFactor, 0.0f, 0.0f, 1.0f, "%.2f", 0,
+                           "0 keeps thin features stable."))
+                scene.fsr.SetVelocityFactor(scene.fsrVelocityFactor);
+            PG::TextF("Resolution", "%ux%u -> %ux%u", scene.fsr.RenderWidth(),
+                      scene.fsr.RenderHeight(), outWidth, outHeight);
+        }
+        else if (scene.taa.enabled)
+        {
+            static const SE::TAA d;
+            PG::Slider("History Blend", scene.taa.blendFactor, d.blendFactor, 0.5f, 0.98f, "%.2f");
+            PG::Slider("Clamp Width", scene.taa.clampGamma, d.clampGamma, 0.5f, 2.5f, "%.2f");
+            if (PG::Button("History", ICON_MD_REPLAY "  Reset History"))
+                scene.taa.ResetHistory();
+        }
+    }
+    PG::EndCategory();
+}
+
+void DrawFxaaCategory(SE::SceneRuntime& scene)
+{
+    static const SE::FXAA d;
+    auto& fxaa = scene.fxaa;
+    if (PG::BeginCategory("FXAA", { ICON_MD_BLUR_ON, "Anti Aliasing" }))
+    {
+        // The runtime starts with FXAA off (temporal AA is the default path).
+        PG::Bool("Enabled", fxaa.enabled, false);
+        ImGui::BeginDisabled(!fxaa.enabled);
+        PG::Slider("Subpixel Quality", fxaa.subpixQuality, d.subpixQuality, 0.0f, 1.0f, "%.2f");
+        PG::Slider("Edge Threshold", fxaa.edgeThreshold, d.edgeThreshold, 0.063f, 0.333f, "%.3f");
+        PG::Slider("Edge Threshold Min", fxaa.edgeThresholdMin, d.edgeThresholdMin, 0.0f, 0.1f, "%.4f");
+        ImGui::EndDisabled();
+    }
+    PG::EndCategory();
 }
 
 } // namespace
 
-void DrawWorldProps(SE::SceneRuntime& scene, uint32_t outWidth, uint32_t outHeight,
-                    const ImGuiTextFilter& filter)
+void DrawWorldProps(SE::SceneRuntime& scene, uint32_t outWidth, uint32_t outHeight)
 {
-    ImGui::Text("%s", scene.currentDesc.name.c_str());
-    ImGui::TextDisabled("World Settings");
-    ImGui::Separator();
-    struct Section { const char* name; const char* keywords; void (*draw)(SE::SceneRuntime&); };
-    static const Section sections[] = {
-        { "Materials", "Materials Tint Roughness Metallic", DrawWorldMaterialSection },
-        { "Lighting", "Lighting Sun IBL Shadow Debug Reflection Probes", DrawWorldLightingSection },
-        { "Shadows", "Shadows Distance Shadow", DrawShadowsSection },
-        { "Physics", "Physics Gravity Floor Colliders Raycast", DrawWorldPhysicsSection },
-        { "Tone Mapping", "Tone Mapping Exposure", DrawToneMapSection },
-        { "Color Grading", "Color Grading Temperature Tint Saturation Contrast Vignette", DrawColorGradingSection },
-        { "Bloom", "Bloom Intensity Threshold", DrawBloomSection },
-        { "Motion Blur", "Motion Blur Shutter Angle Samples", DrawMotionBlurSection },
-        { "SSAO", "SSAO Ambient Occlusion Radius Bias Power", DrawSsaoSection },
-        { "Volumetric Fog", "Volumetric Fog Density Height Noise Distance Scattering", DrawFogSection },
-        { "FXAA", "FXAA Anti Aliasing", DrawFxaaSection }
-    };
-    for (const auto& section : sections)
-    {
-        if (!filter.PassFilter(section.keywords)) continue;
-        if (filter.IsActive()) ImGui::SetNextItemOpen(true);
-        if (ImGui::CollapsingHeader(section.name)) section.draw(scene);
-    }
-    if (filter.PassFilter("Temporal AA Upscaling FSR TAA Sharpening"))
-    {
-        if (filter.IsActive()) ImGui::SetNextItemOpen(true);
-        if (ImGui::CollapsingHeader("Temporal AA / Upscaling"))
-            DrawTemporalAASection(scene, outWidth, outHeight);
-    }
+    DrawPhysicsCategory(scene);
+    DrawLightingCategory(scene);
+    DrawShadowsCategory(scene);
+    DrawMaterialsCategory(scene);
+    DrawToneMapCategory(scene);
+    DrawColorGradingCategory(scene);
+    DrawBloomCategory(scene);
+    DrawMotionBlurCategory(scene);
+    DrawSsaoCategory(scene);
+    DrawFogCategory(scene);
+    DrawTemporalAACategory(scene, outWidth, outHeight);
+    DrawFxaaCategory(scene);
 }
 
 } // namespace Editor

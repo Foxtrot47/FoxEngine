@@ -150,7 +150,11 @@ EditorCamera::DragMode EditorCamera::PickSingleButtonDrag(SE::InputManager& inpu
 {
     const bool left = input.IsKeyDown(VK_LBUTTON);
     const bool right = input.IsKeyDown(VK_RBUTTON);
-    if (input.IsKeyDown(VK_MENU))
+    const bool alt = input.IsKeyDown(VK_MENU);
+    // Ctrl+Alt+LMB is the perspective marquee selection and a plain LMB drag
+    // in orthographic views is the ortho marquee: neither navigates.
+    if (left && alt && input.IsKeyDown(VK_CONTROL)) return DragMode::None;
+    if (alt)
     {
         if (left) return DragMode::Orbit;
         if (right) return DragMode::Dolly;

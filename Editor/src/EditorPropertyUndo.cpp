@@ -23,12 +23,11 @@ struct EntityState
     float elevDeg = 0.0f, azimDeg = 0.0f, sunIntensity = 0.0f;
     float sunColor[3] = {};
     float iblIntensity = 0.0f, diffuseIBLSaturation = 0.0f, pointShadowBias = 0.0f;
+    SE::SceneDescriptor::SkyMode skyMode = SE::SceneDescriptor::SkyMode::Panorama;
+    float skyIntensity = 1.0f, skyRotation = 0.0f, skyTurbidity = 1.0f;
 
     // Spot light
-    bool              spotEnabled = false;
-    DirectX::XMFLOAT3 spotPosition = {}, spotDirection = {}, spotColor = {};
-    float spotRange = 0.0f, spotInner = 0.0f, spotOuter = 0.0f;
-    float spotIntensity = 0.0f, spotVolumetric = 0.0f, spotShadowBias = 0.0f;
+    SE::SceneRuntime::DetachedSpotLight spot;
 
     // Point light
     SE::SceneRuntime::DetachedPointLight point;
@@ -53,6 +52,9 @@ struct EntityState
 
     // Actor: the placement with its root transform
     SE::SceneDescriptor::ActorEntry actorDef;
+
+    // Reflection probe
+    SE::SceneDescriptor::ReflectionProbeDesc probe;
 };
 
 namespace {
@@ -70,6 +72,8 @@ const char* EditLabel(Kind kind)
     case Kind::Emitter:    return "Edit Emitter";
     case Kind::Empty:      return "Edit Empty";
     case Kind::Actor:      return "Edit Actor";
+    case Kind::ActorPart:  return "Edit Component";
+    case Kind::ReflectionProbe: return "Edit Reflection Probe";
     default:               return "Edit";
     }
 }
@@ -98,24 +102,19 @@ std::shared_ptr<const EntityState> Capture(SE::SceneRuntime& scene, const Select
         std::copy(std::begin(l.lightColor), std::end(l.lightColor), s->sunColor);
         s->iblIntensity         = l.iblIntensity;
         s->diffuseIBLSaturation = l.diffuseIBLSaturation;
+        s->skyMode              = scene.skyMode;
+        s->skyIntensity         = scene.skybox.intensity;
+        s->skyRotation          = scene.skybox.rotationDegrees;
+        s->skyTurbidity         = scene.skyTurbidity;
         s->pointShadowBias      = scene.pointShadowBias;
         return s;
     }
     case Kind::SpotLight:
-    {
-        const auto& sp = scene.spotLight;
-        s->spotEnabled    = sp.enabled;
-        s->spotPosition   = sp.position;
-        s->spotDirection  = sp.direction;
-        s->spotColor      = sp.color;
-        s->spotRange      = sp.range;
-        s->spotInner      = sp.innerAngle;
-        s->spotOuter      = sp.outerAngle;
-        s->spotIntensity  = sp.intensity;
-        s->spotVolumetric = sp.volumetricIntensity;
-        s->spotShadowBias = sp.shadowBias;
+        if (i < 0 || i >= (int)scene.spotLights.size()) return nullptr;
+        s->spot.light = scene.spotLights[i];
+        if (i < (int)scene.spotLightDescs.size())
+            s->spot.desc = scene.spotLightDescs[i];
         return s;
-    }
     case Kind::PointLight:
         if (i < 0 || i >= scene.lights.numLights) return nullptr;
         s->point.light      = scene.lights.lights[i];
@@ -166,6 +165,16 @@ std::shared_ptr<const EntityState> Capture(SE::SceneRuntime& scene, const Select
         if (i < 0 || i >= (int)scene.actors.size() || !scene.actors[i].transform) return nullptr;
         s->actorDef = scene.ActorPlacement(i);
         return s;
+    case Kind::ActorPart:
+        if (i < 0 || i >= (int)scene.actors.size() || sel.part < 0 ||
+            sel.part >= (int)scene.actors[i].parts.size())
+            return nullptr;
+        s->actorDef = scene.ActorPlacement(i);
+        return s;
+    case Kind::ReflectionProbe:
+        if (i < 0 || i >= (int)scene.ReflectionProbeDescs().size()) return nullptr;
+        s->probe = scene.ReflectionProbeDescs()[i];
+        return s;
     default:
         return nullptr;
     }
@@ -192,24 +201,19 @@ void Apply(SE::SceneRuntime& scene, const EntityState& s, ID3D11Device* device,
         std::copy(std::begin(s.sunColor), std::end(s.sunColor), l.lightColor);
         l.iblIntensity         = s.iblIntensity;
         l.diffuseIBLSaturation = s.diffuseIBLSaturation;
+        scene.skyMode                = s.skyMode;
+        scene.skybox.intensity       = s.skyIntensity;
+        scene.skybox.rotationDegrees = s.skyRotation;
+        scene.skyTurbidity           = s.skyTurbidity;
         scene.pointShadowBias  = s.pointShadowBias;
         return;
     }
     case Kind::SpotLight:
-    {
-        auto& sp = scene.spotLight;
-        sp.enabled             = s.spotEnabled;
-        sp.position            = s.spotPosition;
-        sp.direction           = s.spotDirection;
-        sp.color               = s.spotColor;
-        sp.range               = s.spotRange;
-        sp.innerAngle          = s.spotInner;
-        sp.outerAngle          = s.spotOuter;
-        sp.intensity           = s.spotIntensity;
-        sp.volumetricIntensity = s.spotVolumetric;
-        sp.shadowBias          = s.spotShadowBias;
+        if (i < 0 || i >= (int)scene.spotLights.size()) return;
+        scene.spotLights[i] = s.spot.light;
+        if (i < (int)scene.spotLightDescs.size())
+            scene.spotLightDescs[i] = s.spot.desc;
         return;
-    }
     case Kind::PointLight:
         if (i < 0 || i >= scene.lights.numLights) return;
         scene.lights.lights[i]  = s.point.light;
@@ -261,6 +265,7 @@ void Apply(SE::SceneRuntime& scene, const EntityState& s, ID3D11Device* device,
         return;
     }
     case Kind::Actor:
+    case Kind::ActorPart:
     {
         if (i < 0 || i >= (int)scene.actors.size()) return;
         auto& actor = scene.actors[i];
@@ -278,6 +283,14 @@ void Apply(SE::SceneRuntime& scene, const EntityState& s, ID3D11Device* device,
         actor.transform->position = { d.position[0], d.position[1], d.position[2] };
         actor.transform->eulerDeg = { d.rotation[0], d.rotation[1], d.rotation[2] };
         actor.transform->scale    = { d.scale[0], d.scale[1], d.scale[2] };
+        return;
+    }
+    case Kind::ReflectionProbe:
+    {
+        auto& probes = scene.ReflectionProbeDescs();
+        if (i < 0 || i >= (int)probes.size()) return;
+        probes[i] = s.probe;
+        scene.RecaptureReflectionProbes();
         return;
     }
     default:
@@ -308,6 +321,9 @@ void PropertyUndoTracker::End(SE::SceneRuntime& scene, UndoStack& undo,
     if (!m_pending || ImGui::IsAnyItemActive())
         return;
     m_pending = false;
+    // Probe captures are expensive: refresh once the gesture is final, not per drag frame.
+    if (m_before->sel.kind == Kind::ReflectionProbe)
+        scene.RecaptureReflectionProbes();
 
     std::shared_ptr<const EntityState> after = Capture(scene, m_before->sel);
     if (!after)

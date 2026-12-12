@@ -18,7 +18,8 @@ struct EntityState;
 // snapshots the entity before its widgets draw; End watches ImGui's edit
 // flag and, once the interaction finishes (drag released, combo closed,
 // text committed), pushes one entry restoring the whole entity state.
-// World settings are not tracked.
+// World settings are not tracked. Reflection probe edits recapture the
+// probes once a gesture is committed and on its undo/redo, never per frame.
 class PropertyUndoTracker
 {
 public:

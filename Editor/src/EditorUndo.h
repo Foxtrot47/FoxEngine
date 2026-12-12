@@ -18,8 +18,14 @@ public:
     };
 
     void Push(Entry entry);
+    // Folds entry into the last undoable entry so both form one user step:
+    // undo runs entry.undo first, redo runs entry.redo last. Pushes it when
+    // nothing can be undone.
+    void Amend(Entry entry);
     void Undo();
     void Redo();
+    // Undoes the last entry and forgets it (no redo step).
+    void Revert();
     void Clear();
 
     bool CanUndo() const { return m_cursor > 0; }

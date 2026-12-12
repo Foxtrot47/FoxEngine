@@ -36,7 +36,7 @@ struct ViewportOptions;
 struct McpEditorAccess
 {
     SE::SceneRuntime*   scene = nullptr;
-    Selection*          selection = nullptr;
+    SelectionSet*       selection = nullptr;
     UndoStack*          undo = nullptr;
     EditorCamera*       camera = nullptr;
     ViewportOptions*    viewOptions = nullptr;
@@ -137,7 +137,8 @@ private:
     bool Playing() const;
     std::optional<std::string> EditGuard() const; // error when edits are not allowed
     bool ResolveTarget(const nlohmann::json& target, Selection& out, std::string& error) const;
-    int Count(Selection::Kind kind) const;
+    // {selection: primary ref, selected: every ref, selected_count}.
+    nlohmann::json SelectionJson() const;
     uint64_t EntityId(const Selection& sel) const;
     std::string DisplayName(const Selection& sel) const;
     nlohmann::json Describe(const Selection& sel) const;

@@ -43,6 +43,9 @@ public:
     // ever appended, from 0, so callers can poll for new output.
     std::vector<LogEntry> Snapshot(uint64_t since) const;
     uint64_t NextSeq() const;
+    // First line of the newest logged message (console echo excluded), copied
+    // into text (its capacity is reused); false when nothing was logged.
+    bool CopyLastMessage(std::string& text, SE::LogLevel& level) const;
 
 private:
     struct Line
@@ -68,6 +71,9 @@ private:
     std::deque<Line> m_lines;
     uint64_t         m_appended = 0;
     uint64_t         m_seenAppended = 0;
+    std::string      m_lastMessage;
+    SE::LogLevel     m_lastLevel = SE::LogLevel::Info;
+    bool             m_hasLastMessage = false;
     SE::LogSinkId    m_sinkId = 0;
 
     bool            m_showInfo = true;

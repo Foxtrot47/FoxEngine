@@ -4,6 +4,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -21,6 +22,7 @@
 #include "EditorTheme.h"
 #include "EditorCamera.h"
 #include "EditorViewportToolbar.h"
+#include "EditorViewportDraw.h"
 #include "EditorPanels.h"
 #include "EditorSelection.h"
 #include "EditorUndo.h"
@@ -32,6 +34,13 @@
 #include "EditorConsole.h"
 #include "EditorScripts.h"
 #include "EditorMcpTools.h"
+#include "EditorIcons.h"
+#include "EditorWidgets.h"
+#include "EditorPreferences.h"
+#include "EditorShortcuts.h"
+#include "EditorShowMenu.h"
+#include "EditorStatsOverlay.h"
+#include "EditorStatusBar.h"
 #include <ImGuizmo.h>
 
 class EditorApp : public SE::Engine
@@ -65,6 +74,8 @@ public:
         ImGui::GetIO().IniFilename = "editor.ini";
         SetTitleBase(L"FoxEditor");
         Editor::ApplyTheme();
+        // Read from editor.ini by the first ImGui frame.
+        m_preferences.Register(m_editorCam, m_gizmoSettings, m_viewOptions, m_panels, m_recentScenes);
         // Window close goes through the unsaved-changes prompt.
         GetWindow().SetCloseInterception(true);
 
@@ -72,6 +83,8 @@ public:
                           GetWindow().GetHandle(),
                           GetWindow().GetWidth(), GetWindow().GetHeight()))
             return false;
+        // A failure (logged) only disables the editor viewport helpers.
+        m_viewportRenderer.Init(GetRenderer().GetDevice(), GetShaders());
         // Script schemas for Details; a failure only disables property editing.
         m_scriptCatalog.Start();
         // Edit mode previews placed actors from their class files; the play
@@ -116,6 +129,7 @@ protected:
         // Resolve this frame's image, toolbar and gizmo ownership before
         // camera input. Using last frame's window hover let UI clicks navigate.
         DrawUI(sceneActive);
+        m_preferences.Update();
         if (std::exchange(m_togglePlayRequested, false))
             TogglePlay();
         if (m_scene.HasScene() && !m_scene.IsLoading() && m_viewportRT.GetRTV())
@@ -137,6 +151,11 @@ protected:
             m_scene.PostProcess(m_viewportRT.GetWidth(), m_viewportRT.GetHeight(),
                                 animate ? GetClock().GetDeltaTime() : 0.0f,
                                 [this]() { BindViewportRT(); });
+            // Editor helpers go on top of the final image: no TAA, bloom or tone mapping.
+            if (m_playState == PlayState::Edit && !m_viewOptions.gameView)
+                m_viewportRenderer.Render(GetRenderer().GetContext(), m_scene, m_selection,
+                                          m_viewOptions.show, m_viewportRT.GetRTV(),
+                                          m_viewportRT.GetWidth(), m_viewportRT.GetHeight());
         }
         // Bind the swap chain so ImGui draws over a known background.
         GetRenderer().BindBackBuffer(GetRenderer().GetContext());
@@ -190,6 +209,8 @@ private:
         m_mcp = std::make_unique<Editor::McpTools>(std::move(access));
         if (!m_mcp->Start(port))
             m_mcp.reset();
+        else
+            m_mcpPort = port;
     }
 
     // Edit: the editor owns the scene. Starting/Stopping: the play or edit
@@ -231,14 +252,15 @@ private:
             return;
         }
         const bool blocked = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
-            ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+            ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || m_marqueeActive;
         if (blocked && !ImGuizmo::IsUsing()) m_editorCam.CancelDrag();
         m_editorCam.Update(dt, GetInput(), *m_scene.camera, GetWindow().GetHandle(),
             m_viewportHovered && !blocked, m_viewportSize.y);
         CheckViewportCameraCut();
         const float sceneDt = m_viewOptions.realtime ? dt : 0.0f;
         m_previewTime += sceneDt;
-        m_scene.drawDebugHelpers = !m_viewOptions.gameView && m_viewOptions.showLights;
+        // Engine collider/raycast debug draw; the editor helpers are drawn by m_viewportRenderer.
+        m_scene.drawDebugHelpers = !m_viewOptions.gameView;
         // Edit mode animates the preview but never moves dynamic actors.
         m_scene.simulatePhysics = false;
         if (!m_scene.IsLoading())
@@ -315,6 +337,7 @@ private:
         else
             TakeSavedSnapshot();
         m_editedSceneJson.clear();
+        Editor::AddRecentScene(m_recentScenes, m_scene.currentScenePath);
     }
 
     // --- Play mode ---------------------------------------------------------
@@ -389,7 +412,7 @@ private:
         }
 
         m_undo.Clear(); // entries point into the edit scene, which is replaced
-        m_pendingPick   = false;
+        CancelViewportGestures();
         m_quitRequested = false;
         m_playTitle.clear();
         m_scene.sceneLoadError.clear();
@@ -511,7 +534,7 @@ private:
 
     // --- Scene save, open/exit guard + dirty tracking ---
 
-    enum class SceneAction { None, Open, Exit };
+    enum class SceneAction { None, Open, New, Exit };
 
     bool SaveScene()
     {
@@ -545,6 +568,7 @@ private:
             m_scene.currentScenePath       = path;
             m_scene.lastRequestedScenePath = path;
             m_contentBrowser.RequestRefresh();
+            Editor::AddRecentScene(m_recentScenes, path);
         }
         TakeSavedSnapshot();
         return true;
@@ -565,7 +589,7 @@ private:
     // unsaved edits; clean scenes proceed immediately.
     void RequestSceneAction(SceneAction action, const std::string& path = {})
     {
-        if (action == SceneAction::Open && (m_scene.IsLoading() || IsPlaySession()))
+        if (action != SceneAction::Exit && (m_scene.IsLoading() || IsPlaySession()))
             return;
         m_pendingAction = action;
         m_pendingScenePath = path;
@@ -586,8 +610,14 @@ private:
     void PerformSceneAction()
     {
         const SceneAction action = std::exchange(m_pendingAction, SceneAction::None);
-        if (action == SceneAction::Open && !m_scene.IsLoading() && !IsPlaySession())
+        const bool canLoad = !m_scene.IsLoading() && !IsPlaySession();
+        if (action == SceneAction::Open && canLoad)
             m_scene.RequestSceneLoad(m_pendingScenePath);
+        if (action == SceneAction::New && canLoad && CreateDefaultScene(m_pendingScenePath))
+        {
+            m_contentBrowser.RequestRefresh();
+            m_scene.RequestSceneLoad(m_pendingScenePath);
+        }
         if (action == SceneAction::Exit)
         {
             GetWindow().SetCloseInterception(false);
@@ -599,6 +629,40 @@ private:
     {
         const size_t pos = path.find_last_of("\\/");
         return pos == std::string::npos ? path : path.substr(pos + 1);
+    }
+
+    // "<name>" or "<name>.json" typed in a dialog -> Assets/Scenes/<name>.json.
+    // False for an empty name or one with path or reserved characters.
+    static bool SceneFilePath(const char* text, std::string& path)
+    {
+        std::string name = text;
+        if (name.size() > 5 && name.compare(name.size() - 5, 5, ".json") == 0)
+            name.resize(name.size() - 5);
+        if (name.empty() || name.find_first_of("\\/:*?\"<>|") != std::string::npos)
+            return false;
+        path = "Assets/Scenes/" + name + ".json";
+        return true;
+    }
+
+    // File > New Scene: an empty level with the default camera, sun and
+    // procedural sky, written through the saver so it round-trips.
+    static bool CreateDefaultScene(const std::string& path)
+    {
+        SE::SceneDescriptor desc;
+        std::string stem = FileName(path);
+        if (const size_t dot = stem.rfind('.'); dot != std::string::npos)
+            stem.resize(dot);
+        desc.name        = stem;
+        desc.skyMode     = SE::SceneDescriptor::SkyMode::Procedural;
+        desc.camera.name = "Camera";
+        desc.sun.name    = "Sun";
+        if (!SE::SceneSaver::SaveToFile(path, desc))
+        {
+            SE_LOG_ERROR("New scene: could not write %s", path.c_str());
+            return false;
+        }
+        SE_LOG_INFO("New scene created: %s", path.c_str());
+        return true;
     }
 
     // Snapshot the serialized scene as the clean state and clear the marker.
@@ -629,8 +693,8 @@ private:
 
     void UpdateWindowTitle()
     {
-        const std::string file = FileName(m_scene.currentScenePath);
-        std::wstring title = L"FoxEditor \u2014 " + std::wstring(file.begin(), file.end());
+        m_sceneFileName = FileName(m_scene.currentScenePath);
+        std::wstring title = L"FoxEditor - " + std::wstring(m_sceneFileName.begin(), m_sceneFileName.end());
         if (m_sceneDirty)
             title += L"*";
         if (IsPlaySession())
@@ -663,12 +727,22 @@ private:
         m_viewportRT.Init(GetRenderer().GetDevice(), w, h, SE::Renderer::k_displayFormat);
     }
 
+    bool CanEditScene() const
+    {
+        return m_scene.HasScene() && !m_scene.IsLoading() && !IsPlaySession();
+    }
+
     void DrawUI(bool sceneActive)
     {
         ImGuizmo::BeginFrame();
+        // Side bars first: the dock space fills the work area they leave.
         DrawMainMenu();
+        DrawMainToolbar();
+        DrawStatusBar();
         DrawUnsavedChangesModal();
         DrawSaveAsModal();
+        DrawNewSceneModal();
+        DrawAboutModal();
 
         ImGuiID dockspaceId = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
         if (m_firstFrame || m_resetLayout)
@@ -683,102 +757,412 @@ private:
         if (sceneActive && m_playState == PlayState::Playing && m_playSimulated)
             m_scripts.DrawGui();
         HandleHotkeys();
+        m_preferences.DrawWindow(m_showPreferences);
+        Editor::DrawShortcutsWindow(m_showShortcuts);
         if (m_viewOptions.immersive) return;
         const bool playing = IsPlaySession();
-        Editor::DrawOutlinerPanel(m_scene, m_selection, m_undo, SpawnPosition(),
-                                  CameraEye(), CameraForward(), m_scriptCatalog, playing);
-        Editor::DrawDetailsPanel(m_scene, m_selection, m_undo, GetAssets(),
-                                 GetRenderer().GetDevice(), GetShaders(),
-                                 m_viewportRT.GetWidth(), m_viewportRT.GetHeight(),
-                                 m_scriptCatalog, playing);
-        m_contentBrowser.Draw(m_scene, m_selection, m_undo, GetAssets(),
-                              GetRenderer().GetDevice(), GetRenderer().GetContext(),
-                              SpawnPosition(), playing);
-        // A layout saved before the Console existed has no entry for it: dock
-        // it with the Content Browser, as the default layout does.
-        if (const ImGuiWindow* browser = ImGui::FindWindowByName("Content Browser");
-            browser && browser->DockId != 0)
-            ImGui::SetNextWindowDockID(browser->DockId, ImGuiCond_FirstUseEver);
-        m_console.Draw(m_scripts, m_playState == PlayState::Playing);
+        if (m_panels.outliner)
+        {
+            bool focusRequest = false;
+            Editor::DrawOutlinerPanel(m_scene, m_selection, m_undo, SpawnPosition(),
+                                      CameraEye(), CameraForward(), m_scriptCatalog, playing,
+                                      focusRequest);
+            // While playing the scene camera belongs to the game.
+            if (focusRequest && !playing)
+                FocusSelection();
+        }
+        if (m_panels.details)
+            Editor::DrawDetailsPanel(m_scene, m_selection, m_undo, GetAssets(),
+                                     GetRenderer().GetDevice(), GetShaders(),
+                                     m_viewportRT.GetWidth(), m_viewportRT.GetHeight(),
+                                     m_scriptCatalog, playing);
+        if (m_panels.contentBrowser)
+            m_contentBrowser.Draw(m_scene, m_selection, m_undo, GetAssets(),
+                                  GetRenderer().GetDevice(), GetRenderer().GetContext(),
+                                  SpawnPosition(), playing);
+        if (m_panels.console)
+        {
+            // A layout saved before the Console existed has no entry for it: dock
+            // it with the Content Browser, as the default layout does.
+            if (const ImGuiWindow* browser = ImGui::FindWindowByName("Content Browser");
+                browser && browser->DockId != 0)
+                ImGui::SetNextWindowDockID(browser->DockId, ImGuiCond_FirstUseEver);
+            m_console.Draw(m_scripts, m_playState == PlayState::Playing);
+        }
+    }
+
+    // --- Main menu bar ------------------------------------------------------
+
+    static bool MenuItem(const char* icon, const char* label, const char* shortcut = nullptr,
+                         bool enabled = true, bool selected = false)
+    {
+        return Editor::Widgets::MenuItem(icon, label, shortcut, selected, enabled);
     }
 
     void DrawMainMenu()
     {
         if (!ImGui::BeginMainMenuBar())
             return;
-        if (ImGui::BeginMenu("File"))
-        {
-            const bool canSave = m_scene.HasScene() && !m_scene.IsLoading() && !IsPlaySession();
-            DrawOpenSceneMenu();
-            ImGui::Separator();
-            if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, canSave))
-                SaveScene();
-            if (ImGui::MenuItem("Save Scene As...", "Ctrl+Shift+S", false, canSave))
-                BeginSaveAs();
-            if (ImGui::MenuItem("Reload Scene", nullptr, false, canSave))
-                RequestSceneAction(SceneAction::Open, m_scene.currentScenePath);
-            ImGui::Separator();
-            if (ImGui::MenuItem("Exit", "Alt+F4"))
-                RequestExit();
-            ImGui::EndMenu();
-        }
+        DrawFileMenu();
         DrawEditMenu();
+        DrawViewMenu();
+        DrawWindowMenu();
         DrawToolsMenu();
-        if (ImGui::BeginMenu("Window"))
-        {
-            if (ImGui::MenuItem("Reset Layout"))
-                m_resetLayout = true;
-            ImGui::EndMenu();
-        }
+        DrawHelpMenu();
         ImGui::EndMainMenuBar();
     }
 
-    void DrawOpenSceneMenu()
+    void DrawFileMenu()
     {
-        if (!ImGui::BeginMenu("Open Scene", !m_scene.IsLoading() && !IsPlaySession()))
+        if (!Editor::Widgets::BeginMenu("File"))
             return;
+        const bool canSave = CanEditScene();
+        const bool canOpen = !m_scene.IsLoading() && !IsPlaySession();
+        if (MenuItem(ICON_MD_ADD, "New Scene...", "Ctrl+N", canOpen))
+            BeginNewScene();
+        if (Editor::Widgets::BeginMenu("Open Scene", canOpen, ICON_MD_FOLDER_OPEN))
+        {
+            DrawSceneListItems();
+            Editor::Widgets::EndMenu();
+        }
+        DrawOpenRecentMenu(canOpen);
+        Editor::Widgets::MenuSeparator();
+        if (MenuItem(ICON_MD_SAVE, "Save Scene", "Ctrl+S", canSave))
+            SaveScene();
+        if (MenuItem(nullptr, "Save Scene As...", "Ctrl+Shift+S", canSave))
+            BeginSaveAs();
+        if (MenuItem(ICON_MD_REFRESH, "Reload Scene", nullptr, canSave))
+            RequestSceneAction(SceneAction::Open, m_scene.currentScenePath);
+        Editor::Widgets::MenuSeparator();
+        if (MenuItem(ICON_MD_CLOSE, "Exit", "Alt+F4"))
+            RequestExit();
+        Editor::Widgets::EndMenu();
+    }
+
+    // Scene files of Assets/Scenes as menu items (File > Open Scene and the
+    // toolbar's Open popup); a click opens through the unsaved-changes guard.
+    void DrawSceneListItems()
+    {
         const auto scenes = SE::SceneLoader::ScanSceneDirectory("Assets/Scenes");
         if (scenes.empty())
             ImGui::TextDisabled("No scenes in Assets/Scenes");
         for (const std::string& path : scenes)
         {
-            const bool current = FileName(path) == FileName(m_scene.currentScenePath);
-            if (ImGui::MenuItem(FileName(path).c_str(), nullptr, current))
+            const std::string name = FileName(path);
+            if (ImGui::MenuItem(name.c_str(), nullptr, name == m_sceneFileName))
                 RequestSceneAction(SceneAction::Open, path);
         }
-        ImGui::EndMenu();
+    }
+
+    void DrawOpenRecentMenu(bool enabled)
+    {
+        if (!Editor::Widgets::BeginMenu("Open Recent", enabled && !m_recentScenes.empty()))
+            return;
+        std::string open;
+        for (size_t i = 0; i < m_recentScenes.size(); ++i)
+        {
+            const std::string& path = m_recentScenes[i];
+            char label[300];
+            snprintf(label, sizeof(label), "%zu  %s##recent%zu", i + 1, FileName(path).c_str(), i);
+            if (ImGui::MenuItem(label, nullptr, false, std::filesystem::exists(path)))
+                open = path;
+            Editor::Widgets::Tooltip(path.c_str());
+        }
+        Editor::Widgets::MenuSeparator();
+        const bool clear = ImGui::MenuItem("Clear Recent Scenes");
+        Editor::Widgets::EndMenu();
+        if (clear)
+            m_recentScenes.clear();
+        if (!open.empty())
+            RequestSceneAction(SceneAction::Open, open);
     }
 
     void DrawEditMenu()
     {
-        if (!ImGui::BeginMenu("Edit"))
+        if (!Editor::Widgets::BeginMenu("Edit"))
             return;
-        const bool canEdit = m_scene.HasScene() && !m_scene.IsLoading() && !IsPlaySession();
+        const bool canEdit = CanEditScene();
+        const Editor::Selection primary = m_selection.Primary();
+        const bool hasSelection = !m_selection.Empty();
         const std::string undoText = m_undo.CanUndo()
             ? std::string("Undo ") + m_undo.UndoLabel() : std::string("Undo");
         const std::string redoText = m_undo.CanRedo()
             ? std::string("Redo ") + m_undo.RedoLabel() : std::string("Redo");
-        if (ImGui::MenuItem(undoText.c_str(), "Ctrl+Z", false, canEdit && m_undo.CanUndo()))
+        if (MenuItem(ICON_MD_UNDO, undoText.c_str(), "Ctrl+Z", canEdit && m_undo.CanUndo()))
             m_undo.Undo();
-        if (ImGui::MenuItem(redoText.c_str(), "Ctrl+Y", false, canEdit && m_undo.CanRedo()))
+        if (MenuItem(ICON_MD_REDO, redoText.c_str(), "Ctrl+Y", canEdit && m_undo.CanRedo()))
             m_undo.Redo();
-        ImGui::Separator();
-        if (ImGui::MenuItem("Rename", "F2", false, canEdit))
-            Editor::RequestRenameSelection(m_scene, m_selection);
-        if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, canEdit))
+        Editor::Widgets::MenuSeparator();
+        if (MenuItem(ICON_MD_CONTENT_COPY, "Duplicate", "Ctrl+D", canEdit && hasSelection))
             Editor::DuplicateSelection(m_scene, m_selection, m_undo);
-        if (ImGui::MenuItem("Bring to View", "Ctrl+B", false, canEdit))
-            Editor::BringSelectionToView(m_scene, m_selection, m_undo, SpawnPosition());
-        if (ImGui::MenuItem("Align with View", "Ctrl+Shift+B", false, canEdit))
-            Editor::AlignSelectionWithView(m_scene, m_selection, m_undo, CameraEye(), CameraForward());
-        if (ImGui::MenuItem("Delete", "Del", false, canEdit))
+        if (MenuItem(ICON_MD_DELETE, "Delete", "Del", canEdit && hasSelection))
             Editor::DeleteSelection(m_scene, m_selection, m_undo);
-        ImGui::Separator();
-        const char* playLabel = IsPlaySession() ? "Stop" : "Play";
-        if (ImGui::MenuItem(playLabel, "F5", false, CanTogglePlay()))
+        if (MenuItem(nullptr, "Rename", "F2", canEdit && hasSelection))
+            Editor::RequestRenameSelection(m_scene, primary);
+        Editor::Widgets::MenuSeparator();
+        if (MenuItem(ICON_MD_SELECT_ALL, "Select All", "Ctrl+A", canEdit))
+            Editor::SelectAll(m_scene, m_selection);
+        if (MenuItem(nullptr, "Select All of Same Type", nullptr, canEdit && hasSelection))
+            Editor::SelectAllOfKind(m_scene, m_selection, primary.kind);
+        if (MenuItem(ICON_MD_DESELECT, "Deselect", "Esc", hasSelection))
+            m_selection.Clear();
+        Editor::Widgets::MenuSeparator();
+        if (MenuItem(ICON_MD_VISIBILITY_OFF, "Hide Selected", "H", canEdit && hasSelection))
+            Editor::HideSelection(m_scene, m_selection);
+        if (MenuItem(ICON_MD_VISIBILITY, "Unhide All", "Ctrl+H", canEdit))
+            Editor::UnhideAll(m_scene);
+        Editor::Widgets::MenuSeparator();
+        if (MenuItem(ICON_MD_VERTICAL_ALIGN_BOTTOM, "Snap to Floor", "End", canEdit && hasSelection))
+            Editor::SnapSelectionToFloor(m_scene, m_selection, m_undo);
+        if (MenuItem(nullptr, "Bring to View", "Ctrl+B", canEdit && hasSelection))
+            Editor::BringSelectionToView(m_scene, m_selection, m_undo, SpawnPosition());
+        if (MenuItem(nullptr, "Align with View", "Ctrl+Shift+B", canEdit && hasSelection))
+            Editor::AlignSelectionWithView(m_scene, primary, m_undo, CameraEye(), CameraForward());
+        if (MenuItem(ICON_MD_CENTER_FOCUS_STRONG, "Focus Selection", "F", canEdit && hasSelection))
+            FocusSelection();
+        Editor::Widgets::MenuSeparator();
+        if (MenuItem(IsPlaySession() ? ICON_MD_STOP : ICON_MD_PLAY_ARROW,
+                     IsPlaySession() ? "Stop" : "Play", "F5", CanTogglePlay()))
             m_togglePlayRequested = true;
-        ImGui::EndMenu();
+        Editor::Widgets::MenuSeparator();
+        if (MenuItem(ICON_MD_SETTINGS, "Editor Preferences..."))
+            m_showPreferences = true;
+        Editor::Widgets::EndMenu();
     }
+
+    void DrawViewMenu()
+    {
+        if (!Editor::Widgets::BeginMenu("View"))
+            return;
+        Editor::DrawShowFlagMenuItems(m_viewOptions, m_scene);
+        Editor::Widgets::EndMenu();
+    }
+
+    void DrawWindowMenu()
+    {
+        if (!Editor::Widgets::BeginMenu("Window"))
+            return;
+        ImGui::MenuItem("Outliner", nullptr, &m_panels.outliner);
+        ImGui::MenuItem("Details", nullptr, &m_panels.details);
+        ImGui::MenuItem("Content Browser", nullptr, &m_panels.contentBrowser);
+        ImGui::MenuItem("Console", nullptr, &m_panels.console);
+        Editor::Widgets::MenuSeparator();
+        if (MenuItem(ICON_MD_KEYBOARD, "Keyboard Shortcuts", nullptr, true, m_showShortcuts))
+            m_showShortcuts = !m_showShortcuts;
+        if (MenuItem(ICON_MD_DASHBOARD, "Reset Layout"))
+        {
+            m_panels = {};
+            m_resetLayout = true;
+        }
+        Editor::Widgets::EndMenu();
+    }
+
+    void DrawToolsMenu()
+    {
+        if (!Editor::Widgets::BeginMenu("Tools"))
+            return;
+        const bool hasScene = m_scene.HasScene() && !m_scene.IsLoading();
+        if (ImGui::MenuItem("Fire All Single Emitters", nullptr, false, hasScene))
+        {
+            for (auto& emitter : m_scene.particleSystems)
+                if (emitter->config.emitMode == 1)
+                    emitter->Burst(8);
+        }
+        if (ImGui::MenuItem("Rescan Particle Presets", nullptr, false, hasScene))
+            m_scene.RefreshParticlePresets();
+        if (MenuItem(ICON_MD_CACHED, "Recapture Reflection Probes", nullptr,
+                     hasScene && !m_scene.ReflectionProbeDescs().empty()))
+            m_scene.RecaptureReflectionProbes();
+        Editor::Widgets::EndMenu();
+    }
+
+    void DrawHelpMenu()
+    {
+        if (!Editor::Widgets::BeginMenu("Help"))
+            return;
+        if (MenuItem(ICON_MD_KEYBOARD, "Keyboard Shortcuts", nullptr, true, m_showShortcuts))
+            m_showShortcuts = !m_showShortcuts;
+        Editor::Widgets::MenuSeparator();
+        if (MenuItem(ICON_MD_INFO_OUTLINE, "About FoxEditor"))
+            m_openAbout = true;
+        Editor::Widgets::EndMenu();
+    }
+
+    // --- Main toolbar and status bar ---------------------------------------
+
+    void DrawMainToolbar()
+    {
+        const float buttonSize = ImGui::GetFrameHeight() + 4.0f;
+        const float padding = 4.0f;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 8.0f, padding });
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(24, 24, 24, 255));
+        const bool open = ImGui::BeginViewportSideBar("##FoxMainToolbar", ImGui::GetMainViewport(),
+            ImGuiDir_Up, buttonSize + padding * 2.0f,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+            ImGuiWindowFlags_NoSavedSettings);
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+        if (open)
+            DrawMainToolbarButtons(buttonSize);
+        ImGui::End();
+    }
+
+    void DrawMainToolbarButtons(float size)
+    {
+        using Editor::Widgets::IconButton;
+        using Editor::Widgets::ToolbarSeparator;
+        const bool canEdit = CanEditScene();
+        const bool canOpen = !m_scene.IsLoading() && !IsPlaySession();
+
+        ImGui::BeginDisabled(!canEdit);
+        if (IconButton("save", ICON_MD_SAVE, m_sceneDirty ? "Save scene (Ctrl+S)\nUnsaved changes"
+                                                          : "Save scene (Ctrl+S)", false, size))
+            SaveScene();
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, 2.0f);
+        ImGui::BeginDisabled(!canOpen);
+        if (IconButton("open", ICON_MD_FOLDER_OPEN, "Open scene", false, size))
+            ImGui::OpenPopup("##openScenePopup");
+        ImGui::EndDisabled();
+        if (Editor::Widgets::BeginPopup("##openScenePopup"))
+        {
+            DrawSceneListItems();
+            Editor::Widgets::EndPopup();
+        }
+
+        ToolbarSeparator();
+        char tooltip[160];
+        snprintf(tooltip, sizeof(tooltip), "Undo %s (Ctrl+Z)", m_undo.UndoLabel());
+        ImGui::BeginDisabled(!canEdit || !m_undo.CanUndo());
+        if (IconButton("undo", ICON_MD_UNDO, tooltip, false, size))
+            m_undo.Undo();
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, 2.0f);
+        snprintf(tooltip, sizeof(tooltip), "Redo %s (Ctrl+Y)", m_undo.RedoLabel());
+        ImGui::BeginDisabled(!canEdit || !m_undo.CanRedo());
+        if (IconButton("redo", ICON_MD_REDO, tooltip, false, size))
+            m_undo.Redo();
+        ImGui::EndDisabled();
+
+        ToolbarSeparator();
+        struct Tool { const char* id; const char* icon; const char* tooltip; Editor::GizmoOp op; };
+        static constexpr Tool tools[] = {
+            { "select", ICON_MD_NEAR_ME, "Select (Q)", Editor::GizmoOp::None },
+            { "move", ICON_MD_OPEN_WITH, "Move (W)", Editor::GizmoOp::Translate },
+            { "rotate", ICON_MD_ROTATE_3D, "Rotate (E)", Editor::GizmoOp::Rotate },
+            { "scale", ICON_MD_ZOOM_OUT_MAP, "Scale (R)", Editor::GizmoOp::Scale },
+        };
+        ImGui::BeginDisabled(IsPlaySession());
+        for (const Tool& tool : tools)
+        {
+            if (IconButton(tool.id, tool.icon, tool.tooltip, m_gizmoOp == tool.op, size))
+                m_gizmoOp = tool.op;
+            ImGui::SameLine(0.0f, 2.0f);
+        }
+        ImGui::EndDisabled();
+
+        ToolbarSeparator();
+        DrawPlayButton(size);
+
+        ImGui::SameLine();
+        const float settingsX = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - size;
+        ImGui::SetCursorPosX((std::max)(ImGui::GetCursorPosX(), settingsX));
+        if (IconButton("preferences", ICON_MD_SETTINGS, "Editor Preferences", m_showPreferences, size))
+            m_showPreferences = !m_showPreferences;
+    }
+
+    // Prominent Play/Stop (green/red) plus, while playing, the script error
+    // badge and the title the game set.
+    void DrawPlayButton(float height)
+    {
+        const bool playing = IsPlaySession();
+        const ImVec4 tint = playing ? ImVec4(0.72f, 0.20f, 0.20f, 1.0f)
+                                    : ImVec4(0.16f, 0.52f, 0.22f, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, tint);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                              ImVec4(tint.x * 1.25f, tint.y * 1.25f, tint.z * 1.25f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+                              ImVec4(tint.x * 0.85f, tint.y * 0.85f, tint.z * 0.85f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_WHITE);
+        ImGui::BeginDisabled(!CanTogglePlay());
+        if (ImGui::Button(playing ? ICON_MD_STOP "  Stop" : ICON_MD_PLAY_ARROW "  Play",
+                          ImVec2(0.0f, height)))
+            m_togglePlayRequested = true;
+        ImGui::EndDisabled();
+        ImGui::PopStyleColor(4);
+        Editor::Widgets::Tooltip(playing
+            ? "Stop (F5) and restore the edited scene\nShift+F1 releases game focus"
+            : "Play (F5) the current edit state with the project's scripts");
+        if (!playing)
+            return;
+        ImGui::SameLine();
+        const uint32_t errors = m_scripts.IsRunning() ? m_scripts.ErrorCount() : 0;
+        ImGui::AlignTextToFramePadding();
+        if (errors > 0)
+            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), ICON_MD_ERROR " %u", errors);
+        else
+            ImGui::TextDisabled(ICON_MD_ERROR " 0");
+        Editor::Widgets::Tooltip("Script errors this session (details in the Console)");
+        if (!m_playTitle.empty())
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", m_playTitle.c_str());
+        }
+    }
+
+    static const char* LoadPhaseText(SE::LevelLoadState state)
+    {
+        switch (state)
+        {
+        case SE::LevelLoadState::Preparing: return "PREPARING LEVEL DEPENDENCIES";
+        case SE::LevelLoadState::Uploading: return "UPLOADING LEVEL RESOURCES";
+        case SE::LevelLoadState::Complete:  return "READY";
+        case SE::LevelLoadState::Failed:    return "LOAD FAILED";
+        case SE::LevelLoadState::Cancelled: return "LOAD CANCELLED";
+        default:                            return "READING LEVEL DATA";
+        }
+    }
+
+    void DrawStatusBar()
+    {
+        Editor::StatusBarInfo info;
+        info.sceneFile = m_sceneFileName.c_str();
+        info.dirty     = m_sceneDirty;
+        switch (m_playState)
+        {
+        case PlayState::Starting:
+            info.playState = ICON_MD_PLAY_ARROW " Starting...";
+            info.playColor = IM_COL32(240, 205, 80, 255);
+            break;
+        case PlayState::Playing:
+            info.playState = ICON_MD_PLAY_ARROW " Playing";
+            info.playColor = IM_COL32(110, 215, 110, 255);
+            break;
+        case PlayState::Stopping:
+            info.playState = ICON_MD_STOP " Stopping...";
+            info.playColor = IM_COL32(240, 205, 80, 255);
+            break;
+        default:
+            info.playState = ICON_MD_TRANSFORM " Editing";
+            break;
+        }
+        info.console   = &m_console;
+        info.device    = GetRenderer().GetDevice();
+        info.loading   = m_scene.IsLoading();
+        if (info.loading)
+        {
+            const SE::LevelLoadStatus status = m_scene.GetLoadStatus();
+            info.loadPhase    = LoadPhaseText(status.state);
+            info.loadProgress = status.progress;
+        }
+        info.fps        = ImGui::GetIO().Framerate;
+        info.frameMs    = GetClock().GetDeltaTime() * 1000.0f;
+        info.gpuFrameMs = m_scene.GetGpuFrameMs();
+        m_statusBar.Draw(info);
+    }
+
+    // --- Modal dialogs -------------------------------------------------------
 
     void DrawUnsavedChangesModal()
     {
@@ -849,12 +1233,8 @@ private:
         const bool entered = ImGui::InputText("##name", m_saveAsName, sizeof(m_saveAsName),
                                               ImGuiInputTextFlags_EnterReturnsTrue |
                                               ImGuiInputTextFlags_AutoSelectAll);
-        std::string name = m_saveAsName;
-        if (name.size() > 5 && name.compare(name.size() - 5, 5, ".json") == 0)
-            name.resize(name.size() - 5);
-        const bool valid = !name.empty() &&
-            name.find_first_of("\\/:*?\"<>|") == std::string::npos;
-        const std::string path = "Assets/Scenes/" + name + ".json";
+        std::string path;
+        const bool valid = SceneFilePath(m_saveAsName, path);
         if (!valid)
             ImGui::TextDisabled("Enter a file name");
         else
@@ -880,30 +1260,93 @@ private:
         ImGui::EndPopup();
     }
 
-    void DrawToolsMenu()
+    void BeginNewScene()
     {
-        if (!ImGui::BeginMenu("Tools"))
+        if (m_scene.IsLoading() || IsPlaySession())
             return;
-        const bool hasScene = m_scene.HasScene();
-        if (ImGui::MenuItem("Fire All Single Emitters", nullptr, false, hasScene))
-        {
-            for (auto& emitter : m_scene.particleSystems)
-                if (emitter->config.emitMode == 1)
-                    emitter->Burst(8);
-        }
-        if (ImGui::MenuItem("Rescan Particle Presets", nullptr, false, hasScene))
-            m_scene.RefreshParticlePresets();
-        ImGui::EndMenu();
+        sprintf_s(m_newSceneName, "%s", "NewScene");
+        m_openNewScene = true;
     }
 
-    // UE-style bindings: Q/W/E/R select gizmo op over the viewport,
-    // Ctrl+Z / Ctrl+Y undo/redo anywhere outside text input.
+    // New Scene creates Assets/Scenes/<name>.json (never overwriting) and
+    // opens it once the current scene's unsaved changes are resolved.
+    void DrawNewSceneModal()
+    {
+        constexpr const char* k_popup = "New Scene";
+        if (std::exchange(m_openNewScene, false))
+            ImGui::OpenPopup(k_popup);
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+                                ImVec2(0.5f, 0.5f));
+        if (!ImGui::BeginPopupModal(k_popup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+            return;
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(320.0f);
+        const bool entered = ImGui::InputText("##name", m_newSceneName, sizeof(m_newSceneName),
+                                              ImGuiInputTextFlags_EnterReturnsTrue |
+                                              ImGuiInputTextFlags_AutoSelectAll);
+        std::string path;
+        bool valid = SceneFilePath(m_newSceneName, path);
+        if (!valid)
+            ImGui::TextDisabled("Enter a file name");
+        else if (std::filesystem::exists(path))
+        {
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s already exists.", path.c_str());
+            valid = false;
+        }
+        else
+            ImGui::TextDisabled("%s  (camera, sun and procedural sky)", path.c_str());
+
+        ImGui::BeginDisabled(!valid);
+        const bool create = ImGui::Button("Create", ImVec2(110.0f, 0.0f)) || (entered && valid);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(110.0f, 0.0f)) ||
+            ImGui::IsKeyPressed(ImGuiKey_Escape))
+            ImGui::CloseCurrentPopup();
+        if (create)
+        {
+            ImGui::CloseCurrentPopup();
+            RequestSceneAction(SceneAction::New, path);
+        }
+        ImGui::EndPopup();
+    }
+
+    void DrawAboutModal()
+    {
+        constexpr const char* k_popup = "About FoxEditor";
+        if (std::exchange(m_openAbout, false))
+            ImGui::OpenPopup(k_popup);
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+                                ImVec2(0.5f, 0.5f));
+        if (!ImGui::BeginPopupModal(k_popup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+            return;
+        ImGui::TextUnformatted("FoxEditor");
+        ImGui::TextDisabled("Level editor of FoxEngine (DirectX 11 forward PBR renderer, Lua scripting)");
+        ImGui::Separator();
+        ImGui::Text("Project: %s", std::filesystem::current_path().string().c_str());
+        if (m_mcp)
+            ImGui::Text("MCP server: http://127.0.0.1:%u/mcp", static_cast<unsigned>(m_mcpPort));
+        else
+            ImGui::TextDisabled("MCP server: off");
+        ImGui::Text("Dear ImGui %s", ImGui::GetVersion());
+        ImGui::Spacing();
+        if (ImGui::Button("Close", ImVec2(110.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    // --- Hotkeys -------------------------------------------------------------
+
+    // UE bindings. Nothing fires while typing, in a popup or menu, while the
+    // camera navigates or during a gizmo or marquee drag.
     bool CanUseEditorShortcuts()
     {
         return m_scene.HasScene() && !m_scene.IsLoading() &&
             !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
-            !m_editorCam.IsNavigating() && !GetInput().IsKeyDown(VK_RBUTTON);
+            !m_editorCam.IsNavigating() && !GetInput().IsKeyDown(VK_RBUTTON) &&
+            !Editor::IsGizmoDragging() && !m_marqueeActive;
     }
 
     void HandleHotkeys()
@@ -955,14 +1398,19 @@ private:
         if (input.IsKeyPressed('Z')) shift ? m_undo.Redo() : m_undo.Undo();
         if (input.IsKeyPressed('Y')) m_undo.Redo();
         if (input.IsKeyPressed('S')) shift ? BeginSaveAs() : (void)SaveScene();
+        if (input.IsKeyPressed('N')) BeginNewScene();
         if (input.IsKeyPressed('D')) Editor::DuplicateSelection(m_scene, m_selection, m_undo);
+        if (input.IsKeyPressed('A')) Editor::SelectAll(m_scene, m_selection);
+        if (input.IsKeyPressed('H')) Editor::UnhideAll(m_scene);
         if (input.IsKeyPressed('B'))
         {
             if (shift)
-                Editor::AlignSelectionWithView(m_scene, m_selection, m_undo, CameraEye(), CameraForward());
+                Editor::AlignSelectionWithView(m_scene, m_selection.Primary(), m_undo,
+                                               CameraEye(), CameraForward());
             else
                 Editor::BringSelectionToView(m_scene, m_selection, m_undo, SpawnPosition());
         }
+        // Ctrl+R, not R: plain R is the scale tool.
         if (m_viewportHovered && input.IsKeyPressed('R'))
             m_viewOptions.realtime = !m_viewOptions.realtime;
     }
@@ -970,8 +1418,11 @@ private:
     void HandleEditKeys(SE::InputManager& input)
     {
         if (input.IsKeyPressed(VK_DELETE)) Editor::DeleteSelection(m_scene, m_selection, m_undo);
-        if (input.IsKeyPressed(VK_F2)) Editor::RequestRenameSelection(m_scene, m_selection);
+        if (input.IsKeyPressed(VK_F2)) Editor::RequestRenameSelection(m_scene, m_selection.Primary());
         if (input.IsKeyPressed(VK_ESCAPE)) m_selection.Clear();
+        if (input.IsKeyPressed('H')) Editor::HideSelection(m_scene, m_selection);
+        if (input.IsKeyPressed(VK_END)) Editor::SnapSelectionToFloor(m_scene, m_selection, m_undo);
+        if (input.IsKeyPressed('F')) FocusSelection();
     }
 
     void HandleViewportKeys(SE::InputManager& input)
@@ -980,7 +1431,6 @@ private:
         if (input.IsKeyPressed('W')) m_gizmoOp = Editor::GizmoOp::Translate;
         if (input.IsKeyPressed('E')) m_gizmoOp = Editor::GizmoOp::Rotate;
         if (input.IsKeyPressed('R')) m_gizmoOp = Editor::GizmoOp::Scale;
-        if (input.IsKeyPressed('F')) FocusSelection();
         if (input.IsKeyPressed(VK_SPACE))
             m_gizmoOp = static_cast<Editor::GizmoOp>(static_cast<int>(m_gizmoOp) % 3 + 1);
         if (input.IsKeyPressed('G')) m_viewOptions.gameView = !m_viewOptions.gameView;
@@ -1037,18 +1487,16 @@ private:
         return out;
     }
 
+    // Frames the union bounds of every selected entity.
     void FocusSelection()
     {
         DirectX::XMFLOAT3 center;
         float radius;
-        if (!Editor::GetSelectionBounds(m_scene, m_selection, center, radius))
+        if (!m_scene.camera || !Editor::GetSelectionBounds(m_scene, m_selection, center, radius))
             return;
-        if (m_scene.camera)
-        {
-            m_editorCam.FocusOn(center, radius, *m_scene.camera,
-                m_viewportSize.x / (std::max)(m_viewportSize.y, 1.0f));
-            m_scene.ResetTemporalHistory();
-        }
+        m_editorCam.FocusOn(center, radius, *m_scene.camera,
+            m_viewportSize.x / (std::max)(m_viewportSize.y, 1.0f));
+        m_scene.ResetTemporalHistory();
     }
 
     void BuildDefaultLayout(ImGuiID dockspaceId, bool force)
@@ -1062,7 +1510,7 @@ private:
 
         ImGui::DockBuilderRemoveNode(dockspaceId);
         ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
-        ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->Size);
+        ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->WorkSize);
 
         ImGuiID dockCenter = dockspaceId;
         ImGuiID dockRight;
@@ -1082,6 +1530,8 @@ private:
         ImGui::DockBuilderFinish(dockspaceId);
     }
 
+    // --- Viewport ------------------------------------------------------------
+
     void DrawViewportPanel(bool sceneActive)
     {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -1095,11 +1545,12 @@ private:
                      ImGuiWindowFlags_NoSavedSettings;
         }
         const char* title = m_viewOptions.immersive ? "Immersive Viewport" : "Viewport";
-        if (!ImGui::Begin(title, nullptr, flags))
+        const bool open = ImGui::Begin(title, nullptr, flags);
+        ImGui::PopStyleVar();
+        if (!open)
         {
             m_viewportHovered = false;
             ImGui::End();
-            ImGui::PopStyleVar();
             return;
         }
         if (sceneActive)
@@ -1111,7 +1562,7 @@ private:
             play.title      = m_playTitle.empty() ? nullptr : m_playTitle.c_str();
             Editor::DrawViewportToolbar(m_editorCam, *m_scene.camera, m_gizmoOp,
                                          m_gizmoSettings, m_viewOptions, m_scene.pipeline,
-                                         play);
+                                         m_scene, play);
             if (play.toggleRequested)
                 m_togglePlayRequested = true;
         }
@@ -1127,7 +1578,6 @@ private:
         else DrawViewportLoadingOverlay();
 
         ImGui::End();
-        ImGui::PopStyleVar();
     }
 
     void DrawViewportImage(ImVec2 size)
@@ -1138,21 +1588,52 @@ private:
         m_imageMin = imageMin;
         m_imageMax = imageMax;
         const bool imageHovered = ImGui::IsItemHovered();
+        const float frameMs = 1000.0f / (std::max)(ImGui::GetIO().Framerate, 0.001f);
         if (IsPlaySession())
         {
             // The game owns the view: no editor overlays, picking or navigation.
+            CancelViewportGestures();
             UpdateGameFocus(imageHovered);
             DrawPlayOverlay(imageMin, imageMax);
-            if (m_viewOptions.showStats) DrawViewportStats(imageMin, imageMax);
+            if (m_viewOptions.showStats)
+                Editor::DrawStatsOverlay(m_scene, GetAssets(), frameMs, m_viewportRT.GetWidth(),
+                                         m_viewportRT.GetHeight(), imageMin, imageMax);
             return;
         }
+        AcceptAssetDrop(imageMin, imageMax);
         m_viewportHovered = imageHovered;
-        if (!m_viewOptions.gameView && m_viewOptions.showGrid)
+        const bool helpers = !m_viewOptions.gameView;
+        if (helpers && m_viewOptions.show.grid)
             Editor::DrawOrthographicGrid(*m_scene.camera, imageMin, imageMax);
         DrawViewportOverlays(imageMin, imageMax);
-        if (!m_viewOptions.gameView && m_viewOptions.showAxes)
+        if (helpers && m_viewOptions.showAxes)
             Editor::DrawOrientationAxes(*m_scene.camera, imageMin, imageMax);
-        if (m_viewOptions.showStats) DrawViewportStats(imageMin, imageMax);
+        if (!m_viewOptions.realtime)
+            Editor::DrawRealtimeOffBadge(imageMin, imageMax);
+        if (m_viewOptions.showStats)
+            Editor::DrawStatsOverlay(m_scene, GetAssets(), frameMs, m_viewportRT.GetWidth(),
+                                     m_viewportRT.GetHeight(), imageMin, imageMax);
+    }
+
+    // Content Browser tiles dropped on the viewport are placed at the surface
+    // under the mouse, or in front of the camera when the ray hits nothing.
+    void AcceptAssetDrop(ImVec2 imageMin, ImVec2 imageMax)
+    {
+        if (!ImGui::BeginDragDropTarget())
+            return;
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(Editor::k_assetPayload))
+        {
+            const char* data = static_cast<const char*>(payload->Data);
+            if (payload->DataSize > 1 && data[payload->DataSize - 1] == '\0')
+            {
+                DirectX::XMFLOAT3 position;
+                if (!Editor::RaycastViewport(m_scene, imageMin, imageMax, ImGui::GetMousePos(), position))
+                    position = SpawnPosition();
+                m_contentBrowser.PlaceAsset(data, position, m_scene, m_selection, m_undo, GetAssets(),
+                                            GetRenderer().GetDevice(), GetShaders());
+            }
+        }
+        ImGui::EndDragDropTarget();
     }
 
     // Focus frame and hint over the game view.
@@ -1172,35 +1653,90 @@ private:
         dl->AddText(pos, IM_COL32(220, 220, 220, 230), hint);
     }
 
-    // Gizmo, light indicators, and click picking on top of the viewport image.
+    // Icons, gizmo, click picking and marquee selection on the viewport image.
     void DrawViewportOverlays(ImVec2 imageMin, ImVec2 imageMax)
     {
+        const ImGuiIO& io = ImGui::GetIO();
         const bool navigating = m_editorCam.IsNavigating() || GetInput().IsKeyDown(VK_RBUTTON);
+        Editor::ViewportIconHit icons;
         bool gizmoBusy = false;
-        bool lightClicked = false;
-        if (!m_viewOptions.gameView && !navigating)
+        if (!m_viewOptions.gameView)
         {
-            gizmoBusy = Editor::DrawGizmo(m_scene, m_selection, m_undo, m_gizmoOp,
-                                           m_gizmoSettings, imageMin, imageMax);
-            if (m_viewOptions.showLights)
-                lightClicked = Editor::DrawLightIndicators(m_scene, imageMin, imageMax, m_selection);
+            // Icons first so the gizmo draws over them.
+            icons = Editor::DrawViewportIcons(m_scene, m_selection, m_viewOptions.show,
+                                              imageMin, imageMax);
+            if (!navigating)
+                gizmoBusy = Editor::DrawGizmo(m_scene, m_selection, m_undo, m_gizmoOp,
+                                              m_gizmoSettings, imageMin, imageMax);
         }
-        HandleViewportPicking(imageMin, imageMax, gizmoBusy || lightClicked);
-        m_viewportHovered = m_viewportHovered && !gizmoBusy && !lightClicked;
+        bool iconClicked = false;
+        if (!navigating && !gizmoBusy && m_viewportHovered && !io.KeyAlt &&
+            icons.hovered.kind != Editor::Selection::Kind::None &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            ApplyClickSelection(icons.hovered);
+            iconClicked = true;
+        }
+        HandleViewportSelection(imageMin, imageMax, gizmoBusy || iconClicked);
+        m_viewportHovered = m_viewportHovered && !gizmoBusy && !iconClicked;
     }
 
-    void HandleViewportPicking(ImVec2 imageMin, ImVec2 imageMax, bool blocked)
+    // UE click modifiers: Ctrl toggles, Shift adds, a plain click replaces;
+    // a plain click on nothing clears.
+    void ApplyClickSelection(const Editor::Selection& hit)
+    {
+        const ImGuiIO& io = ImGui::GetIO();
+        if (hit.kind == Editor::Selection::Kind::None)
+        {
+            if (!io.KeyCtrl && !io.KeyShift)
+                m_selection.Clear();
+            return;
+        }
+        if (io.KeyCtrl)
+            m_selection.Toggle(hit);
+        else if (io.KeyShift)
+            m_selection.Add(hit);
+        else
+            m_selection.Set(hit);
+    }
+
+    void CancelViewportGestures()
+    {
+        m_pendingPick   = false;
+        m_marqueeArmed  = false;
+        m_marqueeActive = false;
+    }
+
+    // Click picks on release (LMB navigation must not change the selection).
+    // A LMB drag in orthographic views, or Ctrl+Alt+LMB drag in perspective,
+    // draws a marquee instead.
+    void HandleViewportSelection(ImVec2 imageMin, ImVec2 imageMax, bool blocked)
     {
         const ImGuiIO& io = ImGui::GetIO();
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-            m_pendingPick = m_viewportHovered && !blocked && !io.KeyAlt;
-        // Select on release, not press: LMB navigation must not change selection.
+        {
+            const bool start = m_viewportHovered && !blocked;
+            const bool marqueeChord = m_scene.camera->orthographic ? !io.KeyAlt
+                                                                   : io.KeyCtrl && io.KeyAlt;
+            m_pendingPick   = start && !io.KeyAlt;
+            m_marqueeArmed  = start && marqueeChord;
+            m_marqueeActive = false;
+            m_marqueeStart  = io.MousePos;
+        }
         if (blocked || IsPickingGestureCancelled())
             m_pendingPick = false;
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+            m_marqueeArmed = m_marqueeActive = false;
+        if (m_marqueeArmed && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+            m_marqueeActive = true;
+        if (m_marqueeActive)
+            DrawMarquee(imageMin, imageMax);
         if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left)) return;
-        if (m_pendingPick && m_viewportHovered)
-            m_selection = Editor::PickScene(m_scene, imageMin, imageMax, ImGui::GetMousePos());
-        m_pendingPick = false;
+        if (m_marqueeActive)
+            ApplyMarquee(imageMin, imageMax);
+        else if (m_pendingPick && m_viewportHovered)
+            ApplyClickSelection(Editor::PickScene(m_scene, imageMin, imageMax, ImGui::GetMousePos()));
+        CancelViewportGestures();
     }
 
     bool IsPickingGestureCancelled() const
@@ -1209,47 +1745,54 @@ private:
             ImGui::IsMouseDragging(ImGuiMouseButton_Left);
     }
 
-    // Frame/scene stats overlaid at the bottom-left of the viewport image.
-    void DrawViewportStats(ImVec2 imageMin, ImVec2 imageMax)
+    void MarqueeRect(ImVec2 imageMin, ImVec2 imageMax, ImVec2& outMin, ImVec2& outMax) const
     {
-        uint32_t subMeshCount = 0;
-        for (const auto& loaded : m_scene.loadedMeshes)
-            if (loaded.mesh)
-                subMeshCount += loaded.mesh->GetSubMeshCount();
+        const ImVec2 mouse = ImGui::GetMousePos();
+        auto clampX = [&](float x) { return std::clamp(x, imageMin.x, imageMax.x); };
+        auto clampY = [&](float y) { return std::clamp(y, imageMin.y, imageMax.y); };
+        outMin = { clampX((std::min)(m_marqueeStart.x, mouse.x)), clampY((std::min)(m_marqueeStart.y, mouse.y)) };
+        outMax = { clampX((std::max)(m_marqueeStart.x, mouse.x)), clampY((std::max)(m_marqueeStart.y, mouse.y)) };
+    }
 
-        char line[160];
-        sprintf_s(line, "%.1f fps  %.2f ms   |   %ux%u   |   meshes %u  tex %u  submeshes %u   |   gpu %.2f ms",
-                  GetClock().GetFPS(), GetClock().GetDeltaTime() * 1000.0f,
-                  m_viewportRT.GetWidth(), m_viewportRT.GetHeight(),
-                  GetAssets().CachedMeshCount(), GetAssets().CachedTextureCount(),
-                  subMeshCount, m_scene.GetGpuFrameMs());
-
+    void DrawMarquee(ImVec2 imageMin, ImVec2 imageMax) const
+    {
+        ImVec2 rectMin, rectMax;
+        MarqueeRect(imageMin, imageMax, rectMin, rectMax);
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 pos = { imageMin.x + 8.0f, imageMax.y - 24.0f };
-        dl->AddText({ pos.x + 1.0f, pos.y + 1.0f }, IM_COL32(0, 0, 0, 200), line);
-        dl->AddText(pos, IM_COL32(220, 220, 220, 230), line);
+        dl->AddRectFilled(rectMin, rectMax, IM_COL32(38, 128, 235, 45));
+        dl->AddRect(rectMin, rectMax, IM_COL32(120, 180, 255, 230), 0.0f, 0, 1.0f);
+    }
+
+    // Replaces the selection, adds to it with Shift, or (orthographic, where
+    // Ctrl is not part of the chord) removes from it with Ctrl.
+    void ApplyMarquee(ImVec2 imageMin, ImVec2 imageMax)
+    {
+        const ImGuiIO& io = ImGui::GetIO();
+        ImVec2 rectMin, rectMax;
+        MarqueeRect(imageMin, imageMax, rectMin, rectMax);
+        const std::vector<Editor::Selection> hits =
+            Editor::PickSceneRect(m_scene, imageMin, imageMax, rectMin, rectMax);
+        if (m_scene.camera->orthographic && io.KeyCtrl)
+        {
+            for (const Editor::Selection& hit : hits)
+                m_selection.Remove(hit);
+            return;
+        }
+        if (!io.KeyShift)
+            m_selection.Clear();
+        for (const Editor::Selection& hit : hits)
+            m_selection.Add(hit);
     }
 
     void DrawViewportLoadingOverlay()
     {
         const SE::LevelLoadStatus status = m_scene.GetLoadStatus();
-        const char* phaseText = "READING LEVEL DATA";
-        switch (status.state)
-        {
-        case SE::LevelLoadState::Preparing: phaseText = "PREPARING LEVEL DEPENDENCIES"; break;
-        case SE::LevelLoadState::Uploading: phaseText = "UPLOADING LEVEL RESOURCES"; break;
-        case SE::LevelLoadState::Complete:  phaseText = "READY"; break;
-        case SE::LevelLoadState::Failed:    phaseText = "LOAD FAILED"; break;
-        case SE::LevelLoadState::Cancelled: phaseText = "LOAD CANCELLED"; break;
-        default: break;
-        }
-
         const ImVec2 region = ImGui::GetContentRegionAvail();
         ImGui::SetCursorPos(ImVec2(region.x * 0.5f - 120.0f, region.y * 0.5f - 20.0f));
         ImGui::BeginGroup();
         if (m_scene.sceneLoadError.empty())
         {
-            ImGui::TextUnformatted(phaseText);
+            ImGui::TextUnformatted(LoadPhaseText(status.state));
             ImGui::ProgressBar(std::clamp(status.progress, 0.0f, 1.0f),
                                ImVec2(240.0f, 6.0f), "");
         }
@@ -1274,14 +1817,22 @@ private:
     SE::ScriptSystem      m_scripts;
     Editor::ScriptCatalog m_scriptCatalog;
     Editor::EditorCamera  m_editorCam;
-    Editor::Selection     m_selection;
+    Editor::SelectionSet  m_selection;
     Editor::UndoStack     m_undo;
     Editor::ContentBrowser m_contentBrowser;
+    Editor::ViewportRenderer m_viewportRenderer;
     Editor::GizmoOp       m_gizmoOp = Editor::GizmoOp::Translate;
     Editor::GizmoSettings m_gizmoSettings;
     Editor::ViewportOptions m_viewOptions;
+    Editor::PanelVisibility m_panels;
+    std::vector<std::string> m_recentScenes;
+    Editor::Preferences   m_preferences;   // binds the five members above
+    Editor::StatusBar     m_statusBar;
     float m_previewTime = 0.0f;
     bool m_pendingPick = false;
+    bool m_marqueeArmed = false;           // LMB went down with the marquee chord
+    bool m_marqueeActive = false;          // ... and has dragged past the threshold
+    ImVec2 m_marqueeStart = ImVec2(0.0f, 0.0f);
     Editor::EditorCamera::ViewMode m_previousView = Editor::EditorCamera::ViewMode::Perspective;
     SE::ForwardPipeline::ViewShading m_previousShading = SE::ForwardPipeline::ViewShading::Lit;
     SE::RenderTarget      m_viewportRT;
@@ -1291,8 +1842,13 @@ private:
     bool             m_viewportHovered = false;
     bool             m_firstFrame      = true;
     bool             m_resetLayout     = false;
+    bool             m_showPreferences = false;
+    bool             m_showShortcuts   = false;
+    bool             m_openAbout       = false;
+    uint16_t         m_mcpPort         = 0;
 
     std::string              m_savedSceneJson;
+    std::string              m_sceneFileName;   // file name of currentScenePath
     bool                     m_sceneDirty       = false;
     int                      m_dirtyCheckFrames = 0;
 
@@ -1300,8 +1856,10 @@ private:
     std::string              m_pendingScenePath;
     bool                     m_openUnsavedPrompt = false;
     bool                     m_openSaveAs        = false;
+    bool                     m_openNewScene      = false;
     bool                     m_saveError         = false;
     char                     m_saveAsName[128]   = {};
+    char                     m_newSceneName[128] = {};
 
     // Play mode
     PlayState            m_playState = PlayState::Edit;

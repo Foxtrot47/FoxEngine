@@ -1,5 +1,7 @@
 #include "EditorScripts.h"
 #include "EditorIcons.h"
+#include "EditorPropertyGrid.h"
+#include "EditorWidgets.h"
 
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/Project.h"
@@ -9,6 +11,7 @@
 #include <shellapi.h>
 #include <imgui.h>
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <climits>
 #include <cstring>
@@ -90,6 +93,35 @@ std::string ReadString(const nlohmann::json& value)
     return value.is_string() ? value.get<std::string>() : std::string();
 }
 
+bool StartsWithAssetPrefix(const std::string& text, const char* prefix)
+{
+    const size_t n = strlen(prefix);
+    if (text.size() < n)
+        return false;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const char a = text[i] == '\\' ? '/'
+            : static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
+        const char b = static_cast<char>(std::tolower(static_cast<unsigned char>(prefix[i])));
+        if (a != b)
+            return false;
+    }
+    return true;
+}
+
+bool LooksLikeAssetPath(const nlohmann::json& current, const nlohmann::json& defaultValue)
+{
+    for (const nlohmann::json* v : { &current, &defaultValue })
+    {
+        if (!v->is_string())
+            continue;
+        const std::string s = v->get<std::string>();
+        if (StartsWithAssetPrefix(s, "assets/") || StartsWithAssetPrefix(s, "engine/"))
+            return true;
+    }
+    return false;
+}
+
 // Widgets edit in float precision, so compare floats the same way; an edit
 // that lands on the default then removes the override.
 bool SameValue(const SE::ScriptPropertyInfo& prop, const nlohmann::json& a,
@@ -128,65 +160,98 @@ struct EntityChoice
     std::string label;
 };
 
+std::string FormatEntityLabel(uint64_t id, const std::string& name, const char* fallback)
+{
+    char label[256];
+    snprintf(label, sizeof(label), "%s  (#%llu)", name.empty() ? fallback : name.c_str(),
+             static_cast<unsigned long long>(id));
+    return label;
+}
+
 void AddChoice(std::vector<EntityChoice>& out, uint64_t id, const std::string& name,
                const char* fallback)
 {
-    if (id == 0)
-        return;
-    char label[256];
-    snprintf(label, sizeof(label), "%s  (#%llu)", name.empty() ? fallback : name.c_str(),
-              static_cast<unsigned long long>(id));
-    out.push_back({ id, label });
+    if (id != 0)
+        out.push_back({ id, FormatEntityLabel(id, name, fallback) });
 }
 
-// Every scene entity that already has a level id (new entities get theirs
-// when the scene is saved).
+// Visits every scene entity that already has a level id (new entities get
+// theirs when the scene is saved): fn(id, name, fallbackName).
+template <typename Fn>
+void ForEachLevelEntity(const SE::SceneRuntime& scene, Fn&& fn)
+{
+    const auto& desc = scene.currentDesc;
+    fn(desc.camera.sourceEntityID, desc.camera.name, "Camera");
+    fn(desc.sun.sourceEntityID, desc.sun.name, "Sun");
+    for (const auto& light : scene.pointLightDescs)
+        fn(light.sourceEntityID, light.name, "Point Light");
+    for (const auto& light : scene.spotLightDescs)
+        fn(light.sourceEntityID, light.name, "Spot Light");
+    for (const auto& mesh : scene.loadedMeshes)
+        fn(mesh.def.sourceEntityID, mesh.def.name, "Mesh");
+    for (const auto& object : scene.sceneObjects)
+        fn(object.def.sourceEntityID, object.def.name, "Object");
+    for (const auto& emitter : scene.particleEmitterDescs)
+        fn(emitter.sourceEntityID, emitter.name, "Emitter");
+    for (const auto& empty : scene.emptyEntities)
+        fn(empty.def.sourceEntityID, empty.def.name, "Empty");
+    for (const auto& actor : scene.actors)
+        if (!actor.spawned)
+            fn(actor.def.sourceEntityID, actor.def.name, "Actor");
+}
+
 std::vector<EntityChoice> CollectEntities(const SE::SceneRuntime& scene)
 {
     std::vector<EntityChoice> out;
-    const auto& desc = scene.currentDesc;
-    AddChoice(out, desc.camera.sourceEntityID, desc.camera.name, "Camera");
-    AddChoice(out, desc.sun.sourceEntityID, desc.sun.name, "Sun");
-    for (const auto& light : scene.pointLightDescs)
-        AddChoice(out, light.sourceEntityID, light.name, "Point Light");
-    for (const auto& mesh : scene.loadedMeshes)
-        AddChoice(out, mesh.def.sourceEntityID, mesh.def.name, "Mesh");
-    for (const auto& object : scene.sceneObjects)
-        AddChoice(out, object.def.sourceEntityID, object.def.name, "Object");
-    for (const auto& emitter : scene.particleEmitterDescs)
-        AddChoice(out, emitter.sourceEntityID, emitter.name, "Emitter");
-    for (const auto& empty : scene.emptyEntities)
-        AddChoice(out, empty.def.sourceEntityID, empty.def.name, "Empty");
-    for (const auto& actor : scene.actors)
-        if (!actor.spawned)
-            AddChoice(out, actor.def.sourceEntityID, actor.def.name, "Actor");
+    ForEachLevelEntity(scene, [&out](uint64_t id, const std::string& name, const char* fallback) {
+        AddChoice(out, id, name, fallback);
+    });
     return out;
+}
+
+// Combo preview of an entity reference (the choice label, or "Missing").
+std::string EntityLabel(const SE::SceneRuntime& scene, uint64_t id)
+{
+    if (id == 0)
+        return "None";
+    std::string match;
+    ForEachLevelEntity(scene, [&](uint64_t entity, const std::string& name, const char* fallback) {
+        if (entity == id && match.empty())
+            match = FormatEntityLabel(entity, name, fallback);
+    });
+    if (!match.empty())
+        return match;
+    char missing[64];
+    sprintf_s(missing, "Missing (#%llu)", static_cast<unsigned long long>(id));
+    return missing;
 }
 
 // --- Property widgets ------------------------------------------------------------
 
-// Draws the widget for prop's type; on change stores the new JSON value in edited.
+// Draws the value widget for prop's type in the current grid row; on change
+// stores the new JSON value in edited.
 bool DrawPropertyWidget(const SE::ScriptPropertyInfo& prop, const nlohmann::json& current,
                         nlohmann::json& edited, ScriptCatalog& catalog,
                         const SE::SceneRuntime& scene)
 {
-    const char* label = prop.name.c_str();
     const std::string& type = prop.type;
+    const float width = PropertyGrid::ValueWidth();
     if (type == "number")
     {
         float v = ReadFloat(current);
         const float speed = prop.step ? static_cast<float>(*prop.step) : 0.1f;
         bool changed;
+        ImGui::SetNextItemWidth(width);
         if (prop.min && prop.max)
-            changed = ImGui::SliderFloat(label, &v, static_cast<float>(*prop.min),
-                                         static_cast<float>(*prop.max));
+            changed = Widgets::SliderFloat("##v", &v, static_cast<float>(*prop.min),
+                                           static_cast<float>(*prop.max));
         else
         {
             // A single bound clamps one side; no bounds leaves the drag unclamped.
             const bool bounded = prop.min || prop.max;
             const float lo = prop.min ? static_cast<float>(*prop.min) : (bounded ? -FLT_MAX : 0.0f);
             const float hi = prop.max ? static_cast<float>(*prop.max) : (bounded ? FLT_MAX : 0.0f);
-            changed = ImGui::DragFloat(label, &v, speed, lo, hi);
+            changed = Widgets::DragFloat("##v", &v, speed, lo, hi);
         }
         if (changed) edited = static_cast<double>(v);
         return changed;
@@ -195,25 +260,43 @@ bool DrawPropertyWidget(const SE::ScriptPropertyInfo& prop, const nlohmann::json
     {
         int v = ReadInt(current);
         const float speed = prop.step ? static_cast<float>(*prop.step) : 0.2f;
-        const bool bounded = prop.min || prop.max;
-        const int lo = prop.min ? static_cast<int>(*prop.min) : (bounded ? INT_MIN : 0);
-        const int hi = prop.max ? static_cast<int>(*prop.max) : (bounded ? INT_MAX : 0);
-        const bool changed = ImGui::DragInt(label, &v, speed, lo, hi);
+        bool changed;
+        ImGui::SetNextItemWidth(width);
+        if (prop.min && prop.max)
+            changed = Widgets::SliderInt("##v", &v, static_cast<int>(*prop.min),
+                                         static_cast<int>(*prop.max));
+        else
+        {
+            const bool bounded = prop.min || prop.max;
+            const int lo = prop.min ? static_cast<int>(*prop.min) : (bounded ? INT_MIN : 0);
+            const int hi = prop.max ? static_cast<int>(*prop.max) : (bounded ? INT_MAX : 0);
+            changed = Widgets::DragInt("##v", &v, speed, lo, hi);
+        }
         if (changed) edited = v;
         return changed;
     }
     if (type == "boolean")
     {
         bool v = current.is_boolean() && current.get<bool>();
-        const bool changed = ImGui::Checkbox(label, &v);
+        const bool changed = ImGui::Checkbox("##v", &v);
         if (changed) edited = v;
+        return changed;
+    }
+    if (type == "file" || (type == "string" && LooksLikeAssetPath(current, prop.defaultValue)))
+    {
+        std::string value = ReadString(current);
+        const char* tip = prop.tooltip.empty() ? nullptr : prop.tooltip.c_str();
+        const bool changed = PropertyGrid::FileInput("##v", value, prop.extensions, tip, width);
+        if (changed)
+            edited = std::move(value);
         return changed;
     }
     if (type == "string")
     {
         char buf[512];
         snprintf(buf, sizeof(buf), "%s", ReadString(current).c_str());
-        const bool changed = ImGui::InputText(label, buf, sizeof(buf));
+        ImGui::SetNextItemWidth(width);
+        const bool changed = ImGui::InputText("##v", buf, sizeof(buf));
         if (changed) edited = std::string(buf);
         return changed;
     }
@@ -224,8 +307,8 @@ bool DrawPropertyWidget(const SE::ScriptPropertyInfo& prop, const nlohmann::json
         const float speed = prop.step ? static_cast<float>(*prop.step) : 0.1f;
         // Linear colors (light colors especially) go above 1: edit them as floats.
         const bool changed = type == "color"
-            ? ImGui::ColorEdit3(label, v, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)
-            : ImGui::DragFloat3(label, v, speed);
+            ? PropertyGrid::ColorInput("##v", v, 3, true)
+            : PropertyGrid::VectorInput("##v", v, 3, speed);
         if (changed)
         {
             for (float& c : v)
@@ -241,7 +324,8 @@ bool DrawPropertyWidget(const SE::ScriptPropertyInfo& prop, const nlohmann::json
     {
         const std::string value = ReadString(current);
         bool changed = false;
-        if (ImGui::BeginCombo(label, value.c_str()))
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo("##v", value.c_str()))
         {
             for (const std::string& option : prop.options)
                 if (ImGui::Selectable(option.c_str(), option == value))
@@ -256,24 +340,16 @@ bool DrawPropertyWidget(const SE::ScriptPropertyInfo& prop, const nlohmann::json
     if (type == "entity")
     {
         const uint64_t id = ReadEntity(current);
-        const std::vector<EntityChoice> choices = CollectEntities(scene);
-        std::string preview = "None";
-        if (id != 0)
-        {
-            char missing[64];
-            sprintf_s(missing, "Missing (#%llu)", static_cast<unsigned long long>(id));
-            preview = missing;
-            for (const auto& choice : choices)
-                if (choice.id == id) preview = choice.label;
-        }
         bool changed = false;
-        if (ImGui::BeginCombo(label, preview.c_str()))
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo("##v", EntityLabel(scene, id).c_str()))
         {
             if (ImGui::Selectable("None", id == 0))
             {
                 edited = nullptr;
                 changed = true;
             }
+            const std::vector<EntityChoice> choices = CollectEntities(scene);
             for (const auto& choice : choices)
             {
                 ImGui::PushID(static_cast<int>(choice.id & 0x7fffffff));
@@ -294,7 +370,8 @@ bool DrawPropertyWidget(const SE::ScriptPropertyInfo& prop, const nlohmann::json
     {
         const std::string value = ReadString(current);
         bool changed = false;
-        if (ImGui::BeginCombo(label, value.empty() ? "None" : value.c_str()))
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo("##v", value.empty() ? "None" : value.c_str()))
         {
             if (ImGui::IsWindowAppearing())
                 catalog.ReloadScenes();
@@ -308,28 +385,39 @@ bool DrawPropertyWidget(const SE::ScriptPropertyInfo& prop, const nlohmann::json
         }
         return changed;
     }
-    ImGui::TextDisabled("%s: unsupported type '%s'", label, type.c_str());
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("unsupported type '%s'", type.c_str());
     return false;
 }
 
-float ResetButtonWidth()
+enum class RowResult { None, Edited, Reset };
+
+// One grid row for prop: its widget over current, then the reset arrow when
+// overridden. On Edited, edited holds the new value.
+RowResult DrawPropertyRow(const SE::ScriptPropertyInfo& prop, const nlohmann::json& current,
+                          bool overridden, nlohmann::json& edited, ScriptCatalog& catalog,
+                          const SE::SceneRuntime& scene)
 {
-    return ImGui::CalcTextSize(ICON_MD_REFRESH).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    if (!PropertyGrid::BeginRow(prop.name.c_str(), prop.tooltip.empty() ? nullptr : prop.tooltip.c_str()))
+        return RowResult::None;
+    RowResult result = DrawPropertyWidget(prop, current, edited, catalog, scene)
+        ? RowResult::Edited : RowResult::None;
+    if (PropertyGrid::ResetButton(overridden))
+        result = RowResult::Reset;
+    PropertyGrid::EndRow();
+    return result;
 }
 
-// Reset button (or a same-sized spacer) in front of a property row.
-bool DrawResetSlot(bool overridden)
+// A saved override nothing declares any more: shown read-only with its
+// reset arrow so it can be removed. Returns true when reset.
+bool DrawStaleRow(const std::string& key, const nlohmann::json& value, const char* why)
 {
-    if (!overridden)
-    {
-        ImGui::Dummy({ ResetButtonWidth(), ImGui::GetTextLineHeight() });
-        ImGui::SameLine();
+    if (!PropertyGrid::BeginRow(key.c_str(), why))
         return false;
-    }
-    const bool reset = ImGui::SmallButton(ICON_MD_REFRESH "##reset");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Reset to the script default");
-    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", value.dump().c_str());
+    const bool reset = PropertyGrid::ResetButton(true);
+    PropertyGrid::EndRow();
     return reset;
 }
 
@@ -341,26 +429,23 @@ bool DrawScriptProperties(SE::LevelScriptDefinition& def, const SE::ScriptDescri
     bool changed = false;
     for (const SE::ScriptPropertyInfo& prop : desc.properties)
     {
-        ImGui::PushID(prop.name.c_str());
         const auto it = def.properties.find(prop.name);
         const bool overridden = it != def.properties.end();
-        if (DrawResetSlot(overridden))
-        {
-            def.properties.erase(prop.name);
-            changed = true;
-            ImGui::PopID();
-            continue;
-        }
-        const nlohmann::json current = overridden ? *it : prop.defaultValue;
+        const nlohmann::json& current = overridden ? *it : prop.defaultValue;
         nlohmann::json edited;
-        if (DrawPropertyWidget(prop, current, edited, catalog, scene))
+        switch (DrawPropertyRow(prop, current, overridden, edited, catalog, scene))
         {
+        case RowResult::Edited:
             SetOverride(def.properties, prop, std::move(edited));
             changed = true;
+            break;
+        case RowResult::Reset:
+            def.properties.erase(prop.name);
+            changed = true;
+            break;
+        case RowResult::None:
+            break;
         }
-        if (!prop.tooltip.empty() && ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", prop.tooltip.c_str());
-        ImGui::PopID();
     }
 
     // Overrides the script no longer declares: shown so they can be removed.
@@ -375,43 +460,27 @@ bool DrawScriptProperties(SE::LevelScriptDefinition& def, const SE::ScriptDescri
             stale.push_back(it.key());
     }
     for (const std::string& key : stale)
-    {
-        ImGui::PushID(key.c_str());
-        if (DrawResetSlot(true))
+        if (DrawStaleRow(key, def.properties[key], "Not declared by the script any more."))
         {
             def.properties.erase(key);
             changed = true;
         }
-        else
-            ImGui::TextDisabled("%s = %s (not declared)", key.c_str(),
-                                def.properties[key].dump().c_str());
-        ImGui::PopID();
-    }
     return changed;
 }
 
-// Header row: file name, then open and remove buttons right-aligned.
-// Returns true when the script should be removed.
-bool DrawScriptHeader(const SE::LevelScriptDefinition& def, bool& open)
+void DrawErrorText(const std::string& error)
 {
-    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-    const std::string title = std::string(ICON_MD_CODE " ") + FileName(def.script);
-    open = ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen |
-                                                  ImGuiTreeNodeFlags_AllowOverlap);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", def.script.c_str());
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float buttonW = ImGui::CalcTextSize(ICON_MD_OPEN_IN_NEW).x + style.FramePadding.x * 2.0f;
-    ImGui::SameLine(right - buttonW * 2.0f - style.ItemSpacing.x);
-    if (ImGui::SmallButton(ICON_MD_OPEN_IN_NEW "##open"))
-        OpenInShell(def.script);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Open in the default editor");
-    ImGui::SameLine();
-    const bool remove = ImGui::SmallButton(ICON_MD_CLOSE "##remove");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Remove script");
-    return remove;
+    if (!PropertyGrid::FullWidth())
+        return;
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(k_errorColor, "%s", error.c_str());
+    ImGui::PopTextWrapPos();
+}
+
+void DrawEmptyNote(const char* text)
+{
+    if (PropertyGrid::FullWidth())
+        ImGui::TextDisabled("%s", text);
 }
 
 // "Add Script" picker over every describable script in Assets/Scripts.
@@ -419,13 +488,15 @@ bool DrawAddScriptPopup(std::vector<SE::LevelScriptDefinition>& scripts,
                         ScriptCatalog& catalog)
 {
     static ImGuiTextFilter s_filter;
-    if (ImGui::Button("Add Script", { -FLT_MIN, 0.0f }))
+    if (!PropertyGrid::FullWidth("Add Script"))
+        return false;
+    if (ImGui::Button(ICON_MD_ADD "  Add Script", { -FLT_MIN, 0.0f }))
     {
         catalog.RescanScriptFiles();
         s_filter.Clear();
         ImGui::OpenPopup("##add_script");
     }
-    if (!ImGui::BeginPopup("##add_script"))
+    if (!Widgets::BeginPopup("##add_script"))
         return false;
     if (ImGui::IsWindowAppearing())
         ImGui::SetKeyboardFocusHere();
@@ -454,7 +525,7 @@ bool DrawAddScriptPopup(std::vector<SE::LevelScriptDefinition>& scripts,
     }
     if (!any)
         ImGui::TextDisabled("No loadable scripts in Assets/Scripts");
-    ImGui::EndPopup();
+    Widgets::EndPopup();
     return added;
 }
 
@@ -502,13 +573,17 @@ std::vector<SE::ScriptPropertyInfo> ComponentFields(SE::ActorComponentType type,
     switch (type)
     {
     case Type::Mesh:
-        fields.push_back(Field("mesh", "string", "Model path (FBX, glTF, OBJ)."));
+    {
+        SE::ScriptPropertyInfo mesh = Field("mesh", "file", "Model path (FBX, glTF, OBJ).");
+        mesh.extensions = { ".gltf", ".glb", ".fbx", ".obj" };
+        fields.push_back(std::move(mesh));
         fields.push_back(Field("cast_shadows", "boolean", ""));
         fields.push_back(Field("receive_shadows", "boolean", ""));
         fields.push_back(Field("alpha_cutoff", "number", "Alpha-test threshold for textures with alpha (0 = off).",
                                0.0, 1.0));
         fields.push_back(Field("collision", "boolean", "Kinematic triangle collider that follows the mesh."));
         break;
+    }
     case Type::PointLight:
         fields.push_back(Field("color", "color", "Linear RGB."));
         fields.push_back(Field("intensity", "number", "", 0.0, {}));
@@ -585,17 +660,11 @@ bool DrawStaleComponentOverrides(SE::SceneDescriptor::ActorEntry& actor, const n
     }
     bool changed = false;
     for (const std::string& key : stale)
-    {
-        ImGui::PushID(key.c_str());
-        if (DrawResetSlot(true))
+        if (DrawStaleRow(key, actor.components[key], "The class has no such component any more."))
         {
             actor.components.erase(key);
             changed = true;
         }
-        else
-            ImGui::TextDisabled("%s = %s (no such component)", key.c_str(), actor.components[key].dump().c_str());
-        ImGui::PopID();
-    }
     return changed;
 }
 
@@ -730,76 +799,157 @@ void ScriptCatalog::ReloadScenes()
 bool DrawScriptComponents(std::vector<SE::LevelScriptDefinition>& scripts,
                           ScriptCatalog& catalog, const SE::SceneRuntime& scene)
 {
-    ImGui::SeparatorText("Scripts");
+    static const char* const k_headerIcons[]    = { ICON_MD_OPEN_IN_NEW, ICON_MD_CLOSE };
+    static const char* const k_headerTooltips[] = { "Open in the default editor", "Remove script" };
     bool changed = false;
-    int removeIndex = -1;
-    for (int i = 0; i < static_cast<int>(scripts.size()); ++i)
+    if (PropertyGrid::BeginCategory("Scripts", { ICON_MD_CODE, "Lua Components" }))
     {
-        SE::LevelScriptDefinition& def = scripts[static_cast<size_t>(i)];
-        ImGui::PushID(i);
-        bool open = false;
-        if (DrawScriptHeader(def, open))
-            removeIndex = i;
-        if (open)
+        int removeIndex = -1;
+        for (int i = 0; i < static_cast<int>(scripts.size()); ++i)
         {
-            const SE::ScriptDescription& desc = catalog.Describe(def.script);
-            if (!desc.ok)
+            SE::LevelScriptDefinition& def = scripts[static_cast<size_t>(i)];
+            PropertyGrid::CategoryOptions options;
+            options.icon           = ICON_MD_DESCRIPTION;
+            options.tooltip        = def.script.c_str();
+            options.idSuffix       = i;
+            options.buttonIcons    = k_headerIcons;
+            options.buttonTooltips = k_headerTooltips;
+            options.buttonCount    = 2;
+            if (PropertyGrid::BeginCategory(FileName(def.script).c_str(), options))
             {
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextColored(k_errorColor, "%s", desc.error.c_str());
-                ImGui::PopTextWrapPos();
+                const SE::ScriptDescription& desc = catalog.Describe(def.script);
+                if (!desc.ok)
+                    DrawErrorText(desc.error);
+                changed |= DrawScriptProperties(def, desc, catalog, scene);
+                if (desc.ok && desc.properties.empty())
+                    DrawEmptyNote("No properties");
             }
-            changed |= DrawScriptProperties(def, desc, catalog, scene);
-            if (desc.ok && desc.properties.empty())
-                ImGui::TextDisabled("No properties");
+            const int pressed = PropertyGrid::EndCategory();
+            if (pressed == 0)
+                OpenInShell(def.script);
+            else if (pressed == 1)
+                removeIndex = i;
         }
-        ImGui::PopID();
+        if (removeIndex >= 0)
+        {
+            scripts.erase(scripts.begin() + removeIndex);
+            changed = true;
+        }
+        changed |= DrawAddScriptPopup(scripts, catalog);
     }
-    if (removeIndex >= 0)
-    {
-        scripts.erase(scripts.begin() + removeIndex);
-        changed = true;
-    }
-    changed |= DrawAddScriptPopup(scripts, catalog);
+    PropertyGrid::EndCategory();
     return changed;
 }
 
 bool DrawActorClassProperties(SE::SceneDescriptor::ActorEntry& actor, ScriptCatalog& catalog,
                               const SE::SceneRuntime& scene)
 {
-    ImGui::SeparatorText("Properties");
-    const SE::ScriptDescription& desc = catalog.Describe(actor.actorClass);
-    if (!desc.ok)
+    bool changed = false;
+    if (PropertyGrid::BeginCategory("Properties", { ICON_MD_TUNE, "Class Defaults Overrides" }))
     {
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(k_errorColor, "%s", desc.error.c_str());
-        ImGui::PopTextWrapPos();
+        const SE::ScriptDescription& desc = catalog.Describe(actor.actorClass);
+        if (!desc.ok)
+            DrawErrorText(desc.error);
+        SE::LevelScriptDefinition def{ actor.actorClass, actor.properties };
+        changed = DrawScriptProperties(def, desc, catalog, scene);
+        if (changed)
+            actor.properties = std::move(def.properties);
+        if (desc.ok && desc.properties.empty())
+            DrawEmptyNote("No properties");
     }
-    SE::LevelScriptDefinition def{ actor.actorClass, actor.properties };
-    const bool changed = DrawScriptProperties(def, desc, catalog, scene);
-    if (changed)
-        actor.properties = std::move(def.properties);
-    if (desc.ok && desc.properties.empty())
-        ImGui::TextDisabled("No properties");
+    PropertyGrid::EndCategory();
     return changed;
 }
+
+namespace {
+
+const char* ComponentIcon(SE::ActorComponentType type)
+{
+    using Type = SE::ActorComponentType;
+    switch (type)
+    {
+    case Type::Mesh:            return ICON_MD_CATEGORY;
+    case Type::PointLight:      return ICON_MD_LIGHTBULB_OUTLINE;
+    case Type::ParticleEmitter: return ICON_MD_GRAIN;
+    case Type::Box:             return ICON_MD_CROP_SQUARE;
+    case Type::Sphere:          return ICON_MD_PANORAMA_FISH_EYE;
+    }
+    return ICON_MD_VIEW_IN_AR;
+}
+
+bool IsTransformField(const std::string& name)
+{
+    return name == "position" || name == "rotation" || name == "scale";
+}
+
+const char* ComponentCategoryTitle(SE::ActorComponentType type)
+{
+    using Type = SE::ActorComponentType;
+    switch (type)
+    {
+    case Type::Mesh:            return "Static Mesh";
+    case Type::PointLight:      return "Point Light";
+    case Type::ParticleEmitter: return "Particle Emitter";
+    case Type::Box:             return "Box";
+    case Type::Sphere:          return "Sphere";
+    }
+    return "Component";
+}
+
+void ApplyComponentTransformEdit(int partIndex, const SE::ActorComponentDefinition& classDef,
+                                 const nlohmann::json& overrides,
+                                 ComponentTransformEdit& transformEdit)
+{
+    float v[3];
+    transformEdit.part = partIndex;
+    ReadVec3(EffectiveValue(overrides, "position", ComponentValue(classDef, "position")), v, 0.0f);
+    transformEdit.position = { v[0], v[1], v[2] };
+    ReadVec3(EffectiveValue(overrides, "rotation", ComponentValue(classDef, "rotation")), v, 0.0f);
+    transformEdit.rotation = { v[0], v[1], v[2] };
+    ReadVec3(EffectiveValue(overrides, "scale", ComponentValue(classDef, "scale")), v, 1.0f);
+    transformEdit.scale = { v[0], v[1], v[2] };
+}
+
+bool DrawComponentField(SE::ScriptPropertyInfo& field, const SE::ActorComponentDefinition& classDef,
+                        nlohmann::json& overrides, ScriptCatalog& catalog,
+                        const SE::SceneRuntime& scene)
+{
+    field.defaultValue = ComponentValue(classDef, field.name);
+    const bool overridden = overrides.contains(field.name);
+    nlohmann::json value;
+    const RowResult result = DrawPropertyRow(
+        field, EffectiveValue(overrides, field.name, field.defaultValue), overridden,
+        value, catalog, scene);
+    if (result == RowResult::None)
+        return false;
+    if (result == RowResult::Edited)
+        SetOverride(overrides, field, std::move(value));
+    else
+        overrides.erase(field.name);
+    return true;
+}
+
+} // namespace
 
 bool DrawActorComponents(SE::SceneDescriptor::ActorEntry& actor, ScriptCatalog& catalog,
                          const SE::SceneRuntime& scene, ComponentTransformEdit& transformEdit)
 {
-    ImGui::SeparatorText("Components");
+    bool changed = false;
+    if (!PropertyGrid::BeginCategory("Components", { ICON_MD_ACCOUNT_TREE, "Parts Overrides" }))
+    {
+        PropertyGrid::EndCategory();
+        return false;
+    }
     const SE::ResolvedActorClass cls = catalog.ResolveActorClass(actor.actorClass);
     if (!cls.error.empty())
     {
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(k_errorColor, "%s", cls.error.c_str());
-        ImGui::PopTextWrapPos();
+        DrawErrorText(cls.error);
+        PropertyGrid::EndCategory();
         return false;
     }
     if (!actor.components.is_object())
         actor.components = nlohmann::json::object();
 
-    bool changed = false;
     for (size_t i = 0; i < cls.components.size(); ++i)
     {
         // The class was validated when it loaded (fox.actor checks every component).
@@ -807,39 +957,24 @@ bool DrawActorComponents(SE::SceneDescriptor::ActorEntry& actor, ScriptCatalog& 
         std::string error;
         if (!SE::ParseActorComponent(cls.components[i], classDef, error))
             continue;
-        ImGui::PushID(static_cast<int>(i));
         const std::string title = classDef.name + "  (" + SE::ActorComponentTypeName(classDef.type) + ")";
-        const auto existing = actor.components.find(classDef.name);
-        nlohmann::json overrides = existing != actor.components.end() && existing->is_object()
-            ? *existing : nlohmann::json::object();
-        if (ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+        PropertyGrid::CategoryOptions options;
+        options.icon     = ComponentIcon(classDef.type);
+        options.idSuffix = static_cast<int>(i);
+        options.tooltip  = "Class values until overridden; the reset arrow restores them.";
+        if (PropertyGrid::BeginCategory(title.c_str(), options))
         {
+            const auto existing = actor.components.find(classDef.name);
+            nlohmann::json overrides = existing != actor.components.end() && existing->is_object()
+                ? *existing : nlohmann::json::object();
             bool edited = false;
             bool transformChanged = false;
             for (SE::ScriptPropertyInfo& field : ComponentFields(classDef.type, scene))
             {
-                ImGui::PushID(field.name.c_str());
-                field.defaultValue = ComponentValue(classDef, field.name);
-                const bool overridden = overrides.contains(field.name);
-                if (DrawResetSlot(overridden))
-                {
-                    overrides.erase(field.name);
-                    edited = true;
-                    transformChanged |= field.name == "position" || field.name == "rotation" || field.name == "scale";
-                    ImGui::PopID();
+                if (!DrawComponentField(field, classDef, overrides, catalog, scene))
                     continue;
-                }
-                nlohmann::json value;
-                if (DrawPropertyWidget(field, EffectiveValue(overrides, field.name, field.defaultValue),
-                                       value, catalog, scene))
-                {
-                    SetOverride(overrides, field, std::move(value));
-                    edited = true;
-                    transformChanged |= field.name == "position" || field.name == "rotation" || field.name == "scale";
-                }
-                if (!field.tooltip.empty() && ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", field.tooltip.c_str());
-                ImGui::PopID();
+                edited = true;
+                transformChanged |= IsTransformField(field.name);
             }
             if (edited)
             {
@@ -850,23 +985,99 @@ bool DrawActorComponents(SE::SceneDescriptor::ActorEntry& actor, ScriptCatalog& 
                 changed = true;
             }
             if (transformChanged)
-            {
-                float v[3];
-                transformEdit.part = static_cast<int>(i);
-                ReadVec3(EffectiveValue(overrides, "position", ComponentValue(classDef, "position")), v, 0.0f);
-                transformEdit.position = { v[0], v[1], v[2] };
-                ReadVec3(EffectiveValue(overrides, "rotation", ComponentValue(classDef, "rotation")), v, 0.0f);
-                transformEdit.rotation = { v[0], v[1], v[2] };
-                ReadVec3(EffectiveValue(overrides, "scale", ComponentValue(classDef, "scale")), v, 1.0f);
-                transformEdit.scale = { v[0], v[1], v[2] };
-            }
+                ApplyComponentTransformEdit(static_cast<int>(i), classDef, overrides, transformEdit);
         }
-        ImGui::PopID();
+        PropertyGrid::EndCategory();
     }
     changed |= DrawStaleComponentOverrides(actor, cls.components);
     if (cls.components.empty())
-        ImGui::TextDisabled("No components");
+        DrawEmptyNote("No components");
+    PropertyGrid::EndCategory();
     return changed;
+}
+
+bool DrawActorPartComponent(SE::SceneDescriptor::ActorEntry& actor, int partIndex,
+                            ScriptCatalog& catalog, const SE::SceneRuntime& scene,
+                            ComponentTransformEdit& transformEdit)
+{
+    const SE::ResolvedActorClass cls = catalog.ResolveActorClass(actor.actorClass);
+    if (!cls.error.empty())
+    {
+        if (PropertyGrid::BeginCategory("Component", { ICON_MD_VIEW_IN_AR }))
+            DrawErrorText(cls.error);
+        PropertyGrid::EndCategory();
+        return false;
+    }
+    if (partIndex < 0 || partIndex >= static_cast<int>(cls.components.size()))
+        return false;
+
+    SE::ActorComponentDefinition classDef;
+    std::string error;
+    if (!SE::ParseActorComponent(cls.components[partIndex], classDef, error))
+        return false;
+
+    if (!actor.components.is_object())
+        actor.components = nlohmann::json::object();
+    const auto existing = actor.components.find(classDef.name);
+    nlohmann::json overrides = existing != actor.components.end() && existing->is_object()
+        ? *existing : nlohmann::json::object();
+
+    bool edited = false;
+    bool transformChanged = false;
+
+    if (PropertyGrid::BeginCategory("Transform", { ICON_MD_OPEN_WITH, "Location Move Rotate Scale" }))
+    {
+        auto editVec3 = [&](const char* label, const char* key, const std::array<float, 3>& defArr,
+                            float speed, bool isScale, bool isRot, const char* tip) {
+            float v[3] = { defArr[0], defArr[1], defArr[2] };
+            if (const auto it = overrides.find(key); it != overrides.end())
+                ReadVec3(*it, v, isScale ? 1.0f : 0.0f);
+            const bool c = isScale
+                ? PropertyGrid::Scale(label, v, defArr.data(), speed, 0.0f, tip)
+                : PropertyGrid::Vector(label, v, 3, defArr.data(), speed, 0.0f, 0.0f,
+                                       isRot ? "%.1f" : "%.3f", tip);
+            if (!c)
+                return;
+            if (v[0] == defArr[0] && v[1] == defArr[1] && v[2] == defArr[2])
+                overrides.erase(key);
+            else
+                overrides[key] = nlohmann::json::array({ v[0], v[1], v[2] });
+            edited = true;
+            transformChanged = true;
+        };
+        editVec3("Position", "position", classDef.transform.position, 0.05f, false, false,
+                 "Local position relative to the actor root.");
+        editVec3("Rotation", "rotation", classDef.transform.rotationDegrees, 0.5f, false, true,
+                 "Local Euler rotation (pitch, yaw, roll in degrees) relative to the actor root.");
+        editVec3("Scale", "scale", classDef.transform.scale, 0.01f, true, false,
+                 "Local scale relative to the actor root.");
+    }
+    PropertyGrid::EndCategory();
+
+    PropertyGrid::CategoryOptions opts;
+    opts.icon    = ComponentIcon(classDef.type);
+    opts.tooltip = "Class values until overridden; the reset arrow restores them.";
+    if (PropertyGrid::BeginCategory(ComponentCategoryTitle(classDef.type), opts))
+    {
+        for (SE::ScriptPropertyInfo& field : ComponentFields(classDef.type, scene))
+        {
+            if (IsTransformField(field.name))
+                continue;
+            edited |= DrawComponentField(field, classDef, overrides, catalog, scene);
+        }
+    }
+    PropertyGrid::EndCategory();
+
+    if (edited)
+    {
+        if (overrides.empty())
+            actor.components.erase(classDef.name);
+        else
+            actor.components[classDef.name] = overrides;
+    }
+    if (transformChanged)
+        ApplyComponentTransformEdit(partIndex, classDef, overrides, transformEdit);
+    return edited;
 }
 
 } // namespace Editor

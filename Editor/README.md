@@ -1,8 +1,9 @@
-# FoxEditor viewport
+# FoxEditor
 
-The viewport follows Unreal-style navigation and toolbar grouping. It is not a
-complete Unreal Editor clone. Engine coordinates remain **Y-up**; snap distances
-are engine world units, not Unreal centimetres.
+The editor follows Unreal Editor conventions: navigation, selection modifiers,
+transform tools, show flags, World Outliner and Details. It is not a complete
+Unreal Editor clone. Engine coordinates remain **Y-up**; snap distances are
+engine world units, not Unreal centimetres.
 
 Launch with `FoxEditor.exe --project <directory-or-project.json>` to edit another
 game; quote paths containing spaces. The default game is `Projects/Showcase`.
@@ -18,7 +19,7 @@ engine-owned.
 | RMB + WASD / Q,E | Fly / global down, up | No fly movement |
 | RMB + R,F | Local up, down | No fly movement |
 | RMB + wheel | Adjust fly speed | Pan gesture; release RMB to wheel-zoom |
-| LMB + drag | Move forward/back and turn | Reserved for future marquee selection |
+| LMB + drag | Move forward/back and turn | Marquee selection |
 | LMB + RMB + drag | Pan | Zoom |
 | MMB / Alt+MMB + drag | Pan | Pan |
 | Alt+LMB + drag | Orbit focus pivot | Orbit without changing projection |
@@ -39,47 +40,86 @@ an axis preset changes its label to Orthographic, not Perspective.
 
 ## Shortcuts
 
-- `Alt+G`: Perspective
-- `Alt+J` / `Alt+Shift+J`: Top / Bottom
-- `Alt+H` / `Alt+Shift+H`: Front / Back
-- `Alt+K` / `Alt+Shift+K`: Left / Right
-- `Q/W/E/R`: Select / Move / Rotate / Scale
-- `Space`: cycle Move / Rotate / Scale
-- `G`: Game View (hide editor helpers)
-- `Ctrl+R`: toggle realtime simulation preview
-- `F11`: immersive viewport
+Help > Keyboard Shortcuts lists every binding (with a filter). The main ones:
+
+- `Q/W/E/R`: Select / Move / Rotate / Scale; `Space` cycles them
+- Click: select; `Ctrl`+click: toggle; `Shift`+click: add; click on empty space clears
+- Marquee: LMB drag in orthographic views, `Ctrl+Alt`+LMB drag in perspective;
+  `Shift` adds, `Ctrl` (orthographic) removes
+- `Alt` + gizmo drag: duplicate the selection and move the copies (one undo step)
+- `Ctrl+A` select all, `Esc` deselect, `H` hide selected, `Ctrl+H` unhide all
+- `End`: snap the selection down onto the first surface below it
+- `F`: frame the selection; `Ctrl+B` / `Ctrl+Shift+B`: bring to / align with view
+- `Ctrl+D`, `Del`, `F2`: duplicate, delete, rename
 - `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`): undo / redo
-- `Ctrl+S` / `Ctrl+Shift+S`: save / save as
-- `Ctrl+D`, `Del`, `F2`: duplicate, delete, rename the selection
+- `Ctrl+N` / `Ctrl+S` / `Ctrl+Shift+S`: new scene / save / save as
+- `Alt+G`, `Alt+J`/`H`/`K` (`Shift`: opposite side): perspective, top, front, left views
+- `G` game view (hide editor helpers), `Ctrl+R` realtime preview, `F11` immersive viewport
 - `F5`: Play / Stop; `Shift+F1`: release game focus while playing
 
-Viewport commands require the pointer over the image and no active text entry,
-popup, gizmo manipulation or camera drag. The camera menu also exposes every
-view, including Isometric. Blender numpad view bindings have been removed.
+Shortcuts do not fire while typing, in a popup or menu, during camera
+navigation or during a gizmo or marquee drag.
 
-## Toolbar and panels
+## Layout
 
-- Transform tools, World/Local space, and independent move/rotation/scale snaps.
-  Scale uses object-local axes as implemented by ImGuizmo; move/rotate honor the
-  selected coordinate system. Narrow viewports put transform tools in a menu.
-- Camera projection, sensitivity, FOV/orthographic height, and fly speed.
-- Lit / Unlit / Wireframe visualization overrides do not edit scene materials.
-- Show menu: light helpers, orientation axes, orthographic grid, optional stats,
-  Game View, realtime preview, immersive mode.
-- Outliner: actor-name/type search and column headers.
-- Content Browser: current-folder name search, asset-type filter, thumbnail size.
-- Details: property-group search. Matching groups remain intact so dependent
-  enable toggles/settings stay accessible; this is not individual-row filtering.
-- Console (tab next to Content Browser): every log message (engine and Lua
-  script errors) with Info/Warning/Error and text filters, Clear and
-  auto-scroll. Its Lua line evaluates code in the play session (Up/Down history).
+- **Menu bar**: File (New Scene, Open Scene, Open Recent, Save, Save As,
+  Reload, Exit), Edit (undo/redo with labels, selection and transform
+  commands, Editor Preferences), View (show flags, game view, realtime,
+  immersive, statistics, axes), Window (toggle each panel, Reset Layout),
+  Tools, Help.
+- **Main toolbar**: save, open, undo, redo, transform tools, Play/Stop with
+  the play session's script error count and game title, preferences.
+- **Viewport toolbar**: view mode and camera settings, shading (Lit / Unlit /
+  Wireframe), the Show menu; right-aligned transform tools, World/Local, the
+  move/rotate/scale snap toggles with their steps and camera speed. A narrow
+  viewport folds the right group into a Transform menu.
+- **Outliner**: the level root with camera and sun, then folders (Lighting,
+  Reflection, Geometry, Effects, Markers, Actors) with counts, eye toggles
+  (per row and per folder), search, a category filter and a context menu
+  acting on the whole selection. `Shift`+click selects a range, Up/Down move
+  the selection, double-click frames.
+- **Details**: a property grid for the primary selection: an editable name,
+  categories (Transform first), row-level search and a reset arrow on every
+  value that differs from its default. World Settings use the same grid.
+- **Content Browser**: drag a tile into the viewport to place it where the
+  cursor ray lands: meshes import asynchronously, particle presets become an
+  emitter, scenes open (behind the unsaved-changes prompt).
+- **Console** (tab next to Content Browser): every log message with
+  Info/Warning/Error and text filters; its Lua line evaluates code in the
+  play session.
+- **Status bar**: scene file and unsaved marker, play state, the
+  newest log line, load progress, CPU/RAM/GPU/VRAM usage and fps.
 
-All new viewport settings are session-only; the existing dock layout still uses
-`editor.ini`. Scene camera near/far/FOV controls retain their existing semantics.
+Editor Preferences (camera speed and sensitivity, snap steps, UI scale), the
+gizmo and snap settings, show flags, view options, open panels and recent
+scenes persist in `editor.ini` with the dock layout.
+
+## Viewport visualization
+
+Editor helpers are drawn after post-processing, depth-tested against the
+scene (hidden parts faded), so TAA, bloom and tone mapping never touch them.
+The Show menu toggles each group:
+
+- Ground grid (adaptive 1/10/100 m, red X and blue Z axes) in perspective;
+  axis-aligned orthographic views keep the drafting grid
+- Billboard icons for the sun, lights, emitters, probes, empties and
+  mesh-less actors (clickable)
+- Orange selection outline for meshes and actor meshes
+- Point light radius, spot light inner/outer cones, sun direction
+- Reflection probe influence and blend boxes
+- Emitter spawn volume and velocity range
+- Actor box/sphere/light/emitter components, empty tripods
+- Collision (mesh and actor colliders), physics floor, character spawn
+- World bounds, pivot
+
+Reflection probes (`settings.reflectionProbes`) are editor entities: add
+them from the Outliner, move them, scale their half extents, edit their blend
+distance; they recapture when an edit ends. Spot lights take the rotate gizmo
+(pitch and yaw of their direction).
 
 ## Play mode
 
-`F5` or the Play button at the left of the viewport toolbar plays the current
+`F5` or the Play button in the main toolbar plays the current
 *unsaved* edit state: the scene is serialized and reloaded as a fresh copy, and
 `project.json` (autoloads, input actions) starts a Lua session with hot reload.
 Clicking the viewport image gives the game input focus; clicking another editor
@@ -104,17 +144,19 @@ excluded). Schemas come from a separate headless Lua session and refresh when
 files change.
 
 Empty entities (`+ Add > Empty Entity`) carry only a transform and scripts; they
-support rename, duplicate, delete, gizmos and undo, but not viewport picking.
+support rename, duplicate, delete, gizmos and undo, and are picked through
+their viewport icon.
 
 ## Undo and scene files
 
-Undo covers gizmo transforms, Details edits (script components included) of
-every entity kind except the World settings, outliner add/duplicate/delete/
-rename, and Content Browser mesh imports. Deleted entities are kept alive on
+Undo covers gizmo transforms (multi-selection drags and Alt+drag duplicates
+are one entry each), snap to floor, Details edits (script components included)
+of every entity kind except the World settings, outliner add/duplicate/delete/
+rename, and Content Browser placements. Deleted entities are kept alive on
 the stack (including particle GPU buffers) and reinserted at their original
-index, so earlier entries stay
-valid; the stack only resets when a scene loads. Visibility toggles in the
-outliner are not recorded. The Edit menu shows the next undo/redo label.
+index, so earlier entries stay valid; the stack only resets when a scene loads.
+Visibility (eye, `H`, `Ctrl+H`) is editor-only: not recorded and not saved. The
+Edit menu shows the next undo/redo label.
 
 File > Open Scene lists `Assets/Scenes`. Save As writes `<name>.json` there and
 switches the editor to it. Opening or reloading a scene (menu or Content
@@ -141,7 +183,19 @@ the start of the frame, so calls see the same state as the UI. Tools:
 | View | `set_camera`, `frame_entity`, `set_view_options` |
 | Play | `play` (`start`/`stop`), `eval_lua`, `play_input`, `wait_frames` |
 
-Entities are addressed as `{kind, index}`, `{id}` or `{name}`. Edits are refused
+Entities are addressed as `{kind, index}`, `{id}` or `{name}`; kinds include
+`reflection_probe` (no id; named `Reflection Probe N`). `select` takes one
+`target`, several `targets` with `mode` (`set`, `add`, `toggle`, `remove`) or
+`clear`; `editor_status` reports the primary `selection`, every `selected` ref
+and `selected_count`. `set_transform` takes rotation for meshes, empties,
+actors and spot lights (pitch, yaw) and scale for meshes, empties, actors and
+probes (half extents). `set_view_options` sets each show flag as
+`show_<flag>` (`show_grid`, `show_icons`, `show_selection_outline`,
+`show_light_radius`, `show_light_cones`, `show_reflection_probes`,
+`show_particle_shapes`, `show_actor_components`, `show_empties`,
+`show_character_spawn`, `show_physics_floor`, `show_bounds`, `show_pivot`)
+besides `show_colliders`, `show_axes`, `show_stats`, `game_view`, `realtime`,
+`immersive`, `shading` and `gizmo`. Edits are refused
 while playing or loading. `play_input` holds keys (`fox.Key` names) or project
 input actions and adds mouse deltas for N frames; while it runs the game has
 input focus and cursor capture is virtual (the OS cursor is never hidden or
@@ -155,8 +209,11 @@ submesh frustum rejects), `instanced_draws`/`instanced_items` (forward-pass
 instanced draws and the submeshes they cover), `gpu_ms` (object of smoothed GPU
 milliseconds per scope: `shadows`, `planar`, `probes`, `forward`, `ssao`, `fog`,
 `temporal`, `motion_blur`, `bloom`, `tonemap`, plus `frame` for Render through
-PostProcess; timestamps read a few frames late) and the asset cache counts. The
-viewport stats overlay shows the `frame` value as `gpu <ms> ms`.
+PostProcess; timestamps read a few frames late), `exposure` (auto-exposure
+`metered_ev100`, `adapted_ev100`, `compensation_ev` and the applied `exposure`
+multiplier, read a few frames late; null while auto-exposure is off) and the asset
+cache counts. The viewport statistics panel shows the same figures, per-scope
+GPU times included.
 
 ## Rendering limits
 
@@ -170,9 +227,8 @@ so camera navigation and editing remain responsive.
 During tiny viewport/layout transitions, FSR waits for at least 2x2 render pixels
 before creating its half-resolution resources; the selected AA mode is preserved.
 
-Multi-selection, marquee selection, hierarchy, multiple viewports, asset
-placement by drag-and-drop and customizable/persistent key bindings are not
-part of this pass.
+Hierarchy (parenting in the outliner), multiple viewports and customizable
+key bindings are not supported.
 
 ## Validation
 
@@ -180,7 +236,10 @@ part of this pass.
 exact axis bases, viewport-scaled panning, portrait/landscape focus framing,
 parallel ortho pick rays, dolly clamping and orthographic shadow-volume coverage.
 `EditorMcpTests` covers HTTP request parsing, Host/Origin checks, MCP version
-negotiation, JSON-RPC errors and a loopback socket round trip.
+negotiation, JSON-RPC errors and a loopback socket round trip. `EditorUndoTests`
+covers multi-selection delete/duplicate undo with index shifting, reflection
+probe edits, spot light rotation round trips, snap to floor, bring to view and
+hide/unhide.
 
 Manual interaction checklist:
 
@@ -188,12 +247,15 @@ Manual interaction checklist:
 2. In ortho, RMB/MMB pan; LMB+RMB zoom; Alt+LMB remains orthographic.
 3. In perspective, fly, then add/remove LMB: chord changes must not jump.
 4. Move the pointer into the viewport and click: no camera movement on press.
-5. Manipulate each gizmo with World/Local and snap toggles; undo the changes.
+5. Manipulate each gizmo with World/Local and snap toggles on a multi-selection,
+   Alt+drag a copy; undo the changes.
 6. Click toolbar controls, type in search, and use popups: no camera/picking leaks.
-7. Toggle Lit/Unlit/Wireframe, G, Ctrl+R and F11; restore each mode.
-8. Resize to a narrow viewport and check the collapsed transform menu.
-9. Add, duplicate and delete each entity kind, edit Details sliders/combos, then
+7. Toggle Lit/Unlit/Wireframe, every Show flag, G, Ctrl+R and F11; restore each mode.
+8. Marquee-select in Top and with Ctrl+Alt in perspective; drag a mesh and a
+   particle preset from the Content Browser into the viewport.
+9. Resize to a narrow viewport and check the collapsed transform menu.
+10. Add, duplicate and delete each entity kind, edit Details sliders/combos, then
    undo everything and redo it: indices, names and selection must round-trip
    and the title's `*` must clear when fully undone.
-10. Edit, then Open/Reload/close the window: Cancel keeps the scene, Don't Save
+11. Edit, then Open/Reload/close the window: Cancel keeps the scene, Don't Save
     discards, Save writes first. Save As creates a new file and retitles.

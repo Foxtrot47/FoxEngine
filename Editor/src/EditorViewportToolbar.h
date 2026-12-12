@@ -2,19 +2,19 @@
 #include <cstdint>
 #include "EditorCamera.h"
 #include "EditorGizmo.h"
+#include "EditorViewportDraw.h"
 
-namespace SE { struct CameraComponent; class ForwardPipeline; }
+namespace SE { struct CameraComponent; class ForwardPipeline; class SceneRuntime; }
 namespace Editor {
 
 struct ViewportOptions
 {
     bool showStats = false;
-    bool showLights = true;
     bool showAxes = true;
-    bool showGrid = true;
-    bool gameView = false;
+    bool gameView = false;  // G: hide every editor helper (show flags, gizmo, icons)
     bool realtime = true;
     bool immersive = false;
+    ShowFlags show;
 };
 
 // Play/Stop state shown at the left of the toolbar.
@@ -28,11 +28,12 @@ struct PlayControls
 };
 
 // Draw before the viewport image: toolbar controls never overlap picking.
-// While playing only the play controls and view menus are shown (the editor
-// camera and transform tools are inactive).
+// Play/Stop lives in the main toolbar; play.playing hides the editor camera
+// and transform tools, leaving the view menus. scene supplies the
+// SceneRuntime::showColliders toggle of the Show menu.
 void DrawViewportToolbar(EditorCamera& camera, SE::CameraComponent& component,
                          GizmoOp& operation, GizmoSettings& gizmo, ViewportOptions& options,
-                         SE::ForwardPipeline& pipeline, PlayControls& play);
+                         SE::ForwardPipeline& pipeline, SE::SceneRuntime& scene, PlayControls& play);
 void DrawOrthographicGrid(const SE::CameraComponent& camera, ImVec2 min, ImVec2 max);
 void DrawOrientationAxes(const SE::CameraComponent& camera, ImVec2 min, ImVec2 max);
 const char* ViewModeLabel(EditorCamera::ViewMode mode);

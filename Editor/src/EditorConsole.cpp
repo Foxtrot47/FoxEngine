@@ -70,6 +70,12 @@ void Console::Append(SE::LogLevel level, const char* file, int line, const char*
         // Drop a trailing empty line from messages that end in '\n'.
         if (!(end == text.size() && part.empty() && !first))
         {
+            if (first && !echo)
+            {
+                m_lastMessage.assign(part);
+                m_lastLevel = level;
+                m_hasLastMessage = true;
+            }
             m_lines.push_back({ level, first ? prefix : std::string(), std::move(part), echo });
             ++m_appended;
             if (m_lines.size() > k_maxLines)
@@ -99,6 +105,16 @@ uint64_t Console::NextSeq() const
     return m_appended;
 }
 
+bool Console::CopyLastMessage(std::string& text, SE::LogLevel& level) const
+{
+    std::lock_guard lock(m_mutex);
+    if (!m_hasLastMessage)
+        return false;
+    text.assign(m_lastMessage);
+    level = m_lastLevel;
+    return true;
+}
+
 bool Console::PassesFilter(const Line& line) const
 {
     if (IsError(line.level))
@@ -122,6 +138,7 @@ void Console::DrawToolbar()
     {
         std::lock_guard lock(m_mutex);
         m_lines.clear();
+        m_hasLastMessage = false;
     }
     ImGui::SameLine();
     ImGui::Checkbox("Info", &m_showInfo);

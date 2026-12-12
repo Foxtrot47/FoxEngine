@@ -1,11 +1,16 @@
 #include "EditorContentBrowser.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <imgui.h>
 
 #include "EditorEntityOps.h"
 #include "EditorIcons.h"
 #include "EditorTheme.h"
+#include "EditorWidgets.h"
+#include "Engine/Scene/SceneLoader.h"
 #include "Engine/Scene/SceneRuntime.h"
 
 namespace fs = std::filesystem;
@@ -34,22 +39,27 @@ bool IsTextureExt(const std::string& ext)
            ext == ".tga" || ext == ".hdr" || ext == ".bmp";
 }
 
+// Icon, accent colour and type caption per FileKind (by its integer value:
+// Folder, Mesh, Texture, Scene, Preset, Other). hasStrip: the tile shows the
+// coloured type strip under its thumbnail.
 struct KindStyle
 {
     const char* glyph;
     ImU32       color;
+    const char* caption;
+    bool        hasStrip;
 };
 
 KindStyle StyleFor(int kind)
 {
     switch (kind)
     {
-    case 0:  return { ICON_MD_FOLDER,            IM_COL32(220, 185, 110, 255) }; // Folder
-    case 1:  return { ICON_MD_CATEGORY,          IM_COL32(140, 200, 160, 255) }; // Mesh
-    case 2:  return { ICON_MD_IMAGE,             IM_COL32(150, 190, 235, 255) }; // Texture
-    case 3:  return { ICON_MD_PUBLIC,            IM_COL32(120, 190, 255, 255) }; // Scene
-    case 4:  return { ICON_MD_GRAIN,             IM_COL32(210, 150, 255, 255) }; // Preset
-    default: return { ICON_MD_INSERT_DRIVE_FILE, IM_COL32(160, 160, 165, 255) };
+    case 0:  return { ICON_MD_FOLDER,            IM_COL32(220, 185, 110, 255), "Folder",          false };
+    case 1:  return { ICON_MD_CATEGORY,          IM_COL32(110, 200, 140, 255), "Static Mesh",     true };
+    case 2:  return { ICON_MD_IMAGE,             IM_COL32(200, 80, 80, 255),   "Texture",         true };
+    case 3:  return { ICON_MD_PUBLIC,            IM_COL32(240, 150, 50, 255),  "Level",           true };
+    case 4:  return { ICON_MD_GRAIN,             IM_COL32(190, 120, 255, 255), "Particle Preset", true };
+    default: return { ICON_MD_INSERT_DRIVE_FILE, IM_COL32(160, 160, 165, 255), "File",            false };
     }
 }
 
@@ -61,7 +71,51 @@ bool HasSubdirectory(const fs::path& dir)
     return false;
 }
 
+// Text clipped to maxWidth with a trailing "..." (into buf).
+const char* Ellipsize(const char* text, float maxWidth, char* buf, size_t size)
+{
+    if (ImGui::CalcTextSize(text).x <= maxWidth)
+        return text;
+    const float dotsW = ImGui::CalcTextSize("...").x;
+    size_t len = (std::min)(strlen(text), size - 4);
+    while (len > 0 && ImGui::CalcTextSize(text, text + len).x + dotsW > maxWidth)
+        --len;
+    snprintf(buf, size, "%.*s...", static_cast<int>(len), text);
+    return buf;
+}
+
+// Large kind glyph centered in a square of side `side` at pos.
+void DrawKindGlyph(ImDrawList* dl, const KindStyle& style, ImVec2 pos, float side, float glyphSize)
+{
+    ImFont* font = LargeIconFont();
+    const ImVec2 sz = font ? font->CalcTextSizeA(glyphSize, FLT_MAX, 0.0f, style.glyph)
+                           : ImGui::CalcTextSize(style.glyph);
+    const ImVec2 at = { pos.x + (side - sz.x) * 0.5f, pos.y + (side - sz.y) * 0.5f };
+    if (font)
+        dl->AddText(font, glyphSize, at, style.color, style.glyph);
+    else
+        dl->AddText(at, style.color, style.glyph);
+}
+
 } // namespace
+
+ContentBrowser::FileKind ContentBrowser::ClassifyFile(const std::string& path)
+{
+    const std::string ext = LowerExt(path);
+    if (IsMeshExt(ext))
+        return FileKind::Mesh;
+    if (IsTextureExt(ext))
+        return FileKind::Texture;
+    if (ext == ".json")
+    {
+        const std::string generic = fs::path(path).generic_string();
+        if (generic.find("/Scenes/") != std::string::npos)
+            return FileKind::Scene;
+        if (generic.find("/Presets/") != std::string::npos)
+            return FileKind::Preset;
+    }
+    return FileKind::Other;
+}
 
 void ContentBrowser::NavigateTo(const std::string& dir)
 {
@@ -77,20 +131,7 @@ void ContentBrowser::RefreshEntries()
         Entry entry;
         entry.name = item.path().filename().string();
         entry.path = item.path().generic_string();
-        if (item.is_directory(error))
-            entry.kind = FileKind::Folder;
-        else
-        {
-            const std::string ext = LowerExt(entry.name);
-            if (IsMeshExt(ext))            entry.kind = FileKind::Mesh;
-            else if (IsTextureExt(ext))    entry.kind = FileKind::Texture;
-            else if (ext == ".json")
-                entry.kind = entry.path.find("/Scenes/") != std::string::npos
-                    ? FileKind::Scene
-                    : entry.path.find("/Presets/") != std::string::npos
-                        ? FileKind::Preset : FileKind::Other;
-            else                           entry.kind = FileKind::Other;
-        }
+        entry.kind = item.is_directory(error) ? FileKind::Folder : ClassifyFile(entry.path);
         m_entries.push_back(std::move(entry));
     }
     std::stable_sort(m_entries.begin(), m_entries.end(),
@@ -132,81 +173,95 @@ void ContentBrowser::DrawFolderTree(const fs::path& dir)
 
 void ContentBrowser::DrawBreadcrumb()
 {
-    // "Assets / Bistro / Textures" with clickable segments.
-    std::string accumulated;
+    // Up, then "[home] Assets > [folder] Bistro > [folder] Textures" with
+    // clickable segments, then refresh.
+    const size_t lastSlash = m_currentDir.find_last_of('/');
+    ImGui::BeginDisabled(lastSlash == std::string::npos);
+    if (Widgets::IconButton("##up", ICON_MD_ARROW_UPWARD, "Parent folder") &&
+        lastSlash != std::string::npos)
+        NavigateTo(m_currentDir.substr(0, lastSlash));
+    ImGui::EndDisabled();
+    ImGui::SameLine(0.0f, 6.0f);
+
+    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, 4.0f);
     size_t begin = 0;
     bool first = true;
+    char label[256];
     while (begin <= m_currentDir.size())
     {
         const size_t slash = m_currentDir.find('/', begin);
-        const std::string segment =
-            m_currentDir.substr(begin, slash == std::string::npos
-                                           ? std::string::npos : slash - begin);
-        accumulated = accumulated.empty() ? segment : accumulated + "/" + segment;
+        const size_t end = slash == std::string::npos ? m_currentDir.size() : slash;
+        const bool current = slash == std::string::npos;
         if (!first)
         {
-            ImGui::SameLine(0.0f, 4.0f);
-            ImGui::TextDisabled("/");
-            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::SameLine(0.0f, 2.0f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled(ICON_MD_CHEVRON_RIGHT);
+            ImGui::SameLine(0.0f, 2.0f);
         }
+        snprintf(label, sizeof(label), "%s %.*s", first ? ICON_MD_HOME : ICON_MD_FOLDER,
+                 static_cast<int>(end - begin), m_currentDir.c_str() + begin);
         first = false;
-        ImGui::PushID((int)begin);
-        if (ImGui::SmallButton(segment.c_str()) && accumulated != m_currentDir)
-            NavigateTo(accumulated);
+        ImGui::PushID(static_cast<int>(begin));
+        if (!current)
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+        if (ImGui::Button(label) && !current)
+            NavigateTo(m_currentDir.substr(0, end));
+        if (!current)
+            ImGui::PopStyleColor();
         ImGui::PopID();
-        if (slash == std::string::npos)
+        if (current)
             break;
         begin = slash + 1;
     }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
     ImGui::SameLine(0.0f, 12.0f);
-    if (ImGui::SmallButton(ICON_MD_REFRESH))
+    if (Widgets::IconButton("##refresh", ICON_MD_REFRESH, "Rescan this folder"))
         m_entriesDirty = true;
 }
 
 void ContentBrowser::DrawTileContextMenu(const Entry& entry, SE::SceneRuntime& scene,
                                          SE::AssetManager& assets, bool canModify)
 {
-    // Only kinds with actions get a context menu; otherwise right-click would
-    // open an empty popup.
-    if (entry.kind != FileKind::Mesh && entry.kind != FileKind::Scene &&
-        entry.kind != FileKind::Folder)
-        return;
-    if (!ImGui::BeginPopupContextItem("##ctx"))
+    if (!Widgets::BeginPopupContextItem("##ctx"))
         return;
     m_selectedPath = entry.path;
-    if (entry.kind == FileKind::Mesh &&
-        ImGui::MenuItem("Add to Scene", nullptr, false, canModify))
-        StartMeshAdd(entry.path, assets);
-    if (entry.kind == FileKind::Scene &&
-        ImGui::MenuItem("Open Scene", nullptr, false, !scene.IsLoading()))
-        m_sceneOpenRequest = entry.path;
-    if (entry.kind == FileKind::Folder && ImGui::MenuItem("Open"))
-        NavigateTo(entry.path);
-    ImGui::EndPopup();
-}
-
-void ContentBrowser::DrawTileInput(const Entry& entry, float tileSize,
-                                   float labelHeight, SE::SceneRuntime& scene,
-                                   SE::AssetManager& assets, bool canModify)
-{
-    if (ImGui::Selectable("##tile", m_selectedPath == entry.path, 0,
-                          { tileSize, tileSize + labelHeight }))
-        m_selectedPath = entry.path;
-    const bool doubleClicked = ImGui::IsItemHovered() &&
-                               ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", entry.name.c_str());
-
-    DrawTileContextMenu(entry, scene, assets, canModify);
-    if (!doubleClicked)
-        return;
     switch (entry.kind)
     {
-    case FileKind::Folder: NavigateTo(entry.path); break;
-    case FileKind::Mesh:   if (canModify) StartMeshAdd(entry.path, assets); break;
-    case FileKind::Scene:  if (!scene.IsLoading()) m_sceneOpenRequest = entry.path; break;
-    default: break;
+    case FileKind::Mesh:
+        if (Widgets::MenuItem(ICON_MD_ADD, "Add to Scene", nullptr, false, canModify))
+            StartMeshAdd(entry.path, assets, nullptr);
+        break;
+    case FileKind::Scene:
+        if (Widgets::MenuItem(ICON_MD_FOLDER_OPEN, "Open Scene", nullptr, false, !scene.IsLoading()))
+            m_sceneOpenRequest = entry.path;
+        break;
+    case FileKind::Folder:
+        if (Widgets::MenuItem(ICON_MD_FOLDER_OPEN, "Open"))
+            NavigateTo(entry.path);
+        break;
+    default:
+        break;
     }
+    if (Widgets::MenuItem(ICON_MD_CONTENT_COPY, "Copy Path"))
+        ImGui::SetClipboardText(entry.path.c_str());
+    Widgets::EndPopup();
+}
+
+void ContentBrowser::DrawDragSource(const Entry& entry)
+{
+    if (entry.kind == FileKind::Folder || !ImGui::BeginDragDropSource())
+        return;
+    ImGui::SetDragDropPayload(k_assetPayload, entry.path.c_str(), entry.path.size() + 1);
+    const KindStyle style = StyleFor(static_cast<int>(entry.kind));
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(style.color), "%s", style.glyph);
+    ImGui::SameLine();
+    ImGui::TextUnformatted(entry.name.c_str());
+    ImGui::TextDisabled("%s", style.caption);
+    ImGui::EndDragDropSource();
 }
 
 void ContentBrowser::DrawTile(const Entry& entry, float tileSize, float labelHeight,
@@ -214,58 +269,106 @@ void ContentBrowser::DrawTile(const Entry& entry, float tileSize, float labelHei
                               bool canModify)
 {
     ImGui::PushID(entry.path.c_str());
-    ImGui::BeginGroup();
     const ImVec2 pos = ImGui::GetCursorScreenPos();
-    DrawTileInput(entry, tileSize, labelHeight, scene, assets, canModify);
+    const ImVec2 tileMax = { pos.x + tileSize, pos.y + tileSize + labelHeight };
+    ImGui::InvisibleButton("##tile", { tileSize, tileSize + labelHeight });
+    const bool hovered = ImGui::IsItemHovered();
+    if (ImGui::IsItemActivated())
+        m_selectedPath = entry.path;
+    const bool doubleClicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+    if (hovered && !ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+        ImGui::SetTooltip("%s", entry.path.c_str());
+    DrawDragSource(entry);
+    DrawTileContextMenu(entry, scene, assets, canModify);
+    if (doubleClicked)
+    {
+        switch (entry.kind)
+        {
+        case FileKind::Folder: NavigateTo(entry.path); break;
+        case FileKind::Mesh:   if (canModify) StartMeshAdd(entry.path, assets, nullptr); break;
+        case FileKind::Preset: break; // placed by dragging into the viewport
+        case FileKind::Scene:  if (!scene.IsLoading()) m_sceneOpenRequest = entry.path; break;
+        default: break;
+        }
+    }
 
-    // Thumbnail area backdrop + image or icon.
+    if (!ImGui::IsRectVisible(pos, tileMax))
+    {
+        ImGui::PopID();
+        return;
+    }
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    const KindStyle style = StyleFor(static_cast<int>(entry.kind));
+    const bool selected = m_selectedPath == entry.path;
+    const bool folder = entry.kind == FileKind::Folder;
+    const float rounding = 4.0f;
     const ImVec2 thumbMax = { pos.x + tileSize, pos.y + tileSize };
-    dl->AddRectFilled(pos, thumbMax, IM_COL32(38, 38, 42, 255), 4.0f);
-    ID3D11ShaderResourceView* srv = nullptr;
-    if (entry.kind == FileKind::Texture &&
-        ImGui::IsRectVisible(pos, thumbMax))
-        srv = m_thumbs.Get(entry.path);
+
+    // Card: folders are bare icons (UE), files get a raised card whose
+    // thumbnail sits on a darker well.
+    if (!folder)
+    {
+        dl->AddRectFilled(pos, tileMax, hovered ? IM_COL32(62, 62, 68, 255)
+                                                : IM_COL32(46, 46, 50, 255), rounding);
+        dl->AddRectFilled(pos, thumbMax, IM_COL32(28, 28, 31, 255), rounding,
+                          ImDrawFlags_RoundCornersTop);
+    }
+    else if (hovered || selected)
+        dl->AddRectFilled(pos, tileMax, IM_COL32(255, 255, 255, selected ? 18 : 12), rounding);
+
+    ID3D11ShaderResourceView* srv =
+        entry.kind == FileKind::Texture ? m_thumbs.Get(entry.path) : nullptr;
     if (srv)
     {
         const float inset = 4.0f;
-        dl->AddImageRounded((ImTextureID)srv,
-                            { pos.x + inset, pos.y + inset },
-                            { thumbMax.x - inset, thumbMax.y - inset },
-                            { 0, 0 }, { 1, 1 }, IM_COL32_WHITE, 3.0f);
+        dl->AddImage((ImTextureID)srv, { pos.x + inset, pos.y + inset },
+                     { thumbMax.x - inset, thumbMax.y - inset });
     }
     else
-    {
-        const KindStyle style = StyleFor((int)entry.kind);
-        ImFont* font = LargeIconFont();
-        const float glyphSize = 42.0f;
-        const ImVec2 sz = font
-            ? font->CalcTextSizeA(glyphSize, FLT_MAX, 0.0f, style.glyph)
-            : ImGui::CalcTextSize(style.glyph);
-        const ImVec2 center = { pos.x + (tileSize - sz.x) * 0.5f,
-                                pos.y + (tileSize - sz.y) * 0.5f };
-        if (font)
-            dl->AddText(font, glyphSize, center, style.color, style.glyph);
-        else
-            dl->AddText(center, style.color, style.glyph);
-    }
+        DrawKindGlyph(dl, style, pos, tileSize, folder ? tileSize * 0.62f : tileSize * 0.5f);
+
+    if (style.hasStrip)
+        dl->AddRectFilled({ pos.x, thumbMax.y - 3.0f }, { thumbMax.x, thumbMax.y }, style.color);
 
     // Importing marker on the mesh currently being added.
     if (entry.kind == FileKind::Mesh && entry.path == m_meshAdd.GetPath())
     {
         const SE::MeshAddState state = m_meshAdd.GetState();
         if (state == SE::MeshAddState::Preparing || state == SE::MeshAddState::Uploading)
-            dl->AddRect(pos, thumbMax, IM_COL32(120, 190, 255, 255), 4.0f, 0, 2.0f);
+        {
+            const float pulse = 0.5f + 0.5f * (float)sin(ImGui::GetTime() * 6.0);
+            dl->AddRect(pos, thumbMax, IM_COL32(120, 190, 255, (int)(120 + 135 * pulse)),
+                        rounding, 0, 2.0f);
+        }
     }
 
-    // File name, clipped to the tile.
-    ImGui::PushClipRect({ pos.x, pos.y + tileSize },
-                        { pos.x + tileSize, pos.y + tileSize + labelHeight }, true);
-    dl->AddText({ pos.x + 2.0f, pos.y + tileSize + 3.0f },
-                ImGui::GetColorU32(ImGuiCol_Text), entry.name.c_str());
-    ImGui::PopClipRect();
+    // Name (ellipsized) and, for files, the type caption.
+    const float padX = 5.0f;
+    const float textW = tileSize - padX * 2.0f;
+    char clipped[256];
+    const char* name = Ellipsize(entry.name.c_str(), textW, clipped, sizeof(clipped));
+    const float lineH = ImGui::GetTextLineHeight();
+    if (folder)
+    {
+        const float nameW = ImGui::CalcTextSize(name).x;
+        dl->AddText({ pos.x + (tileSize - nameW) * 0.5f, pos.y + tileSize + 3.0f },
+                    ImGui::GetColorU32(ImGuiCol_Text), name);
+    }
+    else
+    {
+        dl->AddText({ pos.x + padX, pos.y + tileSize + 4.0f },
+                    ImGui::GetColorU32(ImGuiCol_Text), name);
+        dl->AddText({ pos.x + padX, pos.y + tileSize + 4.0f + lineH },
+                    ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                    Ellipsize(style.caption, textW, clipped, sizeof(clipped)));
+    }
 
-    ImGui::EndGroup();
+    if (selected)
+        dl->AddRect({ pos.x - 1.0f, pos.y - 1.0f }, { tileMax.x + 1.0f, tileMax.y + 1.0f },
+                    Widgets::k_accentColor, rounding + 1.0f, 0, 2.0f);
+    else if (hovered && !folder)
+        dl->AddRect(pos, tileMax, IM_COL32(255, 255, 255, 40), rounding);
+
     ImGui::PopID();
 }
 
@@ -274,11 +377,12 @@ void ContentBrowser::DrawGrid(SE::SceneRuntime& scene, SE::AssetManager& assets,
 {
     const float tileSize = m_tileSize;
     const float pad = 10.0f;
-    const float labelHeight = ImGui::GetTextLineHeight() + 8.0f;
+    const float labelHeight = ImGui::GetTextLineHeight() * 2.0f + 10.0f;
     // Wrap against the visible clip edge rather than a precomputed column
     // count so tiles never straddle the right border.
     const float clipRight = ImGui::GetWindowDrawList()->GetClipRectMax().x;
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f); // top margin below breadcrumb
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4.0f);
     bool first = true;
     for (const auto& entry : m_entries)
     {
@@ -287,39 +391,126 @@ void ContentBrowser::DrawGrid(SE::SceneRuntime& scene, SE::AssetManager& assets,
             static_cast<int>(entry.kind) != m_kindFilter) continue;
         if (!first && ImGui::GetItemRectMax().x + pad + tileSize <= clipRight)
             ImGui::SameLine(0.0f, pad);
+        else if (!first)
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4.0f);
         DrawTile(entry, tileSize, labelHeight, scene, assets, canModify);
         first = false;
     }
+    // Clicking empty grid space clears the asset selection.
+    if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        m_selectedPath.clear();
 }
 
-void ContentBrowser::StartMeshAdd(const std::string& path, SE::AssetManager& assets)
+bool ContentBrowser::StartMeshAdd(const std::string& path, SE::AssetManager& assets,
+                                  const DirectX::XMFLOAT3* placeAt)
 {
     const SE::MeshAddState state = m_meshAdd.GetState();
     if (state == SE::MeshAddState::Preparing || state == SE::MeshAddState::Uploading)
-        return; // one import at a time
+    {
+        m_statusError = "Wait for the current mesh import to finish";
+        return false; // one import at a time
+    }
     m_statusError.clear();
-    m_meshAdd.Start(path, assets.CaptureSnapshot());
+    m_meshPlaceAtPos = placeAt != nullptr;
+    if (placeAt)
+        m_meshPlacePos = *placeAt;
+    return m_meshAdd.Start(path, assets.CaptureSnapshot());
 }
 
-// Pumps async import work; a finished mesh is added, selected and recorded
-// on the undo stack.
-void ContentBrowser::PumpMeshAdd(SE::SceneRuntime& scene, Selection& sel, UndoStack& undo,
+// Pumps async import work; a finished mesh is added (at its drop position,
+// else spawnPos), selected and recorded on the undo stack.
+void ContentBrowser::PumpMeshAdd(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
                                  SE::AssetManager& assets, ID3D11Device* device,
                                  const DirectX::XMFLOAT3& spawnPos)
 {
     m_meshAdd.PumpUploads(device, assets);
     if (auto result = m_meshAdd.TakeResult())
     {
+        const DirectX::XMFLOAT3 position = m_meshPlaceAtPos ? m_meshPlacePos : spawnPos;
+        m_meshPlaceAtPos = false;
         const int index = scene.AddLoadedMesh(result->path, std::move(result->mesh),
-                                              std::move(result->materials), spawnPos);
+                                              std::move(result->materials), position);
         if (index >= 0)
         {
-            sel.Set(Selection::Kind::Mesh, index);
-            PushSpawnUndo(scene, undo, sel, sel, "Add Mesh");
+            const Selection added{ Selection::Kind::Mesh, index };
+            sel.Set(added);
+            PushSpawnUndo(scene, undo, sel, added, "Add Mesh");
         }
     }
     if (m_meshAdd.GetState() == SE::MeshAddState::Failed && m_statusError.empty())
         m_statusError = m_meshAdd.GetError();
+}
+
+bool ContentBrowser::AddPresetEmitter(const std::string& path, const DirectX::XMFLOAT3& position,
+                                      SE::SceneRuntime& scene, SelectionSet& sel,
+                                      UndoStack& undo, SE::AssetManager& assets,
+                                      ID3D11Device* device, SE::ShaderLibrary& shaders)
+{
+    SE::SceneDescriptor::ParticleEmitterDesc preset;
+    if (!SE::SceneLoader::LoadParticlePreset(path, preset))
+    {
+        m_statusError = "Cannot load particle preset " + path;
+        return false;
+    }
+    preset.position = { position.x, position.y, position.z };
+    preset.sourceEntityID = 0;
+    if (preset.name.empty())
+        preset.name = fs::path(path).stem().string();
+    if (!scene.AddParticleEmitter(position))
+    {
+        m_statusError = "Cannot create a particle emitter";
+        return false;
+    }
+
+    const int index = static_cast<int>(scene.particleSystems.size()) - 1;
+    SE::ParticleSystem& ps = *scene.particleSystems[index];
+    const int oldMax = ps.config.maxParticles;
+    SE::SceneRuntime::ApplyParticleDescToSystem(preset, ps);
+    scene.particleEmitterDescs[index] = preset;
+    if (!preset.texture.empty())
+        ps.SetTexture(assets.FindTexture(std::wstring(preset.texture.begin(), preset.texture.end())));
+    if (oldMax != ps.config.maxParticles)
+        ps.Init(device, shaders);
+
+    // Show the preset in the emitter's Details preset picker.
+    const std::string generic = fs::path(path).generic_string();
+    for (int p = 0; p < static_cast<int>(scene.particlePresetFiles.size()); ++p)
+        if (fs::path(scene.particlePresetFiles[p]).generic_string() == generic)
+        {
+            if (index < static_cast<int>(scene.selectedParticlePreset.size()))
+                scene.selectedParticlePreset[index] = p;
+            break;
+        }
+
+    const Selection added{ Selection::Kind::Emitter, index };
+    sel.Set(added);
+    PushSpawnUndo(scene, undo, sel, added, "Add Particle Emitter");
+    m_statusError.clear();
+    return true;
+}
+
+bool ContentBrowser::PlaceAsset(const std::string& path, const DirectX::XMFLOAT3& position,
+                                SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
+                                SE::AssetManager& assets, ID3D11Device* device,
+                                SE::ShaderLibrary& shaders)
+{
+    const bool canModify = scene.HasScene() && !scene.IsLoading() && !m_readOnly;
+    switch (ClassifyFile(path))
+    {
+    case FileKind::Mesh:
+        return canModify && StartMeshAdd(path, assets, &position);
+    case FileKind::Preset:
+        return canModify && AddPresetEmitter(path, position, scene, sel, undo, assets,
+                                             device, shaders);
+    case FileKind::Scene:
+        if (scene.IsLoading())
+            return false;
+        m_sceneOpenRequest = path;
+        return true;
+    default:
+        return false;
+    }
 }
 
 void ContentBrowser::DrawStatusLine()
@@ -331,29 +522,35 @@ void ContentBrowser::DrawStatusLine()
         ImGui::Text("Importing %s%.*s", m_meshAdd.GetPath().c_str(), dots, "...");
     }
     else if (!m_statusError.empty())
-        ImGui::TextColored({ 1.0f, 0.35f, 0.35f, 1.0f }, "%s", m_statusError.c_str());
+        ImGui::TextColored({ 1.0f, 0.35f, 0.35f, 1.0f }, ICON_MD_ERROR_OUTLINE " %s",
+                           m_statusError.c_str());
+    else if (!m_selectedPath.empty())
+        ImGui::TextDisabled("%s", m_selectedPath.c_str());
+    else
+        ImGui::TextDisabled("%d items", static_cast<int>(m_entries.size()));
 }
 
 void ContentBrowser::DrawFilters()
 {
     ImGui::SetNextItemWidth((std::max)(120.0f, ImGui::GetContentRegionAvail().x - 245.0f));
-    if (ImGui::InputTextWithHint("##search", "Search this folder...", m_filter.InputBuf,
-                                  IM_ARRAYSIZE(m_filter.InputBuf)))
+    if (ImGui::InputTextWithHint("##search", ICON_MD_SEARCH " Search this folder...",
+                                  m_filter.InputBuf, IM_ARRAYSIZE(m_filter.InputBuf)))
         m_filter.Build();
     ImGui::SameLine();
     ImGui::SetNextItemWidth(115.0f);
     ImGui::Combo("##type", &m_kindFilter, "All assets\0Meshes\0Textures\0Scenes\0Presets\0Other\0");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110.0f);
-    ImGui::SliderFloat("##size", &m_tileSize, 56.0f, 144.0f, "Size %.0f");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Thumbnail size");
+    Widgets::SliderFloat("##size", &m_tileSize, 56.0f, 144.0f, "Size %.0f");
+    Widgets::Tooltip("Thumbnail size");
 }
 
-void ContentBrowser::Draw(SE::SceneRuntime& scene, Selection& sel, UndoStack& undo,
+void ContentBrowser::Draw(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
                           SE::AssetManager& assets, ID3D11Device* device,
                           ID3D11DeviceContext* ctx,
                           const DirectX::XMFLOAT3& spawnPos, bool readOnly)
 {
+    m_readOnly = readOnly;
     m_thumbs.Update(device, ctx);
     // A finished import waits for edit mode instead of landing in the play scene.
     if (!readOnly)
@@ -373,14 +570,14 @@ void ContentBrowser::Draw(SE::SceneRuntime& scene, Selection& sel, UndoStack& un
     const bool canModify = scene.HasScene() && !scene.IsLoading() && !readOnly;
     const float statusHeight = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
 
-    if (ImGui::BeginChild("##folders", { 190.0f, -statusHeight }, ImGuiChildFlags_ResizeX))
+    if (ImGui::BeginChild("##folders", { 190.0f, 0.0f }, ImGuiChildFlags_ResizeX))
     {
         ImGuiTreeNodeFlags rootFlags = ImGuiTreeNodeFlags_OpenOnArrow |
                                        ImGuiTreeNodeFlags_SpanAvailWidth |
                                        ImGuiTreeNodeFlags_DefaultOpen;
         if (m_currentDir == "Assets")
             rootFlags |= ImGuiTreeNodeFlags_Selected;
-        const bool open = ImGui::TreeNodeEx(ICON_MD_FOLDER " Assets", rootFlags);
+        const bool open = ImGui::TreeNodeEx(ICON_MD_HOME " Assets", rootFlags);
         if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
             NavigateTo("Assets");
         if (open)
@@ -398,9 +595,9 @@ void ContentBrowser::Draw(SE::SceneRuntime& scene, Selection& sel, UndoStack& un
     if (ImGui::BeginChild("##grid", { 0.0f, -statusHeight }))
         DrawGrid(scene, assets, canModify);
     ImGui::EndChild();
+    DrawStatusLine();
     ImGui::EndGroup();
 
-    DrawStatusLine();
     ImGui::End();
 }
 
