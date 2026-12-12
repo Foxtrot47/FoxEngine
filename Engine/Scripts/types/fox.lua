@@ -218,6 +218,7 @@ function fox.Actor:is_a(class) end
 ---@field step number? Editor drag speed.
 ---@field tooltip string?
 ---@field options string[]? Allowed values of an enum property.
+---@field extensions string[]? Optional filename suffixes for the editor file picker (file properties only).
 
 ---Script property types and their Lua values.
 ---@alias fox.PropertyType
@@ -230,6 +231,7 @@ function fox.Actor:is_a(class) end
 ---| "enum" # string from options
 ---| "entity" # fox.Entity or nil
 ---| "scene" # scene path string
+---| "file" # project-relative file path string
 
 ---Unit tests for *_test.lua files, run headless by `FoxProject test`.
 ---```lua

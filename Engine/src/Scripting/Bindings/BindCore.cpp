@@ -266,10 +266,12 @@ void BindCore(ScriptApi& api, ScriptContext& ctx)
         { "step", "number?", "Editor drag speed." },
         { "tooltip", "string?", "" },
         { "options", "string[]?", "Allowed values of an enum property." },
+        { "extensions", "string[]?", "Optional filename suffixes for the editor file picker (file properties only)." },
     };
     api.DocAlias("fox.PropertyType", "Script property types and their Lua values.",
         { "\"number\"", "\"integer\"", "\"boolean\"", "\"string\"", "\"vec3\"", "\"color\" # fox.Vec3 with rgb in 0..1",
-          "\"enum\" # string from options", "\"entity\" # fox.Entity or nil", "\"scene\" # scene path string" });
+          "\"enum\" # string from options", "\"entity\" # fox.Entity or nil", "\"scene\" # scene path string",
+          "\"file\" # project-relative file path string" });
 
     api.Module("test",
         "Unit tests for *_test.lua files, run headless by `FoxProject test`.\n"

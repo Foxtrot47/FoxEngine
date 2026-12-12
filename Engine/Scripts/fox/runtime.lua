@@ -72,11 +72,11 @@ local CLASS_MT = { __index = Script }
 
 local PROPERTY_TYPES = {
     number = true, integer = true, boolean = true, string = true, vec3 = true,
-    color = true, enum = true, entity = true, scene = true,
+    color = true, enum = true, entity = true, scene = true, file = true,
 }
 local SPEC_KEYS = {
     name = true, type = true, default = true, min = true, max = true,
-    step = true, tooltip = true, options = true,
+    step = true, tooltip = true, options = true, extensions = true,
 }
 local RESERVED = { entity = true, transform = true, enabled = true }
 
@@ -101,7 +101,7 @@ local function coerce(spec, value)
         if type(value) == "number" and value == math.floor(value) then return true, math.tointeger(value) end
     elseif kind == "boolean" then
         if type(value) == "boolean" then return true, value end
-    elseif kind == "string" or kind == "scene" then
+    elseif kind == "string" or kind == "scene" or kind == "file" then
         if type(value) == "string" then return true, value end
     elseif kind == "vec3" or kind == "color" then
         if is_vec3(value) then return true, copy_value(value) end
@@ -127,7 +127,7 @@ local function default_for(spec)
     local kind = spec.type
     if kind == "number" or kind == "integer" then return 0 end
     if kind == "boolean" then return false end
-    if kind == "string" or kind == "scene" then return "" end
+    if kind == "string" or kind == "scene" or kind == "file" then return "" end
     if kind == "vec3" then return vec3(0, 0, 0) end
     if kind == "color" then return vec3(1, 1, 1) end
     if kind == "enum" then return spec.options[1] end
@@ -142,7 +142,7 @@ local function normalize_property(spec, index, names, api)
     if type(spec) ~= "table" then fail(where .. " must be a table { name = ..., type = ... }") end
     for key in pairs(spec) do
         if not SPEC_KEYS[key] then
-            fail(string.format("%s: unknown key '%s' (allowed: name, type, default, min, max, step, tooltip, options)",
+            fail(string.format("%s: unknown key '%s' (allowed: name, type, default, min, max, step, tooltip, options, extensions)",
                 where, tostring(key)))
         end
     end
@@ -155,7 +155,7 @@ local function normalize_property(spec, index, names, api)
     if names[name] then fail(where .. " is declared twice") end
     names[name] = true
     if not PROPERTY_TYPES[spec.type] then
-        fail(string.format("%s: unknown type '%s' (number, integer, boolean, string, vec3, color, enum, entity, scene)",
+        fail(string.format("%s: unknown type '%s' (number, integer, boolean, string, vec3, color, enum, entity, scene, file)",
             where, tostring(spec.type)))
     end
 
@@ -175,6 +175,22 @@ local function normalize_property(spec, index, names, api)
         end
     elseif spec.options ~= nil then
         fail(where .. ": options only apply to enum properties")
+    end
+    if spec.type == "file" then
+        if spec.extensions ~= nil then
+            if type(spec.extensions) ~= "table" or #spec.extensions == 0 then
+                fail(where .. ": extensions must be a non-empty list of strings")
+            end
+            out.extensions = {}
+            for i, ext in ipairs(spec.extensions) do
+                if type(ext) ~= "string" or ext == "" then
+                    fail(string.format("%s: extension #%d must be a non-empty string", where, i))
+                end
+                out.extensions[i] = ext
+            end
+        end
+    elseif spec.extensions ~= nil then
+        fail(where .. ": extensions only apply to file properties")
     end
 
     if spec.default == nil then

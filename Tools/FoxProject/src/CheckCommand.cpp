@@ -115,6 +115,17 @@ std::string ValidatePropertyValue(const SE::ScriptPropertyInfo& property, const 
             return "scene '" + path + "' does not exist";
         return {};
     }
+    if (type == "file")
+    {
+        if (!value.is_string())
+            return Expected("a file path (string)", value);
+        const std::string path = NormalizePath(value.get<std::string>());
+        if (path.empty())
+            return {};
+        if (!IsRegularFile(path))
+            return "file '" + path + "' does not exist";
+        return {};
+    }
     // A type this tool does not know yet: the runtime validates it at play time.
     return {};
 }
@@ -194,7 +205,8 @@ std::vector<std::string> ScenesToCheck(const SE::ProjectSettings& project)
 }
 
 void CheckEntityBehaviour(const SceneCheck& scene, ScriptChecker& checker, CheckReport& report,
-                          std::set<std::string>& referencedScenes)
+                          std::set<std::string>& referencedScenes,
+                          std::set<std::string>& referencedFiles)
 {
     const auto error = [&](const std::string& where, const std::string& message) {
         PrintDiagnostic(Severity::Error, scene.path, where + ": " + message);
@@ -235,6 +247,8 @@ void CheckEntityBehaviour(const SceneCheck& scene, ScriptChecker& checker, Check
                 error(where, problem);
             else if (property->type == "scene" && value.is_string() && !value.get<std::string>().empty())
                 referencedScenes.insert(NormalizePath(value.get<std::string>()));
+            else if (property->type == "file" && value.is_string() && !value.get<std::string>().empty())
+                referencedFiles.insert(NormalizePath(value.get<std::string>()));
         }
     };
 
@@ -374,6 +388,7 @@ CheckReport RunCheck(ToolContext& context)
 
     // (c) scenes
     std::set<std::string> referencedScenes;
+    std::set<std::string> referencedFiles;
     for (const SceneCheck& scene : scenes)
     {
         if (!scene.exists)
@@ -393,14 +408,20 @@ CheckReport RunCheck(ToolContext& context)
         // Entity indices match the JSON only when every entity parsed; the
         // loader errors above already fail the check otherwise.
         if (scriptsRunning && scene.result.Succeeded())
-            CheckEntityBehaviour(scene, checker, report, referencedScenes);
+            CheckEntityBehaviour(scene, checker, report, referencedScenes, referencedFiles);
     }
     for (const auto& entry : checker.Descriptions())
         for (const SE::ScriptPropertyInfo& property : entry.second.properties)
-            if (property.type == "scene" && property.defaultValue.is_string() &&
-                !property.defaultValue.get<std::string>().empty())
-                referencedScenes.insert(NormalizePath(property.defaultValue.get<std::string>()));
+            if (property.defaultValue.is_string() && !property.defaultValue.get<std::string>().empty())
+            {
+                const std::string normalized = NormalizePath(property.defaultValue.get<std::string>());
+                if (property.type == "scene")
+                    referencedScenes.insert(normalized);
+                else if (property.type == "file")
+                    referencedFiles.insert(normalized);
+            }
     report.referencedScenes.assign(referencedScenes.begin(), referencedScenes.end());
+    report.referencedFiles.assign(referencedFiles.begin(), referencedFiles.end());
     scripts.Stop();
 
     // (d) generated API reference

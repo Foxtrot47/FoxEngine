@@ -1888,18 +1888,21 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
             info.max = OptionalNumber(spec, "max");
             info.step = OptionalNumber(spec, "step");
             info.tooltip = RawString(spec, "tooltip");
-            const sol::object options = spec.raw_get<sol::object>("options");
-            if (options.get_type() == sol::type::table)
-            {
-                const sol::table optionList = options.as<sol::table>();
-                for (int option = 1;; ++option)
+            auto readStringArray = [&](const char* key, std::vector<std::string>& out) {
+                const sol::object arr = spec.raw_get<sol::object>(key);
+                if (arr.get_type() != sol::type::table)
+                    return;
+                const sol::table listTable = arr.as<sol::table>();
+                for (int i = 1;; ++i)
                 {
-                    const sol::object value = optionList.raw_get<sol::object>(option);
+                    const sol::object value = listTable.raw_get<sol::object>(i);
                     if (value.get_type() != sol::type::string)
                         break;
-                    info.options.push_back(value.as<std::string>());
+                    out.push_back(value.as<std::string>());
                 }
-            }
+            };
+            readStringArray("options", info.options);
+            readStringArray("extensions", info.extensions);
             description.properties.push_back(std::move(info));
         }
         description.ok = true;

@@ -615,6 +615,8 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
         collector.AddScene(scene, SE::Project::k_fileName);
     for (const std::string& scene : report.referencedScenes)
         collector.AddScene(scene, SE::Project::k_fileName);
+    for (const std::string& file : report.referencedFiles)
+        collector.AddScriptLiteral(file, SE::Project::k_fileName);
     for (const std::string& path : scripts)
         if (EndsWith(path, ".lua"))
             collector.ScanScriptLiterals(path);

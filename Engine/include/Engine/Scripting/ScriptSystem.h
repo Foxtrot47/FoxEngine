@@ -65,13 +65,14 @@ struct ScriptEvalResult
 struct ScriptPropertyInfo
 {
     std::string name;
-    std::string type;            // number|integer|boolean|string|vec3|color|enum|entity|scene
+    std::string type;            // number|integer|boolean|string|vec3|color|enum|entity|scene|file
     nlohmann::json defaultValue; // vec3/color as [x, y, z]; entity/no default as null
     std::optional<double> min;
     std::optional<double> max;
     std::optional<double> step;
     std::string tooltip;
-    std::vector<std::string> options; // enum values
+    std::vector<std::string> options;    // enum values
+    std::vector<std::string> extensions; // file picker suffixes (e.g. ".json", "vehicle.json")
 };
 
 struct ScriptDescription

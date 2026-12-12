@@ -115,6 +115,8 @@ struct CheckReport
     size_t warnings = 0;
     // Scenes named by scene-typed script property overrides and defaults.
     std::vector<std::string> referencedScenes;
+    // Files named by file-typed script property overrides and defaults.
+    std::vector<std::string> referencedFiles;
 };
 
 // Runs every check and prints diagnostics plus the summary line.

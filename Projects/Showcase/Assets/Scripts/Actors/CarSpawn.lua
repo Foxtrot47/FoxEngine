@@ -31,7 +31,8 @@ local CarSpawn = fox.actor {
           collision = false, cast_shadows = false },
     },
     properties = {
-        { name = "vehicle", type = "string",
+        { name = "vehicle", type = "file",
+          extensions = { "vehicle.json" },
           default = "Assets/Vehicles/Porsche911GT3R/vehicle.json",
           tooltip = "Vehicle definition (physics plus the visual mesh block)." },
         { name = "camera_distance", type = "number", default = 4.5, min = 4, max = 6,
