@@ -16,9 +16,9 @@ class EnvironmentLighting;
 inline constexpr uint32_t k_maxReflectionProbes = 8;
 
 // Box-projected reflection probes. Each probe captures the scene into a 128^2 HDR
-// cube, which is resampled to a 256x128 equirect and GGX-prefiltered into one slice
-// of a Texture2DArray (8 slices, 8 mips). Basic.hlsl blends the slices over the
-// global specular IBL by probe weight (t28, ReflectionProbeCB b9).
+// cube, which is resampled to a 256x128 equirect, convolved into a 64x32 diffuse
+// irradiance slice (t8) and GGX-prefiltered into a 256x128x8 specular slice (t28).
+// Basic.hlsl blends both over the global IBL by probe weight (ReflectionProbeCB b9).
 class ReflectionProbes
 {
 public:
@@ -29,10 +29,12 @@ public:
         float             blendDistance = 5.0f;
     };
 
-    static constexpr uint32_t k_faceSize = 128;
-    static constexpr uint32_t k_width    = 256;
-    static constexpr uint32_t k_height   = 128;
-    static constexpr uint32_t k_mipCount = 8;
+    static constexpr uint32_t k_faceSize   = 128;
+    static constexpr uint32_t k_width      = 256;
+    static constexpr uint32_t k_height     = 128;
+    static constexpr uint32_t k_mipCount   = 8;
+    static constexpr uint32_t k_irradWidth = 64;
+    static constexpr uint32_t k_irradHeight = 32;
 
     bool Init(ID3D11Device* device, ShaderLibrary& shaders);
 
@@ -76,6 +78,9 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Texture2D>          m_arrayTex;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_arraySRV;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView>   m_arrayRTVs[k_maxReflectionProbes][k_mipCount];
+    Microsoft::WRL::ComPtr<ID3D11Texture2D>          m_irradianceTex;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_irradianceSRV;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView>   m_irradianceRTVs[k_maxReflectionProbes];
 
     const ShaderPermutation*                   m_toEquirectPerm = nullptr;
     FullscreenQuad                             m_quad;

@@ -89,6 +89,31 @@ bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
                 return false;
         }
 
+    // Diffuse irradiance probe array: one 64x32 slice per probe.
+    D3D11_TEXTURE2D_DESC id = {};
+    id.Width            = k_irradWidth;
+    id.Height           = k_irradHeight;
+    id.MipLevels        = 1;
+    id.ArraySize        = k_maxReflectionProbes;
+    id.Format           = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    id.SampleDesc.Count = 1;
+    id.Usage            = D3D11_USAGE_DEFAULT;
+    id.BindFlags        = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(device->CreateTexture2D(&id, nullptr, &m_irradianceTex)) ||
+        FAILED(device->CreateShaderResourceView(m_irradianceTex.Get(), nullptr, &m_irradianceSRV)))
+        return false;
+    for (uint32_t slice = 0; slice < k_maxReflectionProbes; ++slice)
+    {
+        D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+        rd.Format                         = id.Format;
+        rd.ViewDimension                  = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+        rd.Texture2DArray.FirstArraySlice = slice;
+        rd.Texture2DArray.ArraySize       = 1;
+        if (FAILED(device->CreateRenderTargetView(m_irradianceTex.Get(), &rd,
+                                                  &m_irradianceRTVs[slice])))
+            return false;
+    }
+
     D3D11_SAMPLER_DESC sd = {};
     sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -108,8 +133,9 @@ void ReflectionProbes::SetProbes(const std::vector<Probe>& probes)
 
 void ReflectionProbes::BeginFace(ID3D11DeviceContext* ctx, int face)
 {
-    // The probe array may still be bound as t28 from the previous frame.
+    // The probe arrays may still be bound as t8/t28 from the previous frame.
     ID3D11ShaderResourceView* nullSRV = nullptr;
+    ctx->PSSetShaderResources(8, 1, &nullSRV);
     ctx->PSSetShaderResources(28, 1, &nullSRV);
 
     ID3D11RenderTargetView* rtv = m_cubeRTV[face].Get();
@@ -129,6 +155,7 @@ void ReflectionProbes::ResolveProbe(ID3D11DeviceContext* ctx, uint32_t probe,
 {
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     ID3D11ShaderResourceView* nullSRV = nullptr;
+    ctx->PSSetShaderResources(8, 1, &nullSRV);
     ctx->PSSetShaderResources(28, 1, &nullSRV);
 
     m_equirectRT.Begin(ctx);
@@ -139,6 +166,8 @@ void ReflectionProbes::ResolveProbe(ID3D11DeviceContext* ctx, uint32_t probe,
     m_equirectRT.End(ctx);
     m_equirectRT.GenerateMips(ctx);
 
+    environment.FilterIrradiance(ctx, m_equirectRT.GetSRV(), m_irradianceRTVs[probe].Get(),
+                                 k_irradWidth, k_irradHeight);
     environment.FilterSpecular(ctx, m_equirectRT.GetSRV(), m_arrayRTVs[probe],
                                k_width, k_height, k_mipCount);
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
@@ -157,8 +186,10 @@ void ReflectionProbes::Bind(ID3D11DeviceContext* ctx, bool withProbes, float rad
     data.info = { static_cast<float>(count), static_cast<float>(k_mipCount), radianceScale, 0.0f };
     m_cb.Update(ctx, data);
     m_cb.BindPS(ctx, 9);
-    ID3D11ShaderResourceView* srv = count > 0 ? m_arraySRV.Get() : nullptr;
-    ctx->PSSetShaderResources(28, 1, &srv);
+    ID3D11ShaderResourceView* specSRV = count > 0 ? m_arraySRV.Get() : nullptr;
+    ID3D11ShaderResourceView* irrSRV  = count > 0 ? m_irradianceSRV.Get() : nullptr;
+    ctx->PSSetShaderResources(8, 1, &irrSRV);
+    ctx->PSSetShaderResources(28, 1, &specSRV);
 }
 
 } // namespace SE
