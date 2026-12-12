@@ -941,8 +941,9 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     }
     if (DebugLightMode > 0.5f) shadow = 1.0f;
 
-    // IBL ambient, darkened by baked occlusion (never the direct light terms; SSAO
-    // multiplies the whole image afterwards, so the two combine by product).
+    // IBL ambient, darkened by baked occlusion (never the direct light terms; GTAO
+    // multiplies the image afterwards, weighted down where the sun lights the pixel,
+    // so the two combine by product).
     float ao = 1.0f;
     if (SlotFlags.x > 0.5f)
     {
@@ -1078,8 +1079,9 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         color += emissive * EmissiveColor * (EmissiveIntensity * selfLit);
     }
 
-    // Store view-space normal (xyz) for SSAO/ContactShadows and direct-sun luminance
-    // fraction (w) so ContactShadows only attenuates direct sun light.
+    // Store view-space normal (xyz) for GTAO/ContactShadows and direct-sun luminance
+    // fraction (w) so ContactShadows only attenuates direct sun light and GTAO keeps
+    // less of its occlusion where the sun lights the pixel.
     float3 viewN = normalize(mul(N, (float3x3)View));
     static const float3 LUMA = float3(0.2126f, 0.7152f, 0.0722f);
     float sunFrac = saturate(dot(sunDirect, LUMA) / max(dot(color, LUMA), 1e-4f));

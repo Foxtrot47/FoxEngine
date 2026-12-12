@@ -164,7 +164,7 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
 
     // Alpha blend state for transparent materials: blend only HDR color (RT0) and
     // leave normal/roughness (RT1) and velocity (RT2) owned by the opaque scene
-    // behind the glass so SSAO, TAA/FSR and motion blur see through it.
+    // behind the glass so GTAO, TAA/FSR and motion blur see through it.
     {
         D3D11_BLEND_DESC bd = {};
         bd.IndependentBlendEnable                = TRUE;
@@ -182,7 +182,7 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
     }
 
     // Depth-test without depth writes for transparent materials so post-process
-    // passes (SSAO, volumetric fog, TAA/FSR, motion blur) read opaque depth behind them.
+    // passes (GTAO, volumetric fog, TAA/FSR, motion blur) read opaque depth behind them.
     {
         D3D11_DEPTH_STENCIL_DESC dsd = {};
         dsd.DepthEnable    = TRUE;

@@ -91,7 +91,7 @@ void DrawShadingMenu(SE::ForwardPipeline& pipeline)
     }
     Widgets::MenuSeparator();
     Widgets::MenuHint("Viewport only; scene materials are unchanged.", 210.0f);
-    Widgets::MenuHint("Orthographic: perspective-only fog, SSAO and FSR omitted.", 210.0f);
+    Widgets::MenuHint("Orthographic: perspective-only fog, AO and FSR omitted.", 210.0f);
     Widgets::EndMenu();
 }
 

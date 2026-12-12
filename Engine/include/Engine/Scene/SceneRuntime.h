@@ -32,6 +32,7 @@
 #include "Engine/Renderer/MirrorRenderer.h"
 #include "Engine/Renderer/ReflectionProbes.h"
 #include "Engine/Renderer/RenderTarget.h"
+#include "Engine/Renderer/GTAO.h"
 #include "Engine/Renderer/SSAO.h"
 #include "Engine/Renderer/SkyboxRenderer.h"
 #include "Engine/Renderer/ProceduralSky.h"
@@ -128,7 +129,7 @@ public:
     void UpdateAudio(float frameDt);
     // Shadow passes + forward PBR pass + particles into the internal HDR RT.
     void Render(float aspect);
-    // SSAO -> fog -> FSR/TAA -> bloom -> tonemap (-> FXAA). bindOutput must
+    // AO (SSAO or GTAO) -> fog -> FSR/TAA -> bloom -> tonemap (-> FXAA). bindOutput must
     // bind the final destination RTV (back buffer or an offscreen target).
     void PostProcess(uint32_t outputWidth, uint32_t outputHeight, float frameDt,
                      const std::function<void()>& bindOutput);
@@ -138,7 +139,7 @@ public:
     DirectX::XMMATRIX GetProj() const { return m_cachedProj; }
 
     // Smoothed GPU milliseconds per render scope (shadows, planar, probes, forward,
-    // ssao, fog, temporal, motion_blur, bloom, tonemap), from Render to PostProcess.
+    // ao, fog, temporal, motion_blur, bloom, tonemap), from Render to PostProcess.
     const std::vector<std::pair<const char*, float>>& GetGpuTimings() const
     {
         return m_gpuProfiler.GetTimings();
@@ -416,7 +417,12 @@ public:
     ContactShadows         contactShadows;
     ToneMap                toneMap;
     Bloom                  bloom;
+    // Ambient occlusion: one technique runs when aoEnabled (not saved with the level).
+    enum class AOTechnique { SSAO, GTAO };
+    bool                   aoEnabled   = true;
+    AOTechnique            aoTechnique = AOTechnique::GTAO;
     SSAO                   ssao;
+    GTAO                   gtao;
     VolumetricFog          volFog;
     FXAA                   fxaa;
     TAA                    taa;
@@ -659,7 +665,7 @@ private:
     enum GpuScope : uint32_t
     {
         GpuShadows, GpuPlanar, GpuMirrors, GpuProbes, GpuForward, GpuContactShadows,
-        GpuSsao, GpuFog, GpuTemporal, GpuMotionBlur, GpuBloom, GpuTonemap
+        GpuAo, GpuFog, GpuTemporal, GpuMotionBlur, GpuBloom, GpuTonemap
     };
     GpuProfiler       m_gpuProfiler;
     uint32_t          m_shadowDrawCalls       = 0; // this frame's shadow draws

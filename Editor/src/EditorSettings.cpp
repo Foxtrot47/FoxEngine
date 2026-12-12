@@ -235,18 +235,43 @@ void DrawMotionBlurCategory(SE::SceneRuntime& scene)
     PG::EndCategory();
 }
 
-void DrawSsaoCategory(SE::SceneRuntime& scene)
+void DrawAoCategory(SE::SceneRuntime& scene)
 {
-    // Not saved with the level: the SSAO class defaults apply.
-    static const SE::SSAO d{};
+    // Not saved with the level: the class defaults apply.
+    static const SE::GTAO d{};
+    static const SE::SSAO ds{};
+    auto& gtao = scene.gtao;
     auto& ssao = scene.ssao;
-    if (PG::BeginCategory("Ambient Occlusion", { ICON_MD_BLUR_ON, "SSAO" }))
+    using Technique = SE::SceneRuntime::AOTechnique;
+    if (PG::BeginCategory("Ambient Occlusion", { ICON_MD_BLUR_ON, "GTAO / SSAO" }))
     {
-        PG::Bool("Enabled", ssao.enabled, d.enabled);
-        ImGui::BeginDisabled(!ssao.enabled);
-        PG::Slider("Radius", ssao.radius, d.radius, 0.01f, 5.0f, "%.2f");
-        PG::Slider("Bias", ssao.bias, d.bias, 0.001f, 0.1f, "%.3f");
-        PG::Slider("Power", ssao.power, d.power, 0.5f, 8.0f, "%.1f");
+        PG::Bool("Enabled", scene.aoEnabled, true);
+        ImGui::BeginDisabled(!scene.aoEnabled);
+        int technique = static_cast<int>(scene.aoTechnique);
+        const char* techniques[] = { "SSAO", "GTAO" };
+        if (PG::Combo("Technique", technique, static_cast<int>(Technique::GTAO), techniques,
+                      IM_ARRAYSIZE(techniques)))
+            scene.aoTechnique = static_cast<Technique>(technique);
+        if (scene.aoTechnique == Technique::SSAO)
+        {
+            PG::Slider("Radius", ssao.radius, ds.radius, 0.01f, 5.0f, "%.2f");
+            PG::Slider("Bias", ssao.bias, ds.bias, 0.001f, 0.1f, "%.3f");
+            PG::Slider("Power", ssao.power, ds.power, 0.5f, 8.0f, "%.1f");
+        }
+        else
+        {
+            PG::Slider("Radius", gtao.radius, d.radius, 0.05f, 5.0f, "%.2f m");
+            PG::Slider("Falloff", gtao.falloff, d.falloff, 0.05f, 1.0f, "%.2f");
+            PG::Slider("Power", gtao.power, d.power, 0.5f, 4.0f, "%.2f");
+            PG::SliderInt("Slices", gtao.slices, d.slices, 1, 4);
+            PG::SliderInt("Steps", gtao.steps, d.steps, 2, 8);
+            PG::Slider("Thin Occluders", gtao.thinOccluder, d.thinOccluder, 0.0f, 0.7f, "%.2f");
+            PG::SliderInt("Temporal Frames", gtao.temporalFrames, d.temporalFrames, 1, 32,
+                          "History length of the temporal accumulation (1 = off).");
+            PG::SliderInt("Denoise Passes", gtao.denoisePasses, d.denoisePasses, 0, 3);
+            PG::Slider("Direct Light AO", gtao.directLightAO, d.directLightAO, 0.0f, 1.0f, "%.2f");
+            PG::Slider("Bounce Albedo", gtao.bounceAlbedo, d.bounceAlbedo, 0.0f, 0.95f, "%.2f");
+        }
         ImGui::EndDisabled();
     }
     PG::EndCategory();
@@ -349,7 +374,7 @@ void DrawWorldProps(SE::SceneRuntime& scene, uint32_t outWidth, uint32_t outHeig
     DrawColorGradingCategory(scene);
     DrawBloomCategory(scene);
     DrawMotionBlurCategory(scene);
-    DrawSsaoCategory(scene);
+    DrawAoCategory(scene);
     DrawFogCategory(scene);
     DrawTemporalAACategory(scene, outWidth, outHeight);
     DrawFxaaCategory(scene);

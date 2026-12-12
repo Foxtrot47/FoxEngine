@@ -30,7 +30,6 @@ public:
                ID3D11ShaderResourceView* normalSRV,
                DirectX::XMMATRIX proj);
 
-    bool  enabled = true;
     float radius  = 0.5f;   // sampling radius in view-space units
     float bias    = 0.025f; // depth bias to prevent self-occlusion
     float power   = 2.0f;   // AO contrast power

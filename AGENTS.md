@@ -38,7 +38,7 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no n
 1. `ForwardPipeline::Begin()` → caches view/proj, extracts frustum
 2. `SubmitMesh()` → frustum cull the mesh, then each submesh's own AABB; push one queue item per visible submesh (sort depth = its bounds centre)
 3. `Flush()` → opaque/cutout submeshes submitted ≥ 4 times with identical GPU bindings (same mesh, submesh, MaterialCB bytes, textures, alpha mode, permutation) draw first as one `DrawIndexedInstanced` each (transforms in VS t29); the rest sort (opaque front-to-back, transparent back-to-front), bind per-draw state, draw. Shadow passes cull mesh then submesh AABBs via `ShadowBatcher` (instanced opaque 12 B/vert position-only `PS = nullptr` fast-Z, then two-sided cutout/billboard)
-4. Post-process chain: **Contact Shadows → SSAO → Volumetric Fog → TAA/FSR → Motion Blur → Bloom → FXAA → ToneMap → Present**
+4. Post-process chain: **Contact Shadows → GTAO/SSAO → Volumetric Fog → TAA/FSR → Motion Blur → Bloom → FXAA → ToneMap → Present**
 
 ### Key Classes
 
@@ -58,7 +58,8 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no n
 | `ToneMap` | Reinhard/ACES, GPU histogram auto-exposure in absolute EV100 (`AutoExposure.hlsl`; on by default, `exposure` is then a bias; scene radiance → cd/m² through `ToneMap::k_nitsPerUnit`, the sun-intensity-2.6 = 100,000 lux convention; metered before bloom as the mean of the 50th–95th percentile band, depth-weighted so geometry within ~1.2 m of the camera, such as a cockpit, barely counts; clamped to level `toneMapping.minEV100`/`maxEV100` (default −5/20: the eye adapts down to a moonlit night, anything darker goes darker); exposes to mid grey plus a compensation curve over EV100, level `toneMapping.exposureCurve` `[[ev100, ev], ...]` (≤ 8 points, default based on 0.75 × Krawczyk et al. 2005's key value, darkened below EV100 6: −0.4 on a night street at EV100 8, −4.0 under full moonlight at −3); `toneMapping.autoExposure: false` for a fixed `exposure`). Pre-exposure: `ToneMap::BeginFrame` returns this frame's P (the read-back exposure); every HDR writer (Basic, sky, particles, fog) outputs radiance × P so physical night radiance stays in half-float range; the procedural sky and IBL maps are stored at their own scale (`EnvironmentLighting::GetStorageScale`, rebuilt beyond 3 stops of drift), probes at their capture P, TAA/FSR rescale history by P; the meter and tone map divide P back out. Self-lit content (emissive, sun/moon discs, unlit particles) uses `ToneMap::SelfLitScale`: above the exposure of EV100 12 only (P / ref)^weight of the extra exposure applies (emissive weight 0.1 by default, `meshRenderer.emissiveExposureWeight`), so lamps stay lamps on a dark frame; stars stay physical (× P) so they track the sky through adaptation. Low-light Purkinje shift by EV100 (`purkinje` default 0.6) |
 | `EnvironmentLighting` | Exact cosine-convolved irradiance (with average luminance readback), filtered-importance-sampled GGX specular IBL, BRDF LUT; shares `skyIntensity` & `skyRotation` with `SkyboxRenderer` |
 | `ReflectionProbes` | Box-projected reflection probes from level `settings.reflectionProbes` (max 8): 128² HDR cube capture at load or on editor Recapture (under the procedural sky also every 5° of sun movement, scaled in between by the global sky's brightness change since the capture), equirect + GGX prefilter into a probe array (b9, t28) |
-| `SSAO` | Hemisphere sampling, bilateral blur, multiply composite |
+| `SSAO` | Legacy hemisphere-sampling AO with bilateral blur, kept as the alternative technique |
+| `GTAO` | Ground-truth AO (Jimenez 2016, after XeGTAO): view-Z mip chain, 2-slice horizon search with Hilbert/R2 spatio-temporal noise and an analytic cosine-weighted arc integral, temporal accumulation (linear unclamped visibility, reprojected through the velocity RT with the TAA/FSR jitter delta and a Catmull-Rom fetch, depth-rejected in the previous camera space and neighbourhood-clipped; `temporalFrames`, 1 = off; contrast power applied after accumulation), edge-aware 3×3 denoise (0–3 passes, default 1), multi-bounce, multiply composite weighted down where the sun lights the pixel (normal RT alpha; `directLightAO`); noise rotates every frame; `SceneRuntime::aoEnabled` / `aoTechnique` (editor dropdown SSAO/GTAO, default GTAO), `ssao` and `gtao` settings are not saved with the level; Lua `fox.graphics.ambient_occlusion` toggles AO |
 | `FXAA` | Post-process anti-aliasing |
 | `ParticleSystem` | GPU compute emit/update, billboard render, flipbook atlas, soft particles |
 | `ShaderLibrary` | Compile + cache shader permutations |
@@ -217,7 +218,7 @@ Gameplay loop: edit the script → `FoxProject check` → `FoxProject test` → 
 1. **One milestone at a time.** Compile, run in test scene, commit before starting next.
 2. **Test project is canonical.** `Projects/Showcase/project.json` + its `Assets/Scenes/showcase.json`, run by FoxPlayer and editor Play mode, are the live integration target. Wire everything into it; gameplay belongs in Lua scripts, not in `Player/`.
 3. **No premature abstraction.** Refactor only when duplication actually hurts (3+ occurrences).
-4. **Commit format**: Follow Conventional Commits v1.0.0 (e.g., `feat(renderer): add SSAO pass`).
+4. **Commit format**: Follow Conventional Commits v1.0.0 (e.g., `feat(renderer): add GTAO pass`).
 5. **Dependencies are additive.** Add via vcpkg or `ThirdParty/`. Never inline library source.
 6. **Platform**: Windows 10+ x64 only. No cross-platform layers.
 7. **Debug-first**: Default config is Debug. RelWithDebInfo for profiling.
@@ -243,7 +244,7 @@ Created as `R32_TYPELESS` with DSV view (`D32_FLOAT`) and SRV view (`R32_FLOAT`)
 - Auto-detected from glTF metadata or Assimp opacity texture; scene JSON `alphaCutoff` override
 
 ### Post-Process SRV/RTV Hazard Prevention
-When a pass needs to both read and write the same RT (e.g., SSAO apply), use a multiply blend state to avoid binding the same texture as both SRV and RTV simultaneously.
+When a pass needs to both read and write the same RT (e.g. GTAO apply), use a multiply blend state to avoid binding the same texture as both SRV and RTV simultaneously.
 
 ### GPU Particle System
 - **Compute shaders** for emit/update/reset — fully GPU-driven, no CPU readback

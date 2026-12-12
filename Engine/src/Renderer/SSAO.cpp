@@ -166,8 +166,6 @@ void SSAO::Apply(ID3D11DeviceContext* ctx,
                  ID3D11ShaderResourceView* normalSRV,
                  XMMATRIX proj)
 {
-    if (!enabled) return;
-
     XMMATRIX invProj = XMMatrixInverse(nullptr, proj);
 
     // Update SSAO constant buffer

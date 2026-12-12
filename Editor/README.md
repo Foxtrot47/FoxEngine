@@ -207,7 +207,7 @@ the swap-chain size as its display size when the client area is 0x0.
 cascades, point faces and spot pass), `planar_draw_calls`, `culled` (mesh and
 submesh frustum rejects), `instanced_draws`/`instanced_items` (forward-pass
 instanced draws and the submeshes they cover), `gpu_ms` (object of smoothed GPU
-milliseconds per scope: `shadows`, `planar`, `probes`, `forward`, `ssao`, `fog`,
+milliseconds per scope: `shadows`, `planar`, `probes`, `forward`, `ao`, `fog`,
 `temporal`, `motion_blur`, `bloom`, `tonemap`, plus `frame` for Render through
 PostProcess; timestamps read a few frames late), `exposure` (auto-exposure
 `metered_ev100`, `adapted_ev100`, `compensation_ev` and the applied `exposure`
@@ -217,7 +217,7 @@ GPU times included.
 
 ## Rendering limits
 
-Orthographic views skip perspective-only SSAO, volumetric fog and FSR rather than
+Orthographic views skip perspective-only AO, volumetric fog and FSR rather than
 reconstructing incorrect rays/depth. Returning to perspective restores their
 existing enabled settings. Shadow cascades fit parallel orthographic slices.
 Unlit and Wireframe omit lighting post-effects; tone mapping/grading still apply.

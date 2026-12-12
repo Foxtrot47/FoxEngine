@@ -1,6 +1,6 @@
 // Fullscreen quad passthrough shader.
 // Draws a full-screen triangle pair and samples texture t0.
-// Used as the basis for all post-process passes (HDR, bloom, SSAO, etc.).
+// Used as the basis for all post-process passes (HDR, bloom, GTAO, etc.).
 
 Texture2D    g_source  : register(t0);
 SamplerState g_sampler : register(s0);

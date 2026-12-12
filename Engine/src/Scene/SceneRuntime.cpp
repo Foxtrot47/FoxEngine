@@ -199,9 +199,10 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!m_reflectionProbes.Init(device, shaders)) return false;
     // Order matches GpuScope; timings are optional (a failure only logs).
     m_gpuProfiler.Init(device, { "shadows", "planar", "mirrors", "probes", "forward",
-                                 "contact_shadows", "ssao", "fog",
+                                 "contact_shadows", "ao", "fog",
                                  "temporal", "motion_blur", "bloom", "tonemap" });
     if (!ssao.Init(device, shaders, width, height)) return false;
+    if (!gtao.Init(device, shaders, width, height)) return false;
     if (!volFog.Init(device, shaders, width, height)) return false;
     if (!fxaa.Init(device, shaders)) return false;
 
@@ -1493,6 +1494,7 @@ void SceneRuntime::Render(float aspect)
         }
     }
     else
+    gtao.ResetHistory();
     {
         localShadowAtlas.ResetFrameState();
     }
@@ -2476,10 +2478,18 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
 
     // These effects currently reconstruct perspective rays. Utility ortho
     // views omit them rather than applying an incorrect depth interpretation.
-    if (ssao.enabled && litView && !camera->orthographic)
+    if (aoEnabled && litView && !camera->orthographic)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuSsao);
-        ssao.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_normalRT.GetSRV(), m_cachedProj);
+        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuAo);
+        if (aoTechnique == AOTechnique::SSAO)
+        {
+            ssao.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_normalRT.GetSRV(), m_cachedProj);
+        }
+        else
+        {
+            gtao.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_normalRT.GetSRV(), m_velocityRT.GetSRV(),
+                       m_cachedView, m_cachedProj, m_cutoutFrameIndex);
+        }
     }
 
     // Volumetric fog / god rays (in-scatter into hdrRT before bloom picks up shafts)
@@ -2687,3 +2697,4 @@ void SceneRuntime::ApplyTemporalJitter(XMMATRIX& proj)
 }
 
 } // namespace SE
+    gtao.Resize(dev, rw, rh);

@@ -62,7 +62,7 @@ bool InsideOutline(float2 p, uint count)
 struct PSOut
 {
     float4 color    : SV_TARGET0;
-    float4 normal   : SV_TARGET1;  // zero normal: no SSAO from the mirror surface
+    float4 normal   : SV_TARGET1;  // zero normal: no GTAO from the mirror surface
     float2 velocity : SV_TARGET2;
 };
 

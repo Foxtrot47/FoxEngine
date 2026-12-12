@@ -247,8 +247,10 @@ float3 SampleSpotScattering(float3 worldPos, float3 rayDir)
     if (cone <= 0.001f)
         return float3(0, 0, 0);
 
-    float rangeAtten = saturate(1.0f - dist / SpotRange);
-    rangeAtten *= rangeAtten;
+    // Same inverse-square falloff and range window as Basic.hlsl.
+    float rangeFrac  = dist / SpotRange;
+    float window     = saturate(1.0f - rangeFrac * rangeFrac * rangeFrac * rangeFrac);
+    float rangeAtten = window * window / max(dist * dist, 0.01f);
 
     float vis = SampleSpotVisibility(worldPos);
     float phase = PhaseHG(dot(normalize(SpotPosition - worldPos), rayDir), Anisotropy);
