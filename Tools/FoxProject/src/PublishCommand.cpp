@@ -207,6 +207,10 @@ public:
             if (visual.contains("steeringWheel"))
                 AddMesh(resolve(visual.at("steeringWheel").at("mesh").get<std::string>()),
                         { path, "/visual/steeringWheel/mesh", true });
+            if (root.contains("lamps"))
+                for (size_t i = 0; i < root.at("lamps").size(); ++i)
+                    AddMesh(resolve(root.at("lamps").at(i).at("mesh").get<std::string>()),
+                            { path, "/lamps/" + std::to_string(i) + "/mesh", true });
             if (root.contains("audio"))
                 AddVehicleSound(resolve(root.at("audio").get<std::string>()), path);
         }

@@ -26,7 +26,83 @@ struct VehicleVisual
     std::string                                      sound;         // FoxVehicleSound file; empty when absent
     std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // optional "cameras" block, vehicle space
     std::vector<SceneRuntime::VehicleMirrorDesc> mirrors; // optional "mirrors" list
+    std::vector<SceneRuntime::VehicleLightDesc> headlights; // optional "headlights" list
+    std::vector<SceneRuntime::VehicleLightDesc> taillights; // optional "taillights" list
+    std::vector<SceneRuntime::VehicleLampDesc>  lamps;      // optional "lamps" list
 };
+
+// Reads one list of spot lights ("headlights" or "taillights") from the definition: each entry
+// needs vehicle-space "position" and "direction"; the rest overrides `defaults`.
+bool ParseVehicleLights(const nlohmann::json& j, const char* key, const SceneRuntime::VehicleLightDesc& defaults,
+                        const std::string& path, std::vector<SceneRuntime::VehicleLightDesc>& out,
+                        std::string& error)
+{
+    if (!j.contains(key))
+        return true;
+    const std::string where = path + ": \"" + key + "\" ";
+    const auto& list = j.at(key);
+    if (!list.is_array())
+    {
+        error = where + "must be an array";
+        return false;
+    }
+    for (const auto& entry : list)
+    {
+        SceneRuntime::VehicleLightDesc light = defaults;
+        const auto& position  = entry.at("position");
+        const auto& direction = entry.at("direction");
+        if (!position.is_array() || position.size() != 3 ||
+            !direction.is_array() || direction.size() != 3)
+        {
+            error = where + "needs \"position\" [x, y, z] and \"direction\" [x, y, z] in vehicle space";
+            return false;
+        }
+        light.position = { position[0].get<float>(), position[1].get<float>(), position[2].get<float>() };
+        const DirectX::XMVECTOR dirV = DirectX::XMVectorSet(
+            direction[0].get<float>(), direction[1].get<float>(), direction[2].get<float>(), 0.0f);
+        if (DirectX::XMVectorGetX(DirectX::XMVector3Length(dirV)) < 1e-4f)
+        {
+            error = where + "needs a non-zero \"direction\"";
+            return false;
+        }
+        DirectX::XMStoreFloat3(&light.direction, DirectX::XMVector3Normalize(dirV));
+        if (entry.contains("color"))
+        {
+            const auto& c = entry.at("color");
+            if (!c.is_array() || c.size() != 3)
+            {
+                error = where + "\"color\" must be [r, g, b]";
+                return false;
+            }
+            light.color = { c[0].get<float>(), c[1].get<float>(), c[2].get<float>() };
+        }
+        light.intensity = entry.value("intensity", light.intensity);
+        light.range     = entry.value("range", light.range);
+        if (!(light.intensity >= 0.0f) || !(light.range > 0.0f))
+        {
+            error = where + "\"intensity\" must be >= 0 and \"range\" must be > 0";
+            return false;
+        }
+        light.innerAngle = entry.value("innerAngle", light.innerAngle);
+        light.outerAngle = entry.value("outerAngle", light.outerAngle);
+        // Half-angles from the beam axis; 90 or more is not a cone.
+        for (const float angle : { light.innerAngle, light.outerAngle })
+            if (!(angle >= 0.0f && angle < 90.0f))
+            {
+                error = where + "angles are measured from the beam axis and must be in [0, 90) degrees";
+                return false;
+            }
+        light.shadowBias = entry.value("shadowBias", light.shadowBias);
+        light.volumetricIntensity = entry.value("volumetricIntensity", light.volumetricIntensity);
+        if (!(light.volumetricIntensity >= 0.0f))
+        {
+            error = where + "\"volumetricIntensity\" must be >= 0";
+            return false;
+        }
+        out.push_back(light);
+    }
+    return true;
+}
 
 bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string& error)
 {
@@ -149,6 +225,70 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
                 mirror.resolution = (std::min)(2048u, (std::max)(64u, entry.value("resolution", mirror.resolution)));
                 out.mirrors.push_back(std::move(mirror));
             }
+        SceneRuntime::VehicleLightDesc tailDefaults;
+        tailDefaults.direction  = { 0.0f, -0.35f, -1.0f };
+        tailDefaults.color      = { 1.0f, 0.02f, 0.02f };
+        tailDefaults.intensity  = 0.01f;
+        tailDefaults.range      = 8.0f;
+        tailDefaults.innerAngle = 35.0f;
+        tailDefaults.outerAngle = 70.0f;
+        if (!ParseVehicleLights(j, "headlights", SceneRuntime::VehicleLightDesc{}, path, out.headlights, error) ||
+            !ParseVehicleLights(j, "taillights", tailDefaults, path, out.taillights, error))
+            return false;
+        if (j.contains("lamps"))
+        {
+            const auto& lamps = j.at("lamps");
+            const std::string where = path + ": \"lamps\" ";
+            if (!lamps.is_array() || lamps.size() > SceneRuntime::k_maxVehicleLamps)
+            {
+                error = where + "must be an array of at most " + std::to_string(SceneRuntime::k_maxVehicleLamps) + " entries";
+                return false;
+            }
+            for (const auto& entry : lamps)
+            {
+                SceneRuntime::VehicleLampDesc lamp;
+                const std::string role = entry.at("role").get<std::string>();
+                if (role == "head")
+                {
+                    lamp.role = SceneRuntime::VehicleLampRole::Head;
+                    lamp.offLevel = 0.15f; // LMU keeps the LED modules glowing with the headlights off
+                }
+                else if (role == "tail")
+                {
+                    lamp.role = SceneRuntime::VehicleLampRole::Tail;
+                    lamp.intensity = 9.0f;
+                }
+                else if (role == "brake")
+                {
+                    lamp.role = SceneRuntime::VehicleLampRole::Brake;
+                    lamp.intensity = 8.0f;
+                }
+                else
+                {
+                    error = where + "\"role\" must be \"head\", \"tail\" or \"brake\"";
+                    return false;
+                }
+                lamp.mesh = resolve(entry.at("mesh"));
+                lamp.intensity = entry.value("intensity", lamp.intensity);
+                lamp.offLevel  = entry.value("offLevel", lamp.offLevel);
+                if (entry.contains("color"))
+                {
+                    const auto& c = entry.at("color");
+                    if (!c.is_array() || c.size() != 3)
+                    {
+                        error = where + "\"color\" must be [r, g, b]";
+                        return false;
+                    }
+                    lamp.color = { c[0].get<float>(), c[1].get<float>(), c[2].get<float>() };
+                }
+                if (!(lamp.intensity >= 0.0f) || !(lamp.offLevel >= 0.0f && lamp.offLevel <= 1.0f))
+                {
+                    error = where + "\"intensity\" must be >= 0 and \"offLevel\" in [0, 1]";
+                    return false;
+                }
+                out.lamps.push_back(std::move(lamp));
+            }
+        }
     }
     catch (const nlohmann::json::exception& e)
     {
@@ -210,6 +350,9 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
     pending->yawDeg = yawDeg;
     pending->cameraMounts = std::move(visual.cameraMounts);
     pending->mirrors = std::move(visual.mirrors);
+    pending->headlights = std::move(visual.headlights);
+    pending->taillights = std::move(visual.taillights);
+    pending->lampDescs = std::move(visual.lamps);
     if (m_audio && m_audio->IsAvailable() && !visual.sound.empty())
         pending->hasSound = LoadVehicleSound(vehiclePath, visual.sound, pending->sound);
 
@@ -223,6 +366,8 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
     }
     if (!visual.steeringWheelMesh.empty())
         started &= pending->meshes[1 + 2 * VehicleDesc::WheelCount].Start(visual.steeringWheelMesh, cache);
+    for (size_t i = 0; i < pending->lampDescs.size(); ++i)
+        started &= pending->lampMeshes[i].Start(pending->lampDescs[i].mesh, cache);
     if (!started)
     {
         m_vehicleSpawnError = "Could not start importing the meshes of " + vehiclePath;
@@ -275,10 +420,9 @@ void SceneRuntime::PumpVehicleSpawn()
         return;
     PendingVehicle& pending = *m_pendingVehicle;
     bool complete = true;
-    for (auto& op : pending.meshes)
-    {
+    const auto pumpMesh = [&](MeshAddOperation& op) {
         if (op.GetState() == MeshAddState::Idle)
-            continue;
+            return true;
         op.PumpUploads(m_renderer->GetDevice(), *m_assets);
         const MeshAddState state = op.GetState();
         if (state == MeshAddState::Failed)
@@ -286,16 +430,26 @@ void SceneRuntime::PumpVehicleSpawn()
             m_vehicleSpawnError = op.GetPath() + ": " + op.GetError();
             SE_LOG_ERROR("Vehicle spawn failed: %s", m_vehicleSpawnError.c_str());
             m_pendingVehicle.reset();
-            return;
+            return false;
         }
         complete &= state == MeshAddState::Complete;
-    }
+        return true;
+    };
+    for (auto& op : pending.meshes)
+        if (!pumpMesh(op))
+            return;
+    for (auto& op : pending.lampMeshes)
+        if (!pumpMesh(op))
+            return;
     if (!complete)
         return;
 
     auto instance = std::make_unique<VehicleInstance>();
     instance->id = pending.id;
     instance->cameraMounts = std::move(pending.cameraMounts);
+    instance->headlights = std::move(pending.headlights);
+    instance->taillights = std::move(pending.taillights);
+    instance->headlightsOn = !instance->headlights.empty() || !pending.lampDescs.empty();
     instance->mirrors.resize(pending.mirrors.size());
     for (size_t i = 0; i < pending.mirrors.size(); ++i)
     {
@@ -328,6 +482,16 @@ void SceneRuntime::PumpVehicleSpawn()
         takePart(1 + VehicleDesc::WheelCount + w, instance->spindles[w]);
     }
     takePart(1 + 2 * VehicleDesc::WheelCount, instance->steeringWheel);
+    instance->lamps.resize(pending.lampDescs.size());
+    for (size_t i = 0; i < pending.lampDescs.size(); ++i)
+    {
+        std::unique_ptr<MeshAddOperation::Result> result = pending.lampMeshes[i].TakeResult();
+        instance->lamps[i].desc = std::move(pending.lampDescs[i]);
+        instance->lamps[i].part.mesh      = std::move(result->mesh);
+        instance->lamps[i].part.materials = std::move(result->materials);
+        for (ForwardPipeline::SubMat& material : instance->lamps[i].part.materials)
+            material.emissiveColor = instance->lamps[i].desc.color;
+    }
 
     Entity* entity = world.GetScene().CreateEntity(pending.desc.name);
     instance->entity = entity->GetID();
@@ -356,6 +520,29 @@ void SceneRuntime::PumpVehicleSpawn()
     SE_LOG_INFO("Vehicle spawned: %s", pending.desc.name.c_str());
     vehicles.push_back(std::move(instance));
     m_pendingVehicle.reset();
+}
+
+void SceneRuntime::UpdateVehicleLamps()
+{
+    for (const auto& instance : vehicles)
+    {
+        instance->braking = instance->vehicle->GetInput().brake > 0.05f;
+        for (VehicleInstance::Lamp& lamp : instance->lamps)
+        {
+            float level = 0.0f;
+            switch (lamp.desc.role)
+            {
+            case VehicleLampRole::Head:  level = instance->headlightsOn ? 1.0f : lamp.desc.offLevel; break;
+            case VehicleLampRole::Tail:
+                level = (instance->headlightsOn || instance->braking) ? 1.0f : lamp.desc.offLevel;
+                break;
+            case VehicleLampRole::Brake: level = (std::max)(instance->braking ? 1.0f : 0.0f, lamp.desc.offLevel); break;
+            }
+            lamp.lit = level > 0.0f;
+            for (ForwardPipeline::SubMat& material : lamp.part.materials)
+                material.emissiveIntensity = lamp.desc.intensity * level;
+        }
+    }
 }
 
 void SceneRuntime::UpdateAudio(float frameDt)

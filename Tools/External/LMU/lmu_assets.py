@@ -129,6 +129,10 @@ class Gmt:
         # glTF TANGENT stream, so treat it as the absent-value zero.
         for attr in ("nrm", "uv", "tangent", "bitangent", "uv_b", "uv_c", "uv_d"):
             np.nan_to_num(getattr(self, attr), copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+        # Identifiers in the file's tail (its material block). The material reader can
+        # lose a record when a texture record is longer than usual; this lets a caller
+        # still tell which materials the file declares.
+        self.material_block_names = {m.decode() for m in re.findall(rb"[A-Za-z][A-Za-z0-9_]{5,}", d[-0x1000:])}
         if with_materials:
             self.materials = self._materials(d)
             self.face_mat = self._face_materials(faces["mat"])
@@ -408,7 +412,7 @@ class _Slot:
             instance.__dict__[self.attribute].path = value
 
 
-SLOTS = ("base_color", "normal", "metal_rough", "occlusion", "detail_albedo", "detail_normal")
+SLOTS = ("base_color", "normal", "metal_rough", "emissive", "occlusion", "detail_albedo", "detail_normal")
 # Material slot -> extras.fox.worldUV key (the engine's slot names).
 WORLD_UV_KEYS = {"base_color": "baseColor", "normal": "normal", "metal_rough": "metallicRoughness",
                  "emissive": "emissive", "occlusion": "occlusion",
@@ -419,6 +423,7 @@ class Material:
     base_color = _Slot()
     normal = _Slot()
     metal_rough = _Slot()
+    emissive = _Slot()
     occlusion = _Slot()
     detail_albedo = _Slot()
     detail_normal = _Slot()
@@ -428,6 +433,7 @@ class Material:
         self.base_color = TextureSlot()
         self.normal = TextureSlot()
         self.metal_rough = TextureSlot()
+        self.emissive = TextureSlot()
         self.occlusion = TextureSlot()
         self.detail_albedo = TextureSlot()
         self.detail_normal = TextureSlot()
@@ -979,6 +985,8 @@ def write_gltf(path, name, primitives, generator):
                     extensions.append("KHR_materials_clearcoat")
             if mat.normal:
                 entry["normalTexture"] = texture_info(mat.normal)
+            if mat.emissive:
+                entry["emissiveTexture"] = texture_info(mat.emissive)
             if mat.occlusion:
                 occlusion = texture_info(mat.occlusion)
                 occlusion.setdefault("texCoord", 0)

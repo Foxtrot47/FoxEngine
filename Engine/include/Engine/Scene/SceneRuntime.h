@@ -224,8 +224,8 @@ public:
     void SetEntityActive(Entity& entity, bool active);
 
     // --- Vehicles (spawned on demand, e.g. by scripts; not saved) ---
-    // A headlight spot light from the definition's "headlights" list, in vehicle space.
-    struct VehicleHeadlightDesc
+    // A spot light from the definition's "headlights" or "taillights" list, in vehicle space.
+    struct VehicleLightDesc
     {
         DirectX::XMFLOAT3 position   = {};
         DirectX::XMFLOAT3 direction  = { 0.0f, -0.05f, 1.0f };
@@ -235,6 +235,21 @@ public:
         float             innerAngle = 14.0f;
         float             outerAngle = 28.0f;
         float             shadowBias = 0.0005f;
+        float             volumetricIntensity = 1.0f; // in-scattering in volumetric fog (inverse-square, so far weaker than the surface lighting)
+    };
+    // An emissive lamp mesh from the definition's "lamps" list (vehicle space, drawn with the
+    // chassis): the lens or LED glow of the headlights ("head") or of the tail and brake lights
+    // ("tail": the tail light bar, dim with the headlights on and full under braking; "brake":
+    // the corner lamps, lit only while braking). The mesh's emissive texture is fully lit at
+    // intensity 1; the part is not drawn while its lamp is off.
+    enum class VehicleLampRole { Head, Brake, Tail };
+    struct VehicleLampDesc
+    {
+        VehicleLampRole role      = VehicleLampRole::Head;
+        std::string     mesh;     // resolved glTF path
+        DirectX::XMFLOAT3 color   = { 1.0f, 1.0f, 1.0f }; // linear HDR, multiplies the mesh's emissive texture
+        float           intensity = 30.0f; // emissive multiplier at full brightness
+        float           offLevel  = 0.0f;  // fraction of `intensity` that stays lit when the lamp's lights are off
     };
     // A flat rear-view or side mirror from the definition's "mirrors" list.
     struct VehicleMirrorDesc
@@ -272,8 +287,24 @@ public:
         bool                     onboardListener = false; // the camera rides a mount: inside sound bank
         TransformComponent*      transform = nullptr; // vehicle origin, physics-driven
         std::vector<VehicleMirror> mirrors;
-        std::vector<VehicleHeadlightDesc> headlights;
+        std::vector<VehicleLightDesc> headlights;
+        std::vector<VehicleLightDesc> taillights; // red spots behind the car, lit like the brake lamps
+        struct Lamp
+        {
+            VehicleLampDesc desc;
+            VehiclePart     part;
+            bool            lit = false; // drawn this frame
+        };
+        std::vector<Lamp>        lamps;
         bool                     headlightsOn = true;
+        bool                     braking      = false; // brake pedal pressed this frame
+        // Brightness of the taillight spots: full while braking, dim with the headlights
+        // on, off otherwise.
+        float BrakeLightLevel() const
+        {
+            constexpr float k_tailLevel = 0.2f;
+            return braking ? 1.0f : (headlightsOn ? k_tailLevel : 0.0f);
+        }
         VehiclePart              body;
         VehiclePart              steeringWheel; // optional
         std::array<VehiclePart, VehicleDesc::WheelCount> wheels;   // suspension, steering, spin
@@ -288,6 +319,7 @@ public:
         bool                prevChassisValid = false;
         bool                prevWheelsValid  = false;
     };
+    static constexpr size_t k_maxVehicleLamps = 4;
     enum class VehicleSpawnState { Idle, Loading, Failed };
 
     // Starts loading a vehicle definition and its meshes asynchronously; the
@@ -680,6 +712,8 @@ private:
 
     // Collect all enabled spot lights (scene spotLight + active vehicle headlights) up to k_maxSpotLights.
     int GatherActiveSpotLights(SpotLight* outLights, int maxCount) const;
+    // Brake state and lamp visibility of every vehicle for this frame.
+    void UpdateVehicleLamps();
 
     // Body + wheel meshes import on MeshAddOperation workers while the vehicle
     // id is already handed to scripts.
@@ -690,12 +724,15 @@ private:
         VehicleSoundDesc  sound;
         std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts;
         std::vector<VehicleMirrorDesc> mirrors;
-        std::vector<VehicleHeadlightDesc> headlights;
+        std::vector<VehicleLightDesc> headlights;
+        std::vector<VehicleLightDesc> taillights;
+        std::vector<VehicleLampDesc>  lampDescs;
         bool              hasSound = false;
         DirectX::XMFLOAT3 groundPosition = {};
         float             yawDeg = 0.0f;
         // Body, wheels, spindles, then steering wheel; operations of absent optional parts stay Idle.
         std::array<MeshAddOperation, 2 + 2 * VehicleDesc::WheelCount> meshes;
+        std::array<MeshAddOperation, k_maxVehicleLamps> lampMeshes; // one per lampDescs entry
     };
     std::unique_ptr<PendingVehicle> m_pendingVehicle;
     std::string                     m_vehicleSpawnError;

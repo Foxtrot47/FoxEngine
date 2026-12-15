@@ -11,8 +11,13 @@ Outputs (default Projects/Showcase/Assets/Vehicles/Porsche911GT3R/):
     body.gltf/.bin                 chassis, bodywork, glass, cockpit and driver
     wheel_{fl,fr,rl,rr}.gltf/.bin  tire, rim and brake disc; spin with the wheel
     spindle_{fl,fr,rl,rr}.gltf/.bin  brake caliper; steers but does not spin
+    lamps_{head,tail,brake}.gltf/.bin  headlight, tail-light and brake-light glow meshes
+                                   (BLEND materials; see "Lamps")
     textures/*.dds                 BC-compressed, full mip chains
     layout.json                    wheel centers/radii, body bounds, collision hull
+
+    The summary ends with a ready-to-paste vehicle.json "lights" snippet in engine
+    space and each lamp group's engine-space bounds.
 
 Pipeline:
     .veh  -> livery, .gen file and its GenString token substitutions
@@ -20,8 +25,8 @@ Pipeline:
              contains --view-distance (default 3 m: the exterior LODs, past the
              2 m cockpit-only meshes), excluding Render=False shadow/SDF proxies.
              Instances are classified by name: <LF|RF|LR|RR>TIRE -> wheel,
-             ...SPINDLE -> spindle, everything else -> body. Motion-blur rims
-             and state-dependent overlays (light glows, displays) are skipped.
+             ...SPINDLE -> spindle, HLIGHT* -> head lamp, BLIGHT* -> brake lamp,
+             everything else -> body. Motion-blur rims and displays are skipped.
     .gmt  -> geometry, plus each mesh's pivot (header 0x114): wheel parts are
              authored around their wheel center, which is where the game puts
              them, so the pivots are the wheel positions.
@@ -36,6 +41,21 @@ Pipeline:
     WCCARBODY (livery) -> livery base color; metallic-roughness baked from the
              livery's region mask (R/G/B/black/white/alpha) and the paint
              finishes the livery JSON selects for each region.
+
+Lamps:
+    The HLIGHT*/BLIGHT* glow meshes are LMU additive-glow quads (HLGLO_*, BLGLO_*
+    materials) already in car space (pivot 0). Their textures hold the glow shape
+    in the alpha channel (the RGB is an unrelated paint/tint layer, and the
+    headlight atlas samples flat texels), and the LMU shader tints them at runtime,
+    so the colour is the lamp's "color" in vehicle.json and the bake is white.
+    Each lamp group gets one BLEND material: base color RGB black with alpha = glow
+    mask, emissiveTexture = mask (stored as sRGB DDS), metallic 0, roughness 1, so
+    the lamp only adds light through its emission. The engine scales the emissive
+    by the lamp's intensity and skips the part at 0. The glow textures have state
+    frames (see LAMP_FRAMES). The nameless part of the Porsche's BLGLO_DS is the
+    BLGLO_992_TLIGHTS tail bar (the material reader loses that record): it becomes
+    the "tail" lamp group. Other empty-name materials stay skipped. The .gen's
+    Light= blocks (Headlight*, TailLight) are printed in engine space for vehicle.json.
 
 Frames:
     GMT: left-handed, Y up, +X left, +Z rear.
@@ -58,8 +78,8 @@ from pathlib import Path
 
 import numpy as np
 
-from lmu_assets import (REPO_ROOT, MaterialBuilder, Primitive, RawDir, Gmt, TextureSlot, TextureWriter,
-                        load_rgba, rounded, strip_comment, write_gltf)
+from lmu_assets import (REPO_ROOT, Material, MaterialBuilder, Primitive, RawDir, Gmt, TextureSlot,
+                        TextureWriter, linear_to_srgb, load_rgba, rounded, strip_comment, write_gltf)
 
 DEFAULT_OUT = REPO_ROOT / "Projects" / "Showcase" / "Assets" / "Vehicles" / "Porsche911GT3R"
 
@@ -71,8 +91,29 @@ GMT_TO_GLTF = np.array([-1.0, 1.0, 1.0])  # X mirror; see "Frames" above
 GLASS_TINT_SCALE = 0.2
 
 # Instances whose meshes are not part of the static car.
-SKIP_INSTANCES = {"HLIGHTDS", "HLIGHTPS", "BLIGHTDS", "BLIGHTPS", "DISPLAYPANEL_992"}
+SKIP_INSTANCES = {"DISPLAYPANEL_992"}
 SKIP_MESH = re.compile(r"RIM_?BLUR", re.I)
+
+# Lamp glow instances -> lamp group.
+LAMP_INSTANCES = {"HLIGHTDS": "head", "HLIGHTPS": "head", "BLIGHTDS": "brake", "BLIGHTPS": "brake"}
+# The Porsche's BLGLO meshes carry a second material, BLGLO_992_TLIGHTS (the full-width tail
+# light bar); the GMT material reader returns it with an empty name, so an empty-name part of
+# a BLIGHT* mesh is the tail bar. The BLIGHT* meshes are the "brake" group.
+TAIL_SOURCE_KIND = "brake"
+# The glow textures have state frames (<stem>00, 01, 02). Per texture stem (upper case) and lamp
+# kind: (frame suffix, alpha the mask is normalised by; None = the frame's own peak). Tail and
+# brake share a reference so the tail state stays dimmer.
+#   BLGLO_992_ (Porsche): _00 the dim tail state (alpha <= 0.17: the bar only), _02 the brake state
+#     (the bar at about half alpha plus the corner lamps at about 0.85).
+#   F488_LightGlow_ALBA_ (Ferrari, one atlas for every lamp): _01 the headlights on (squares and
+#     circles), _00 the dim tail ring (alpha <= 0.07), _02 the bright brake ring (alpha <= 0.33).
+LAMP_FRAMES = {
+    "BLGLO_992_": {"tail": ("00", 0.87), "brake": ("02", 0.87)},
+    "F488_LIGHTGLOW_ALBA_": {"head": ("01", None), "tail": ("00", 0.33), "brake": ("02", 0.33)},
+}
+# Glow material -> its texture, for BLIGHT* quads that serve both the tail and the brake lamp
+# (the GMT material reader can return such a record as "A" without textures).
+LAMP_SHARED_MATERIALS = {"F488GTE_LIGHTGLOW": "F488_LightGlow_ALBA_.DDS"}
 
 # Materials rendered by dynamic or emissive-only shaders (glows, displays).
 SKIP_MATERIALS = {
@@ -130,6 +171,25 @@ def read_gen(path, gen_string, view_distance):
             mesh = substitute_gen_string(mesh_file_of(line), gen_string)
             parts.append((stack[-1] if stack else "", mesh))
     return unique_by_mesh(parts)
+
+
+def read_lights(path):
+    """[(name, {key: values})] of the .gen's Light= blocks (Headlight*, TailLight;
+    the cockpit light is not a car lamp). Values are tuples of floats; Type is a string."""
+    lights, name = [], None
+    for raw in path.read_text(encoding="latin-1").splitlines():
+        line = strip_comment(raw)
+        header = re.match(r"Light\s*=\s*(\w+)", line, re.I)
+        if header:
+            name = header.group(1)
+        elif name and re.search(r"\bType\s*=", line, re.I):
+            props = {"Type": re.search(r"Type\s*=\s*(\w+)", line, re.I).group(1)}
+            for key, values in re.findall(r"(\w+)\s*=\s*\(([^)]*)\)", line):
+                props[key] = tuple(float(v) for v in values.split(","))
+            if not name.lower().startswith("cockpit"):
+                lights.append((name, props))
+            name = None
+    return lights
 
 
 def mesh_file_of(line):
@@ -253,6 +313,42 @@ class VehicleMaterialBuilder(MaterialBuilder):
         self.report.append(f"WCCARBODY: livery {self.livery.name}, region finishes {selected}")
 
 
+class LampMaterials:
+    """One BLEND glow material per lamp group (see "Lamps" in the module docstring)."""
+
+    def __init__(self, raw, textures):
+        self.raw = raw
+        self.textures = textures
+        self.cache = {}
+        self.stem = ""  # texture stem of the last lamp mesh seen
+
+    def get(self, kind, gmt_textures=None):
+        if kind not in self.cache:
+            if gmt_textures:
+                self.stem = Path(gmt_textures[0]).stem
+            frame, reference = LAMP_FRAMES.get(self.stem.upper(), {}).get(kind, ("", None))
+            name = self.stem + frame
+            source = self.raw.texture(name)
+            if source is None:
+                raise FileNotFoundError(f"lamp texture {name} not found")
+            self.cache[kind] = self._build(kind, source, reference)
+        return self.cache[kind]
+
+    def _build(self, kind, source, reference):
+        rgba = load_rgba(source)
+        mask = rgba[..., 3] / (reference or max(float(rgba[..., 3].max()), 1e-6))
+        zero, one = np.zeros_like(mask), np.ones_like(mask)
+        base = np.stack([zero, zero, zero, mask], axis=-1)
+        emissive = np.concatenate([linear_to_srgb(np.repeat(mask[..., None], 3, axis=-1)).astype(np.float32),
+                                   one[..., None]], axis=-1)
+        mat = Material(f"lamp_{kind}")
+        mat.alpha_mode = "BLEND"
+        mat.base_color = TextureSlot(self.textures.encode(f"lamp_{kind}_alb.dds", base, "BC7_UNORM_SRGB"))
+        mat.emissive = TextureSlot(self.textures.encode(f"lamp_{kind}_em.dds", emissive, "BC7_UNORM_SRGB"))
+        mat.metal_rough = TextureSlot(self.textures.solid(f"lamp_{kind}_mr.dds", [255, 255, 0, 255]))
+        return mat
+
+
 def paint_finish(preset):
     """(roughness, metallic) of an LMU paint preset name such as vinylHeavyMatte,
     carPaintMetallicMedium or carbonFibreShinyStrong."""
@@ -284,7 +380,9 @@ def hull_points(points, target=64, max_points=128):
 # --------------------------------------------------------------------------- main
 
 def classify(instance):
-    """'body', ('wheel', key) or ('spindle', key)."""
+    """'body', ('wheel', key), ('spindle', key) or ('lamp', 'head' | 'brake')."""
+    if instance.upper() in LAMP_INSTANCES:
+        return ("lamp", LAMP_INSTANCES[instance.upper()])
     m = re.fullmatch(r"(LF|RF|LR|RR)(TIRE|SPINDLE)", instance.upper())
     if not m:
         return "body"
@@ -311,15 +409,17 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     textures = TextureWriter(args.out, args.max_texture_size)
     builder = VehicleMaterialBuilder(raw, textures, veh)
+    lamp_materials = LampMaterials(raw, textures)
 
     meshes = load_meshes(raw, parts)
     wheel_centers = symmetric_wheel_centers(meshes)
     z_mid = 0.5 * (wheel_centers["fl"][2] + wheel_centers["rl"][2])
-    groups, tire_extent = build_primitives(meshes, wheel_centers, z_mid, builder)
+    groups, tire_extent = build_primitives(meshes, wheel_centers, z_mid, builder, lamp_materials)
 
     out_files = {}
     for group, prims in sorted(groups.items(), key=lambda kv: str(kv[0])):
-        stem = "body" if group == "body" else f"{group[0]}_{group[1]}"
+        stem = "body" if group == "body" else f"lamps_{group[1]}" if group[0] == "lamp" \
+            else f"{group[0]}_{group[1]}"
         verts, tris = write_gltf(args.out / f"{stem}.gltf", stem, list(prims.values()),
                                  "FoxEngine Tools/import_lmu_vehicle.py")
         out_files[stem] = (verts, tris, len(prims))
@@ -328,6 +428,7 @@ def main():
     (args.out / "layout.json").write_text(json.dumps(layout, indent=2), encoding="ascii")
     textures.cleanup()
     print_summary(args.out, veh_path, veh, builder, textures, out_files, layout)
+    print_lamps(groups, read_lights(gen), z_mid)
 
 
 def load_meshes(raw, parts):
@@ -348,7 +449,7 @@ def symmetric_wheel_centers(meshes):
     """Wheel -> GMT-space wheel center, taken from the first wheel part's pivot."""
     wheel_centers = {}
     for group, gmt in meshes:
-        if group != "body":
+        if group != "body" and group[0] != "lamp":
             wheel_centers.setdefault(group[1], gmt.pivot)
     missing = [w for w in WHEELS if w not in wheel_centers]
     if missing:
@@ -364,21 +465,52 @@ def symmetric_wheel_centers(meshes):
     return wheel_centers
 
 
-def build_primitives(meshes, wheel_centers, z_mid, builder):
+def build_primitives(meshes, wheel_centers, z_mid, builder, lamp_materials):
     """({group: {material name: Primitive}}, {wheel: tire positions}) in glTF space:
-    body around the axle midpoint, wheel parts around their wheel center."""
+    body and lamps around the axle midpoint, wheel parts around their wheel center."""
     groups, tire_extent = {}, {}
     for group, gmt in meshes:
-        center = [0.0, 0.0, z_mid] if group == "body" else wheel_centers[group[1]]
+        car_space = group == "body" or group[0] == "lamp"  # positions relative to the axle midpoint
+        center = [0.0, 0.0, z_mid] if car_space else wheel_centers[group[1]]
         pos = (gmt.pos + (gmt.pivot - center)) * GMT_TO_GLTF
-        add_mesh_primitives(groups.setdefault(group, {}), gmt, pos, builder)
-        if group != "body" and "TIRE" in gmt.name.upper():
+        route = None
+        if group != "body" and group[0] == "lamp":
+            names = gmt.material_block_names
+            tail_bar = group[1] == TAIL_SOURCE_KIND and "BLGLO_992_TLIGHTS" in names
+            shared = next((key for key in LAMP_SHARED_MATERIALS if key in names), None) \
+                if group[1] == TAIL_SOURCE_KIND else None
+
+            def shared_texture(name):
+                return [LAMP_SHARED_MATERIALS[shared]] if shared and name in (shared, "A") else None
+
+            def resolve(name, gmt_textures, kind=group[1]):
+                if name == "?":
+                    return None
+                if shared_texture(name):
+                    return lamp_materials.get("tail", shared_texture(name))
+                if name == "":
+                    return lamp_materials.get("tail", gmt_textures) if tail_bar else None
+                return lamp_materials.get(kind, gmt_textures)
+
+            def route(name, mat):
+                if name != "" and not shared_texture(name):
+                    return [(groups.setdefault(group, {}), mat)]
+                # The bar (or the Ferrari's ring) glows in the tail state and, brighter, under braking.
+                return [(groups.setdefault(("lamp", "tail"), {}), mat),
+                        (groups.setdefault(group, {}), lamp_materials.get(group[1]))]
+        else:
+            def resolve(name, gmt_textures):
+                return None if name in SKIP_MATERIALS else builder.get(name, gmt_textures)
+        add_mesh_primitives(groups.setdefault(group, {}), gmt, pos, resolve, route)
+        if not car_space and "TIRE" in gmt.name.upper():
             tire_extent[group[1]] = pos
     return groups, tire_extent
 
 
-def add_mesh_primitives(prims, gmt, pos, builder):
-    """Append the mesh's non-degenerate faces to one primitive per material."""
+def add_mesh_primitives(prims, gmt, pos, resolve, route=None):
+    """Append the mesh's non-degenerate faces to one primitive per material;
+    `resolve(material name, GMT textures)` is the glTF material or None to skip and
+    `route(material name, material)` optionally returns [(primitive dict, material)] targets."""
     nrm = gmt.nrm * GMT_TO_GLTF
     tan = gmt.tangent * GMT_TO_GLTF
     btan = gmt.bitangent * GMT_TO_GLTF
@@ -387,11 +519,12 @@ def add_mesh_primitives(prims, gmt, pos, builder):
     for mat_index in np.unique(gmt.face_mat):
         mat_name, gmt_textures = gmt.materials[mat_index]
         select = (gmt.face_mat == mat_index) & has_area
-        if mat_name in SKIP_MATERIALS or not select.any():
+        mat = resolve(mat_name, gmt_textures) if select.any() else None
+        if mat is None:
             continue
-        mat = builder.get(mat_name, gmt_textures)
-        prim = prims.setdefault(mat.name, Primitive(mat))
-        prim.add(pos, nrm, gmt.uv, gmt.uv_b, gmt.uv_c, tan, btan, gmt.tris[select])
+        for target, target_mat in (route(mat_name, mat) if route else [(prims, mat)]):
+            prim = target.setdefault(target_mat.name, Primitive(target_mat))
+            prim.add(pos, nrm, gmt.uv, gmt.uv_b, gmt.uv_c, tan, btan, gmt.tris[select])
 
 
 def build_layout(groups, tire_extent, wheel_centers, z_mid):
@@ -410,6 +543,31 @@ def build_layout(groups, tire_extent, wheel_centers, z_mid):
         "bodyBounds": {"min": rounded(body_pts.min(axis=0)), "max": rounded(body_pts.max(axis=0))},
         "hullPoints": [rounded(p) for p in hull_points(body_pts)],
     }
+
+
+def print_lamps(groups, lights, z_mid):
+    """Engine-space lamp group bounds and the vehicle.json light snippet."""
+    to_engine = np.array([1.0, 1.0, -1.0])
+    print("Lamp groups (engine space):")
+    for group, prims in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        if group != "body" and group[0] == "lamp":
+            pts = np.concatenate([np.concatenate(p.pos) for p in prims.values()]) * to_engine
+            print(f"  lamps_{group[1]}: min {rounded(pts.min(axis=0), 3)} max {rounded(pts.max(axis=0), 3)}")
+    print("Lights for vehicle.json (engine space: +X right, +Y up, +Z forward; LMU values as comments):")
+    entries = []
+    for name, props in lights:
+        entry = {"name": name, "type": props["Type"]}
+        pos = np.array(props["Pos"]) * GMT_TO_GLTF
+        entry["position"] = rounded((pos - [0.0, 0.0, z_mid]) * to_engine, 4)
+        if "Dir" in props:
+            direction = np.array(props["Dir"]) * GMT_TO_GLTF * to_engine
+            entry["direction"] = rounded(direction / np.linalg.norm(direction), 4)
+        entries.append((name, props, entry))
+    for i, (name, props, entry) in enumerate(entries):
+        lmu = ", ".join(f"{key}={props[key]}" for key in ("Range", "Hotspots", "Intensity", "Color", "Falloff",
+                                                         "Attenuate") if key in props)
+        print(f"  // {name}: LMU {lmu}")
+        print("  " + json.dumps(entry) + ("," if i + 1 < len(entries) else ""))
 
 
 def print_summary(out_dir, veh_path, veh, builder, textures, out_files, layout):

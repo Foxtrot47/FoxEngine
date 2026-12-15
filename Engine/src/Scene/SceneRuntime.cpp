@@ -1327,6 +1327,7 @@ void SceneRuntime::Update(float dt, float totalTime)
     if (simulatePhysics)
         physicsWorld.Step(dt);
     PumpVehicleSpawn();
+    UpdateVehicleLamps();
     for (auto& ps : particleSystems)
         ps->Update(ctx, dt);
     for (auto& actor : actors)
@@ -1597,7 +1598,8 @@ void SceneRuntime::ForEachVehicleMeshInstance(Fn& fn) const
         // motion vectors consistent with the body they are attached to.
         const XMMATRIX prevChassis = vehicle->prevChassisValid
             ? XMLoadFloat4x4(&vehicle->prevChassisWorld) : chassis;
-        auto submit = [&fn, validPrev = vehicle->prevChassisValid](const VehiclePart& part, FXMMATRIX model, CXMMATRIX prevModel) {
+        auto submit = [&fn, validPrev = vehicle->prevChassisValid](const VehiclePart& part, FXMMATRIX model, CXMMATRIX prevModel,
+                                                                   bool castsShadows = true) {
             if (!part.mesh)
                 return;
             XMFLOAT4X4 mF = {}, pF = {};
@@ -1609,10 +1611,14 @@ void SceneRuntime::ForEachVehicleMeshInstance(Fn& fn) const
             instance.prevModel       = prevModel;
             instance.materials       = &part.materials;
             instance.shadowSubMeshes = &part.shadowSubMeshes;
+            instance.castsShadows    = castsShadows;
             instance.isStatic        = validPrev && std::memcmp(&mF, &pF, sizeof(XMFLOAT4X4)) == 0;
             fn(instance);
         };
         submit(vehicle->body, chassis, prevChassis);
+        for (const VehicleInstance::Lamp& lamp : vehicle->lamps)
+            if (lamp.lit)
+                submit(lamp.part, chassis, prevChassis, /*castsShadows=*/false);
         if (vehicle->steeringWheel.mesh)
         {
             const XMMATRIX swLocal = vehicle->vehicle->GetSteeringWheelLocalMatrix();
@@ -1685,25 +1691,32 @@ int SceneRuntime::GatherActiveSpotLights(SpotLight* outLights, int maxCount) con
         outLights[count++] = spotLight;
     for (const auto& instance : vehicles)
     {
-        if (!instance->headlightsOn || !instance->transform || instance->headlights.empty())
+        if (!instance->transform)
             continue;
         const XMMATRIX vehicleWorld = instance->transform->GetWorldMatrix();
-        for (const VehicleHeadlightDesc& hl : instance->headlights)
-        {
-            if (count >= maxCount)
-                return count;
-            SpotLight s;
-            s.enabled    = true;
-            XMStoreFloat3(&s.position, XMVector3TransformCoord(XMLoadFloat3(&hl.position), vehicleWorld));
-            XMStoreFloat3(&s.direction, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&hl.direction), vehicleWorld)));
-            s.color      = hl.color;
-            s.intensity  = hl.intensity;
-            s.range      = hl.range;
-            s.innerAngle = hl.innerAngle;
-            s.outerAngle = hl.outerAngle;
-            s.shadowBias = hl.shadowBias;
-            outLights[count++] = s;
-        }
+        const auto gather = [&](const std::vector<VehicleLightDesc>& lights, float level) {
+            if (level <= 0.0f)
+                return;
+            for (const VehicleLightDesc& hl : lights)
+            {
+                if (count >= maxCount)
+                    return;
+                SpotLight s;
+                s.enabled    = true;
+                XMStoreFloat3(&s.position, XMVector3TransformCoord(XMLoadFloat3(&hl.position), vehicleWorld));
+                XMStoreFloat3(&s.direction, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&hl.direction), vehicleWorld)));
+                s.color      = hl.color;
+                s.intensity  = hl.intensity * level;
+                s.range      = hl.range;
+                s.innerAngle = hl.innerAngle;
+                s.outerAngle = hl.outerAngle;
+                s.shadowBias = hl.shadowBias;
+                s.volumetricIntensity = hl.volumetricIntensity;
+                outLights[count++] = s;
+            }
+        };
+        gather(instance->headlights, instance->headlightsOn ? 1.0f : 0.0f);
+        gather(instance->taillights, instance->BrakeLightLevel());
     }
     return count;
 }

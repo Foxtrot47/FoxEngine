@@ -154,7 +154,14 @@ local k_driverActions = {
     { action = "drive_shift_down",  apply = function(car) car:shift_down() end },
     { action = "drive_tc",          apply = function(car) car.traction_control = not car.traction_control end },
     { action = "drive_abs",         apply = function(car) car.abs = not car.abs end },
+    { action = "drive_headlights",  apply = function(car, spawn)
+        spawn.lights_manual = true
+        car.headlights = not car.headlights
+    end },
 }
+
+-- Until the driver toggles them, the headlights follow the sun: on once it is this low (degrees).
+local k_headlights_sun_elevation = 8
 
 local function stick_curve(value)
     if value == 0 then return 0 end
@@ -183,6 +190,7 @@ function CarSpawn:on_start()
     self.camera_mode = 1
     self.camera_spot = nil
     self.mounts = {}
+    self.lights_manual = false
     self.car = fox.vehicle.spawn(self.vehicle, self.spawn_position, self.spawn_yaw)
 end
 
@@ -211,8 +219,11 @@ function CarSpawn:handle_driver_actions(car)
     end
     for _, binding in ipairs(k_driverActions) do
         if fox.input.action_pressed(binding.action) then
-            binding.apply(car)
+            binding.apply(car, self)
         end
+    end
+    if not self.lights_manual then
+        car.headlights = fox.lighting.sun_elevation < k_headlights_sun_elevation
     end
     if fox.input.action_pressed("drive_camera") then
         self:cycle_camera(car)

@@ -40,6 +40,7 @@
     "drive_shift_down": ["Q", "Gamepad.LeftShoulder"],
     "drive_tc": ["T"],
     "drive_abs": ["B"],
+    "drive_headlights": ["L"],
     "drive_camera": ["C", "Gamepad.RightThumb"]
   },
   "window": {

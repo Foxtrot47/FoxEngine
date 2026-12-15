@@ -191,6 +191,16 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             [&ctx](const ScriptVehicle& self, bool value) {
                 RequireVehicle(ctx, self, "fox.Vehicle.onboard_sound").onboardListener = value;
             })
+        .Property("headlights", "boolean",
+            "True while the car's headlights are on: their beams (spot lights) and lamp glow,\n"
+            "and the tail lights at idle brightness (defaults to true when the vehicle\n"
+            "definition has headlights or lamps). Brake lights follow the brake pedal either way.",
+            [&ctx](const ScriptVehicle& self) {
+                return RequireVehicle(ctx, self, "fox.Vehicle.headlights").headlightsOn;
+            },
+            [&ctx](const ScriptVehicle& self, bool value) {
+                RequireVehicle(ctx, self, "fox.Vehicle.headlights").headlightsOn = value;
+            })
         .Property("steering_wheel", "number",
             "Visual steering wheel turn in -1..1 (+ = right/clockwise). Updated by\n"
             "set_input, or set directly by the car script.",
