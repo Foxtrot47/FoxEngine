@@ -33,14 +33,11 @@ ojson WriteEnvironment(const SceneDescriptor& desc)
         environment["reflectionPanorama"] = desc.reflectionPanorama;
     environment["iblIntensity"] = desc.iblIntensity;
     environment["diffuseIBLSaturation"] = desc.diffuseIBLSaturation;
-    if (desc.skyMode == SceneDescriptor::SkyMode::Procedural)
-        environment["skyMode"] = "procedural";
-    if (desc.skyIntensity != 1.0f)
-        environment["skyIntensity"] = desc.skyIntensity;
-    if (desc.skyRotation != 0.0f)
-        environment["skyRotation"] = desc.skyRotation;
-    if (desc.skyTurbidity != 1.0f)
-        environment["skyTurbidity"] = desc.skyTurbidity;
+    environment["skyMode"] = desc.skyMode == SceneDescriptor::SkyMode::Panorama
+        ? "panorama" : "procedural";
+    environment["skyIntensity"] = desc.skyIntensity;
+    environment["skyRotation"] = desc.skyRotation;
+    environment["skyTurbidity"] = desc.skyTurbidity;
     return environment;
 }
 
@@ -144,11 +141,8 @@ ojson WriteMeshComponents(const SceneDescriptor::MeshEntry& mesh)
         { "collision", mesh.collision },
         { "visible", mesh.visible }
     };
-    // Written only when set, so existing levels keep their files.
-    if (mesh.emissiveIntensity != 1.0f)
-        components["meshRenderer"]["emissiveIntensity"] = mesh.emissiveIntensity;
-    if (mesh.emissiveExposureWeight != k_defaultEmissiveExposureWeight)
-        components["meshRenderer"]["emissiveExposureWeight"] = mesh.emissiveExposureWeight;
+    components["meshRenderer"]["emissiveIntensity"] = mesh.emissiveIntensity;
+    components["meshRenderer"]["emissiveExposureWeight"] = mesh.emissiveExposureWeight;
     return components;
 }
 
@@ -171,14 +165,11 @@ ojson WritePointLight(const SceneDescriptor::PointLightDesc& light)
         { "color", light.color },
         { "radius", light.radius },
         { "castShadow", light.castShadow },
-        { "flicker", light.flicker }
+        { "flicker", light.flicker },
+        { "flickerAmplitude", light.flickerAmplitude },
+        { "flickerFrequency", light.flickerFrequency },
+        { "flickerSeed", light.flickerSeed }
     };
-    if (light.flicker)
-    {
-        out["flickerAmplitude"] = light.flickerAmplitude;
-        out["flickerFrequency"] = light.flickerFrequency;
-        out["flickerSeed"] = light.flickerSeed;
-    }
     return out;
 }
 

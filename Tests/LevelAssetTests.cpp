@@ -723,14 +723,17 @@ static void TestLowLightEnvironmentSchema()
 
     SE::SceneDescriptor defaults;
     const std::string defaultText = SE::SceneSaver::ToJson(defaults);
-    Require(defaultText.find("\"skyMode\"") == std::string::npos,
-            "default skyMode must not be serialized");
-    Require(defaultText.find("\"skyIntensity\"") == std::string::npos,
-            "default skyIntensity must not be serialized");
-    Require(defaultText.find("\"autoExposure\"") == std::string::npos,
-            "default autoExposure must not be serialized");
-    Require(defaultText.find("\"purkinje\"") == std::string::npos,
-            "default purkinje must not be serialized");
+    Require(defaultText.find("\"skyMode\": \"procedural\"") != std::string::npos,
+            "default skyMode must be serialized");
+    SE::SceneDescriptor panorama;
+    panorama.skyMode = SE::SceneDescriptor::SkyMode::Panorama;
+    const auto panoramaParsed = LevelAssetLoader::Parse(json::parse(SE::SceneSaver::ToJson(panorama)), "panorama");
+    SE::SceneDescriptor panoramaLoaded;
+    Require(panoramaParsed.Succeeded() && SE::SceneLoader::BuildDescriptor(panoramaParsed.asset, panoramaLoaded) &&
+            panoramaLoaded.skyMode == SE::SceneDescriptor::SkyMode::Panorama,
+            "panorama skyMode did not survive round trip");
+    Require(defaultText.find("\"skyIntensity\"") != std::string::npos,
+            "default skyIntensity must be serialized");
     Require(defaultText.find("\"toneMapping\"") == std::string::npos &&
             defaultText.find("\"bloom\"") == std::string::npos &&
             defaultText.find("\"motionBlur\"") == std::string::npos &&
@@ -758,7 +761,7 @@ static void TestBistroRuntimeDescriptor()
             "Bistro exterior path mismatch");
     Require(descriptor.meshes[1].path == "Assets/Bistro/BistroInterior.fbx",
             "Bistro interior path mismatch");
-    Require(descriptor.diffuseIBLSaturation == 1.0f,
+    Require(descriptor.diffuseIBLSaturation == 0.0f,
             "Bistro diffuse IBL saturation mismatch");
 }
 

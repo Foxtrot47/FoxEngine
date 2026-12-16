@@ -45,9 +45,9 @@ struct SceneDescriptor
     SunDesc sun;
 
     enum class SkyMode { Panorama = 0, Procedural = 1 };
-    SkyMode skyMode = SkyMode::Panorama;
+    SkyMode skyMode = SkyMode::Procedural;
     float iblIntensity = 1.0f;
-    float diffuseIBLSaturation = 1.0f;
+    float diffuseIBLSaturation = 0.0f;
     float skyIntensity = 1.0f;
     float skyRotation  = 0.0f;
     float skyTurbidity = 1.0f;

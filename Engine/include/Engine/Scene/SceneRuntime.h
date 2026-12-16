@@ -446,7 +446,7 @@ public:
     // --- Rendering subsystems ---
     SkyboxRenderer           skybox;
     ProceduralSky            proceduralSky;
-    SceneDescriptor::SkyMode skyMode      = SceneDescriptor::SkyMode::Panorama;
+    SceneDescriptor::SkyMode skyMode      = SceneDescriptor::SkyMode::Procedural;
     float                    skyTurbidity = 1.0f;
     AssetHandle<Texture2D>   environmentTexture;
     AssetHandle<Texture2D>   iblTexture;
