@@ -442,8 +442,6 @@ void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& und
     DrawSearchBox();
     if (playing)
         ImGui::TextColored(k_playColor, ICON_MD_PLAY_ARROW "  Playing: stop (F5) to edit");
-            Widgets::Tooltip("Copies the color grading and fog settings now in effect to the level\n"
-                             "being edited. Without it Stop restores the values from before Play.");
     ImGui::Spacing();
 
     ImGui::BeginChild("##properties", { 0.0f, 0.0f }, ImGuiChildFlags_None);

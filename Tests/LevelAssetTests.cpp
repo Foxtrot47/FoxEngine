@@ -506,8 +506,6 @@ static void TestGraphicsSettingsRoundTrip()
             "default graphics settings serialize differently");
 }
 
-    Require(SE::SceneSaver::ToJson(unset).find("\"shadows\"") == std::string::npos,
-            "unset default shadow settings must not be serialized");
 // Bad `graphics` values are reported with the project.json location and never applied.
 static void TestGraphicsSettingsErrors()
 {
@@ -550,7 +548,6 @@ static void TestGraphicsSettingsErrors()
     Require(has(errorsOf({ { "colorGrading", json::object() } }), "graphics.colorGrading: unknown key"),
             "colorGrading is a level setting and must be rejected under graphics");
 }
-// motion blur is omitted from saved JSON so existing scenes stay clean.
 
 // SaveGraphics rewrites only the `graphics` member: comments, key order and the other
 // members stay, an existing member is replaced and a missing one appended.
@@ -597,8 +594,6 @@ static void TestSaveGraphicsKeepsProjectFile()
     Require(SE::Project::SaveGraphics(path, graphics, error) && read() == text,
             "SaveGraphics is not idempotent");
 
-    Require(SE::SceneSaver::ToJson(unset).find("\"motionBlur\"") == std::string::npos,
-            "default disabled motion blur must not be serialized");
     // An empty object gets the member too.
     write("{}");
     Require(SE::Project::SaveGraphics(path, graphics, error) &&
@@ -682,7 +677,6 @@ static void TestReflectionProbeSchema()
             "negative probe blend distance was not diagnosed");
 }
 
-// Low-light environment and tone-mapping fields round-trip cleanly and omit defaults.
 // Low-light environment fields round-trip cleanly and are always written.
 static void TestLowLightEnvironmentSchema()
 {

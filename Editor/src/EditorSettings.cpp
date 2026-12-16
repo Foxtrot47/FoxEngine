@@ -139,8 +139,6 @@ void DrawPhysicsCategory(SE::SceneRuntime& scene)
     PG::EndCategory();
 }
 
-            PG::Text("Compensation Curve", tm.exposureCurve.empty() ? "Engine default"
-                                                                    : "Level exposureCurve");
 void DrawColorGradingCategory(SE::SceneRuntime& scene)
 {
     const auto& d = LevelDefaults().colorGrading;

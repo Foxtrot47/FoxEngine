@@ -68,8 +68,8 @@ navigation or during a gizmo or marquee drag.
   view, realtime, immersive, statistics, axes), Window (toggle each panel,
   Reset Layout), Tools, Help.
 - **Main toolbar**: save, open, undo, redo, transform tools, Play/Stop with
-  the play session's script error count and game title, preferences.
-  error count and game title, project settings, preferences. The sun popup sets the level sun's
+  the play session's script error count and game title, project settings,
+  preferences.
 - **Viewport toolbar**: view mode and camera settings, shading (Lit / Unlit /
   Wireframe), the Show menu; right-aligned transform tools, World/Local, the
   move/rotate/scale snap toggles with their steps and camera speed. A narrow
@@ -134,14 +134,9 @@ distance; they recapture when an edit ends. Spot lights take the rotate gizmo
 Clicking the viewport image gives the game input focus; clicking another editor
 window, `Shift+F1` or leaving the app releases it (and the captured cursor).
 While playing, editing, gizmos, picking and Open/Save/Reload are disabled; the
-Outliner and Details show live values read-only. The red badge next to Stop
-the Sun: select them to tune color grading, fog and the rest on the running
-game. Stop restores the values from before Play unless you pressed
-**Keep World Settings on Stop** in the World details, which copies the color
-grading and fog settings to the level being edited (a script that sets them,
-such as the day/night cycle, overrides what you dial in while it runs).
-Project Settings edits also apply to the running game and stay after Stop
-(unsaved until you save them). The red badge next to Stop
+Outliner and Details show live values read-only. Project Settings edits still
+apply to the running game and stay after Stop (unsaved until you save them).
+The red badge next to Stop
 counts the session's script errors (details in the Console); `fox.app.quit()`
 stops play. Stop reloads the edit state and restores the editor camera; the undo
 history is cleared because it pointed into the replaced scene. Closing the

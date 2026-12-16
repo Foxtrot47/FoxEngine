@@ -96,7 +96,6 @@ public:
         m_scene.actorClassResolver = [this](const std::string& path) {
             return m_scriptCatalog.ResolveActorClass(path);
         };
-        actorEditor.graphics = &m_scene.graphics;
 
         const auto sceneFiles = SE::SceneLoader::ScanSceneDirectory("Assets/Scenes");
         if (sceneFiles.empty() && scenePath.empty())
@@ -461,7 +460,6 @@ private:
         UpdateWindowTitle();
     }
 
-    // Copies the color grading and fog settings tuned during play into the
     // Deferred work that must not run inside script callbacks.
     void UpdatePlayTransitions()
     {
@@ -764,9 +762,8 @@ private:
             m_scripts.DrawGui();
         HandleHotkeys();
         m_preferences.DrawWindow(m_showPreferences);
-        if (m_projectSettings.DrawWindow(m_showProjectSettings, m_scene, m_viewportRT.GetWidth(),
-                                         m_viewportRT.GetHeight()))
-            m_actorEditors.ApplyGraphicsSettings();
+        m_projectSettings.DrawWindow(m_showProjectSettings, m_scene, m_viewportRT.GetWidth(),
+                                     m_viewportRT.GetHeight());
         Editor::DrawShortcutsWindow(m_showShortcuts);
         if (m_viewOptions.immersive) return;
         const bool playing = IsPlaySession();

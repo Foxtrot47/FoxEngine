@@ -55,20 +55,6 @@ ojson WriteSettings(const SceneDescriptor& desc)
         { "characterSpawn", desc.physics.characterSpawn },
         { "gravity", desc.physics.gravity }
     };
-    const SceneDescriptor::ToneMappingDesc defaultTm;
-    if (!desc.toneMapping.autoExposure)
-        toneMapping["autoExposure"] = false;
-    else
-        if (desc.toneMapping.minEV100 != defaultTm.minEV100)
-            toneMapping["minEV100"] = desc.toneMapping.minEV100;
-        if (desc.toneMapping.maxEV100 != defaultTm.maxEV100)
-            toneMapping["maxEV100"] = desc.toneMapping.maxEV100;
-        if (desc.toneMapping.adaptSpeedUp != defaultTm.adaptSpeedUp)
-            toneMapping["adaptSpeedUp"] = desc.toneMapping.adaptSpeedUp;
-        if (desc.toneMapping.adaptSpeedDown != defaultTm.adaptSpeedDown)
-            toneMapping["adaptSpeedDown"] = desc.toneMapping.adaptSpeedDown;
-    if (desc.toneMapping.purkinje != defaultTm.purkinje)
-        toneMapping["purkinje"] = desc.toneMapping.purkinje;
     settings["colorGrading"] = {
         { "temperature", desc.colorGrading.temperature },
         { "tint", desc.colorGrading.tint },
@@ -95,22 +81,6 @@ ojson WriteSettings(const SceneDescriptor& desc)
         { "nearClearDistance", desc.fog.nearClearDistance },
         { "distanceDensity", desc.fog.distanceDensity }
     };
-    if (desc.shadows.distance > 0.0f || !desc.shadows.contactShadows)
-        if (!desc.shadows.contactShadows)
-            shadows["contactShadows"] = false;
-    const SceneDescriptor::MotionBlurDesc defaultMb;
-    if (desc.motionBlur.enabled ||
-        desc.motionBlur.shutterAngle != defaultMb.shutterAngle ||
-        desc.motionBlur.maxBlurPixels != defaultMb.maxBlurPixels ||
-        desc.motionBlur.samples != defaultMb.samples)
-    {
-        settings["motionBlur"] = {
-            { "enabled", desc.motionBlur.enabled },
-            { "shutterAngle", desc.motionBlur.shutterAngle },
-            { "maxBlurPixels", desc.motionBlur.maxBlurPixels },
-            { "samples", desc.motionBlur.samples }
-        };
-    }
     if (!desc.reflectionProbes.empty())
     {
         ojson probes = ojson::array();
