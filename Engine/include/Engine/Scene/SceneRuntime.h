@@ -451,6 +451,15 @@ public:
     // Re-renders every level reflection probe at the start of the next Render
     // (also done automatically after a level loads).
     void RecaptureReflectionProbes() { m_probesDirty = true; }
+    // Level reflection probes (settings.reflectionProbes; the first 8 are
+    // captured). Editor tooling edits them in place, then calls
+    // RecaptureReflectionProbes once the edit is final.
+    std::vector<SceneDescriptor::ReflectionProbeDesc>& ReflectionProbeDescs() { return m_reflectionProbeDescs; }
+    const std::vector<SceneDescriptor::ReflectionProbeDesc>& ReflectionProbeDescs() const { return m_reflectionProbeDescs; }
+
+    // Main view depth (R32_FLOAT, standard Z: 0 near, 1 far) at render
+    // resolution, written with the jittered projection; valid after Render.
+    ID3D11ShaderResourceView* GetSceneDepthSRV() const { return m_forwardHDR_RT.GetDepthSRV(); }
 
     // --- Rendering subsystems ---
     SkyboxRenderer           skybox;
