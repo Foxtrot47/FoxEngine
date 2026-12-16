@@ -1517,6 +1517,7 @@ void SceneRuntime::ResetTemporalHistory()
 {
     taa.ResetHistory();
     fsr.ResetHistory();
+    gtao.ResetHistory();
     m_havePrevViewProj = false;
 }
 
@@ -1631,7 +1632,6 @@ void SceneRuntime::Render(float aspect)
         }
     }
     else
-    gtao.ResetHistory();
     {
         localShadowAtlas.ResetFrameState();
     }
@@ -2760,6 +2760,7 @@ void SceneRuntime::ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uin
     bloom.Resize(dev, w, h);
     m_motionBlur.Resize(dev, w, h);
     ssao.Resize(dev, rw, rh);
+    gtao.Resize(dev, rw, rh);
     volFog.Resize(dev, rw, rh);
     m_ldrRT.Shutdown();
     m_ldrRT.Init(dev, w, h, Renderer::k_displayFormat);
@@ -2840,4 +2841,3 @@ void SceneRuntime::ApplyTemporalJitter(XMMATRIX& proj)
 }
 
 } // namespace SE
-    gtao.Resize(dev, rw, rh);
