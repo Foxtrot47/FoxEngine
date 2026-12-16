@@ -94,6 +94,24 @@ struct LevelPointLightDefinition
     uint32_t flickerSeed = 0;
 };
 
+struct LevelSpotLightDefinition
+{
+    // Stamped from the owning entity, not the component JSON.
+    uint64_t sourceEntityID = 0;
+    std::string name;
+
+    bool enabled = true;
+    std::array<float, 3> position = { 0.0f, 5.0f, 0.0f };
+    std::array<float, 3> direction = { 0.0f, -1.0f, 0.0f };
+    std::array<float, 3> color = { 1.0f, 1.0f, 1.0f };
+    float range = 50.0f;
+    float innerAngle = 20.0f;
+    float outerAngle = 35.0f;
+    float intensity = 50.0f;
+    float volumetricIntensity = 1.0f;
+    float shadowBias = 0.0005f;
+};
+
 struct LevelMaterialDefinition
 {
     std::string albedo;

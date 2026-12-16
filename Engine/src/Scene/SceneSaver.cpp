@@ -160,6 +160,22 @@ ojson WritePointLight(const SceneDescriptor::PointLightDesc& light)
     return out;
 }
 
+ojson WriteSpotLight(const SceneDescriptor::SpotLightDesc& light)
+{
+    return {
+        { "enabled", light.enabled },
+        { "position", light.position },
+        { "direction", light.direction },
+        { "color", light.color },
+        { "range", light.range },
+        { "innerAngle", light.innerAngle },
+        { "outerAngle", light.outerAngle },
+        { "intensity", light.intensity },
+        { "volumetricIntensity", light.volumetricIntensity },
+        { "shadowBias", light.shadowBias }
+    };
+}
+
 ojson WriteObject(const SceneDescriptor::SceneObject& object)
 {
     ojson material = ojson::object();
@@ -259,6 +275,7 @@ ojson WriteEntities(const SceneDescriptor& desc)
     };
     observe(desc.meshes);
     observe(desc.pointLights);
+    observe(desc.spotLights);
     observe(desc.objects);
     observe(desc.particles);
     observe(desc.empties);
@@ -302,6 +319,13 @@ ojson WriteEntities(const SceneDescriptor& desc)
         addEntity(light.sourceEntityID,
                   light.name.empty() ? "Point Light " + std::to_string(i + 1) : light.name,
                   { { "pointLight", WritePointLight(light) } });
+    }
+    for (size_t i = 0; i < desc.spotLights.size(); ++i)
+    {
+        const auto& light = desc.spotLights[i];
+        addEntity(light.sourceEntityID,
+                  light.name.empty() ? "Spot Light " + std::to_string(i + 1) : light.name,
+                  { { "spotLight", WriteSpotLight(light) } });
     }
     for (size_t i = 0; i < desc.objects.size(); ++i)
     {

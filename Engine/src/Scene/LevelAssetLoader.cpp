@@ -146,6 +146,21 @@ void DecodeComponent(LevelEntityDefinition& entity, const std::string& type,
         if (value.contains("flickerSeed")) out.flickerSeed = value["flickerSeed"].get<uint32_t>();
         entity.pointLight = std::move(out);
     }
+    else if (type == "spotLight")
+    {
+        LevelSpotLightDefinition out;
+        if (value.contains("enabled")) out.enabled = value["enabled"].get<bool>();
+        out.position = ReadFloatArray(value, "position", out.position);
+        out.direction = ReadFloatArray(value, "direction", out.direction);
+        out.color = ReadFloatArray(value, "color", out.color);
+        if (value.contains("range")) out.range = value["range"].get<float>();
+        if (value.contains("innerAngle")) out.innerAngle = value["innerAngle"].get<float>();
+        if (value.contains("outerAngle")) out.outerAngle = value["outerAngle"].get<float>();
+        if (value.contains("intensity")) out.intensity = value["intensity"].get<float>();
+        if (value.contains("volumetricIntensity")) out.volumetricIntensity = value["volumetricIntensity"].get<float>();
+        if (value.contains("shadowBias")) out.shadowBias = value["shadowBias"].get<float>();
+        entity.spotLight = std::move(out);
+    }
     else if (type == "particleEmitter")
         entity.particleEmitter = DecodeParticleEmitter(value);
     else if (type == "sphereRenderer" || type == "planeRenderer")
@@ -313,7 +328,7 @@ void ValidateComponent(LevelAssetLoadResult& result, const std::string& type,
 {
     static const std::unordered_set<std::string> kKnownComponents = {
         "transform", "meshRenderer", "camera", "directionalLight", "pointLight",
-        "particleEmitter", "sphereRenderer", "planeRenderer"
+        "spotLight", "particleEmitter", "sphereRenderer", "planeRenderer"
     };
 
     if (kKnownComponents.find(type) == kKnownComponents.end())
@@ -383,6 +398,19 @@ void ValidateComponent(LevelAssetLoadResult& result, const std::string& type,
         if (component.contains("radius") && component["radius"].is_number() &&
             component["radius"].get<float>() <= 0.0f)
             AddDiagnostic(result, Severity::Error, path + "/radius", "must be greater than zero");
+    }
+    else if (type == "spotLight")
+    {
+        ValidateBoolean(result, component, "enabled", path);
+        ValidateVector(result, component, "position", 3, path);
+        ValidateVector(result, component, "direction", 3, path);
+        ValidateVector(result, component, "color", 3, path);
+        for (const char* field : { "range", "innerAngle", "outerAngle", "intensity",
+                                   "volumetricIntensity", "shadowBias" })
+            ValidateNumber(result, component, field, path);
+        if (component.contains("range") && component["range"].is_number() &&
+            component["range"].get<float>() <= 0.0f)
+            AddDiagnostic(result, Severity::Error, path + "/range", "must be greater than zero");
     }
     else if (type == "particleEmitter")
     {

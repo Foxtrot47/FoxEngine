@@ -36,6 +36,7 @@ struct LevelEntityDefinition
     std::optional<LevelCameraDefinition> camera;
     std::optional<LevelDirectionalLightDefinition> directionalLight;
     std::optional<LevelPointLightDefinition> pointLight;
+    std::optional<LevelSpotLightDefinition> spotLight;
     std::optional<LevelPrimitiveRendererDefinition> primitiveRenderer;
     std::optional<LevelParticleEmitterDefinition> particleEmitter;
 

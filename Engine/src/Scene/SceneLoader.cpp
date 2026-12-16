@@ -146,6 +146,12 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
             light.sourceEntityID = entity.id;
             light.name = entity.name;
         }
+        if (entity.spotLight)
+        {
+            auto& light = out.spotLights.emplace_back(*entity.spotLight);
+            light.sourceEntityID = entity.id;
+            light.name = entity.name;
+        }
         if (entity.particleEmitter)
         {
             auto& emitter = out.particles.emplace_back(*entity.particleEmitter);
@@ -201,8 +207,8 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
         }
 
         const bool hasKnownComponent = entity.meshRenderer || entity.camera ||
-            entity.directionalLight || entity.pointLight || entity.primitiveRenderer ||
-            entity.particleEmitter;
+            entity.directionalLight || entity.pointLight || entity.spotLight ||
+            entity.primitiveRenderer || entity.particleEmitter;
         if (!hasKnownComponent)
         {
             SceneDescriptor::EmptyEntity empty;

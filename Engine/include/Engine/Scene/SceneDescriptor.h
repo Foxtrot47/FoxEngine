@@ -56,6 +56,10 @@ struct SceneDescriptor
     using PointLightDesc = LevelPointLightDefinition;
     std::vector<PointLightDesc> pointLights;
 
+    // Spot lights
+    using SpotLightDesc = LevelSpotLightDefinition;
+    std::vector<SpotLightDesc> spotLights;
+
     // Physics
     struct PhysicsDesc {
         struct FloorDesc {

@@ -171,6 +171,11 @@ public:
         SceneDescriptor::PointLightDesc desc;
         bool                            castShadow = false;
     };
+    struct DetachedSpotLight
+    {
+        SpotLight                      light;
+        SceneDescriptor::SpotLightDesc desc;
+    };
     struct DetachedEmitter
     {
         std::unique_ptr<ParticleSystem>      system;
@@ -185,6 +190,9 @@ public:
     bool AddPointLight(const DirectX::XMFLOAT3& position);
     DetachedPointLight RemovePointLight(int index);
     bool InsertPointLight(int index, const DetachedPointLight& light);
+    bool AddSpotLight(const DirectX::XMFLOAT3& position);
+    DetachedSpotLight RemoveSpotLight(int index);
+    bool InsertSpotLight(int index, const DetachedSpotLight& light);
     bool AddParticleEmitter(const DirectX::XMFLOAT3& position);
     DetachedEmitter RemoveParticleEmitter(int index);
     void InsertParticleEmitter(int index, DetachedEmitter emitter);
@@ -200,6 +208,7 @@ public:
     // Appends a copy of the entity at index (same live state, new slot) and
     // returns the new index, or -1 on failure/capacity.
     int DuplicatePointLight(int index);
+    int DuplicateSpotLight(int index);
     int DuplicateParticleEmitter(int index);
     int DuplicateSceneObject(int index);
     int DuplicateMesh(int index);
@@ -455,7 +464,7 @@ public:
     ForwardPipeline        pipeline;
     CascadedShadowMap      shadowMap;
     LocalShadowAtlas       localShadowAtlas;
-    SpotLight              spotLight;
+    SpotLight              spotLightBinder;
     ContactShadows         contactShadows;
     ToneMap                toneMap;
     Bloom                  bloom;
@@ -494,6 +503,8 @@ public:
     std::vector<std::string>                       particlePresetFiles;
     std::vector<int>                               selectedParticlePreset;
     std::vector<SceneDescriptor::PointLightDesc>   pointLightDescs;
+    std::vector<SpotLight>                         spotLights;
+    std::vector<SceneDescriptor::SpotLightDesc>    spotLightDescs;
     bool                                           lightCastsShadow[8] = { true };
     float                                          pointShadowBias     = 0.015f;
     std::vector<LevelDiagnostic>                   levelDiagnostics;
@@ -720,7 +731,7 @@ private:
     std::string        m_loadingScenePath;
     bool               m_completeSceneLoadNextFrame = false;
 
-    // Collect all enabled spot lights (scene spotLight + active vehicle headlights) up to k_maxSpotLights.
+    // Collect all enabled spot lights (scene spot lights + active vehicle headlights) up to k_maxSpotLights.
     int GatherActiveSpotLights(SpotLight* outLights, int maxCount) const;
     // Brake state and lamp visibility of every vehicle for this frame.
     void UpdateVehicleLamps();

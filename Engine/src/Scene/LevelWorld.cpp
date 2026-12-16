@@ -24,6 +24,8 @@ std::optional<std::array<float, 3>> ComponentWorldPosition(const LevelEntityDefi
         return std::nullopt;
     if (definition.pointLight)
         return definition.pointLight->position;
+    if (definition.spotLight)
+        return definition.spotLight->position;
     if (definition.particleEmitter)
         return definition.particleEmitter->position;
     if (definition.primitiveRenderer)
@@ -74,6 +76,8 @@ bool LevelWorld::Instantiate(const LevelAsset& asset)
             entity->AddComponent<DirectionalLightComponent>(*definition.directionalLight);
         if (definition.pointLight)
             entity->AddComponent<PointLightComponent>(*definition.pointLight);
+        if (definition.spotLight)
+            entity->AddComponent<SpotLightComponent>(*definition.spotLight);
         if (definition.primitiveRenderer)
             entity->AddComponent<PrimitiveRendererComponent>(*definition.primitiveRenderer);
         if (definition.particleEmitter)

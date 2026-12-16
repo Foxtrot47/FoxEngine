@@ -34,6 +34,13 @@ struct PointLightComponent : Component
     LevelPointLightDefinition definition;
 };
 
+struct SpotLightComponent : Component
+{
+    explicit SpotLightComponent(LevelSpotLightDefinition definition)
+        : definition(std::move(definition)) {}
+    LevelSpotLightDefinition definition;
+};
+
 struct PrimitiveRendererComponent : Component
 {
     explicit PrimitiveRendererComponent(LevelPrimitiveRendererDefinition definition)

@@ -123,6 +123,36 @@ DirectX::XMMATRIX SceneObjectModel(const SceneDescriptor::SceneObject& object)
     return XMMatrixScaling(object.radius, object.radius, object.radius) * translate;
 }
 
+SpotLight MakeSpotLight(const SceneDescriptor::SpotLightDesc& def)
+{
+    SpotLight sl;
+    sl.enabled = def.enabled;
+    sl.position = { def.position[0], def.position[1], def.position[2] };
+    sl.direction = { def.direction[0], def.direction[1], def.direction[2] };
+    sl.color = { def.color[0], def.color[1], def.color[2] };
+    sl.range = def.range;
+    sl.innerAngle = def.innerAngle;
+    sl.outerAngle = def.outerAngle;
+    sl.intensity = def.intensity;
+    sl.volumetricIntensity = def.volumetricIntensity;
+    sl.shadowBias = def.shadowBias;
+    return sl;
+}
+
+void StoreSpotLight(const SpotLight& sl, SceneDescriptor::SpotLightDesc& out)
+{
+    out.enabled = sl.enabled;
+    out.position = { sl.position.x, sl.position.y, sl.position.z };
+    out.direction = { sl.direction.x, sl.direction.y, sl.direction.z };
+    out.color = { sl.color.x, sl.color.y, sl.color.z };
+    out.range = sl.range;
+    out.innerAngle = sl.innerAngle;
+    out.outerAngle = sl.outerAngle;
+    out.intensity = sl.intensity;
+    out.volumetricIntensity = sl.volumetricIntensity;
+    out.shadowBias = sl.shadowBias;
+}
+
 } // namespace
 
 std::vector<ShadowSubMesh> SceneRuntime::BuildShadowSubMeshes(
@@ -216,7 +246,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!m_ldrRT.Init(device, width, height, Renderer::k_displayFormat))
         return false;
 
-    if (!spotLight.Init(device)) return false;
+    if (!spotLightBinder.Init(device)) return false;
 
     RefreshParticlePresets();
     return true;
@@ -468,6 +498,16 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
         lights.lights[i].radius = light.radius;
         lights.lights[i].enabled = true;
         lightCastsShadow[i] = light.castShadow;
+    }
+    spotLights.clear();
+    spotLightDescs.clear();
+    const int spotCount = (std::min)(static_cast<int>(desc.spotLights.size()), SpotLight::k_maxSpotLights);
+    spotLights.reserve(spotCount);
+    spotLightDescs.reserve(spotCount);
+    for (int i = 0; i < spotCount; ++i)
+    {
+        spotLights.push_back(MakeSpotLight(desc.spotLights[i]));
+        spotLightDescs.push_back(desc.spotLights[i]);
     }
     ApplyGraphicsSettings();
     toneMap.ResetAutoExposure();
@@ -844,6 +884,12 @@ void SceneRuntime::SyncDescriptorFromRuntime()
         light.castShadow = lightCastsShadow[i];
     }
 
+    // Spot lights: the descs keep identity and name, the live lights the edited fields.
+    spotLightDescs.resize(spotLights.size());
+    desc.spotLights = spotLightDescs;
+    for (size_t i = 0; i < spotLights.size(); ++i)
+        StoreSpotLight(spotLights[i], desc.spotLights[i]);
+
     // Camera: the fly pose is runtime-only, but clip planes are edited.
     desc.camera.nearZ = camera->nearZ;
     desc.camera.farZ = camera->farZ;
@@ -983,6 +1029,42 @@ bool SceneRuntime::InsertPointLight(int index, const DetachedPointLight& light)
     return true;
 }
 
+bool SceneRuntime::AddSpotLight(const XMFLOAT3& position)
+{
+    if (static_cast<int>(spotLights.size()) >= SpotLight::k_maxSpotLights)
+        return false;
+    SceneDescriptor::SpotLightDesc def;
+    def.position = { position.x, position.y, position.z };
+    spotLightDescs.resize(spotLights.size());
+    spotLightDescs.push_back(def);
+    spotLights.push_back(MakeSpotLight(def));
+    return true;
+}
+
+SceneRuntime::DetachedSpotLight SceneRuntime::RemoveSpotLight(int index)
+{
+    DetachedSpotLight out;
+    if (index < 0 || index >= static_cast<int>(spotLights.size()))
+        return out;
+    spotLightDescs.resize(spotLights.size());
+    out.light = spotLights[index];
+    out.desc  = spotLightDescs[index];
+    spotLights.erase(spotLights.begin() + index);
+    spotLightDescs.erase(spotLightDescs.begin() + index);
+    return out;
+}
+
+bool SceneRuntime::InsertSpotLight(int index, const DetachedSpotLight& light)
+{
+    if (static_cast<int>(spotLights.size()) >= SpotLight::k_maxSpotLights)
+        return false;
+    index = std::clamp(index, 0, static_cast<int>(spotLights.size()));
+    spotLightDescs.resize(spotLights.size());
+    spotLights.insert(spotLights.begin() + index, light.light);
+    spotLightDescs.insert(spotLightDescs.begin() + index, light.desc);
+    return true;
+}
+
 bool SceneRuntime::AddParticleEmitter(const XMFLOAT3& position)
 {
     if (!m_renderer || !m_shaders)
@@ -1112,6 +1194,21 @@ int SceneRuntime::DuplicatePointLight(int index)
     lights.lights[i].enabled = true;
     lightCastsShadow[i] = lightCastsShadow[index];
     return i;
+}
+
+int SceneRuntime::DuplicateSpotLight(int index)
+{
+    if (index < 0 || index >= static_cast<int>(spotLights.size()) ||
+        static_cast<int>(spotLights.size()) >= SpotLight::k_maxSpotLights)
+        return -1;
+    spotLightDescs.resize(spotLights.size());
+    SceneDescriptor::SpotLightDesc def = spotLightDescs[index];
+    def.sourceEntityID = 0; // a fresh id is assigned on save
+    spotLightDescs.push_back(def);
+    SpotLight copy = spotLights[index];
+    copy.enabled = true;
+    spotLights.push_back(copy);
+    return static_cast<int>(spotLights.size()) - 1;
 }
 
 int SceneRuntime::DuplicateParticleEmitter(int index)
@@ -1283,6 +1380,13 @@ void SceneRuntime::ApplyEntityTransform(const Entity& entity)
             lights.lights[i].position = worldPosition;
             pointLightDescs[i].position = position;
         }
+        for (size_t i = 0; i < spotLights.size() && i < spotLightDescs.size(); ++i)
+        {
+            if (spotLightDescs[i].sourceEntityID != id)
+                continue;
+            spotLights[i].position = worldPosition;
+            spotLightDescs[i].position = position;
+        }
         for (size_t i = 0; i < particleSystems.size() && i < particleEmitterDescs.size(); ++i)
         {
             if (particleEmitterDescs[i].sourceEntityID != id)
@@ -1331,6 +1435,9 @@ void SceneRuntime::SetEntityActive(Entity& entity, bool active)
     for (int i = 0; i < lightCount; ++i)
         if (pointLightDescs[i].sourceEntityID == id)
             lights.lights[i].enabled = active;
+    for (size_t i = 0; i < spotLights.size() && i < spotLightDescs.size(); ++i)
+        if (spotLightDescs[i].sourceEntityID == id)
+            spotLights[i].enabled = active;
     for (size_t i = 0; i < particleSystems.size() && i < particleEmitterDescs.size(); ++i)
         if (particleEmitterDescs[i].sourceEntityID == id)
             particleSystems[i]->enabled = active;
@@ -1716,8 +1823,11 @@ void SceneRuntime::RenderShadowMaps(ID3D11DeviceContext* ctx, XMMATRIX view, XMM
 int SceneRuntime::GatherActiveSpotLights(SpotLight* outLights, int maxCount) const
 {
     int count = 0;
-    if (spotLight.enabled && count < maxCount)
-        outLights[count++] = spotLight;
+    for (const auto& sl : spotLights)
+    {
+        if (sl.enabled && count < maxCount)
+            outLights[count++] = sl;
+    }
     for (const auto& instance : vehicles)
     {
         if (!instance->transform)
@@ -1796,7 +1906,7 @@ void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
     {
         SpotLight activeSpots[SpotLight::k_maxSpotLights];
         const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
-        spotLight.BindMany(ctx, activeSpots, localShadowAtlas.GetSpotShadowTiles(), activeSpotCount);
+        spotLightBinder.BindMany(ctx, activeSpots, localShadowAtlas.GetSpotShadowTiles(), activeSpotCount);
     }
     pipeline.SetReflectionPass(ctx, true, m_planarReflectionY);
 
@@ -2060,7 +2170,7 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
     {
         SpotLight activeSpots[SpotLight::k_maxSpotLights];
         const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
-        spotLight.BindMany(ctx, activeSpots, localShadowAtlas.GetSpotShadowTiles(), activeSpotCount);
+        spotLightBinder.BindMany(ctx, activeSpots, localShadowAtlas.GetSpotShadowTiles(), activeSpotCount);
     }
     pipeline.SetGlobalMaterialParams(
         { matTint[0], matTint[1], matTint[2] }, roughnessScale, metallic,
@@ -2429,18 +2539,6 @@ void SceneRuntime::RenderDebugShapes(ID3D11DeviceContext* ctx)
               rayHit.point.z + rayHit.normal.z },
             { 1.0f, 1.0f, 0.0f });
     }
-
-    // Spot light icon (small sphere + direction line)
-    if (spotLight.enabled)
-    {
-        pipeline.DrawWireSphere(ctx, spotLight.position, 0.3f, spotLight.color);
-        XMFLOAT3 tip = {
-            spotLight.position.x + spotLight.direction.x * 2.0f,
-            spotLight.position.y + spotLight.direction.y * 2.0f,
-            spotLight.position.z + spotLight.direction.z * 2.0f
-        };
-        pipeline.DrawLine(ctx, spotLight.position, tip, spotLight.color);
-    }
 }
 
 // Particles — render into HDR RT with depth read (no write).
@@ -2546,9 +2644,12 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
                                   shadowMap.GetCascadeVP(3) };
         float splitFar[4] = { shadowMap.GetSplitFar(0), shadowMap.GetSplitFar(1),
                               shadowMap.GetSplitFar(2), shadowMap.GetSplitFar(3) };
-        XMFLOAT3 spotColor = { spotLight.color.x * spotLight.intensity,
-                               spotLight.color.y * spotLight.intensity,
-                               spotLight.color.z * spotLight.intensity };
+        SpotLight activeSpots[SpotLight::k_maxSpotLights];
+        const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
+        const SpotLight volSpot = activeSpotCount > 0 ? activeSpots[0] : SpotLight{};
+        XMFLOAT3 spotColor = { volSpot.color.x * volSpot.intensity,
+                               volSpot.color.y * volSpot.intensity,
+                               volSpot.color.z * volSpot.intensity };
         ID3D11ShaderResourceView* fogSkySRV = environmentLighting.GetIrradianceSRV();
         if (!fogSkySRV) fogSkySRV = m_assets->GetDefaultBlack()->GetSRV();
         volFog.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(),
@@ -2558,12 +2659,12 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
                      localShadowAtlas.GetSpotTileUVRect(),
                      m_cachedView, m_cachedProj, camera->eye,
                      lightDir, lightColor,
-                     spotLight.position, spotLight.direction, spotColor,
-                     spotLight.range,
-                     cosf(XMConvertToRadians(spotLight.innerAngle)),
-                     cosf(XMConvertToRadians(spotLight.outerAngle)),
-                     spotLight.shadowBias, spotLight.volumetricIntensity,
-                     spotLight.enabled ? 1 : 0, localShadowAtlas.GetSpotViewProj(),
+                     volSpot.position, volSpot.direction, spotColor,
+                     volSpot.range,
+                     cosf(XMConvertToRadians(volSpot.innerAngle)),
+                     cosf(XMConvertToRadians(volSpot.outerAngle)),
+                     volSpot.shadowBias, volSpot.volumetricIntensity,
+                     activeSpotCount > 0 ? 1 : 0, localShadowAtlas.GetSpotViewProj(),
                      cascadeVP, splitFar, frameDt);
     }
 
