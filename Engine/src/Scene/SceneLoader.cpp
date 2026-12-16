@@ -270,7 +270,9 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
             out.physics.floor.max = ReadFloat3(f, "max", out.physics.floor.max);
             if (f.contains("friction"))    out.physics.floor.friction    = f["friction"].get<float>();
             if (f.contains("restitution")) out.physics.floor.restitution = f["restitution"].get<float>();
+            if (f.contains("surface"))     out.physics.floor.surface     = f["surface"].get<std::string>();
         }
+        if (p.contains("surfaces"))   out.physics.surfaces   = p["surfaces"].get<std::string>();
         out.physics.characterSpawn = ReadFloat3(p, "characterSpawn", out.physics.characterSpawn);
         if (p.contains("gravity"))    out.physics.gravity    = p["gravity"].get<bool>();
     }

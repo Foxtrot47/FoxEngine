@@ -32,11 +32,12 @@ SceneRuntime::VehicleInstance& RequireVehicle(ScriptContext& ctx, const ScriptVe
     SceneRuntime::VehicleInstance* vehicle = scene.FindVehicle(handle.id);
     if (!vehicle)
     {
-        const std::string& error = scene.GetVehicleSpawnError();
-        if (scene.GetVehicleSpawnState() == SceneRuntime::VehicleSpawnState::Loading)
+        const SceneRuntime::VehicleSpawnState state = scene.GetVehicleSpawnState(handle.id);
+        if (state == SceneRuntime::VehicleSpawnState::Loading)
             Raise("%s: vehicle %u is still loading", api, handle.id);
-        if (!error.empty())
-            Raise("%s: vehicle %u is not available (%s)", api, handle.id, error.c_str());
+        if (state == SceneRuntime::VehicleSpawnState::Failed)
+            Raise("%s: vehicle %u is not available (%s)", api, handle.id,
+                  scene.GetVehicleSpawnError(handle.id).c_str());
         Raise("%s: vehicle %u is not available", api, handle.id);
     }
     return *vehicle;
@@ -226,6 +227,17 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                                                                 "fox.Vehicle.set_input handbrake"));
                 RequireVehicle(ctx, self, "fox.Vehicle.set_input").vehicle->SetInput(input);
             })
+        .Method("wheel_surface", "(wheel: integer) -> string",
+            "Ground surface under a wheel's tread centre (1 front left, 2 front right,\n"
+            "3 rear left, 4 rear right): its name in the level's surface table, \"\"\n"
+            "for unnamed ground or a wheel in the air.",
+            [&ctx](const ScriptVehicle& self, lua_Integer wheel) {
+                if (wheel < 1 || wheel > VehicleDesc::WheelCount)
+                    Raise("fox.Vehicle.wheel_surface: wheel must be 1..4, got %lld",
+                          static_cast<long long>(wheel));
+                const Vehicle& vehicle = *RequireVehicle(ctx, self, "fox.Vehicle.wheel_surface").vehicle;
+                return SurfaceName(vehicle.GetTelemetry().wheels[static_cast<size_t>(wheel - 1)].surface);
+            })
         .Method("shift_up", "() -> nil", "Queues the next higher gear (forces manual).",
             [&ctx](const ScriptVehicle& self) {
                 Vehicle& vehicle = *RequireVehicle(ctx, self, "fox.Vehicle.shift_up").vehicle;
@@ -289,8 +301,8 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         "driving. Vehicles are not saved and are removed by the next scene load.")
         .Function("spawn", "(path: string, position?: fox.Vec3, yaw?: number) -> fox.Vehicle",
             "Starts spawning a vehicle definition (\"Assets/Vehicles/Car/vehicle.json\")\n"
-            "with its wheels on the position (default origin). One spawn may be in\n"
-            "flight at a time; the returned handle is usable once `ready` is true.",
+            "with its wheels on the position (default origin). Spawns load one after\n"
+            "another in call order; the returned handle is usable once `ready` is true.",
             [&ctx](const std::string& path, sol::optional<ScriptVec3> position, sol::optional<double> yaw) {
                 SceneRuntime& scene = RequireRuntime(ctx, "fox.vehicle.spawn");
                 if (!scene.HasScene())

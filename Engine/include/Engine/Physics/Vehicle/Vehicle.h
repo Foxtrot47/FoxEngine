@@ -1,9 +1,11 @@
 #pragma once
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 #include <DirectXMath.h>
 #include "Engine/Physics/PhysicsWorld.h"
+#include "Engine/Physics/Surface.h"
 #include "Engine/Physics/Vehicle/AeroModel.h"
 #include "Engine/Physics/Vehicle/TireModel.h"
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
@@ -38,6 +40,9 @@ struct WheelTelemetry
     float slideSpeed     = 0.0f; // |slipVelocity|, m/s
     float smokeIntensity = 0.0f; // 0..1 from the tread's sliding heat (lockup, wheelspin, slide)
     float availableForce = 0.0f; // N, peak lateral force the tire can carry at its load (rFactor "available force")
+    float tireDeflection    = 0.0f; // m, radial (load / vertical stiffness)
+    float grip              = 1.0f; // surface grip under the tread (load-weighted)
+    SurfaceId surface       = k_defaultSurface; // under the tread centre
 };
 
 struct VehicleTelemetry
@@ -63,16 +68,30 @@ struct VehicleTelemetry
 
 // Wheeled vehicle simulated on top of a Jolt chassis body. Jolt integrates
 // the chassis and handles its collisions; this class owns everything at the
-// wheels: suspension (spring, dampers, bump stops, anti-roll bars), tire
-// contact via ray queries, slip (longitudinal solved implicitly with wheel
-// spin, lateral through a relaxation length), slip-curve tires (TireModel),
-// aero (AeroModel), brakes with ABS, and the drivetrain (engine, launch
-// clutch, gearbox, limited-slip differential, traction control) integrated in
+// wheels: suspension (spring, dampers, bump stops, anti-roll bars) on an
+// unsprung wheel mass, a radial tire spring/damper in contact with the
+// ground, slip (longitudinal solved implicitly with wheel spin, lateral
+// through a relaxation length), slip-curve tires (TireModel), aero
+// (AeroModel), brakes with ABS, and the drivetrain (engine, launch clutch,
+// gearbox, limited-slip differential, traction control) integrated in
 // sub-steps of each fixed physics step.
+//
+// Ground contact: each fixed step casts a grid of rays per wheel (lines
+// across the tread x rows along its circumference) at the wheel's position at
+// the end of the step; the previous step's grid is its start. Sub-steps
+// interpolate the ground between the two, so a kerb edge or a bump reaches
+// the tire spring as the wheel rolls over it rather than once per step. Each
+// line follows the highest point under the tire's circle (rigid envelope),
+// and the surfaces' procedural bumps are evaluated per sub-step at the
+// contact points. Surface grip scales the tire forces; rolling resistance
+// drags against the contact patch's motion and sink lowers the ground.
 class Vehicle final : public PhysicsStepListener
 {
 public:
     static constexpr int k_subSteps = 20;
+    static constexpr int k_contactLines = 3; // across the tread
+    static constexpr int k_contactRows  = 3; // along the tire's circumference
+    static constexpr int k_contactSamples = k_contactLines * k_contactRows;
 
     Vehicle() = default;
     ~Vehicle() override;
@@ -86,6 +105,9 @@ public:
     bool Init(PhysicsWorld& world, const VehicleDesc& desc, TransformComponent* transform,
               RigidBodyComponent* body, std::string* error = nullptr);
     void Shutdown();
+
+    // Ground surface properties by SurfaceId (the level's table); null = defaults.
+    void SetSurfaces(std::shared_ptr<const SurfaceTable> surfaces) { m_surfaces = std::move(surfaces); }
 
     void SetInput(const VehicleInput& input) { m_input = input; m_steeringWheel = input.steer; }
     const VehicleInput& GetInput() const { return m_input; }
@@ -130,16 +152,34 @@ private:
         float spinAngle  = 0.0f;
         float slipRatio  = 0.0f;
         float tanSlip    = 0.0f; // relaxed tan(alpha)
-        float compression = 0.0f;
+        float compression = 0.0f; // suspension, m from full droop
+        float compressionRate = 0.0f; // m/s, > 0 compressing
         float preload    = 0.0f;
+        float freeRadius = 0.0f; // unloaded tire radius
+        float staticLoad = 0.0f; // N, corner weight at rest
         float steer      = 0.0f;
         float camber     = 0.0f; // TireInput::camber
-        float load       = 0.0f;
-        bool  contact    = false;
+        float load       = 0.0f; // N, tire normal force (this sub-step; the step mean after it)
+        float grip       = 1.0f; // surface grip under the loaded lines
+        float resistance = 0.0f; // surface rolling resistance per N of load (load-weighted)
+        bool  contact    = false; // the ground is within reach this step
         float fx = 0.0f, fy = 0.0f;
+        float topVelocityUp = 0.0f; // chassis velocity along its up axis at the suspension top, last step
+        float chassisAccelUp = 0.0f; // its acceleration over the last step
     };
 
-    // One wheel's contact patch in world space for the current step.
+    // One ray of a wheel's contact grid. ground is the suspension compression
+    // at which the tire's circle would just touch the hit (lower = farther).
+    struct ContactSample
+    {
+        bool  hit = false;
+        float ground = 0.0f;
+        DirectX::XMFLOAT3 point = {};
+        SurfaceId surface = k_defaultSurface;
+    };
+    using ContactGrid = std::array<ContactSample, k_contactSamples>; // line-major
+
+    // One wheel's contact for the current step.
     struct WheelContact
     {
         DirectX::XMVECTOR hub = {};
@@ -147,7 +187,11 @@ private:
         DirectX::XMVECTOR forward = {};
         DirectX::XMVECTOR lateral = {};
         float vx = 0.0f, vy = 0.0f;
-        PhysicsWorld::RaycastHit hit;
+        PhysicsWorld::RaycastHit hit; // centre ray at the step's end (or nearest hit)
+        ContactGrid start, end;       // grid at the step's start and end
+        std::array<float, k_contactLines> lineRate = {}; // m/s change of each line's envelope
+        DirectX::XMFLOAT3 predictedTop = {}; // suspension top at the end of the step
+        bool history = false;                // `end` of the last step is this step's start
     };
 
     // Driver and drivetrain values prepared once per fixed step.
@@ -175,11 +219,17 @@ private:
     void  ResetState();
 
     void PrepareDrivetrain(float dt, StepState& out);
-    void SampleContacts(PhysicsWorld& world, DirectX::XMVECTOR position, DirectX::XMVECTOR rotation,
+    // Casts one contact grid below `top` (the suspension top); returns whether
+    // anything was hit, `nearest` holding the centre ray's hit or else the first.
+    bool CastGrid(PhysicsWorld& world, int wheel, DirectX::XMVECTOR top, DirectX::XMVECTOR up,
+                  DirectX::XMVECTOR wheelForward, DirectX::XMVECTOR wheelLateral, ContactGrid& out,
+                  PhysicsWorld::RaycastHit& nearest) const;
+    void SampleContacts(PhysicsWorld& world, float dt, DirectX::XMVECTOR position, DirectX::XMVECTOR rotation,
                         DirectX::XMVECTOR right, DirectX::XMVECTOR up, DirectX::XMVECTOR fwd);
-    void ApplySuspensionForces(PhysicsWorld& world, DirectX::XMVECTOR up);
     void SolveWheelDynamics(float dt, const StepState& step);
-    void ApplyTireForces(PhysicsWorld& world, DirectX::XMVECTOR up);
+    void IntegrateSuspension(float h, float fraction);
+    void ApplyWheelForces(PhysicsWorld& world, DirectX::XMVECTOR up, float dt);
+    const SurfaceProperties& Surface(SurfaceId id) const;
     void ApplyAerodynamics(PhysicsWorld& world, DirectX::XMVECTOR position, DirectX::XMVECTOR rotation);
     void UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
                          DirectX::XMVECTOR right, DirectX::XMVECTOR up, DirectX::XMVECTOR fwd,
@@ -205,12 +255,17 @@ private:
     TransformComponent* m_transform = nullptr;
     RigidBodyComponent* m_rigidBody = nullptr;
     VehicleDesc        m_desc;
+    std::shared_ptr<const SurfaceTable> m_surfaces;
     std::vector<TireModel> m_tires;
     std::array<WheelState, VehicleDesc::WheelCount> m_wheels;
 
     // Per-step scratch.
     std::array<WheelContact, VehicleDesc::WheelCount> m_contacts;
-    std::array<float, VehicleDesc::WheelCount> m_suspensionForce = {};
+    std::array<float, VehicleDesc::WheelCount> m_rateAtStart = {}; // compression rate before the sub-steps
+    std::array<float, VehicleDesc::WheelCount> m_loadSum = {};     // sums over the step's sub-steps
+    std::array<float, VehicleDesc::WheelCount> m_gripLoadSum = {};
+    std::array<float, VehicleDesc::WheelCount> m_resistanceLoadSum = {};
+    float m_gravityUp = 0.0f; // gravity along the chassis up axis this step (< 0 upright)
     std::array<float, VehicleDesc::WheelCount> m_latDamping = {};
     std::array<float, VehicleDesc::WheelCount> m_externalTorque = {};
     std::array<float, VehicleDesc::WheelCount> m_brakeTorque = {};

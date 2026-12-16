@@ -60,7 +60,8 @@ void RebuildFloor(SE::SceneRuntime& scene)
     scene.obbFloor = SE::OBB::FromAABB({ floor.min[0], floor.min[1], floor.min[2] },
                                        { floor.max[0], floor.max[1], floor.max[2] });
     scene.physicsWorld.RemoveBody(scene.floorBody);
-    scene.floorBody = scene.physicsWorld.AddStaticBox(scene.obbFloor, floor.friction, floor.restitution);
+    scene.floorBody = scene.physicsWorld.AddStaticBox(scene.obbFloor, floor.friction, floor.restitution,
+                                                      SE::InternSurface(floor.surface));
 }
 
 void DrawRaycastReadout(SE::SceneRuntime& scene)

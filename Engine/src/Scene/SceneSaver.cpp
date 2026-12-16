@@ -72,6 +72,10 @@ ojson WriteSettings(const SceneDescriptor& desc)
         { "characterSpawn", desc.physics.characterSpawn },
         { "gravity", desc.physics.gravity }
     };
+    if (!desc.physics.floor.surface.empty())
+        settings["physics"]["floor"]["surface"] = desc.physics.floor.surface;
+    if (!desc.physics.surfaces.empty())
+        settings["physics"]["surfaces"] = desc.physics.surfaces;
     settings["colorGrading"] = {
         { "temperature", desc.colorGrading.temperature },
         { "tint", desc.colorGrading.tint },

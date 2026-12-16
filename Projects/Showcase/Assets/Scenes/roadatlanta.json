@@ -23,6 +23,7 @@
         "friction": 0.9,
         "restitution": 0.05
       },
+      "surfaces": "Assets/Tracks/RoadAtlanta/surfaces.json",
       "characterSpawn": [
         295.426,
         -4.676,

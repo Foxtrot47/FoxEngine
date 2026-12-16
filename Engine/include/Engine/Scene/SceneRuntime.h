@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <array>
+#include <deque>
 #include <DirectXMath.h>
 #include <functional>
 #include <memory>
@@ -376,14 +377,17 @@ public:
     static constexpr size_t k_maxVehicleLamps = 4;
     enum class VehicleSpawnState { Idle, Loading, Failed };
 
-    // Starts loading a vehicle definition and its meshes asynchronously; the
+    // Queues loading a vehicle definition and its meshes asynchronously; the
     // car appears in `vehicles` (upright, wheels on groundPosition) once its
-    // meshes are uploaded. Returns the vehicle id (0 on failure, see
-    // GetVehicleSpawnError). One spawn may be in flight at a time.
+    // meshes are uploaded. Spawns complete in request order. Returns the
+    // vehicle id (0 when the definition is rejected, see GetVehicleSpawnError).
     uint32_t RequestVehicleSpawn(const std::string& vehiclePath,
                                  const DirectX::XMFLOAT3& groundPosition, float yawDeg);
-    VehicleSpawnState  GetVehicleSpawnState() const;
+    // Why the last RequestVehicleSpawn returned 0.
     const std::string& GetVehicleSpawnError() const { return m_vehicleSpawnError; }
+    // Loading while queued, Failed once its loading failed, Idle when ready or unknown.
+    VehicleSpawnState  GetVehicleSpawnState(uint32_t id) const;
+    std::string        GetVehicleSpawnError(uint32_t id) const;
     // The ready vehicle with this id, or null (still loading, failed, removed).
     VehicleInstance* FindVehicle(uint32_t id);
     const VehicleInstance* FindVehicle(uint32_t id) const;
@@ -572,6 +576,8 @@ public:
 
     // --- Physics ---
     PhysicsWorld            physicsWorld;
+    // Level surface table (settings.physics.surfaces); never null once a level loaded.
+    std::shared_ptr<const SurfaceTable> surfaces = std::make_shared<const SurfaceTable>();
     BodyHandle              floorBody     = k_invalidBody;
     float                   floorY        = 0.0f;
     OBB                     obbFloor;
@@ -829,12 +835,20 @@ private:
         bool              hasSound = false;
         DirectX::XMFLOAT3 groundPosition = {};
         float             yawDeg = 0.0f;
-        // Body, wheels, spindles, then steering wheel; operations of absent optional parts stay Idle.
+        // Body, wheels, spindles, then steering wheel; empty paths (absent optional parts)
+        // leave their operations Idle. Started when the spawn reaches the front of the queue.
+        std::array<std::string, 2 + 2 * VehicleDesc::WheelCount> meshPaths;
         std::array<MeshAddOperation, 2 + 2 * VehicleDesc::WheelCount> meshes;
         std::array<MeshAddOperation, k_maxVehicleLamps> lampMeshes; // one per lampDescs entry
+        bool              started = false;
     };
-    std::unique_ptr<PendingVehicle> m_pendingVehicle;
-    std::string                     m_vehicleSpawnError;
+    bool StartVehicleMeshes(PendingVehicle& pending);
+    void FailPendingVehicle(const std::string& error);
+    // Spawns load one at a time in request order, so later cars of the same
+    // definition find its meshes cached.
+    std::deque<std::unique_ptr<PendingVehicle>> m_pendingVehicles;
+    std::unordered_map<uint32_t, std::string>  m_failedVehicleSpawns; // id -> reason, until the next scene
+    std::string                     m_vehicleSpawnError; // last RequestVehicleSpawn rejection
     uint32_t                        m_nextVehicleId = 1;
 };
 

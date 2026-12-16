@@ -1,0 +1,15 @@
+{
+  "format": "FoxSurfaces",
+  "version": 1,
+  "_notes": [
+    "Generic circuit surfaces for hand-built levels, after the Le Mans Ultimate terrain feedback (.tdf) values: grip multiplies tire friction, bump is [amplitude, wavelength] in metres, rollingResistance drags per N of wheel load (LMU Resistance / 35000), sink lowers the ground under the tires, legal marks track limits."
+  ],
+  "surfaces": {
+    "road": { "type": "road", "grip": 0.96, "bump": [0.0002, 0.5] },
+    "runoff": { "type": "runoff", "grip": 0.98, "bump": [0.01, 2.0], "legal": false },
+    "kerb": { "type": "kerb", "grip": 0.98, "bump": [0.0005, 1.5], "legal": false },
+    "kerb_ridged": { "type": "kerb", "grip": 0.98, "bump": [0.04, 0.2], "legal": false },
+    "grass": { "type": "grass", "grip": 0.45, "rollingResistance": 0.086, "bump": [0.06, 2.2], "sink": 0.03, "legal": false },
+    "gravel": { "type": "gravel", "grip": 0.61, "rollingResistance": 1.0, "bump": [0.1, 4.0], "sink": 0.035, "legal": false }
+  }
+}

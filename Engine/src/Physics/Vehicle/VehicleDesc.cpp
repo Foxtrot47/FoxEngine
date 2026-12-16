@@ -44,6 +44,7 @@ void ReadAxle(const json& j, VehicleDesc::Axle& axle)
     axle.relaxationLengthLat = j.value("relaxationLengthLat", axle.relaxationLengthLat);
     axle.camberDeg        = j.value("camberDeg", axle.camberDeg);
     axle.wheelInertia     = j.value("wheelInertia", axle.wheelInertia);
+    axle.unsprungMass     = j.value("unsprungMass", axle.unsprungMass);
     axle.maxBrakeTorque   = j.value("maxBrakeTorque", axle.maxBrakeTorque);
     axle.handbrakeTorque  = j.value("handbrakeTorque", axle.handbrakeTorque);
     axle.maxSteerAngleDeg = j.value("maxSteerAngleDeg", axle.maxSteerAngleDeg);
@@ -239,7 +240,7 @@ void ReadTireAxis(StrictReader& r, const json& axle, const std::string& at, cons
 void ReadTireAxle(StrictReader& r, const json& root, const char* key, TireParams& out)
 {
     const json& a = r.Object(root, "", key, { "lateral", "longitudinal", "speedEffects", "camber",
-                                              "rollingResistance", "verticalStiffness" });
+                                              "rollingResistance", "verticalStiffness", "verticalDamping" });
     const std::string at = key;
     ReadTireAxis(r, a, at, "lateral", out.lateral);
     ReadTireAxis(r, a, at, "longitudinal", out.longitudinal);
@@ -266,6 +267,8 @@ void ReadTireAxle(StrictReader& r, const json& root, const char* key, TireParams
     out.camberLongLoss = camber[2];
     out.rollingResistance = r.Number(a, at, "rollingResistance");
     out.verticalStiffness = r.Number(a, at, "verticalStiffness");
+    if (a.contains("verticalDamping"))
+        out.verticalDamping = r.Number(a, at, "verticalDamping");
     r.Positive(out.camberPeakDeg, at + ".camber[0]");
     r.Positive(out.verticalStiffness, at + ".verticalStiffness");
 }
@@ -417,6 +420,7 @@ bool ReadLayout(const fs::path& dir, const json& j, VehicleDesc& out, std::strin
         const json& lw = layout.at("wheels").at(k_wheelKeys[w]);
         out.wheels[w].center = ReadVec3(lw, "center", {});
         out.wheels[w].radius = lw.at("radius").get<float>();
+        out.wheels[w].width  = lw.value("width", out.wheels[w].width);
     }
     for (const auto& p : layout.at("hullPoints"))
         out.chassis.hullPoints.push_back(

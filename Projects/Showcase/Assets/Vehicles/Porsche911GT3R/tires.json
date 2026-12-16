@@ -708,7 +708,8 @@
       0.43
     ],
     "rollingResistance": 928.4,
-    "verticalStiffness": 259240.0
+    "verticalStiffness": 259240.0,
+    "verticalDamping": 750.0
   },
   "rear": {
     "lateral": {
@@ -750,6 +751,7 @@
       0.45
     ],
     "rollingResistance": 1085.3,
-    "verticalStiffness": 266960.0
+    "verticalStiffness": 266960.0,
+    "verticalDamping": 771.0
   }
 }

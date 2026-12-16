@@ -243,6 +243,7 @@ def axle_tire(compound, pressure_kpa):
         "rollingResistance": scalar(compound["rollingresistance"]),
         "verticalStiffness": scalar(compound["springbase"])
         + scalar(compound["springkpa"]) * pressure_kpa,
+        "verticalDamping": scalar(compound["damper"]),
     }
 
 
@@ -600,7 +601,7 @@ def print_report(tire_source, setup, aero, tires):
     for name in ("front", "rear"):
         t = tires[name]
         print(f"  {name:5s} tire mu lat/long {t['lateral']['mu']:.4f}/{t['longitudinal']['mu']:.4f}"
-              f", vertical stiffness {t['verticalStiffness']:.0f} N/m")
+              f", vertical stiffness {t['verticalStiffness']:.0f} N/m, damping {t['verticalDamping']:.0f} N*s/m")
     print()
     print("Aero at static ride height, zero yaw")
     print("  speed(km/h)   Cl*A     Cd*A   downforce(N)   drag(N)   front balance   rake(deg)")

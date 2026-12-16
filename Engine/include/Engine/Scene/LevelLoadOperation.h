@@ -10,6 +10,7 @@
 #include <vector>
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Assets/MeshCache.h"
+#include "Engine/Physics/Surface.h"
 #include "Engine/Renderer/ForwardPipeline.h"
 #include "Engine/Scene/LevelAsset.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
@@ -55,6 +56,8 @@ struct PreparedLevel
     AssetHandle<Texture2D> environment;
     AssetHandle<Texture2D> iblEnvironment; // reflectionPanorama override, else == environment
     std::vector<AssetHandle<Texture2D>> textures;
+    // settings.physics.surfaces (empty table when the level names none).
+    std::shared_ptr<const SurfaceTable> surfaces;
     std::vector<LevelDiagnostic> diagnostics;
     std::vector<LevelStageTiming> timings;
 };

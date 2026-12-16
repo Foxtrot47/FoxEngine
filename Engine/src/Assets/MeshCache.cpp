@@ -88,13 +88,14 @@ struct SubMeshRecord
     int8_t decalOrder;
     SlotRecord clearcoatSlots[2];
     float boundsMin[3], boundsMax[3]; // mesh space, this submesh only
+    StringRef surface;
 };
 
 static_assert(sizeof(StringRef) == 8, ".fxmesh StringRef size");
 static_assert(sizeof(FileHeader) == 96, ".fxmesh FileHeader size");
 static_assert(sizeof(DependencyRecord) == 24, ".fxmesh DependencyRecord size");
 static_assert(sizeof(SlotRecord) == 28, ".fxmesh SlotRecord size");
-static_assert(sizeof(SubMeshRecord) == 644, ".fxmesh SubMeshRecord size");
+static_assert(sizeof(SubMeshRecord) == 652, ".fxmesh SubMeshRecord size");
 
 // SubMeshInfo slots in SubMeshRecord::slots order (const or mutable pointers).
 template <typename Info>
@@ -413,6 +414,7 @@ bool WriteEntry(const std::string& entry, const std::string& key, const MeshSour
         record.boundsMax[0] = sub.bounds.max.x;
         record.boundsMax[1] = sub.bounds.max.y;
         record.boundsMax[2] = sub.bounds.max.z;
+        record.surface = addString(sub.material.surface);
         subMeshes.push_back(record);
     }
     header.stringBytes = static_cast<uint32_t>(strings.size());
@@ -589,6 +591,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
             if (!validRef(slot.path)) return miss("corrupt string table");
             if (slot.uvSet > 3) return miss("corrupt submesh table");
         }
+        if (!validRef(sub.surface)) return miss("corrupt string table");
         if (uint64_t(sub.firstVertex) + sub.vertexCount > header.vertexCount ||
             uint64_t(sub.firstIndex) + sub.indexCount > header.indexCount ||
             sub.alphaMode > 2 || sub.workflow > 2 || sub.occlusionChannel > 1 ||
@@ -682,6 +685,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
                  text(record.clearcoatSlots[1].path));
         sub.bounds.min = { record.boundsMin[0], record.boundsMin[1], record.boundsMin[2] };
         sub.bounds.max = { record.boundsMax[0], record.boundsMax[1], record.boundsMax[2] };
+        sub.material.surface = text(record.surface);
         out->subMeshes.push_back(std::move(sub));
     }
     out->sourceFiles.reserve(dependencies.size());

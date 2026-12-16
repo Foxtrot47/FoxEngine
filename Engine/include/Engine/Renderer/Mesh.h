@@ -133,6 +133,9 @@ struct SubMeshInfo
     // decalOrder sorts overlapping decals (higher draws later, on top).
     bool        decal = false;
     int8_t      decalOrder = 0;
+    // Ground surface name for wheel contact (glTF extras.fox.surface; level surface
+    // table entry). Empty: the collider body's surface.
+    std::string surface;
 };
 
 // Calls fn(const std::string&) for every non-empty texture path of the material.

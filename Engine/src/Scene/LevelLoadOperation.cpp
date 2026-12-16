@@ -56,10 +56,15 @@ std::shared_ptr<const StaticMeshCollider> BuildLevelMeshCollider(const MeshSourc
 {
     std::vector<DirectX::XMFLOAT3> vertices;
     std::vector<uint32_t> indices;
+    std::vector<SurfaceId> surfaces;
+    bool anySurface = false;
     for (const auto& subMesh : source.subMeshes)
     {
         if (subMesh.material.alphaMode != AlphaMode::Opaque)
             continue;
+        const SurfaceId surface = InternSurface(subMesh.material.surface);
+        anySurface = anySurface || surface != k_defaultSurface;
+        surfaces.insert(surfaces.end(), subMesh.indexCount / 3, surface);
         const uint32_t base = static_cast<uint32_t>(vertices.size());
         for (uint32_t i = 0; i < subMesh.vertexCount; ++i)
         {
@@ -69,7 +74,9 @@ std::shared_ptr<const StaticMeshCollider> BuildLevelMeshCollider(const MeshSourc
         for (uint32_t i = 0; i < subMesh.indexCount; ++i)
             indices.push_back(base + source.indices[subMesh.firstIndex + i]);
     }
-    return PhysicsWorld::BuildStaticMeshCollider(vertices, indices, error);
+    if (!anySurface)
+        surfaces.clear();
+    return PhysicsWorld::BuildStaticMeshCollider(vertices, indices, error, surfaces);
 }
 
 namespace {
@@ -220,6 +227,17 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
         return;
     }
     ResolveActors(*prepared, actorClasses);
+    {
+        auto surfaces = std::make_shared<SurfaceTable>();
+        std::string surfaceError;
+        if (!prepared->descriptor.physics.surfaces.empty() &&
+            !surfaces->Load(prepared->descriptor.physics.surfaces, &surfaceError))
+        {
+            SetTerminal(LevelLoadState::Failed, surfaceError);
+            return;
+        }
+        prepared->surfaces = std::move(surfaces);
+    }
     AddTiming("Parse level", Clock::now() - parseStart);
     {
         std::lock_guard lock(m_mutex);
@@ -331,7 +349,8 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
     };
     const auto plannedDependencies = prepared->plan.dependencies;
     for (const auto& dependency : plannedDependencies)
-        if (dependency.kind != LevelDependencyKind::Mesh) addTexture(dependency, false);
+        if (dependency.kind != LevelDependencyKind::Mesh && dependency.kind != LevelDependencyKind::Surfaces)
+            addTexture(dependency, false);
     for (const auto& mesh : cpuMeshes)
         for (const auto& subMesh : mesh.source.subMeshes)
             ForEachTexturePath(subMesh.material, [&](const std::string& raw) {

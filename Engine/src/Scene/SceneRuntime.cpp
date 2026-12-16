@@ -705,7 +705,8 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
         { desc.physics.floor.min[0], desc.physics.floor.min[1], desc.physics.floor.min[2] },
         { desc.physics.floor.max[0], desc.physics.floor.max[1], desc.physics.floor.max[2] });
     const BodyHandle newFloorBody = newPhysicsWorld.AddStaticBox(
-        newFloor, desc.physics.floor.friction, desc.physics.floor.restitution);
+        newFloor, desc.physics.floor.friction, desc.physics.floor.restitution,
+        InternSurface(desc.physics.floor.surface));
     // Level geometry collision (meshes flagged "collision"); placed once at
     // load, so editor moves of these meshes do not move their colliders.
     for (auto& loaded : newLoadedMeshes)
@@ -777,6 +778,7 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     world            = std::move(newWorld);
     camera           = newCamera;
     physicsWorld     = std::move(newPhysicsWorld);
+    surfaces         = prepared.surfaces ? prepared.surfaces : std::make_shared<const SurfaceTable>();
     floorBody        = newFloorBody;
     floorY           = newFloorY;
     obbFloor         = newFloor;

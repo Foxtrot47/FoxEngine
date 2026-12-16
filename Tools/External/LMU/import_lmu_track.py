@@ -24,6 +24,10 @@ Projects/Showcase/Assets/Scenes/roadatlanta.json):
                                far tree lines), kept whole
     collision.gltf/.bin        the .scn's Render=False collision proxies (walls,
                                armco, tyre walls): collider only, never drawn
+    surfaces.json              FoxSurfaces table from the track's .tdf terrain
+                               feedback (grip, bumps, rolling resistance, sink,
+                               track limits per surface), named by the level's
+                               settings.physics.surfaces
     textures/*.dds             BC-compressed, full mip chains
     <scene>                    FoxLevel with one mesh entity per file, a
                                CarSpawn on pole position and a camera behind it
@@ -82,6 +86,13 @@ Pipeline:
              reference the hulls are not used.
     .AIW  -> pole position (GridIndex 0); heading along the starting grid,
              height from the drivable surface below it.
+    .tdf  -> one surface per drivable [FEEDBACK] section, named after its first
+             Materials prefix: Dry grip, [BumpAmp, BumpWavelen] (track variables
+             resolved), Sink, Legal, Resistance / RESISTANCE_SCALE as rolling
+             resistance per N of load, type from Sound (rumble = kerb unless
+             legal). Surface (CollTarget) materials name the section whose
+             Materials prefix matches their LMU name (longest prefix, case-
+             insensitive) in extras.fox.surface.
 
 Frames:
     GMT world: left-handed, Y up; FoxEngine's frame is the same, so .scn/.AIW
@@ -209,6 +220,90 @@ def classify(instance, coll_target, shadow_caster, shadow_object):
     if coll_target and not instance.flag("Moveable"):
         return "surface"
     return "scenery" if shadow_caster else "ground"
+
+
+# --------------------------------------------------------------------------- .tdf
+
+# LMU's Resistance has no documented unit; dividing by this maps grass (3000) to
+# a rolling-resistance coefficient of 0.086 and gravel (35000) to 1.0, which
+# stops a car in a gravel trap at about 1 g. (Calibration estimate.)
+RESISTANCE_SCALE = 35000.0
+
+
+class TerrainFeedback:
+    """The track's .tdf: drivable [FEEDBACK] sections as FoxSurfaces entries and
+    the LMU material-name prefixes that select them."""
+
+    def __init__(self, path):
+        trackvars, sections, current, block = {}, [], None, None
+        for raw in path.read_text(encoding="latin-1").splitlines():
+            line = strip_comment(raw)
+            if line.startswith("["):
+                block = line.upper()
+                current = {} if block == "[FEEDBACK]" else None
+                if current is not None:
+                    sections.append(current)
+                continue
+            if not line:
+                continue
+            if block == "[TRACKVARS]":
+                key, _, value = line.partition("=")
+                trackvars[key.strip()] = value.strip()
+            elif current is not None:
+                if line.lower().startswith("materials="):
+                    current["materials"] = [m.strip() for m in line.split("=", 1)[1].split(",") if m.strip()]
+                elif line.lower().startswith("wear="):
+                    for token in re.findall(r"(\w+)=(\([^)]*\)|\S+)", line):
+                        current[token[0].lower()] = trackvars.get(token[1], token[1])
+        self.surfaces, self.prefixes = {}, []
+        for section in sections:
+            if "materials" not in section or "dry" not in section:
+                continue  # walls and loose effects: not driven on
+            name = section["materials"][0].lower()
+            legal = section.get("legal", "true").lower() == "true"
+            sound = section.get("sound", "dry").lower()
+            if sound.startswith("rumble"):
+                kind = "kerb" if not legal else "road"
+            elif sound == "grass":
+                kind = "grass"
+            elif sound == "gravel":
+                kind = "dirt" if name.startswith("dirt") else "gravel"
+            else:
+                kind = "road" if legal else "runoff"
+            surface = {"type": kind, "grip": float(section["dry"])}
+            resistance = float(section.get("resistance", 0.0))
+            if resistance > 0.0:
+                surface["rollingResistance"] = round(resistance / RESISTANCE_SCALE, 6)
+            amplitude = float(section.get("bumpamp", 0.0))
+            if amplitude > 0.0:
+                surface["bump"] = [amplitude, float(section.get("bumpwavelen", 1.0))]
+            sink = float(section.get("sink", 0.0))
+            if sink > 0.0:
+                surface["sink"] = sink
+            if not legal:
+                surface["legal"] = False
+            self.surfaces[name] = surface
+            self.prefixes += [(prefix.lower(), name) for prefix in section["materials"]]
+        self.used = set()
+
+    def surface(self, material_name):
+        """Surface name of an LMU material (longest matching prefix), or None."""
+        lowered = material_name.lower()
+        matches = [(len(prefix), name) for prefix, name in self.prefixes if lowered.startswith(prefix)]
+        if not matches:
+            return None
+        name = max(matches)[1]
+        self.used.add(name)
+        return name
+
+    def write(self, path, source):
+        table = {
+            "format": "FoxSurfaces",
+            "version": 1,
+            "_notes": [f"Generated by {GENERATOR} from {source} (rFactor terrain feedback)."],
+            "surfaces": {name: self.surfaces[name] for name in sorted(self.used)},
+        }
+        path.write_text(json.dumps(table, indent=2) + "\n", encoding="ascii", newline="\n")
 
 
 # --------------------------------------------------------------------------- materials
@@ -577,7 +672,7 @@ class CellGrid:
         self.cell_size = cell_size
         self.files = {}
 
-    def add(self, kind, gmt, builder, terrain):
+    def add(self, kind, gmt, builder, terrain, feedback):
         a, b, c = (gmt.pos[gmt.tris[:, k]] for k in range(3))
         has_area = np.linalg.norm(np.cross(b - a, c - a), axis=1) > 1e-12
         billboard = getattr(gmt, "billboard_faces", None)
@@ -631,6 +726,8 @@ class CellGrid:
                     color = np.ones((len(gmt.pos), 3), np.float32)
             if offsets is not None:
                 builder.mark_billboard(mat)
+            if kind == "surface":
+                mat.surface = feedback.surface(mat_name)
             if whole:
                 parts = [(whole, select)]
             else:
@@ -713,7 +810,8 @@ def read_probes(instances, raw):
 
 # --------------------------------------------------------------------------- scene
 
-def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, floor_top, probes=None):
+def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, floor_top, surfaces,
+                probes=None):
     forward = np.array([math.sin(math.radians(yaw)), 0.0, math.cos(math.radians(yaw))])
     eye = pole - forward * 8.0 + [0.0, 2.5, 0.0]
     entities = [
@@ -739,13 +837,13 @@ def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, flo
         "version": 2,
         "name": name,
         "settings": {
-            "environment": {"skybox": "Assets/Textures/citrus_orchard_road_puresky_2k.dds",
-                            "iblIntensity": 0.4},
+            "environment": {"iblIntensity": 1.0, "diffuseIBLSaturation": 0.0, "skyMode": "procedural"},
             "physics": {
                 # Safety net below the whole track; the surfaces carry the cars.
                 "floor": {"min": rounded([bounds_min[0] - margin, floor_top - 1.0, bounds_min[2] - margin], 3),
                           "max": rounded([bounds_max[0] + margin, floor_top, bounds_max[2] + margin], 3),
                           "friction": 0.9, "restitution": 0.05},
+                "surfaces": surfaces,
                 "characterSpawn": rounded(pole + [0.0, 1.0, 0.0], 3),
                 "gravity": True,
             },
@@ -780,8 +878,10 @@ def main():
     raw = RawDir(args.raw, args.shared)
     scn = next((p for p in raw.files.values() if p.suffix.lower() == ".scn"), None)
     aiw = next((p for p in raw.files.values() if p.suffix.lower() == ".aiw"), None)
-    if scn is None or aiw is None:
-        raise SystemExit(f"{args.raw} needs a .scn and an .AIW")
+    tdf = next((p for p in raw.files.values() if p.suffix.lower() == ".tdf"), None)
+    if scn is None or aiw is None or tdf is None:
+        raise SystemExit(f"{args.raw} needs a .scn, an .AIW and a .tdf")
+    feedback = TerrainFeedback(tdf)
 
     args.out.mkdir(parents=True, exist_ok=True)
     for stale in [*args.out.glob("*.gltf"), *args.out.glob("*.bin"), *args.out.glob("*.foxmat"),
@@ -815,11 +915,12 @@ def main():
                     camera_facing += facing
                     fixed += cards
                 gmts[key] = gmt
-            counts[kind] += grid.add(kind, gmts[key], builder, terrain)
+            counts[kind] += grid.add(kind, gmts[key], builder, terrain, feedback)
             if kind == "surface":
                 surfaces.append(gmts[key])
 
     terrain.write(args.out)
+    feedback.write(args.out / "surfaces.json", tdf.name)
     mesh_entries = []
     for stem, (kind, prims) in sorted(grid.files.items()):
         write_gltf(args.out / f"{stem}.gltf", stem, list(prims.values()), GENERATOR)
@@ -835,7 +936,7 @@ def main():
     everything = np.concatenate([g.pos for g in gmts.values()])
     write_scene(args.scene, args.name, mesh_entries, pole, yaw, everything.min(axis=0),
                 everything.max(axis=0), float(positions[:, 1].min()) - 40.0,
-                probes)
+                project_path(args.out / "surfaces.json"), probes)
     print(f"Output: {args.out}  scene: {args.scene}")
     if shadow_distance is not None:
         print(f"  the track's shadow range is {shadow_distance:g} m: shadows, tone mapping, bloom and motion "
@@ -844,6 +945,7 @@ def main():
     print(f"  {len(mesh_entries)} meshes, {len(builder.cache)} materials, {len(textures.written)} textures")
     print(f"  {len(probes)} reflection probes, {camera_facing} camera-facing, {fixed} fixed")
     print(f"  pole {rounded(pole, 3)} yaw {yaw:.2f} (surface {'found' if ground is not None else 'missing'})")
+    print(f"  surfaces: {', '.join(sorted(feedback.used))}")
     print("Materials:")
     for line in builder.report + terrain.report:
         print("  " + line)

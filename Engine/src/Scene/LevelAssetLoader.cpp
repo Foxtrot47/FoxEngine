@@ -1,5 +1,6 @@
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Core/Logger.h"
+#include "Engine/Physics/Surface.h"
 
 #include <algorithm>
 #include <cmath>
@@ -611,6 +612,48 @@ void ValidateReflectionProbes(LevelAssetLoadResult& result)
     }
 }
 
+// settings.physics.surfaces names a FoxSurfaces table; floor.surface an entry of it.
+void ValidatePhysicsSurfaces(LevelAssetLoadResult& result)
+{
+    if (!result.asset.settings.contains("physics") || !result.asset.settings["physics"].is_object())
+        return;
+    const json& physics = result.asset.settings["physics"];
+    std::string floorSurface;
+    if (physics.contains("floor") && physics["floor"].is_object() && physics["floor"].contains("surface"))
+    {
+        if (!physics["floor"]["surface"].is_string())
+        {
+            AddDiagnostic(result, Severity::Error, "/settings/physics/floor/surface", "expected a surface name");
+            return;
+        }
+        floorSurface = physics["floor"]["surface"].get<std::string>();
+    }
+    if (!physics.contains("surfaces"))
+    {
+        if (!floorSurface.empty())
+            AddDiagnostic(result, Severity::Error, "/settings/physics/floor/surface",
+                          "names a surface but settings.physics.surfaces names no surface table");
+        return;
+    }
+    std::string path;
+    if (!NormalizeAssetPath(physics["surfaces"], path))
+    {
+        AddDiagnostic(result, Severity::Error, "/settings/physics/surfaces",
+                      "expected a project-relative path below Assets/");
+        return;
+    }
+    SurfaceTable table;
+    std::string error;
+    if (!table.Load(path, &error))
+    {
+        AddDiagnostic(result, Severity::Error, "/settings/physics/surfaces", error);
+        return;
+    }
+    if (!floorSurface.empty() && !table.Contains(InternSurface(floorSurface)))
+        AddDiagnostic(result, Severity::Error, "/settings/physics/floor/surface",
+                      "'" + floorSurface + "' is not in " + path);
+}
+
 void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
 {
     if (root.contains("settings"))
@@ -677,6 +720,7 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
                               " is ignored: it is a project-wide setting now (project.json graphics." + field +
                               "); remove it from the level");
     ValidateReflectionProbes(result);
+    ValidatePhysicsSurfaces(result);
 }
 
 // Validates a project-relative .lua path, normalizing separators.

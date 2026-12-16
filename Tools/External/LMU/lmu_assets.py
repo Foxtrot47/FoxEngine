@@ -464,6 +464,9 @@ class Material:
         # glTF extras fox.decal.order: set (an int) when the material is a mesh decal,
         # geometry lying on another surface that the engine blends over it.
         self.decal_order = None
+        # glTF extras fox.surface: the level surface table entry wheels feel on
+        # this material's collision (track importer, from the .tdf).
+        self.surface = None
         # KHR_materials_clearcoat: coat strength and roughness (0 = no coat) and
         # whether the albedo alpha is the coat mask (fox.clearcoatMask) rather
         # than opacity.
@@ -1015,6 +1018,8 @@ def write_gltf(path, name, primitives, generator):
                 fox["billboard"] = mat.billboard
             if mat.decal_order is not None:
                 fox["decal"] = {"order": max(-128, min(127, int(mat.decal_order)))}
+            if mat.surface:
+                fox["surface"] = mat.surface
             if mat.occlusion or mat.detail_albedo or mat.detail_normal or mat.vertex_tint \
                     or "clearcoatMask" in fox:
                 # LMU AOS maps pack ambient occlusion in R (occlusionChannel 0).

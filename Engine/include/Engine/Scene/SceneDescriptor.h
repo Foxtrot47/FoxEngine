@@ -67,8 +67,10 @@ struct SceneDescriptor
             std::array<float, 3> max = {  30.0f,  0.0f,  30.0f };
             float friction    = 0.6f;
             float restitution = 0.4f;
+            std::string surface; // surface table entry ("" = default)
         };
         FloorDesc floor;
+        std::string surfaces; // FoxSurfaces table path ("" = none: every surface has defaults)
         std::array<float, 3> characterSpawn = { 0.0f, 5.0f, 0.0f };
         bool                 gravity        = true;
     };

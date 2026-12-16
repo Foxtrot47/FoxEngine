@@ -371,11 +371,6 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
                                            const DirectX::XMFLOAT3& groundPosition, float yawDeg)
 {
     m_vehicleSpawnError.clear();
-    if (m_pendingVehicle)
-    {
-        m_vehicleSpawnError = "a vehicle spawn is already in flight";
-        return 0;
-    }
     if (!m_assets)
     {
         m_vehicleSpawnError = "no scene runtime is available";
@@ -400,34 +395,50 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
     if (m_audio && m_audio->IsAvailable() && !visual.sound.empty())
         pending->hasSound = LoadVehicleSound(vehiclePath, visual.sound, pending->sound);
 
-    const AssetCacheSnapshot cache = m_assets->CaptureSnapshot();
-    bool started = pending->meshes[0].Start(visual.bodyMesh, cache);
+    pending->meshPaths[0] = visual.bodyMesh;
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
-        started &= pending->meshes[1 + w].Start(visual.wheelMeshes[w], cache);
-        if (!visual.spindleMeshes[w].empty())
-            started &= pending->meshes[1 + VehicleDesc::WheelCount + w].Start(visual.spindleMeshes[w], cache);
+        pending->meshPaths[1 + w] = visual.wheelMeshes[w];
+        pending->meshPaths[1 + VehicleDesc::WheelCount + w] = visual.spindleMeshes[w];
     }
-    if (!visual.steeringWheelMesh.empty())
-        started &= pending->meshes[1 + 2 * VehicleDesc::WheelCount].Start(visual.steeringWheelMesh, cache);
-    for (size_t i = 0; i < pending->lampDescs.size(); ++i)
-        started &= pending->lampMeshes[i].Start(pending->lampDescs[i].mesh, cache);
-    if (!started)
-    {
-        m_vehicleSpawnError = "Could not start importing the meshes of " + vehiclePath;
-        SE_LOG_ERROR("Vehicle spawn failed: %s", m_vehicleSpawnError.c_str());
-        return 0;
-    }
+    pending->meshPaths[1 + 2 * VehicleDesc::WheelCount] = visual.steeringWheelMesh;
     const uint32_t id = pending->id;
-    m_pendingVehicle = std::move(pending);
+    m_pendingVehicles.push_back(std::move(pending));
     return id;
 }
 
-SceneRuntime::VehicleSpawnState SceneRuntime::GetVehicleSpawnState() const
+bool SceneRuntime::StartVehicleMeshes(PendingVehicle& pending)
 {
-    if (m_pendingVehicle)
-        return VehicleSpawnState::Loading;
-    return m_vehicleSpawnError.empty() ? VehicleSpawnState::Idle : VehicleSpawnState::Failed;
+    pending.started = true;
+    const AssetCacheSnapshot cache = m_assets->CaptureSnapshot();
+    bool started = true;
+    for (size_t i = 0; i < pending.meshPaths.size(); ++i)
+        if (!pending.meshPaths[i].empty())
+            started &= pending.meshes[i].Start(pending.meshPaths[i], cache);
+    for (size_t i = 0; i < pending.lampDescs.size(); ++i)
+        started &= pending.lampMeshes[i].Start(pending.lampDescs[i].mesh, cache);
+    return started;
+}
+
+void SceneRuntime::FailPendingVehicle(const std::string& error)
+{
+    SE_LOG_ERROR("Vehicle spawn failed: %s", error.c_str());
+    m_failedVehicleSpawns[m_pendingVehicles.front()->id] = error;
+    m_pendingVehicles.pop_front();
+}
+
+SceneRuntime::VehicleSpawnState SceneRuntime::GetVehicleSpawnState(uint32_t id) const
+{
+    for (const auto& pending : m_pendingVehicles)
+        if (pending->id == id)
+            return VehicleSpawnState::Loading;
+    return m_failedVehicleSpawns.count(id) != 0 ? VehicleSpawnState::Failed : VehicleSpawnState::Idle;
+}
+
+std::string SceneRuntime::GetVehicleSpawnError(uint32_t id) const
+{
+    const auto found = m_failedVehicleSpawns.find(id);
+    return found != m_failedVehicleSpawns.end() ? found->second : std::string();
 }
 
 SceneRuntime::VehicleInstance* SceneRuntime::FindVehicle(uint32_t id)
@@ -455,15 +466,21 @@ void SceneRuntime::RemoveVehicles()
     }
     vehicles.clear();
     tireMarks.Clear();
-    m_pendingVehicle.reset();
+    m_pendingVehicles.clear();
+    m_failedVehicleSpawns.clear();
     m_vehicleSpawnError.clear();
 }
 
 void SceneRuntime::PumpVehicleSpawn()
 {
-    if (!m_pendingVehicle)
+    if (m_pendingVehicles.empty())
         return;
-    PendingVehicle& pending = *m_pendingVehicle;
+    PendingVehicle& pending = *m_pendingVehicles.front();
+    if (!pending.started && !StartVehicleMeshes(pending))
+    {
+        FailPendingVehicle("could not start importing the meshes of " + pending.desc.name);
+        return;
+    }
     bool complete = true;
     const auto pumpMesh = [&](MeshAddOperation& op) {
         if (op.GetState() == MeshAddState::Idle)
@@ -472,9 +489,7 @@ void SceneRuntime::PumpVehicleSpawn()
         const MeshAddState state = op.GetState();
         if (state == MeshAddState::Failed)
         {
-            m_vehicleSpawnError = op.GetPath() + ": " + op.GetError();
-            SE_LOG_ERROR("Vehicle spawn failed: %s", m_vehicleSpawnError.c_str());
-            m_pendingVehicle.reset();
+            FailPendingVehicle(op.GetPath() + ": " + op.GetError());
             return false;
         }
         complete &= state == MeshAddState::Complete;
@@ -545,14 +560,14 @@ void SceneRuntime::PumpVehicleSpawn()
     instance->transform->position = pending.groundPosition;
     instance->transform->eulerDeg = { 0.0f, pending.yawDeg, 0.0f };
     instance->vehicle = std::make_unique<Vehicle>();
-    if (!instance->vehicle->Init(physicsWorld, pending.desc, instance->transform, body3d,
-                                 &m_vehicleSpawnError))
+    std::string initError;
+    if (!instance->vehicle->Init(physicsWorld, pending.desc, instance->transform, body3d, &initError))
     {
-        SE_LOG_ERROR("Vehicle spawn failed: %s", m_vehicleSpawnError.c_str());
         world.GetScene().DestroyEntity(instance->entity);
-        m_pendingVehicle.reset();
+        FailPendingVehicle(initError);
         return;
     }
+    instance->vehicle->SetSurfaces(surfaces);
     if (pending.hasSound)
     {
         std::string soundError;
@@ -578,7 +593,7 @@ void SceneRuntime::PumpVehicleSpawn()
     }
     SE_LOG_INFO("Vehicle spawned: %s", pending.desc.name.c_str());
     vehicles.push_back(std::move(instance));
-    m_pendingVehicle.reset();
+    m_pendingVehicles.pop_front();
 }
 
 void SceneRuntime::UpdateVehicleLamps()

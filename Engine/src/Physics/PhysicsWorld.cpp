@@ -463,6 +463,27 @@ struct PhysicsWorld::Impl
         return d.id.GetIndexAndSequenceNumber();
     }
 
+    // Per-body data Jolt has no field for, by BodyID index (reset on removal).
+    struct BodyInfo
+    {
+        SurfaceId surface = k_defaultSurface;
+        bool      vehicleChassis = false;
+    };
+
+    void SetBodyInfo(JPH::BodyID id, BodyInfo info)
+    {
+        const JPH::uint32 index = id.GetIndex();
+        if (bodyInfo.size() <= index)
+            bodyInfo.resize(index + 1u);
+        bodyInfo[index] = info;
+    }
+
+    BodyInfo GetBodyInfo(JPH::BodyID id) const
+    {
+        const JPH::uint32 index = id.GetIndex();
+        return index < bodyInfo.size() ? bodyInfo[index] : BodyInfo{};
+    }
+
     TransformComponent* Owner(BodyHandle body) const
     {
         JPH::BodyLockRead lock(system.GetBodyLockInterface(), JPH::BodyID(body));
@@ -482,6 +503,7 @@ struct PhysicsWorld::Impl
     std::vector<DynamicBody>          dynamics;
     std::vector<KinematicBody>        kinematics;
     std::vector<JPH::BodyID>          statics;
+    std::vector<BodyInfo>             bodyInfo;
     std::vector<PhysicsStepListener*> listeners;
     Character                         character;
     float                             accumulator = 0.0f;
@@ -546,12 +568,21 @@ BodyHandle PhysicsWorld::AddConvexBody(TransformComponent* t, RigidBodyComponent
     bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
     bcs.mMassPropertiesOverride.mMass = (std::max)(rb->mass, 0.001f);
     bcs.mMassPropertiesOverride.mInertia = JPH::Mat44::sScale(ToJolt(desc.inertia));
-    return im.AddMirroredDynamic(bcs, t, rb);
+    const BodyHandle handle = im.AddMirroredDynamic(bcs, t, rb);
+    if (handle != k_invalidBody && desc.vehicleChassis)
+        im.SetBodyInfo(JPH::BodyID(handle), { k_defaultSurface, true });
+    return handle;
 }
 
 std::shared_ptr<const StaticMeshCollider> PhysicsWorld::BuildStaticMeshCollider(
-    const std::vector<XMFLOAT3>& vertices, const std::vector<uint32_t>& indices, std::string* error)
+    const std::vector<XMFLOAT3>& vertices, const std::vector<uint32_t>& indices, std::string* error,
+    const std::vector<SurfaceId>& triangleSurfaces)
 {
+    if (!triangleSurfaces.empty() && triangleSurfaces.size() != indices.size() / 3)
+    {
+        if (error) *error = "triangle surface count does not match the triangle count";
+        return nullptr;
+    }
     auto collider = std::make_shared<StaticMeshCollider>(); // registers Jolt first
     JPH::VertexList joltVertices;
     joltVertices.reserve(vertices.size());
@@ -560,7 +591,8 @@ std::shared_ptr<const StaticMeshCollider> PhysicsWorld::BuildStaticMeshCollider(
     JPH::IndexedTriangleList triangles;
     triangles.reserve(indices.size() / 3);
     for (size_t i = 0; i + 2 < indices.size(); i += 3)
-        triangles.push_back(JPH::IndexedTriangle(indices[i], indices[i + 1], indices[i + 2], 0));
+        triangles.push_back(JPH::IndexedTriangle(indices[i], indices[i + 1], indices[i + 2], 0,
+                                                 triangleSurfaces.empty() ? 0u : triangleSurfaces[i / 3]));
     if (triangles.empty())
     {
         if (error) *error = "mesh has no triangles";
@@ -568,6 +600,8 @@ std::shared_ptr<const StaticMeshCollider> PhysicsWorld::BuildStaticMeshCollider(
     }
     // Removes degenerate and duplicate triangles before building the tree.
     JPH::MeshShapeSettings settings(std::move(joltVertices), std::move(triangles));
+    // Always stored (zero = the body's surface): Raycast reads it for any mesh hit.
+    settings.mPerTriangleUserData = true;
     JPH::ShapeSettings::ShapeResult result = settings.Create();
     if (result.HasError())
     {
@@ -580,7 +614,7 @@ std::shared_ptr<const StaticMeshCollider> PhysicsWorld::BuildStaticMeshCollider(
 
 BodyHandle PhysicsWorld::AddStaticMesh(const std::shared_ptr<const StaticMeshCollider>& collider,
                                        XMFLOAT3 position, XMFLOAT3 eulerDeg, XMFLOAT3 scale,
-                                       float friction)
+                                       float friction, SurfaceId surface)
 {
     if (!collider)
         return k_invalidBody;
@@ -598,12 +632,14 @@ BodyHandle PhysicsWorld::AddStaticMesh(const std::shared_ptr<const StaticMeshCol
         SE_LOG_ERROR("Physics: body limit reached, mesh collider not added");
         return k_invalidBody;
     }
+    im.SetBodyInfo(id, { surface, false });
     im.statics.push_back(id);
     im.broadPhaseDirty = true;
     return id.GetIndexAndSequenceNumber();
 }
 
-BodyHandle PhysicsWorld::AddStaticBox(const OBB& box, float friction, float restitution)
+BodyHandle PhysicsWorld::AddStaticBox(const OBB& box, float friction, float restitution,
+                                      SurfaceId surface)
 {
     Impl& im = GetImpl();
     const JPH::Vec3 halfExtents(
@@ -622,6 +658,7 @@ BodyHandle PhysicsWorld::AddStaticBox(const OBB& box, float friction, float rest
         SE_LOG_ERROR("Physics: body limit reached, box not added");
         return k_invalidBody;
     }
+    im.SetBodyInfo(id, { surface, false });
     im.statics.push_back(id);
     im.broadPhaseDirty = true;
     return id.GetIndexAndSequenceNumber();
@@ -629,7 +666,7 @@ BodyHandle PhysicsWorld::AddStaticBox(const OBB& box, float friction, float rest
 
 BodyHandle PhysicsWorld::AddKinematicBody(const KinematicShape& shape, XMFLOAT3 position,
                                           XMFLOAT4 rotation, float friction, float restitution,
-                                          TransformComponent* owner)
+                                          TransformComponent* owner, SurfaceId surface)
 {
     Impl& im = GetImpl();
     JPH::RefConst<JPH::Shape> joltShape;
@@ -674,6 +711,7 @@ BodyHandle PhysicsWorld::AddKinematicBody(const KinematicShape& shape, XMFLOAT3 
         SE_LOG_ERROR("Physics: body limit reached, kinematic body not added");
         return k_invalidBody;
     }
+    im.SetBodyInfo(id, { surface, false });
     Impl::KinematicBody k;
     k.id = id;
     im.kinematics.push_back(k);
@@ -720,6 +758,7 @@ void PhysicsWorld::RemoveBody(BodyHandle body)
     if (dyn != im.dynamics.end()) im.dynamics.erase(dyn);
     if (kin != im.kinematics.end()) im.kinematics.erase(kin);
     if (stat != im.statics.end()) im.statics.erase(stat);
+    im.SetBodyInfo(id, {});
     im.Bodies().RemoveBody(id);
     im.Bodies().DestroyBody(id);
 }
@@ -783,16 +822,29 @@ void PhysicsWorld::RemoveStepListener(PhysicsStepListener* listener)
 }
 
 bool PhysicsWorld::Raycast(const Ray& ray, RaycastHit& hit, float maxDistance,
-                           BodyHandle ignore) const
+                           BodyHandle ignore, bool ignoreVehicles) const
 {
     if (!m_impl)
         return false;
+    // Runs on the querying thread before any body lock is taken.
+    class Filter final : public JPH::BodyFilter
+    {
+    public:
+        Filter(const Impl& impl, JPH::BodyID ignore, bool ignoreVehicles)
+            : m_impl(impl), m_ignore(ignore), m_ignoreVehicles(ignoreVehicles) {}
+        bool ShouldCollide(const JPH::BodyID& id) const override
+        {
+            return id != m_ignore && !(m_ignoreVehicles && m_impl.GetBodyInfo(id).vehicleChassis);
+        }
+    private:
+        const Impl& m_impl;
+        JPH::BodyID m_ignore;
+        bool        m_ignoreVehicles;
+    };
     const JPH::RRayCast cast(ToJolt(ray.origin), ToJolt(ray.direction) * maxDistance);
     JPH::RayCastResult result;
-    const JPH::IgnoreSingleBodyFilter ignoreFilter{ JPH::BodyID(ignore) };
-    const JPH::BodyFilter anyBody;
-    const JPH::BodyFilter& bodyFilter = ignore == k_invalidBody
-        ? anyBody : static_cast<const JPH::BodyFilter&>(ignoreFilter);
+    const Filter bodyFilter(*m_impl, ignore == k_invalidBody ? JPH::BodyID() : JPH::BodyID(ignore),
+                            ignoreVehicles);
     if (!m_impl->system.GetNarrowPhaseQuery().CastRay(cast, result, {}, {}, bodyFilter))
         return false;
 
@@ -808,15 +860,28 @@ bool PhysicsWorld::Raycast(const Ray& ray, RaycastHit& hit, float maxDistance,
     hit.transform       = reinterpret_cast<TransformComponent*>(body.GetUserData());
     hit.body            = result.mBodyID.GetIndexAndSequenceNumber();
     hit.dynamic         = body.IsDynamic();
-    switch (body.GetShape()->GetSubType())
+    hit.surface         = m_impl->GetBodyInfo(result.mBodyID).surface;
+    const JPH::Shape* shape = body.GetShape();
+    if (shape->GetSubType() == JPH::EShapeSubType::Scaled)
+        shape = static_cast<const JPH::ScaledShape*>(shape)->GetInnerShape();
+    switch (shape->GetSubType())
     {
-    case JPH::EShapeSubType::Sphere: hit.kind = RaycastHit::Kind::Sphere; break;
-    case JPH::EShapeSubType::Box:    hit.kind = RaycastHit::Kind::Box; break;
-    case JPH::EShapeSubType::Mesh:   hit.kind = RaycastHit::Kind::Mesh; break;
-    case JPH::EShapeSubType::Scaled:
-        hit.kind = static_cast<const JPH::ScaledShape*>(body.GetShape())->GetInnerShape()->GetSubType() ==
-                   JPH::EShapeSubType::Mesh ? RaycastHit::Kind::Mesh : RaycastHit::Kind::Convex;
+    case JPH::EShapeSubType::Sphere:
+    case JPH::EShapeSubType::Box:
+        // A scaled sphere or box is reported as a general convex shape.
+        hit.kind = body.GetShape() != shape ? RaycastHit::Kind::Convex
+                 : shape->GetSubType() == JPH::EShapeSubType::Sphere ? RaycastHit::Kind::Sphere
+                 : RaycastHit::Kind::Box;
         break;
+    case JPH::EShapeSubType::Mesh:
+    {
+        hit.kind = RaycastHit::Kind::Mesh;
+        // Decorated shapes pass sub-shape ids through to the mesh unchanged.
+        const auto* mesh = static_cast<const JPH::MeshShape*>(shape);
+        if (const JPH::uint32 triangle = mesh->GetTriangleUserData(result.mSubShapeID2))
+            hit.surface = static_cast<SurfaceId>(triangle);
+        break;
+    }
     default:                         hit.kind = RaycastHit::Kind::Convex; break;
     }
     return true;

@@ -247,6 +247,9 @@ void BindCore(ScriptApi& api, ScriptContext& ctx)
         { "mass", "number?", "Dynamic body mass in kg (default 1)." },
         { "friction", "number?", "Default 0.5." },
         { "restitution", "number?", "Bounciness 0..1 (default 0.2)." },
+        { "surface", "string?",
+          "box/sphere: kinematic collider's ground surface, an entry of the level's\n"
+          "settings.physics.surfaces table (wheel grip, bumps, track limits; default none)." },
     };
 
     ApiDocs::Block& definition = api.DocClass("fox.ScriptDefinition", "Argument of fox.script.");

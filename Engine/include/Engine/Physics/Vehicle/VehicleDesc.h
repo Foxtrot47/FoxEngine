@@ -27,7 +27,8 @@ struct VehicleDesc
     struct Wheel
     {
         DirectX::XMFLOAT3 center = {}; // static (design load) position, vehicle space
-        float radius = 0.35f;
+        float radius = 0.35f;          // loaded at the static corner weight
+        float width  = 0.3f;           // tire section width
     };
 
     struct Suspension
@@ -49,6 +50,7 @@ struct VehicleDesc
         float relaxationLengthLat = 0.45f; // m
         float camberDeg        = 0.0f;    // setup camber, < 0 = top leaning inward
         float wheelInertia     = 1.2f;    // spin inertia per wheel incl. disc, kg*m^2
+        float unsprungMass     = 40.0f;   // per corner (wheel, tire, upright, brake, half the links), kg
         float maxBrakeTorque   = 2500.0f; // per wheel at full pedal, N*m
         float handbrakeTorque  = 0.0f;    // per wheel
         float maxSteerAngleDeg = 0.0f;    // road-wheel angle at full lock (0 = not steered)

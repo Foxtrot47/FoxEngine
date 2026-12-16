@@ -178,6 +178,48 @@ void TestStaticMeshCollider()
     Require(Near(t.position.y, 2.5f, 0.03f), "ball rests on the mesh");
 }
 
+// Rays report the hit triangle's surface, the body's surface for triangles
+// without one, and can skip vehicle chassis bodies.
+void TestSurfacesAndVehicleFilter()
+{
+    const SE::SurfaceId kerb = SE::InternSurface("physics_test_kerb");
+    const SE::SurfaceId grass = SE::InternSurface("physics_test_grass");
+    Require(SE::InternSurface("physics_test_kerb") == kerb && kerb != SE::k_defaultSurface,
+            "surface names intern to stable ids");
+    // Two quads side by side: x < 0 kerb, x > 0 unnamed (the body's grass).
+    const std::vector<XMFLOAT3> vertices = {
+        { -10.0f, 0.0f, -10.0f }, { 0.0f, 0.0f, -10.0f }, { 0.0f, 0.0f, 10.0f }, { -10.0f, 0.0f, 10.0f },
+        { 0.0f, 0.0f, -10.0f }, { 10.0f, 0.0f, -10.0f }, { 10.0f, 0.0f, 10.0f }, { 0.0f, 0.0f, 10.0f } };
+    const std::vector<uint32_t> indices = { 0, 3, 2, 0, 2, 1, 4, 7, 6, 4, 6, 5 };
+    std::string error;
+    auto collider = SE::PhysicsWorld::BuildStaticMeshCollider(
+        vertices, indices, &error, { kerb, kerb, SE::k_defaultSurface, SE::k_defaultSurface });
+    Require(collider != nullptr, "collider builds with triangle surfaces");
+
+    SE::PhysicsWorld world;
+    world.AddStaticMesh(collider, {}, {}, { 1.0f, 1.0f, 1.0f }, 0.8f, grass);
+    SE::PhysicsWorld::RaycastHit hit;
+    SE::Ray down;
+    down.direction = { 0.0f, -1.0f, 0.0f };
+    down.origin = { -5.0f, 5.0f, 0.0f };
+    Require(world.Raycast(down, hit) && hit.surface == kerb, "ray reports the triangle's surface");
+    down.origin = { 5.0f, 5.0f, 0.0f };
+    Require(world.Raycast(down, hit) && hit.surface == grass, "unnamed triangles report the body's surface");
+
+    SE::TransformComponent t;
+    SE::RigidBodyComponent rb;
+    rb.useGravity = false;
+    t.position = { 5.0f, 2.0f, 0.0f };
+    SE::PhysicsWorld::ConvexBodyDesc chassis;
+    chassis.hullPoints = { { -1, -0.5f, -1 }, { 1, -0.5f, -1 }, { -1, 0.5f, -1 }, { 1, 0.5f, -1 },
+                           { -1, -0.5f, 1 },  { 1, -0.5f, 1 },  { -1, 0.5f, 1 },  { 1, 0.5f, 1 } };
+    chassis.vehicleChassis = true;
+    const SE::BodyHandle car = world.AddConvexBody(&t, &rb, chassis);
+    Require(world.Raycast(down, hit) && hit.body == car, "rays hit a vehicle chassis by default");
+    Require(world.Raycast(down, hit, 100.0f, SE::k_invalidBody, true) && hit.surface == grass,
+            "wheel rays pass through vehicle chassis");
+}
+
 const XMFLOAT4 k_identity = { 0.0f, 0.0f, 0.0f, 1.0f };
 
 float Length(const XMFLOAT3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
@@ -374,11 +416,12 @@ int main()
     TestRaycastReportsBodies();
     TestCharacterLandsAndWalks();
     TestStaticMeshCollider();
+    TestSurfacesAndVehicleFilter();
     TestKinematicBoxPushesSphere();
     TestKinematicRaycastAndRemove();
     TestKinematicTeleport();
     TestKinematicPlatformCarriesSphere();
     TestContactBeginsOncePerPair();
-    std::puts("PhysicsWorldTests: all eleven groups passed");
+    std::puts("PhysicsWorldTests: all twelve groups passed");
     return 0;
 }

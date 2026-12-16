@@ -34,13 +34,26 @@ struct TestTrack
     SE::Vehicle            car;
 
     TestTrack()
+        : TestTrack([](SE::PhysicsWorld& w) {
+              w.AddStaticBox(SE::OBB::FromAABB({ -2000.0f, -1.0f, -2000.0f }, { 2000.0f, 0.0f, 20000.0f }),
+                             1.0f, 0.0f);
+          })
     {
-        world.AddStaticBox(SE::OBB::FromAABB({ -2000.0f, -1.0f, -2000.0f }, { 2000.0f, 0.0f, 20000.0f }),
-                           1.0f, 0.0f);
+    }
+
+    // ground adds the level collision; the car starts upright at (x, 0, 0)
+    // heading yawDeg, with `surfaces` describing the ground's surface ids.
+    TestTrack(const std::function<void(SE::PhysicsWorld&)>& ground, float yawDeg = 0.0f,
+              std::shared_ptr<const SE::SurfaceTable> surfaces = nullptr, float x = 0.0f)
+    {
+        ground(world);
+        transform.position = { x, 0.0f, 0.0f };
+        transform.eulerDeg = { 0.0f, yawDeg, 0.0f };
         SE::VehicleDesc desc;
         std::string error;
         Require(SE::LoadVehicleDesc(k_vehiclePath, desc, &error), error.c_str());
         Require(car.Init(world, desc, &transform, &body, &error), error.c_str());
+        car.SetSurfaces(std::move(surfaces));
     }
 
     void Run(float seconds, const SE::VehicleInput& input)
@@ -593,6 +606,197 @@ void TestWheelSpinOnAxis()
     Require(maxAxisDrift < 1e-5f, "wheel spins purely about its cambered spindle axis without wobble");
 }
 
+// Ground built from strips along +Z: each strip spans [x0, x1] at height h
+// (linear across the strip from h0 to h1) and z in [z0, z1], with a surface.
+struct Strip
+{
+    float x0, x1, h0, h1, z0, z1;
+    SE::SurfaceId surface;
+};
+
+std::function<void(SE::PhysicsWorld&)> StripGround(std::vector<Strip> strips)
+{
+    return [strips = std::move(strips)](SE::PhysicsWorld& world) {
+        std::vector<XMFLOAT3> vertices;
+        std::vector<uint32_t> indices;
+        std::vector<SE::SurfaceId> surfaces;
+        for (const Strip& s : strips)
+        {
+            const uint32_t base = static_cast<uint32_t>(vertices.size());
+            vertices.push_back({ s.x0, s.h0, s.z0 });
+            vertices.push_back({ s.x1, s.h1, s.z0 });
+            vertices.push_back({ s.x0, s.h0, s.z1 });
+            vertices.push_back({ s.x1, s.h1, s.z1 });
+            // Clockwise seen from above (+Y) in the engine's left-handed frame.
+            for (uint32_t i : { 0u, 2u, 1u, 1u, 2u, 3u })
+                indices.push_back(base + i);
+            surfaces.insert(surfaces.end(), 2, s.surface);
+        }
+        std::string error;
+        const auto collider = SE::PhysicsWorld::BuildStaticMeshCollider(vertices, indices, &error, surfaces);
+        Require(collider != nullptr, error.c_str());
+        world.AddStaticMesh(collider, {}, {}, { 1.0f, 1.0f, 1.0f }, 1.0f);
+    };
+}
+
+// Coasting and braking on grass: low grip, rolling resistance and sink, and the
+// wheels report the surface they run on.
+void TestSurfaceGripAndResistance()
+{
+    const SE::SurfaceId road = SE::InternSurface("test_road");
+    const SE::SurfaceId grass = SE::InternSurface("test_grass");
+    auto surfaces = std::make_shared<SE::SurfaceTable>();
+    SE::SurfaceProperties grassProperties;
+    grassProperties.type = SE::SurfaceType::Grass;
+    grassProperties.grip = 0.45f;
+    grassProperties.rollingResistance = 0.086f; // LMU grass Resistance=3000 (import_lmu_track.py)
+    grassProperties.sink = 0.03f;
+    grassProperties.legal = false;
+    surfaces->Set("test_road", {});
+    surfaces->Set("test_grass", grassProperties);
+
+    struct Run { float coastKmh, brakeMetres; SE::SurfaceId wheelSurface; };
+    auto run = [&](SE::SurfaceId surface) {
+        TestTrack track(StripGround({ { -50.0f, 50.0f, 0.0f, 0.0f, -50.0f, 5000.0f, surface } }), 0.0f, surfaces);
+        track.Run(1.0f, {});
+        SE::VehicleInput full;
+        full.throttle = 1.0f;
+        full.steer = 0.0f;
+        track.car.SetInput(full);
+        for (float t = 0.0f; track.SpeedKmh() < 100.0f && t < 30.0f; t += k_dt)
+            track.world.Step(k_dt);
+        Require(track.SpeedKmh() >= 100.0f, "the car reaches 100 km/h");
+        track.car.SelectGear(0);
+        track.Run(3.0f, {}); // coast in neutral
+        Run result { track.SpeedKmh(), 0.0f, track.car.GetTelemetry().wheels[0].surface };
+        track.car.SelectGear(1);
+        const XMFLOAT3 start = track.transform.position;
+        SE::VehicleInput brake;
+        brake.brake = 1.0f;
+        track.Run(12.0f, brake);
+        result.brakeMetres = Planar(track.transform.position, start);
+        return result;
+    };
+    const Run onRoad = run(road), onGrass = run(grass);
+    std::printf("  road: %.1f km/h after 3 s coasting from 100, stops in %.1f m\n", onRoad.coastKmh, onRoad.brakeMetres);
+    std::printf("  grass: %.1f km/h after 3 s coasting from 100, stops in %.1f m\n", onGrass.coastKmh, onGrass.brakeMetres);
+    Require(onRoad.wheelSurface == road && onGrass.wheelSurface == grass, "wheels report the surface under them");
+    Require(onGrass.coastKmh < onRoad.coastKmh - 6.0f, "grass rolling resistance slows a coasting car");
+    Require(onGrass.brakeMetres > 1.5f * onRoad.brakeMetres, "low grass grip lengthens braking");
+}
+
+struct KerbCrossing
+{
+    float maxLoadRatio = 0.0f;   // highest wheel load / static load
+    float loadShake    = 0.0f;   // mean step-to-step change of the left wheels' load around the kerb, N
+    float airborne     = 0.0f;   // s with a wheel off the ground
+    float maxYawRate   = 0.0f;   // rad/s
+    float maxRollRate  = 0.0f;   // rad/s
+};
+
+// The car runs straight at 120 km/h, yawed 3 degrees toward a kerb 14 m to its
+// left that its left wheels cross. kerbHeight shapes a raised kerb (sloped 0.1 m
+// edges); surface supplies the procedural bumps.
+KerbCrossing CrossKerb(float kerbHeight, float kerbWidth, SE::SurfaceId kerb,
+                       const std::shared_ptr<const SE::SurfaceTable>& surfaces)
+{
+    constexpr float k_edge = 0.1f, k_x0 = -6.0f, k_road = 0.0f;
+    const float x1 = k_x0 - k_edge, x2 = x1 - kerbWidth, x3 = x2 - k_edge;
+    const SE::SurfaceId road = SE::InternSurface("test_road");
+    TestTrack track(StripGround({
+                        { k_x0, 50.0f, k_road, k_road, -50.0f, 3000.0f, road },
+                        { x1, k_x0, kerbHeight, k_road, -50.0f, 3000.0f, kerb },
+                        { x2, x1, kerbHeight, kerbHeight, -50.0f, 3000.0f, kerb },
+                        { x3, x2, k_road, kerbHeight, -50.0f, 3000.0f, kerb },
+                        { -50.0f, x3, k_road, k_road, -50.0f, 3000.0f, road } }),
+                    -3.0f, surfaces, 8.0f);
+    track.Run(0.5f, {});
+    // Accelerate along the initial heading, then hold 120 km/h with the wheel straight.
+    SE::VehicleInput input;
+    float staticLoad[SE::VehicleDesc::WheelCount];
+    for (int w = 0; w < SE::VehicleDesc::WheelCount; ++w)
+        staticLoad[w] = track.car.GetTelemetry().wheels[w].load;
+    KerbCrossing result;
+    double shake = 0.0;
+    float previousLoad[SE::VehicleDesc::WheelCount] = {};
+    int samples = 0;
+    bool passed = false, upToSpeed = false;
+    for (float t = 0.0f; t < 40.0f && !passed; t += k_dt)
+    {
+        input.throttle = HoldSpeed(track.SpeedKmh(), 120.0f);
+        track.Run(k_dt, input);
+        const auto& tm = track.car.GetTelemetry();
+        const float x = track.transform.position.x;
+        if (!upToSpeed)
+        {
+            upToSpeed = track.SpeedKmh() >= 115.0f;
+            Require(x > k_x0 + 2.0f, "the car is up to speed before the kerb");
+            continue;
+        }
+        // From the front-left wheel reaching the kerb until the rear-left leaves it.
+        const bool onKerb = x < k_x0 + 1.2f && x > x3 - 1.2f;
+        passed = x < x3 - 1.5f;
+        if (!onKerb)
+            continue;
+        const auto state = track.world.GetBodyState(track.car.GetBody());
+        const XMVECTOR rotation = XMLoadFloat4(&state.rotation);
+        const XMVECTOR local = XMVector3InverseRotate(XMLoadFloat3(&state.angularVelocity), rotation);
+        result.maxYawRate = (std::max)(result.maxYawRate, std::fabs(XMVectorGetY(local)));
+        result.maxRollRate = (std::max)(result.maxRollRate, std::fabs(XMVectorGetZ(local)));
+        bool off = false;
+        for (int w = 0; w < SE::VehicleDesc::WheelCount; ++w)
+        {
+            result.maxLoadRatio = (std::max)(result.maxLoadRatio, tm.wheels[w].load / staticLoad[w]);
+            off = off || tm.wheels[w].load <= 0.0f;
+        }
+        if (off)
+            result.airborne += k_dt;
+        for (int w : { SE::VehicleDesc::FrontLeft, SE::VehicleDesc::RearLeft })
+        {
+            if (samples > 0)
+                shake += std::fabs(tm.wheels[w].load - previousLoad[w]);
+            previousLoad[w] = tm.wheels[w].load;
+        }
+        ++samples;
+    }
+    Require(passed && samples > 1, "the car crosses the kerb");
+    result.loadShake = static_cast<float>(shake / (2.0 * (samples - 1)));
+    return result;
+}
+
+// A flat painted kerb rides like the road; a ridged rumble strip shakes the
+// wheel loads; a tall sausage kerb throws the car (load spikes, airborne
+// wheels, yaw and roll kicks).
+void TestKerbs()
+{
+    auto surfaces = std::make_shared<SE::SurfaceTable>();
+    surfaces->Set("test_road", {});
+    SE::SurfaceProperties flat;
+    flat.type = SE::SurfaceType::Kerb;
+    flat.grip = 0.98f;
+    flat.bumpAmplitude = 0.0002f;
+    flat.bumpWavelength = 0.5f;
+    flat.legal = false;
+    SE::SurfaceProperties ridge = flat;
+    ridge.bumpAmplitude = 0.04f; // LMU RmblRidge
+    ridge.bumpWavelength = 0.2f;
+    surfaces->Set("test_kerb_flat", flat);
+    surfaces->Set("test_kerb_ridge", ridge);
+    surfaces->Set("test_kerb_sausage", flat);
+    const KerbCrossing painted = CrossKerb(0.01f, 0.6f, SE::InternSurface("test_kerb_flat"), surfaces);
+    const KerbCrossing ridged = CrossKerb(0.02f, 0.6f, SE::InternSurface("test_kerb_ridge"), surfaces);
+    const KerbCrossing sausage = CrossKerb(0.12f, 0.25f, SE::InternSurface("test_kerb_sausage"), surfaces);
+    for (auto [name, k] : { std::pair<const char*, KerbCrossing>{ "painted", painted },
+                            { "ridged", ridged }, { "sausage", sausage } })
+        std::printf("  %-8s max load x%.2f, left load shake %5.0f N/step, airborne %.3f s, yaw rate %.3f, "
+                    "roll rate %.3f rad/s\n",
+                    name, k.maxLoadRatio, k.loadShake, k.airborne, k.maxYawRate, k.maxRollRate);
+    Require(painted.airborne == 0.0f && painted.maxLoadRatio < 1.6f, "a painted kerb rides like the road");
+    Require(ridged.loadShake > 3.0f * painted.loadShake, "a ridged rumble strip shakes the wheel loads");
+    Require(sausage.maxLoadRatio > 1.5f * painted.maxLoadRatio, "a sausage kerb spikes the wheel load");
+    Require(sausage.maxRollRate > 3.0f * painted.maxRollRate, "a sausage kerb kicks the car into roll");
+}
+
 void PrintRealLifeCheck()
 {
     for (auto [radius, start, end] : { std::tuple<float, float, float>{ 40.0f, 60.0f, 130.0f },
@@ -783,6 +987,8 @@ int main()
     std::puts("locked braking:"); TestLockedWheelBraking();
     std::puts("donut:"); TestDonutKeepsEngineRunning();
     std::puts("tire smoke:"); TestTireSmokeTelemetry();
+    std::puts("surfaces:");   TestSurfaceGripAndResistance();
+    std::puts("kerbs:");      TestKerbs();
     std::puts("real-life check (printed, not asserted):"); PrintRealLifeCheck();
     std::puts("VehicleTests: all groups passed");
     return 0;

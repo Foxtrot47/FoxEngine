@@ -1,6 +1,7 @@
 #include "Engine/Physics/Vehicle/Vehicle.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 
 namespace SE {
@@ -35,6 +36,14 @@ constexpr float k_smokePowerStart = 6000.0f;  // W
 constexpr float k_smokePowerFull  = 50000.0f; // W
 constexpr float k_smokeHeatRise   = 0.25f;    // s
 constexpr float k_smokeHeatFall   = 0.7f;     // s
+// Contact grid: rows sample the tire's circle this far ahead/behind the hub
+// (fraction of the free radius), lines span this fraction of the tire width.
+constexpr float k_rowSpan       = 0.45f;
+constexpr float k_lineSpan      = 0.7f;
+constexpr float k_rayMargin     = 0.15f; // m below the free tire bottom (bumps, sink, droop)
+constexpr float k_teleportDistance = 0.5f; // m between predicted and actual pose that drops the history
+constexpr float k_maxChassisAccel = 50.0f; // m/s^2, clamp of the chassis heave fed to the wheels
+constexpr float k_resistanceFadeSpeed = 1.0f; // m/s below which rolling resistance fades out
 
 XMVECTOR Load(const XMFLOAT3& v) { return XMLoadFloat3(&v); }
 XMFLOAT3 Store(FXMVECTOR v) { XMFLOAT3 out; XMStoreFloat3(&out, v); return out; }
@@ -119,6 +128,7 @@ bool Vehicle::Init(PhysicsWorld& world, const VehicleDesc& desc, TransformCompon
     chassis.linearDamping  = 0.0f;
     chassis.angularDamping = 0.0f;
     chassis.allowSleeping  = false;
+    chassis.vehicleChassis = true;
     m_body = world.AddConvexBody(transform, body, chassis);
     if (m_body == k_invalidBody)
     {
@@ -158,12 +168,19 @@ void Vehicle::ResetState()
     const float frontShare = std::clamp((m_desc.chassis.centerOfMass.z - zRear) / (zFront - zRear), 0.0f, 1.0f);
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
-        const auto& sus = m_desc.AxleOf(w).suspension;
+        const auto& axle = m_desc.AxleOf(w);
+        const auto& sus = axle.suspension;
         const float share = w < VehicleDesc::RearLeft ? frontShare : 1.0f - frontShare;
         const float staticLoad = 0.5f * share * m_desc.chassis.mass * gravity;
+        // The spring carries the corner minus its unsprung weight; the tire
+        // carries both, deflected to the layout's (loaded) radius.
         m_wheels[w] = WheelState{};
-        m_wheels[w].preload     = staticLoad - sus.springRate * sus.droopTravel;
+        m_wheels[w].staticLoad  = staticLoad;
+        m_wheels[w].preload     = staticLoad - axle.unsprungMass * gravity - sus.springRate * sus.droopTravel;
         m_wheels[w].compression = sus.droopTravel;
+        m_wheels[w].freeRadius  = m_desc.wheels[w].radius + staticLoad / axle.tire.verticalStiffness;
+        m_wheels[w].load        = staticLoad;
+        m_contacts[w].history   = false;
     }
     m_gear = m_pendingGear = 1;
     m_shiftTimer  = 0.0f;
@@ -317,15 +334,21 @@ void Vehicle::OnPhysicsStep(PhysicsWorld& world, float dt)
     const XMVECTOR right = XMVector3Rotate(XMVectorSet(1, 0, 0, 0), rotation);
     const XMVECTOR up    = XMVector3Rotate(XMVectorSet(0, 1, 0, 0), rotation);
     const XMVECTOR fwd   = XMVector3Rotate(XMVectorSet(0, 0, 1, 0), rotation);
+    m_gravityUp = Dot(Load(world.GetSettings().gravity), up);
 
     StepState step;
     PrepareDrivetrain(dt, step);
-    SampleContacts(world, position, rotation, right, up, fwd);
-    ApplySuspensionForces(world, up);
+    SampleContacts(world, dt, position, rotation, right, up, fwd);
     SolveWheelDynamics(dt, step);
-    ApplyTireForces(world, up);
+    ApplyWheelForces(world, up, dt);
     ApplyAerodynamics(world, position, rotation);
     UpdateTelemetry(state, dt, right, up, fwd, step);
+}
+
+const SurfaceProperties& Vehicle::Surface(SurfaceId id) const
+{
+    static const SurfaceProperties k_default;
+    return m_surfaces ? m_surfaces->Get(id) : k_default;
 }
 
 void Vehicle::PrepareDrivetrain(float dt, StepState& out)
@@ -432,7 +455,45 @@ float Vehicle::LaunchClutch(float engineRpm, float ratio, float throttle, float 
                       Smoothstep(idle + 300.0f, idle + 1000.0f, inputRpm));
 }
 
-void Vehicle::SampleContacts(PhysicsWorld& world, XMVECTOR position, XMVECTOR rotation,
+bool Vehicle::CastGrid(PhysicsWorld& world, int wheel, XMVECTOR top, XMVECTOR up, XMVECTOR wheelForward,
+                       XMVECTOR wheelLateral, ContactGrid& out, PhysicsWorld::RaycastHit& nearest) const
+{
+    const auto& sus = m_desc.AxleOf(wheel).suspension;
+    const float travel = sus.bumpTravel + sus.droopTravel;
+    const float radius = m_wheels[wheel].freeRadius;
+    const float halfWidth = 0.5f * k_lineSpan * m_desc.wheels[wheel].width;
+    const float reach = travel + radius + k_rayMargin;
+    Ray ray;
+    ray.direction = Store(XMVectorNegate(up));
+    bool any = false, centre = false;
+    for (int line = 0; line < k_contactLines; ++line)
+    {
+        const float y = halfWidth * (2.0f * line / (k_contactLines - 1) - 1.0f);
+        for (int row = 0; row < k_contactRows; ++row)
+        {
+            const float x = k_rowSpan * radius * (2.0f * row / (k_contactRows - 1) - 1.0f);
+            ContactSample& sample = out[line * k_contactRows + row];
+            ray.origin = Store(XMVectorAdd(top, XMVectorAdd(XMVectorScale(wheelForward, x),
+                                                            XMVectorScale(wheelLateral, y))));
+            PhysicsWorld::RaycastHit hit;
+            sample.hit = world.Raycast(ray, hit, reach, m_body, /*ignoreVehicles=*/true);
+            if (!sample.hit)
+                continue;
+            sample.point = hit.point;
+            sample.surface = hit.surface;
+            // The compression at which the tire's circle touches the hit point.
+            sample.ground = travel + sqrtf(radius * radius - x * x) - hit.t - Surface(hit.surface).sink;
+            const bool isCentre = line == k_contactLines / 2 && row == k_contactRows / 2;
+            if (!any || (isCentre && !centre))
+                nearest = hit;
+            centre = centre || isCentre;
+            any = true;
+        }
+    }
+    return any;
+}
+
+void Vehicle::SampleContacts(PhysicsWorld& world, float dt, XMVECTOR position, XMVECTOR rotation,
                              XMVECTOR right, XMVECTOR up, XMVECTOR fwd)
 {
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
@@ -441,38 +502,72 @@ void Vehicle::SampleContacts(PhysicsWorld& world, XMVECTOR position, XMVECTOR ro
         WheelContact& c = m_contacts[w];
         const auto& wheel = m_desc.wheels[w];
         const auto& sus = m_desc.AxleOf(w).suspension;
-        XMFLOAT3 top = wheel.center;
-        top.y += sus.bumpTravel;
-        const XMVECTOR origin = ToWorld(position, rotation, top);
-        const float travel = sus.bumpTravel + sus.droopTravel;
+        XMFLOAT3 topLocal = wheel.center;
+        topLocal.y += sus.bumpTravel;
+        const XMVECTOR top = ToWorld(position, rotation, topLocal);
+        const XMVECTOR topVelocity = Load(world.GetPointVelocity(m_body, Store(top)));
+        const float missed = XMVectorGetX(XMVector3Length(XMVectorSubtract(Load(c.predictedTop), top)));
+        const bool history = c.history && missed < k_teleportDistance;
 
-        Ray ray;
-        ray.origin = Store(origin);
-        ray.direction = Store(XMVectorNegate(up));
-        ws.contact = world.Raycast(ray, c.hit, travel + wheel.radius, m_body);
-        if (!ws.contact)
-        {
-            ws.compression = 0.0f;
-            continue;
-        }
-        const float length = c.hit.t - wheel.radius;
-        ws.compression = travel - length;
-        c.hub   = XMVectorSubtract(origin, XMVectorScale(up, length));
-        c.point = Load(c.hit.point);
-        const XMVECTOR relative = XMVectorSubtract(Load(world.GetPointVelocity(m_body, Store(c.hub))),
-                                                   Load(c.hit.surfaceVelocity));
-        const float compressionRate = -Dot(relative, up);
+        // Chassis heave at this corner, felt by the wheel mass (an inertial frame
+        // would need the chassis acceleration of this step, which Jolt has not
+        // integrated yet; the last step's stands in).
+        const float velocityUp = Dot(topVelocity, up);
+        ws.chassisAccelUp = history ? std::clamp((velocityUp - ws.topVelocityUp) / dt,
+                                                 -k_maxChassisAccel, k_maxChassisAccel) : 0.0f;
+        ws.topVelocityUp = velocityUp;
 
-        float force = ws.preload + sus.springRate * ws.compression;
-        force += (compressionRate > 0.0f ? sus.bumpDamping : sus.reboundDamping) * compressionRate;
-        if (ws.compression > travel)
-            force += sus.bumpStopRate * (ws.compression - travel);
-        m_suspensionForce[w] = force;
-
-        const XMVECTOR n = Load(c.hit.normal);
         const float s = sinf(ws.steer), co = cosf(ws.steer);
-        c.forward = OnPlane(XMVectorAdd(XMVectorScale(fwd, co), XMVectorScale(right, s)), n);
-        c.lateral = OnPlane(XMVectorSubtract(XMVectorScale(right, co), XMVectorScale(fwd, s)), n);
+        const XMVECTOR wheelForward = XMVectorAdd(XMVectorScale(fwd, co), XMVectorScale(right, s));
+        const XMVECTOR wheelLateral = XMVectorSubtract(XMVectorScale(right, co), XMVectorScale(fwd, s));
+
+        // The step starts on the last step's end grid, corrected by how far the
+        // chassis missed its predicted pose along its up axis.
+        PhysicsWorld::RaycastHit startHit;
+        if (history)
+        {
+            const float shift = Dot(XMVectorSubtract(Load(c.predictedTop), top), up);
+            c.start = c.end;
+            for (ContactSample& sample : c.start)
+                sample.ground += shift;
+        }
+        else
+            CastGrid(world, w, top, up, wheelForward, wheelLateral, c.start, startHit);
+        const XMVECTOR predictedTop = XMVectorAdd(top, XMVectorScale(topVelocity, dt));
+        c.predictedTop = Store(predictedTop);
+        c.hit = PhysicsWorld::RaycastHit{};
+        const bool endContact = CastGrid(world, w, predictedTop, up, wheelForward, wheelLateral, c.end, c.hit);
+        c.history = true;
+        if (!endContact && !history)
+            c.hit = startHit;
+
+        bool startContact = false;
+        for (int line = 0; line < k_contactLines; ++line)
+        {
+            float from = -FLT_MAX, to = -FLT_MAX;
+            for (int row = 0; row < k_contactRows; ++row)
+            {
+                const ContactSample& a = c.start[line * k_contactRows + row];
+                const ContactSample& b = c.end[line * k_contactRows + row];
+                if (a.hit) from = (std::max)(from, a.ground);
+                if (b.hit) to = (std::max)(to, b.ground);
+            }
+            startContact = startContact || from > -FLT_MAX;
+            c.lineRate[line] = from > -FLT_MAX && to > -FLT_MAX ? (to - from) / dt : 0.0f;
+        }
+        ws.contact = startContact || endContact;
+
+        const float travel = sus.bumpTravel + sus.droopTravel;
+        c.hub = XMVectorSubtract(top, XMVectorScale(up, travel - ws.compression));
+        if (!ws.contact)
+            continue;
+        const float stiffness = m_desc.AxleOf(w).tire.verticalStiffness;
+        c.point = XMVectorSubtract(c.hub, XMVectorScale(up, ws.freeRadius - ws.load / stiffness));
+        const XMVECTOR relative = XMVectorSubtract(Load(world.GetPointVelocity(m_body, Store(c.point))),
+                                                   Load(c.hit.surfaceVelocity));
+        const XMVECTOR n = XMVectorGetX(XMVector3LengthSq(Load(c.hit.normal))) > 0.5f ? Load(c.hit.normal) : up;
+        c.forward = OnPlane(wheelForward, n);
+        c.lateral = OnPlane(wheelLateral, n);
         c.vx = Dot(relative, c.forward);
         c.vy = Dot(relative, c.lateral);
         // Negative setup camber leans the top inboard; roll and banking add to it.
@@ -482,40 +577,126 @@ void Vehicle::SampleContacts(PhysicsWorld& world, XMVECTOR position, XMVECTOR ro
     }
 }
 
-void Vehicle::ApplySuspensionForces(PhysicsWorld& world, XMVECTOR up)
-{
-    for (int left : { VehicleDesc::FrontLeft, VehicleDesc::RearLeft })
-    {
-        const int r = left + 1;
-        const float bar = m_desc.AxleOf(left).suspension.antiRollRate *
-                          (m_wheels[left].compression - m_wheels[r].compression);
-        if (m_wheels[left].contact) m_suspensionForce[left] += bar;
-        if (m_wheels[r].contact)    m_suspensionForce[r]    -= bar;
-    }
-    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
-    {
-        WheelState& ws = m_wheels[w];
-        ws.load = ws.contact ? (std::max)(m_suspensionForce[w], 0.0f) : 0.0f;
-        if (ws.load <= 0.0f)
-            continue;
-        world.AddForceAtPoint(m_body, Store(XMVectorScale(up, ws.load)), Store(m_contacts[w].hub));
-        if (m_contacts[w].hit.dynamic)
-            world.AddForceAtPoint(m_contacts[w].hit.body, Store(XMVectorScale(up, -ws.load)),
-                                  Store(m_contacts[w].point));
-    }
-}
-
 void Vehicle::SolveWheelDynamics(float dt, const StepState& step)
 {
     ComputeLowSpeedDamping();
     m_fxSum.fill(0.0f);
     m_fySum.fill(0.0f);
+    m_loadSum.fill(0.0f);
+    m_gripLoadSum.fill(0.0f);
+    m_resistanceLoadSum.fill(0.0f);
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+        m_rateAtStart[w] = m_wheels[w].compressionRate;
     const float h = dt / k_subSteps;
     float engineOmega = m_engineOmega;
     m_clutchTorque = 0.0f;
     for (int substep = 0; substep < k_subSteps; ++substep)
+    {
+        IntegrateSuspension(h, (substep + 0.5f) / k_subSteps);
         engineOmega = IntegrateSubstep(h, step, engineOmega);
+    }
     m_engineOmega = engineOmega;
+}
+
+void Vehicle::IntegrateSuspension(float h, float fraction)
+{
+    // Spring (slack once fully extended past its preload), dampers, bump stop, anti-roll bars.
+    float spring[VehicleDesc::WheelCount];
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    {
+        const WheelState& ws = m_wheels[w];
+        const auto& sus = m_desc.AxleOf(w).suspension;
+        const float travel = sus.bumpTravel + sus.droopTravel;
+        spring[w] = (std::max)(ws.preload + sus.springRate * ws.compression, 0.0f) +
+                    (ws.compressionRate > 0.0f ? sus.bumpDamping : sus.reboundDamping) * ws.compressionRate;
+        if (ws.compression > travel)
+            spring[w] += sus.bumpStopRate * (ws.compression - travel);
+    }
+    for (int left : { VehicleDesc::FrontLeft, VehicleDesc::RearLeft })
+    {
+        const float bar = m_desc.AxleOf(left).suspension.antiRollRate *
+                          (m_wheels[left].compression - m_wheels[left + 1].compression);
+        spring[left] += bar;
+        spring[left + 1] -= bar;
+    }
+
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    {
+        WheelState& ws = m_wheels[w];
+        const WheelContact& c = m_contacts[w];
+        const auto& axle = m_desc.AxleOf(w);
+        float load = 0.0f, gripLoad = 0.0f, resistanceLoad = 0.0f;
+        if (ws.contact)
+        {
+            for (int line = 0; line < k_contactLines; ++line)
+            {
+                // The highest point under the tire's circle along this line, the
+                // ground interpolated through the step plus the surface's bumps.
+                float ground = -FLT_MAX;
+                SurfaceId surface = k_defaultSurface;
+                for (int row = 0; row < k_contactRows; ++row)
+                {
+                    const ContactSample& a = c.start[line * k_contactRows + row];
+                    const ContactSample& b = c.end[line * k_contactRows + row];
+                    const ContactSample* only = nullptr;
+                    float g = 0.0f;
+                    XMFLOAT3 p = {};
+                    if (a.hit && b.hit)
+                    {
+                        g = a.ground + (b.ground - a.ground) * fraction;
+                        XMStoreFloat3(&p, XMVectorLerp(Load(a.point), Load(b.point), fraction));
+                        only = fraction < 0.5f ? &a : &b;
+                    }
+                    else if (a.hit && fraction < 0.5f)
+                        only = &a;
+                    else if (b.hit && fraction >= 0.5f)
+                        only = &b;
+                    else
+                        continue;
+                    if (!(a.hit && b.hit))
+                    {
+                        g = only->ground;
+                        p = only->point;
+                    }
+                    g += SurfaceBumpHeight(Surface(only->surface), p.x, p.z);
+                    if (g > ground)
+                    {
+                        ground = g;
+                        surface = only->surface;
+                    }
+                }
+                const float deflection = ground - ws.compression;
+                if (deflection <= 0.0f)
+                    continue;
+                const float force = (std::max)(axle.tire.verticalStiffness * deflection +
+                    axle.tire.verticalDamping * (c.lineRate[line] - ws.compressionRate), 0.0f) / k_contactLines;
+                const SurfaceProperties& properties = Surface(surface);
+                load += force;
+                gripLoad += force * properties.grip;
+                resistanceLoad += force * properties.rollingResistance;
+            }
+        }
+        ws.load = load;
+        if (load > 0.0f)
+        {
+            ws.grip = gripLoad / load;
+            ws.resistance = resistanceLoad / load;
+        }
+        m_loadSum[w] += load;
+        m_gripLoadSum[w] += gripLoad;
+        m_resistanceLoadSum[w] += resistanceLoad;
+
+        // Wheel heave relative to the chassis (semi-implicit Euler); full droop
+        // is a hard stop that hands the wheel's momentum to the chassis.
+        const float accel = (load - spring[w]) / axle.unsprungMass + m_gravityUp - ws.chassisAccelUp;
+        ws.compressionRate += accel * h;
+        ws.compression += ws.compressionRate * h;
+        if (ws.compression < 0.0f)
+        {
+            ws.compression = 0.0f;
+            ws.compressionRate = (std::max)(ws.compressionRate, 0.0f);
+        }
+    }
 }
 
 void Vehicle::ComputeLowSpeedDamping()
@@ -561,18 +742,20 @@ void Vehicle::ComputeWheelTorques(const StepState& step)
             in.normalLoad = ws.load;
             in.speed      = PatchSpeed(w);
             in.camber     = ws.camber;
+            // Surface grip scales the tire's friction (its forces at any slip).
             const TireForces f = tire.Evaluate(in);
             in.slipRatio += k_slopeEpsilon;
-            const float slope = (tire.Evaluate(in).longitudinal - f.longitudinal) / k_slopeEpsilon;
+            const float slope = ws.grip * (tire.Evaluate(in).longitudinal - f.longitudinal) / k_slopeEpsilon;
             m_forceSlope[w] = (std::max)(slope, 0.0f) * r / vd;
-            ws.fx = f.longitudinal;
+            ws.fx = ws.grip * f.longitudinal;
             // The damper stands in for static friction at walking pace, so it fades out
             // when the rubber itself is sliding (spinning or skidding) and never pushes
             // the lateral force past the remaining friction budget.
             const float slideSpeed = hypotf(ws.omega * r - m_contacts[w].vx, m_contacts[w].vy);
             const float dampFade = 1.0f - (std::min)(slideSpeed / k_lowSpeed, 1.0f);
-            const float limit = (std::max)(fabsf(f.lateral), tire.PeakLateralForce(ws.load, in.speed) * dampFade);
-            ws.fy = std::clamp(f.lateral - m_latDamping[w] * dampFade * m_contacts[w].vy, -limit, limit);
+            const float limit = ws.grip * (std::max)(fabsf(f.lateral),
+                                                     tire.PeakLateralForce(ws.load, in.speed) * dampFade);
+            ws.fy = std::clamp(ws.grip * f.lateral - m_latDamping[w] * dampFade * m_contacts[w].vy, -limit, limit);
         }
         m_externalTorque[w] = -ws.fx * r;
         m_brakeTorque[w] = step.brake * axle.maxBrakeTorque * m_absFactor[w] +
@@ -671,25 +854,48 @@ void Vehicle::IntegrateWheelSpeeds(float h)
     }
 }
 
-void Vehicle::ApplyTireForces(PhysicsWorld& world, XMVECTOR up)
+void Vehicle::ApplyWheelForces(PhysicsWorld& world, XMVECTOR up, float dt)
 {
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
         WheelState& ws = m_wheels[w];
+        const WheelContact& c = m_contacts[w];
+        const auto& axle = m_desc.AxleOf(w);
+        const float loadSum = m_loadSum[w];
+        ws.load = loadSum / k_subSteps;
+        if (loadSum > 0.0f)
+        {
+            ws.grip = m_gripLoadSum[w] / loadSum;
+            ws.resistance = m_resistanceLoadSum[w] / loadSum;
+        }
+        // The chassis feels the tire's load less what accelerated the wheel mass
+        // along the suspension (momentum of the chassis + wheel pair).
+        const float heave = axle.unsprungMass * (ws.compressionRate - m_rateAtStart[w]) / dt;
+        world.AddForceAtPoint(m_body, Store(XMVectorScale(up, ws.load - heave)), Store(c.hub));
         if (!ws.contact)
+        {
+            ws.fx = ws.fy = 0.0f;
             continue;
+        }
         ws.fx = m_fxSum[w] / k_subSteps;
         ws.fy = m_fySum[w] / k_subSteps;
-        const WheelContact& c = m_contacts[w];
-        const XMVECTOR force = XMVectorAdd(XMVectorScale(c.forward, ws.fx),
-                                           XMVectorScale(c.lateral, ws.fy));
+        XMVECTOR force = XMVectorAdd(XMVectorScale(c.forward, ws.fx), XMVectorScale(c.lateral, ws.fy));
+        // Rolling resistance of the surface drags against the patch's motion.
+        const float speed = PatchSpeed(w);
+        if (ws.resistance > 0.0f && speed > 1e-3f)
+        {
+            const float drag = ws.resistance * ws.load * (std::min)(speed / k_resistanceFadeSpeed, 1.0f) / speed;
+            force = XMVectorSubtract(force, XMVectorScale(XMVectorAdd(XMVectorScale(c.forward, c.vx),
+                                                                      XMVectorScale(c.lateral, c.vy)), drag));
+        }
         // Acting above the patch at the axle's roll center height stands in
         // for the suspension linkage geometry.
-        const XMVECTOR apply = XMVectorAdd(c.point,
-            XMVectorScale(up, m_desc.AxleOf(w).suspension.rollCenterHeight));
+        const XMVECTOR apply = XMVectorAdd(c.point, XMVectorScale(up, axle.suspension.rollCenterHeight));
         world.AddForceAtPoint(m_body, Store(force), Store(apply));
         if (c.hit.dynamic)
-            world.AddForceAtPoint(c.hit.body, Store(XMVectorNegate(force)), Store(c.point));
+            world.AddForceAtPoint(c.hit.body, Store(XMVectorSubtract(XMVectorNegate(force),
+                                                                     XMVectorScale(up, ws.load))),
+                                  Store(c.point));
     }
 }
 
@@ -698,9 +904,15 @@ void Vehicle::ApplyAerodynamics(PhysicsWorld& world, XMVECTOR position, XMVECTOR
     // The aero reference plane follows suspension travel from the static ride heights.
     const AeroParams& aero = m_desc.aero;
     float rideHeight[VehicleDesc::WheelCount];
+    // Suspension travel and tire deflection beyond their static values lower the car.
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    {
+        const WheelState& ws = m_wheels[w];
+        const auto& axle = m_desc.AxleOf(w);
         rideHeight[w] = aero.staticRideHeight[w < VehicleDesc::RearLeft ? 0 : 1] -
-                        (m_wheels[w].compression - m_desc.AxleOf(w).suspension.droopTravel);
+                        (ws.compression - axle.suspension.droopTravel) -
+                        (ws.load - ws.staticLoad) / axle.tire.verticalStiffness;
+    }
     AeroInput& in = m_aeroInput;
     in.frontRideHeight = 0.5f * (rideHeight[VehicleDesc::FrontLeft] + rideHeight[VehicleDesc::FrontRight]);
     in.rearRideHeight  = 0.5f * (rideHeight[VehicleDesc::RearLeft] + rideHeight[VehicleDesc::RearRight]);
@@ -796,6 +1008,10 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
         const float tau = slidePower > heat ? k_smokeHeatRise : k_smokeHeatFall;
         heat += (slidePower - heat) * (1.0f - expf(-dt / tau));
         wt.smokeIntensity = grounded ? Smoothstep(k_smokePowerStart, k_smokePowerFull, heat) : 0.0f;
+        wt.tireDeflection    = ws.load / m_desc.AxleOf(w).tire.verticalStiffness;
+        wt.grip              = ws.grip;
+        const ContactSample& centre = m_contacts[w].end[(k_contactLines / 2) * k_contactRows + k_contactRows / 2];
+        wt.surface           = centre.hit ? centre.surface : k_defaultSurface;
     }
 }
 

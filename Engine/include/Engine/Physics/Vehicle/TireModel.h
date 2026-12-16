@@ -32,6 +32,7 @@ struct TireParams
     float camberLongLoss  = 0.0f;
     float rollingResistance = 0.0f; // N*m per m of tire deflection
     float verticalStiffness = 1.0f; // N/m at the setup pressure
+    float verticalDamping   = 500.0f; // N*s/m
 };
 
 // Tire state in the contact frame. The slip angle is the relaxed (transient)
