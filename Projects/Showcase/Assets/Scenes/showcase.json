@@ -4,9 +4,9 @@
   "name": "PBR Showcase",
   "settings": {
     "environment": {
-      "skybox": "Assets/Bistro/san_giuseppe_bridge_4k.dds",
-      "iblIntensity": 1.0499999523162842,
-      "diffuseIBLSaturation": 1.0
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.0,
+      "skyMode": "procedural"
     },
     "physics": {
       "floor": {
@@ -30,10 +30,6 @@
       ],
       "gravity": true
     },
-    "toneMapping": {
-      "operator": "ACES",
-      "exposure": 0.9200000166893005
-    },
     "colorGrading": {
       "temperature": 0.0,
       "tint": 0.0,
@@ -41,12 +37,6 @@
       "contrast": 1.0,
       "vignette": 0.0,
       "vignetteFeather": 0.5
-    },
-    "bloom": {
-      "enabled": true,
-      "threshold": 1.100000023841858,
-      "intensity": 0.10000000149011612,
-      "scatter": 0.5799999833106995
     },
     "fog": {
       "enabled": true,

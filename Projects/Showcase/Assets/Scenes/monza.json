@@ -4,8 +4,9 @@
   "name": "Monza Circuit",
   "settings": {
     "environment": {
-      "skybox": "Assets/Textures/citrus_orchard_road_puresky_2k.dds",
-      "iblIntensity": 0.4
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.0,
+      "skyMode": "procedural"
     },
     "physics": {
       "floor": {
@@ -28,19 +29,6 @@
         -561.194
       ],
       "gravity": true
-    },
-    "toneMapping": {
-      "operator": "ACES",
-      "exposure": 1.0
-    },
-    "bloom": {
-      "enabled": true,
-      "threshold": 1.0,
-      "intensity": 0.12,
-      "scatter": 0.6
-    },
-    "motionBlur": {
-      "enabled": true
     }
   },
   "entities": [

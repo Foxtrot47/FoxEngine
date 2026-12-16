@@ -30,10 +30,6 @@
       ],
       "gravity": true
     },
-    "toneMapping": {
-      "operator": "ACES",
-      "exposure": 1.0
-    },
     "colorGrading": {
       "temperature": 0.0,
       "tint": 0.0,
@@ -41,12 +37,6 @@
       "contrast": 1.0,
       "vignette": 0.0,
       "vignetteFeather": 0.5
-    },
-    "bloom": {
-      "enabled": true,
-      "threshold": 1.2000000476837158,
-      "intensity": 0.07999999821186066,
-      "scatter": 0.699999988079071
     },
     "fog": {
       "enabled": false,

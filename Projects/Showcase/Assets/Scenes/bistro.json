@@ -4,24 +4,31 @@
   "name": "Bistro",
   "settings": {
     "environment": {
-      "skybox": "Assets/Textures/citrus_orchard_road_puresky_2k.dds",
-      "iblIntensity": 0.36000001430511475,
-      "diffuseIBLSaturation": 1.0
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.0,
+      "skyMode": "procedural"
     },
     "physics": {
       "floor": {
-        "min": [-30, -0.5, -30],
-        "max": [30, 0, 30],
+        "min": [
+          -30.0,
+          -0.5,
+          -30.0
+        ],
+        "max": [
+          30.0,
+          0.0,
+          30.0
+        ],
         "friction": 0.6,
         "restitution": 0.4
       },
-      "characterSpawn": [-479, 5, 78],
+      "characterSpawn": [
+        -479.0,
+        5.0,
+        78.0
+      ],
       "gravity": true
-    },
-    "toneMapping": {
-      "operator": "ACES",
-      "exposure": 1.0,
-      "gammaCorrect": false
     },
     "colorGrading": {
       "temperature": 0.25,
@@ -31,26 +38,24 @@
       "vignette": 0.35,
       "vignetteFeather": 0.6
     },
-    "bloom": {
-      "enabled": true,
-      "threshold": 1.0,
-      "intensity": 0.1,
-      "scatter": 0.7
-    },
     "fog": {
       "enabled": false,
-      "density": 0.010,
+      "density": 0.01,
       "anisotropy": 0.62,
       "scatterIntensity": 0.18,
       "steps": 64,
       "maxDistance": 700.0,
-      "ambientColor": [1, 1, 1],
+      "ambientColor": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "ambientIntensity": 0.65,
       "heightFalloff": 0.003,
       "heightBase": 30.0,
-      "noiseStrength": 0.70,
+      "noiseStrength": 0.7,
       "noiseScale": 0.014,
-      "noiseSpeed": 1.20,
+      "noiseSpeed": 1.2,
       "nearClearDistance": 100.0,
       "distanceDensity": 3.5
     }
@@ -59,58 +64,100 @@
     {
       "id": "0000000000000001",
       "name": "Bistro Exterior",
+      "active": true,
       "components": {
         "transform": {
-          "position": [0, 0, 0],
-          "rotationDegrees": [0, 0, 0],
-          "scale": [1, 1, 1]
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
         },
         "meshRenderer": {
           "mesh": "Assets/Bistro/BistroExterior.fbx",
           "alphaCutoff": 0.5,
           "castShadows": true,
-          "receiveShadows": true
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
         }
       }
     },
     {
       "id": "0000000000000002",
       "name": "Bistro Interior",
+      "active": true,
       "components": {
         "transform": {
-          "position": [0, 0, 0],
-          "rotationDegrees": [0, 0, 0],
-          "scale": [1, 1, 1]
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
         },
         "meshRenderer": {
           "mesh": "Assets/Bistro/BistroInterior.fbx",
+          "alphaCutoff": 0.0,
           "castShadows": true,
-          "receiveShadows": true
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
         }
       }
     },
     {
       "id": "0000000000000003",
       "name": "Main Camera",
+      "active": true,
       "components": {
         "camera": {
-          "eye": [-479, 112, 78],
-          "yaw": 0,
-          "pitch": 0,
+          "eye": [
+            -479.0,
+            112.0,
+            78.0
+          ],
+          "yaw": 0.0,
+          "pitch": 0.0,
           "nearZ": 0.15,
-          "farZ": 4000
+          "farZ": 4000.0,
+          "primary": true
         }
       }
     },
     {
       "id": "0000000000000004",
       "name": "Sun",
+      "active": true,
       "components": {
         "directionalLight": {
-          "elevation": 58.5,
+          "elevation": 40.5,
           "azimuth": -52.2,
-          "intensity": 12.0,
-          "color": [1.0, 0.96, 0.88]
+          "intensity": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ]
         }
       }
     }

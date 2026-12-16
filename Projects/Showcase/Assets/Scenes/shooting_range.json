@@ -4,72 +4,98 @@
   "name": "Shooting Range",
   "settings": {
     "environment": {
-      "skybox": "Assets/Textures/citrus_orchard_road_puresky_2k.dds",
-      "iblIntensity": 0.4
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.0,
+      "skyMode": "procedural",
+      "skyIntensity": 1.0,
+      "skyRotation": 0.0,
+      "skyTurbidity": 1.0
     },
     "physics": {
       "floor": {
         "min": [
-          -30,
+          -30.0,
           -0.5,
-          -30
+          -30.0
         ],
         "max": [
-          30,
-          0,
-          30
+          30.0,
+          0.0,
+          30.0
         ],
         "friction": 0.6,
         "restitution": 0.3
       },
       "characterSpawn": [
-        0,
-        0,
-        -12
+        0.0,
+        0.0,
+        -12.0
       ],
       "gravity": true
     },
-    "toneMapping": {
-      "operator": "ACES",
-      "exposure": 1.0
+    "colorGrading": {
+      "temperature": 0.0,
+      "tint": 0.0,
+      "saturation": 1.0,
+      "contrast": 1.0,
+      "vignette": 0.0,
+      "vignetteFeather": 0.5
     },
-    "bloom": {
-      "enabled": true,
-      "threshold": 1.0,
-      "intensity": 0.12,
-      "scatter": 0.6
+    "fog": {
+      "enabled": false,
+      "density": 0.03,
+      "anisotropy": 0.76,
+      "scatterIntensity": 1.0,
+      "steps": 48,
+      "maxDistance": 60.0,
+      "ambientColor": [
+        0.42,
+        0.44,
+        0.42
+      ],
+      "ambientIntensity": 0.45,
+      "heightFalloff": 0.0,
+      "heightBase": 0.0,
+      "noiseStrength": 0.35,
+      "noiseScale": 0.035,
+      "noiseSpeed": 0.45,
+      "nearClearDistance": 0.0,
+      "distanceDensity": 0.0
     }
   },
   "entities": [
     {
       "id": "0000000000000001",
       "name": "Main Camera",
+      "active": true,
       "components": {
         "camera": {
           "eye": [
-            0,
+            0.0,
             1.6,
-            -12
+            -12.0
           ],
-          "yaw": 0,
-          "pitch": 0,
+          "yaw": 0.0,
+          "pitch": 0.0,
           "nearZ": 0.03,
-          "farZ": 500
+          "farZ": 500.0,
+          "primary": true
         }
       }
     },
     {
       "id": "0000000000000002",
       "name": "Sun",
+      "active": true,
       "components": {
         "directionalLight": {
           "elevation": 38.0,
           "azimuth": -35.0,
-          "intensity": 2.6,
+          "intensity": 1.0,
           "color": [
             1.0,
-            0.92,
-            0.8
+            1.0,
+            1.0
           ]
         }
       }
@@ -77,16 +103,33 @@
     {
       "id": "0000000000000003",
       "name": "Floor",
+      "active": true,
       "components": {
         "planeRenderer": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
           "halfSizeX": 30.0,
           "halfSizeZ": 30.0,
           "material": {
+            "emissive_intensity": 1.0,
+            "emissive_color": [
+              1.0,
+              1.0,
+              1.0
+            ],
             "tint": [
               0.16,
               0.17,
               0.18
-            ]
+            ],
+            "reflectionMode": "environment",
+            "reflectionStrength": 1.0,
+            "reflectionResolutionScale": 0.5,
+            "roughnessScale": 1.0,
+            "metallicScale": 1.0
           }
         }
       }
@@ -94,13 +137,24 @@
     {
       "id": "0000000000000004",
       "name": "Player",
+      "active": true,
       "actor": "Assets/Scripts/Actors/FirstPersonPlayer.lua",
       "components": {
         "transform": {
           "position": [
-            0,
-            0,
-            -12
+            0.0,
+            0.0,
+            -12.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -108,25 +162,36 @@
     {
       "id": "0000000000000005",
       "name": "Wall North",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
-            0,
+            0.0,
             1.5,
             30.5
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            62,
-            3,
-            1
-          ],
           "color": [
             0.3,
             0.32,
             0.36
+          ],
+          "size": [
+            62,
+            3,
+            1
           ]
         }
       }
@@ -134,25 +199,36 @@
     {
       "id": "0000000000000006",
       "name": "Wall South",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
-            0,
+            0.0,
             1.5,
             -30.5
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            62,
-            3,
-            1
-          ],
           "color": [
             0.3,
             0.32,
             0.36
+          ],
+          "size": [
+            62,
+            3,
+            1
           ]
         }
       }
@@ -160,25 +236,36 @@
     {
       "id": "0000000000000007",
       "name": "Wall East",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
             30.5,
             1.5,
-            0
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            1,
-            3,
-            60
-          ],
           "color": [
             0.3,
             0.32,
             0.36
+          ],
+          "size": [
+            1,
+            3,
+            60
           ]
         }
       }
@@ -186,25 +273,36 @@
     {
       "id": "0000000000000008",
       "name": "Wall West",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
             -30.5,
             1.5,
-            0
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            1,
-            3,
-            60
-          ],
           "color": [
             0.3,
             0.32,
             0.36
+          ],
+          "size": [
+            1,
+            3,
+            60
           ]
         }
       }
@@ -212,97 +310,174 @@
     {
       "id": "0000000000000009",
       "name": "Crate Pyramid 1",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -7.08,
             0.355,
-            6
+            6.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000000A",
+      "id": "000000000000000a",
       "name": "Crate Pyramid 2",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -6.36,
             0.355,
-            6
+            6.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000000B",
+      "id": "000000000000000b",
       "name": "Crate Pyramid 3",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -5.64,
             0.355,
-            6
+            6.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000000C",
+      "id": "000000000000000c",
       "name": "Crate Pyramid 4",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -4.92,
             0.355,
-            6
+            6.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000000D",
+      "id": "000000000000000d",
       "name": "Crate Pyramid 5",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -6.72,
             1.06,
-            6
+            6.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000000E",
+      "id": "000000000000000e",
       "name": "Crate Pyramid 6",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -6.0,
             1.06,
-            6
+            6.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000000F",
+      "id": "000000000000000f",
       "name": "Crate Pyramid 7",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -5.28,
             1.06,
-            6
+            6.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -310,13 +485,24 @@
     {
       "id": "0000000000000010",
       "name": "Crate Pyramid 8",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -6.36,
             1.765,
-            6
+            6.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -324,13 +510,24 @@
     {
       "id": "0000000000000011",
       "name": "Crate Pyramid 9",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -5.64,
             1.765,
-            6
+            6.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -338,13 +535,24 @@
     {
       "id": "0000000000000012",
       "name": "Crate Pyramid 10",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -6.0,
             2.47,
-            6
+            6.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -352,13 +560,24 @@
     {
       "id": "0000000000000013",
       "name": "Crate Wall 1",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             4.0,
             0.355,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -366,13 +585,24 @@
     {
       "id": "0000000000000014",
       "name": "Crate Wall 2",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             4.72,
             0.355,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -380,13 +610,24 @@
     {
       "id": "0000000000000015",
       "name": "Crate Wall 3",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             5.44,
             0.355,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -394,13 +635,24 @@
     {
       "id": "0000000000000016",
       "name": "Crate Wall 4",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             6.16,
             0.355,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -408,13 +660,24 @@
     {
       "id": "0000000000000017",
       "name": "Crate Wall 5",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             6.88,
             0.355,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -422,13 +685,24 @@
     {
       "id": "0000000000000018",
       "name": "Crate Wall 6",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             4.0,
             1.06,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -436,97 +710,174 @@
     {
       "id": "0000000000000019",
       "name": "Crate Wall 7",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             4.72,
             1.06,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000001A",
+      "id": "000000000000001a",
       "name": "Crate Wall 8",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             5.44,
             1.06,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000001B",
+      "id": "000000000000001b",
       "name": "Crate Wall 9",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             6.16,
             1.06,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000001C",
+      "id": "000000000000001c",
       "name": "Crate Wall 10",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             6.88,
             1.06,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000001D",
+      "id": "000000000000001d",
       "name": "Crate Wall 11",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             4.0,
             1.765,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000001E",
+      "id": "000000000000001e",
       "name": "Crate Wall 12",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             4.72,
             1.765,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000001F",
+      "id": "000000000000001f",
       "name": "Crate Wall 13",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             5.44,
             1.765,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -534,13 +885,24 @@
     {
       "id": "0000000000000020",
       "name": "Crate Wall 14",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             6.16,
             1.765,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -548,13 +910,24 @@
     {
       "id": "0000000000000021",
       "name": "Crate Wall 15",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             6.88,
             1.765,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -562,13 +935,24 @@
     {
       "id": "0000000000000022",
       "name": "Crate Wall 16",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             4.0,
             2.47,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -576,13 +960,24 @@
     {
       "id": "0000000000000023",
       "name": "Crate Wall 17",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             4.72,
             2.47,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -590,13 +985,24 @@
     {
       "id": "0000000000000024",
       "name": "Crate Wall 18",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             5.44,
             2.47,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -604,13 +1010,24 @@
     {
       "id": "0000000000000025",
       "name": "Crate Wall 19",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             6.16,
             2.47,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -618,13 +1035,24 @@
     {
       "id": "0000000000000026",
       "name": "Crate Wall 20",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             6.88,
             2.47,
-            8
+            8.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -632,26 +1060,37 @@
     {
       "id": "0000000000000027",
       "name": "Domino 1",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             -4.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.8,
             0.12,
             0.08
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
@@ -659,26 +1098,37 @@
     {
       "id": "0000000000000028",
       "name": "Domino 2",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             -3.2
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.85,
             0.85,
             0.82
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
@@ -686,188 +1136,265 @@
     {
       "id": "0000000000000029",
       "name": "Domino 3",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             -2.4
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.8,
             0.12,
             0.08
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
     },
     {
-      "id": "000000000000002A",
+      "id": "000000000000002a",
       "name": "Domino 4",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             -1.6
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.85,
             0.85,
             0.82
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
     },
     {
-      "id": "000000000000002B",
+      "id": "000000000000002b",
       "name": "Domino 5",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             -0.8
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.8,
             0.12,
             0.08
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
     },
     {
-      "id": "000000000000002C",
+      "id": "000000000000002c",
       "name": "Domino 6",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.85,
             0.85,
             0.82
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
     },
     {
-      "id": "000000000000002D",
+      "id": "000000000000002d",
       "name": "Domino 7",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             0.8
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.8,
             0.12,
             0.08
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
     },
     {
-      "id": "000000000000002E",
+      "id": "000000000000002e",
       "name": "Domino 8",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             1.6
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.85,
             0.85,
             0.82
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
     },
     {
-      "id": "000000000000002F",
+      "id": "000000000000002f",
       "name": "Domino 9",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             2.4
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.8,
             0.12,
             0.08
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
@@ -875,26 +1402,37 @@
     {
       "id": "0000000000000030",
       "name": "Domino 10",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             3.2
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.85,
             0.85,
             0.82
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
@@ -902,26 +1440,37 @@
     {
       "id": "0000000000000031",
       "name": "Domino 11",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             4.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.8,
             0.12,
             0.08
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
@@ -929,26 +1478,37 @@
     {
       "id": "0000000000000032",
       "name": "Domino 12",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             4.8
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.85,
             0.85,
             0.82
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
@@ -956,26 +1516,37 @@
     {
       "id": "0000000000000033",
       "name": "Domino 13",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             5.6
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.8,
             0.12,
             0.08
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
@@ -983,26 +1554,37 @@
     {
       "id": "0000000000000034",
       "name": "Domino 14",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
-            13,
+            13.0,
             0.605,
             6.4
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "box": {
-          "size": [
-            0.6,
-            1.2,
-            0.15
-          ],
-          "mass": 2,
           "color": [
             0.85,
             0.85,
             0.82
+          ],
+          "mass": 2,
+          "size": [
+            0.6,
+            1.2,
+            0.15
           ]
         }
       }
@@ -1010,25 +1592,36 @@
     {
       "id": "0000000000000035",
       "name": "Pedestal 1",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
-            -5,
+            -5.0,
             0.6,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            0.5,
-            1.2,
-            0.5
-          ],
           "color": [
             0.2,
             0.21,
             0.23
+          ],
+          "size": [
+            0.5,
+            1.2,
+            0.5
           ]
         }
       }
@@ -1036,13 +1629,24 @@
     {
       "id": "0000000000000036",
       "name": "Target 1",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Target.lua",
       "components": {
         "transform": {
           "position": [
-            -5,
+            -5.0,
             1.51,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -1050,25 +1654,36 @@
     {
       "id": "0000000000000037",
       "name": "Pedestal 2",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
-            -3,
+            -3.0,
             0.6,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            0.5,
-            1.2,
-            0.5
-          ],
           "color": [
             0.2,
             0.21,
             0.23
+          ],
+          "size": [
+            0.5,
+            1.2,
+            0.5
           ]
         }
       }
@@ -1076,13 +1691,24 @@
     {
       "id": "0000000000000038",
       "name": "Target 2",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Target.lua",
       "components": {
         "transform": {
           "position": [
-            -3,
+            -3.0,
             1.51,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -1090,145 +1716,222 @@
     {
       "id": "0000000000000039",
       "name": "Pedestal 3",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
-            -1,
+            -1.0,
             0.6,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            0.5,
-            1.2,
-            0.5
-          ],
           "color": [
             0.2,
             0.21,
             0.23
+          ],
+          "size": [
+            0.5,
+            1.2,
+            0.5
           ]
         }
       }
     },
     {
-      "id": "000000000000003A",
+      "id": "000000000000003a",
       "name": "Target 3",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Target.lua",
       "components": {
         "transform": {
           "position": [
-            -1,
+            -1.0,
             1.51,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000003B",
+      "id": "000000000000003b",
       "name": "Pedestal 4",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
-            1,
+            1.0,
             0.6,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            0.5,
-            1.2,
-            0.5
-          ],
           "color": [
             0.2,
             0.21,
             0.23
+          ],
+          "size": [
+            0.5,
+            1.2,
+            0.5
           ]
         }
       }
     },
     {
-      "id": "000000000000003C",
+      "id": "000000000000003c",
       "name": "Target 4",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Target.lua",
       "components": {
         "transform": {
           "position": [
-            1,
+            1.0,
             1.51,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000003D",
+      "id": "000000000000003d",
       "name": "Pedestal 5",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
-            3,
+            3.0,
             0.6,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            0.5,
-            1.2,
-            0.5
-          ],
           "color": [
             0.2,
             0.21,
             0.23
+          ],
+          "size": [
+            0.5,
+            1.2,
+            0.5
           ]
         }
       }
     },
     {
-      "id": "000000000000003E",
+      "id": "000000000000003e",
       "name": "Target 5",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Target.lua",
       "components": {
         "transform": {
           "position": [
-            3,
+            3.0,
             1.51,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
     },
     {
-      "id": "000000000000003F",
+      "id": "000000000000003f",
       "name": "Pedestal 6",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
-            5,
+            5.0,
             0.6,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            0.5,
-            1.2,
-            0.5
-          ],
           "color": [
             0.2,
             0.21,
             0.23
+          ],
+          "size": [
+            0.5,
+            1.2,
+            0.5
           ]
         }
       }
@@ -1236,13 +1939,24 @@
     {
       "id": "0000000000000040",
       "name": "Target 6",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Target.lua",
       "components": {
         "transform": {
           "position": [
-            5,
+            5.0,
             1.51,
-            20
+            20.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -1250,25 +1964,36 @@
     {
       "id": "0000000000000041",
       "name": "Platform",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
-            -14,
+            -14.0,
             0.75,
-            10
+            10.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            6,
-            1.5,
-            6
-          ],
           "color": [
             0.45,
             0.42,
             0.38
+          ],
+          "size": [
+            6,
+            1.5,
+            6
           ]
         }
       }
@@ -1276,30 +2001,36 @@
     {
       "id": "0000000000000042",
       "name": "Ramp",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
-            -14,
+            -14.0,
             0.594,
             4.4
           ],
           "rotationDegrees": [
             -16.091,
-            0,
-            0
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            3,
-            0.3,
-            5.612
-          ],
           "color": [
             0.45,
             0.42,
             0.38
+          ],
+          "size": [
+            3,
+            0.3,
+            5.612
           ]
         }
       }
@@ -1307,25 +2038,36 @@
     {
       "id": "0000000000000043",
       "name": "Step 1",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
             -8.2,
             0.15,
-            10
+            10.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            0.8,
-            0.3,
-            3
-          ],
           "color": [
             0.45,
             0.42,
             0.38
+          ],
+          "size": [
+            0.8,
+            0.3,
+            3
           ]
         }
       }
@@ -1333,25 +2075,36 @@
     {
       "id": "0000000000000044",
       "name": "Step 2",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
             -9.0,
             0.3,
-            10
+            10.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            0.8,
-            0.6,
-            3
-          ],
           "color": [
             0.45,
             0.42,
             0.38
+          ],
+          "size": [
+            0.8,
+            0.6,
+            3
           ]
         }
       }
@@ -1359,25 +2112,36 @@
     {
       "id": "0000000000000045",
       "name": "Step 3",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
             -9.8,
             0.45,
-            10
+            10.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            0.8,
-            0.9,
-            3
-          ],
           "color": [
             0.45,
             0.42,
             0.38
+          ],
+          "size": [
+            0.8,
+            0.9,
+            3
           ]
         }
       }
@@ -1385,25 +2149,36 @@
     {
       "id": "0000000000000046",
       "name": "Step 4",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Block.lua",
       "components": {
         "transform": {
           "position": [
             -10.6,
             0.6,
-            10
+            10.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         },
         "block": {
-          "size": [
-            0.8,
-            1.2,
-            3
-          ],
           "color": [
             0.45,
             0.42,
             0.38
+          ],
+          "size": [
+            0.8,
+            1.2,
+            3
           ]
         }
       }
@@ -1411,13 +2186,24 @@
     {
       "id": "0000000000000047",
       "name": "Platform Crate 1",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -14.75,
             1.855,
-            12
+            12.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -1425,13 +2211,24 @@
     {
       "id": "0000000000000048",
       "name": "Platform Crate 2",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -14.0,
             1.855,
-            12
+            12.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }
@@ -1439,13 +2236,24 @@
     {
       "id": "0000000000000049",
       "name": "Platform Crate 3",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Crate.lua",
       "components": {
         "transform": {
           "position": [
             -13.25,
             1.855,
-            12
+            12.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       }

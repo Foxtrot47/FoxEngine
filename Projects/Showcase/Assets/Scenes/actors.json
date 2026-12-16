@@ -4,46 +4,132 @@
   "name": "Actors",
   "settings": {
     "environment": {
-      "skybox": "Assets/Textures/citrus_orchard_road_puresky_2k.dds",
-      "iblIntensity": 0.35
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.0,
+      "skyMode": "procedural"
     },
-    "toneMapping": {
-      "operator": "ACES",
-      "exposure": 1.0
+    "physics": {
+      "floor": {
+        "min": [
+          -30.0,
+          -0.5,
+          -30.0
+        ],
+        "max": [
+          30.0,
+          0.0,
+          30.0
+        ],
+        "friction": 0.6,
+        "restitution": 0.4
+      },
+      "characterSpawn": [
+        0.0,
+        5.0,
+        0.0
+      ],
+      "gravity": true
     },
-    "bloom": {
-      "enabled": true,
-      "threshold": 1.0,
-      "intensity": 0.12,
-      "scatter": 0.7
+    "colorGrading": {
+      "temperature": 0.0,
+      "tint": 0.0,
+      "saturation": 1.0,
+      "contrast": 1.0,
+      "vignette": 0.0,
+      "vignetteFeather": 0.5
+    },
+    "fog": {
+      "enabled": false,
+      "density": 0.03,
+      "anisotropy": 0.76,
+      "scatterIntensity": 1.0,
+      "steps": 48,
+      "maxDistance": 60.0,
+      "ambientColor": [
+        0.42,
+        0.44,
+        0.42
+      ],
+      "ambientIntensity": 0.45,
+      "heightFalloff": 0.0,
+      "heightBase": 0.0,
+      "noiseStrength": 0.35,
+      "noiseScale": 0.035,
+      "noiseSpeed": 0.45,
+      "nearClearDistance": 0.0,
+      "distanceDensity": 0.0
     }
   },
   "entities": [
     {
       "id": "0000000000000001",
       "name": "Main Camera",
+      "active": true,
       "components": {
-        "camera": { "eye": [0, 2.4, -9], "yaw": 0, "pitch": -6, "nearZ": 0.05, "farZ": 300 }
+        "camera": {
+          "eye": [
+            0.0,
+            2.4,
+            -9.0
+          ],
+          "yaw": 0.0,
+          "pitch": -6.0,
+          "nearZ": 0.05,
+          "farZ": 300.0,
+          "primary": true
+        }
       }
     },
     {
       "id": "0000000000000002",
       "name": "Sun",
+      "active": true,
       "components": {
-        "directionalLight": { "elevation": 12.0, "azimuth": -40.0, "intensity": 0.4, "color": [1.0, 0.75, 0.55] }
+        "directionalLight": {
+          "elevation": 63.0,
+          "azimuth": -134.6,
+          "intensity": 1.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
       }
     },
     {
       "id": "0000000000000003",
       "name": "Floor",
+      "active": true,
       "components": {
         "planeRenderer": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
           "halfSizeX": 20.0,
           "halfSizeZ": 20.0,
           "material": {
             "albedo": "Assets/Showcase/marble_albedo.dds",
             "normal": "Assets/Showcase/marble_normal.dds",
-            "roughness": "Assets/Showcase/marble_roughness.dds"
+            "roughness": "Assets/Showcase/marble_roughness.dds",
+            "emissive_intensity": 1.0,
+            "emissive_color": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "tint": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "reflectionMode": "environment",
+            "reflectionStrength": 1.0,
+            "reflectionResolutionScale": 0.5,
+            "roughnessScale": 1.0,
+            "metallicScale": 1.0
           }
         }
       }
@@ -51,30 +137,96 @@
     {
       "id": "0000000000000004",
       "name": "Brazier Left",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Brazier.lua",
       "components": {
-        "transform": { "position": [-3.5, 0, 2] }
+        "transform": {
+          "position": [
+            -3.5,
+            0.0,
+            2.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
       }
     },
     {
       "id": "0000000000000005",
       "name": "Brazier Right",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Brazier.lua",
       "components": {
-        "transform": { "position": [3.5, 0, 2] },
-        "light": { "color": [0.6, 1.4, 2.8] }
+        "transform": {
+          "position": [
+            3.5,
+            0.0,
+            2.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "light": {
+          "color": [
+            0.6,
+            1.4,
+            2.8
+          ]
+        }
       },
-      "properties": { "brightness": 1.5, "flicker": 0.1 }
+      "properties": {
+        "brightness": 1.5,
+        "flicker": 0.1
+      }
     },
     {
       "id": "0000000000000006",
       "name": "Floating Brazier",
+      "active": true,
       "actor": "Assets/Scripts/Actors/Brazier.lua",
       "components": {
-        "transform": { "position": [0, 1.5, 5] }
+        "transform": {
+          "position": [
+            0.0,
+            1.5,
+            5.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
       },
       "scripts": [
-        { "script": "Assets/Scripts/Examples/Bobber.lua", "properties": { "amplitude": 0.6, "frequency": 0.3 } }
+        {
+          "script": "Assets/Scripts/Examples/Bobber.lua",
+          "properties": {
+            "amplitude": 0.6,
+            "frequency": 0.3
+          }
+        }
       ]
     }
   ]

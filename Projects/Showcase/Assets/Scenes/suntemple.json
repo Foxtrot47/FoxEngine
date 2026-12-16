@@ -4,9 +4,9 @@
   "name": "Sun Temple",
   "settings": {
     "environment": {
-      "skybox": "Assets/SunTemple/SunTemple_Skybox.dds",
-      "iblIntensity": 1.059999942779541,
-      "diffuseIBLSaturation": 1.0
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.0,
+      "skyMode": "procedural"
     },
     "physics": {
       "floor": {
@@ -20,8 +20,8 @@
           0.0,
           50.0
         ],
-        "friction": 0.6000000238418579,
-        "restitution": 0.30000001192092896
+        "friction": 0.6,
+        "restitution": 0.3
       },
       "characterSpawn": [
         0.0,
@@ -30,42 +30,32 @@
       ],
       "gravity": true
     },
-    "toneMapping": {
-      "operator": "ACES",
-      "exposure": 1.0499999523162842
-    },
     "colorGrading": {
-      "temperature": 0.30000001192092896,
+      "temperature": 0.1,
       "tint": 0.0,
-      "saturation": 1.100000023841858,
-      "contrast": 1.0800000429153442,
-      "vignette": 0.44999998807907104,
-      "vignetteFeather": 0.550000011920929
-    },
-    "bloom": {
-      "enabled": true,
-      "threshold": 1.5,
-      "intensity": 0.11999999731779099,
-      "scatter": 0.6499999761581421
+      "saturation": 1.0,
+      "contrast": 1.0,
+      "vignette": 0.0,
+      "vignetteFeather": 0
     },
     "fog": {
       "enabled": false,
-      "density": 0.03200000151991844,
-      "anisotropy": 0.8399999737739563,
-      "scatterIntensity": 2.3499999046325684,
-      "steps": 64,
-      "maxDistance": 90.0,
+      "density": 0.03,
+      "anisotropy": 0.76,
+      "scatterIntensity": 1.0,
+      "steps": 48,
+      "maxDistance": 60.0,
       "ambientColor": [
-        0.8199999928474426,
-        0.6600000262260437,
-        0.46000000834465027
+        0.42,
+        0.44,
+        0.42
       ],
-      "ambientIntensity": 0.10000000149011612,
+      "ambientIntensity": 0.45,
       "heightFalloff": 0.0,
       "heightBase": 0.0,
-      "noiseStrength": 0.30000001192092896,
-      "noiseScale": 0.029999999329447746,
-      "noiseSpeed": 0.3499999940395355,
+      "noiseStrength": 0.35,
+      "noiseScale": 0.035,
+      "noiseSpeed": 0.45,
       "nearClearDistance": 0.0,
       "distanceDensity": 0.0
     }
@@ -97,7 +87,9 @@
           "mesh": "Assets/SunTemple/SunTemple.fbx",
           "alphaCutoff": 0.5,
           "castShadows": true,
-          "receiveShadows": true
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
         }
       }
     },
@@ -114,7 +106,7 @@
           ],
           "yaw": 0.0,
           "pitch": 0.0,
-          "nearZ": 0.10000000149011612,
+          "nearZ": 0.1,
           "farZ": 2000.0,
           "primary": true
         }
@@ -126,13 +118,13 @@
       "active": true,
       "components": {
         "directionalLight": {
-          "elevation": 3.9000000953674316,
-          "azimuth": -10.199999809265137,
-          "intensity": 0.6899999976158142,
+          "elevation": 3.9,
+          "azimuth": -10.2,
+          "intensity": 0.69,
           "color": [
             1.0,
-            0.6000000238418579,
-            0.35199999809265137
+            0.6,
+            0.352
           ]
         }
       }
@@ -144,20 +136,20 @@
       "components": {
         "pointLight": {
           "position": [
-            -8.00108814239502,
-            4.02634859085083,
-            2.006633758544922
+            -8.001088,
+            4.0263486,
+            2.0066338
           ],
           "color": [
             7.5,
-            2.700000047683716,
-            0.6499999761581421
+            2.7,
+            0.65
           ],
           "radius": 14.0,
           "castShadow": true,
           "flicker": true,
-          "flickerAmplitude": 0.1599999964237213,
-          "flickerFrequency": 7.199999809265137,
+          "flickerAmplitude": 0.16,
+          "flickerFrequency": 7.2,
           "flickerSeed": 11
         }
       }
@@ -169,20 +161,20 @@
       "components": {
         "pointLight": {
           "position": [
-            5.730655670166016,
-            4.0618205070495605,
-            5.797560691833496
+            5.7306557,
+            4.0618205,
+            5.7975607
           ],
           "color": [
             7.5,
-            2.700000047683716,
-            0.6499999761581421
+            2.7,
+            0.65
           ],
           "radius": 14.0,
           "castShadow": true,
           "flicker": true,
-          "flickerAmplitude": 0.1599999964237213,
-          "flickerFrequency": 6.800000190734863,
+          "flickerAmplitude": 0.16,
+          "flickerFrequency": 6.8,
           "flickerSeed": 29
         }
       }
@@ -194,20 +186,20 @@
       "components": {
         "pointLight": {
           "position": [
-            -2.0672435760498047,
-            4.085773468017578,
-            7.87904691696167
+            -2.0672436,
+            4.0857735,
+            7.879047
           ],
           "color": [
             5.0,
-            1.649999976158142,
-            0.4000000059604645
+            1.65,
+            0.4
           ],
           "radius": 11.0,
           "castShadow": false,
           "flicker": true,
-          "flickerAmplitude": 0.11999999731779099,
-          "flickerFrequency": 6.400000095367432,
+          "flickerAmplitude": 0.12,
+          "flickerFrequency": 6.4,
           "flickerSeed": 47
         }
       }
@@ -219,20 +211,20 @@
       "components": {
         "pointLight": {
           "position": [
-            2.033928394317627,
-            4.040034770965576,
-            7.822753429412842
+            2.0339284,
+            4.040035,
+            7.8227534
           ],
           "color": [
             5.0,
-            1.649999976158142,
-            0.4000000059604645
+            1.65,
+            0.4
           ],
           "radius": 11.0,
           "castShadow": false,
           "flicker": true,
-          "flickerAmplitude": 0.11999999731779099,
-          "flickerFrequency": 7.599999904632568,
+          "flickerAmplitude": 0.12,
+          "flickerFrequency": 7.6,
           "flickerSeed": 83
         }
       }
@@ -288,45 +280,45 @@
       "components": {
         "particleEmitter": {
           "position": [
-            -7.921079158782959,
-            4.071043491363525,
-            2.014242172241211
+            -7.921079,
+            4.0710435,
+            2.0142422
           ],
           "emit_rate": 18.0,
           "max_particles": 72,
-          "lifetime_min": 0.550000011920929,
-          "lifetime_max": 1.149999976158142,
+          "lifetime_min": 0.55,
+          "lifetime_max": 1.15,
           "velocity_min": [
-            -0.11999999731779099,
-            0.550000011920929,
-            -0.11999999731779099
+            -0.12,
+            0.55,
+            -0.12
           ],
           "velocity_max": [
-            0.11999999731779099,
-            1.4500000476837158,
-            0.11999999731779099
+            0.12,
+            1.45,
+            0.12
           ],
-          "size_start": 0.8500000238418579,
-          "size_end": 0.20000000298023224,
+          "size_start": 0.85,
+          "size_end": 0.2,
           "color_start": [
-            3.799999952316284,
-            2.5999999046325684,
-            1.350000023841858,
+            3.8,
+            2.6,
+            1.35,
             1.0
           ],
           "color_end": [
-            2.200000047683716,
-            0.44999998807907104,
-            0.05000000074505806,
+            2.2,
+            0.45,
+            0.05,
             0.0
           ],
           "gravity": [
             0.0,
-            0.3499999940395355,
+            0.35,
             0.0
           ],
           "spawnShape": "sphere",
-          "spawn_radius": 0.11999999731779099,
+          "spawn_radius": 0.12,
           "spawnBoxExtents": [
             1.0,
             1.0,
@@ -358,45 +350,45 @@
       "components": {
         "particleEmitter": {
           "position": [
-            7.929018020629883,
-            3.9799892902374268,
-            2.1744096279144287
+            7.929018,
+            3.9799893,
+            2.1744096
           ],
           "emit_rate": 18.0,
           "max_particles": 72,
-          "lifetime_min": 0.550000011920929,
-          "lifetime_max": 1.149999976158142,
+          "lifetime_min": 0.55,
+          "lifetime_max": 1.15,
           "velocity_min": [
-            -0.11999999731779099,
-            0.550000011920929,
-            -0.11999999731779099
+            -0.12,
+            0.55,
+            -0.12
           ],
           "velocity_max": [
-            0.11999999731779099,
-            1.4500000476837158,
-            0.11999999731779099
+            0.12,
+            1.45,
+            0.12
           ],
-          "size_start": 0.6050000190734863,
-          "size_end": 0.06499999761581421,
+          "size_start": 0.605,
+          "size_end": 0.065,
           "color_start": [
-            3.799999952316284,
-            2.5999999046325684,
-            1.350000023841858,
+            3.8,
+            2.6,
+            1.35,
             1.0
           ],
           "color_end": [
-            2.200000047683716,
-            0.44999998807907104,
-            0.05000000074505806,
+            2.2,
+            0.45,
+            0.05,
             0.0
           ],
           "gravity": [
             0.0,
-            0.3499999940395355,
+            0.35,
             0.0
           ],
           "spawnShape": "sphere",
-          "spawn_radius": 0.11999999731779099,
+          "spawn_radius": 0.12,
           "spawnBoxExtents": [
             1.0,
             1.0,
@@ -405,7 +397,7 @@
           "atlasColumns": 5,
           "atlasRows": 5,
           "atlasFrameCount": 0,
-          "atlasSpeed": 0.7940000295639038,
+          "atlasSpeed": 0.794,
           "textureRotationDegrees": 0.0,
           "softDistance": 0.25,
           "aspectRatio": 1.0,
