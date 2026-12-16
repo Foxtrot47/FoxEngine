@@ -438,8 +438,44 @@ static void TestSaveRoundTrip()
     }
 }
 
+// Descriptor floats save in their shortest form (0.3, not 0.30000001192092896),
+// while property and component-override JSON is written unchanged: it may hold
+// genuine doubles, even ones exactly representable as floats.
+static void TestSaverFloatPrecision()
+{
+    SE::SceneDescriptor desc;
+    desc.physics.floor.restitution = 0.3f;
     desc.colorGrading.saturation = 0.1f;
+    SE::SceneDescriptor::ActorEntry actor;
+    actor.sourceEntityID = 0x10;
+    actor.actorClass = "Assets/Scripts/Actors/Door.lua";
+    actor.position = { 1.1f, -2.7f, 0.0f };
+    const double floatExactDouble = static_cast<double>(1.23456788f); // 1.2345678806304932
+    actor.properties = { { "speed", SE::SceneSaver::FloatToJson(0.6f) }, { "ratio", 0.1 },
+                         { "exact", floatExactDouble } };
+    actor.components = { { "light", { { "intensity", floatExactDouble } } } };
+    desc.actors.push_back(actor);
+
+    const std::string text = SE::SceneSaver::ToJson(desc);
+    Require(text.find("\"restitution\": 0.3") != std::string::npos &&
             text.find("\"saturation\": 0.1") != std::string::npos &&
+            text.find("1.1,") != std::string::npos && text.find("-2.7,") != std::string::npos &&
+            text.find("\"speed\": 0.6") != std::string::npos &&
+            text.find("\"ratio\": 0.1") != std::string::npos,
+            "saved floats are not in their shortest form");
+
+    const nlohmann::json saved = nlohmann::json::parse(text);
+    const nlohmann::json* placed = nullptr;
+    for (const auto& entity : saved["entities"])
+        if (entity.contains("actor"))
+            placed = &entity;
+    Require(placed && (*placed)["properties"]["exact"].get<double>() == floatExactDouble &&
+            (*placed)["components"]["light"]["intensity"].get<double>() == floatExactDouble,
+            "saver changed a double-valued property or component override");
+    Require(static_cast<float>(saved["settings"]["physics"]["floor"]["restitution"].get<double>()) == 0.3f,
+            "shortened float does not read back as the same float");
+}
+
 // project.json `graphics`: every setting parses, saves and reads back the same.
 static void TestGraphicsSettingsRoundTrip()
 {
@@ -2214,6 +2250,7 @@ static void RunTests()
     TestLegacyConversion();
     TestRepositoryScenes();
     TestSaveRoundTrip();
+    TestSaverFloatPrecision();
     TestGraphicsSettingsRoundTrip();
     TestGraphicsSettingsErrors();
     TestSaveGraphicsKeepsProjectFile();

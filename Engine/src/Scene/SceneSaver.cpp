@@ -4,6 +4,8 @@
 #include "Engine/Core/Logger.h"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <unordered_set>
@@ -16,6 +18,21 @@ namespace SE {
 using ojson = nlohmann::ordered_json;
 
 namespace {
+
+// Descriptor fields are floats widened to double, which would dump as e.g.
+// 0.30000001192092896. Only apply this to JSON built from float descriptor
+// fields: script properties and component overrides may hold genuine doubles.
+void ShortenFloats(ojson& value)
+{
+    if (value.is_structured())
+    {
+        for (auto& child : value)
+            ShortenFloats(child);
+        return;
+    }
+    if (value.is_number_float())
+        value = SceneSaver::FloatToJson(static_cast<float>(value.get<double>()));
+}
 
 std::string FormatEntityID(uint64_t id)
 {
@@ -258,6 +275,7 @@ ojson WriteEntities(const SceneDescriptor& desc)
     };
     ojson entities = ojson::array();
     auto addEntity = [&](uint64_t id, const std::string& name, ojson components) {
+        ShortenFloats(components);
         ojson entity = {
             { "id", FormatEntityID(allocateID(id)) },
             { "name", name },
@@ -320,6 +338,7 @@ ojson WriteEntities(const SceneDescriptor& desc)
             { "rotationDegrees", actor.rotation },
             { "scale", actor.scale }
         };
+        ShortenFloats(components["transform"]);
         if (actor.components.is_object())
             for (const auto& item : actor.components.items())
                 if (item.key() != "transform" && item.value().is_object() && !item.value().empty())
@@ -349,8 +368,25 @@ std::string SceneSaver::ToJson(const SceneDescriptor& desc)
     root["version"] = LevelAsset::kCurrentVersion;
     root["name"] = desc.name;
     root["settings"] = WriteSettings(desc);
+    ShortenFloats(root["settings"]);
     root["entities"] = WriteEntities(desc);
     return root.dump(2) + "\n";
+}
+
+double SceneSaver::FloatToJson(float value)
+{
+    if (!std::isfinite(value))
+        return value;
+    char text[32];
+    const auto written = std::to_chars(text, text + sizeof(text), value);
+    double shortest = 0.0;
+    // Guard against double rounding: keep the widened value unless the short
+    // form reads back as exactly this float.
+    if (written.ec == std::errc() &&
+        std::from_chars(text, written.ptr, shortest).ec == std::errc() &&
+        static_cast<float>(shortest) == value)
+        return shortest;
+    return value;
 }
 
 bool SceneSaver::SaveToFile(const std::string& path, const SceneDescriptor& desc)

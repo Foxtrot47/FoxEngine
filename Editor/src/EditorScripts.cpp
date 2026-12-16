@@ -6,6 +6,7 @@
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/Project.h"
 #include "Engine/Scene/SceneRuntime.h"
+#include "Engine/Scene/SceneSaver.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -152,6 +153,12 @@ void SetOverride(nlohmann::json& overrides, const SE::ScriptPropertyInfo& prop, 
         overrides[prop.name] = std::move(value);
 }
 
+nlohmann::json Vec3Json(const float v[3])
+{
+    return nlohmann::json::array({ SE::SceneSaver::FloatToJson(v[0]), SE::SceneSaver::FloatToJson(v[1]),
+                                   SE::SceneSaver::FloatToJson(v[2]) });
+}
+
 // --- Entity references ---------------------------------------------------------
 
 struct EntityChoice
@@ -253,7 +260,7 @@ bool DrawPropertyWidget(const SE::ScriptPropertyInfo& prop, const nlohmann::json
             const float hi = prop.max ? static_cast<float>(*prop.max) : (bounded ? FLT_MAX : 0.0f);
             changed = Widgets::DragFloat("##v", &v, speed, lo, hi);
         }
-        if (changed) edited = static_cast<double>(v);
+        if (changed) edited = SE::SceneSaver::FloatToJson(v);
         return changed;
     }
     if (type == "integer")
@@ -316,7 +323,7 @@ bool DrawPropertyWidget(const SE::ScriptPropertyInfo& prop, const nlohmann::json
                 if (prop.min) c = (std::max)(c, static_cast<float>(*prop.min));
                 if (prop.max) c = (std::min)(c, static_cast<float>(*prop.max));
             }
-            edited = nlohmann::json::array({ v[0], v[1], v[2] });
+            edited = Vec3Json(v);
         }
         return changed;
     }
@@ -1041,7 +1048,7 @@ bool DrawActorPartComponent(SE::SceneDescriptor::ActorEntry& actor, int partInde
             if (v[0] == defArr[0] && v[1] == defArr[1] && v[2] == defArr[2])
                 overrides.erase(key);
             else
-                overrides[key] = nlohmann::json::array({ v[0], v[1], v[2] });
+                overrides[key] = Vec3Json(v);
             edited = true;
             transformChanged = true;
         };
