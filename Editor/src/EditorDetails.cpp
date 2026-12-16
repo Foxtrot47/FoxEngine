@@ -52,6 +52,7 @@ uint64_t LevelId(const SE::SceneRuntime& scene, const Selection& s)
     case Kind::Object:     return in(scene.sceneObjects) ? scene.sceneObjects[i].def.sourceEntityID : 0;
     case Kind::Emitter:    return in(scene.particleEmitterDescs) ? scene.particleEmitterDescs[i].sourceEntityID : 0;
     case Kind::Empty:      return in(scene.emptyEntities) ? scene.emptyEntities[i].def.sourceEntityID : 0;
+    case Kind::Decal:      return in(scene.decals) ? scene.decals[i].def.sourceEntityID : 0;
     case Kind::Actor:      return in(scene.actors) ? scene.actors[i].def.sourceEntityID : 0;
     default:               return 0;
     }
@@ -234,6 +235,80 @@ void DrawEmptyDetails(SE::SceneRuntime& scene, int index)
     }
 }
 
+// Typing a texture path edits it per keystroke; reload once the field lets go.
+int s_decalTextureReload = -1;
+
+bool DecalTextureRow(const char* label, std::string& path, const char* tooltip)
+{
+    if (!PG::BeginRow(label, tooltip))
+        return false;
+    static const std::vector<std::string> k_textureExtensions = { ".dds", ".png", ".jpg", ".jpeg", ".tga" };
+    bool changed = PG::FileInput("##path", path, k_textureExtensions, tooltip);
+    if (PG::ResetButton(!path.empty()))
+    {
+        path.clear();
+        changed = true;
+    }
+    PG::EndRow();
+    return changed;
+}
+
+void DrawDecalDetails(SE::SceneRuntime& scene, int index)
+{
+    if (index < 0 || index >= static_cast<int>(scene.decals.size()))
+        return;
+    auto& decal = scene.decals[index];
+    if (!decal.transform)
+        return;
+    if (DrawTransformCategory(*decal.transform))
+    {
+        const auto* t = decal.transform;
+        decal.def.position = { t->position.x, t->position.y, t->position.z };
+        decal.def.rotation = { t->eulerDeg.x, t->eulerDeg.y, t->eulerDeg.z };
+        decal.def.scale    = { t->scale.x, t->scale.y, t->scale.z };
+    }
+
+    auto& d = decal.def.decal;
+    static const SE::LevelDecalDefinition def;
+    if (PG::BeginCategory("Decal", { ICON_MD_IMAGE, "Projection Texture Albedo Normal Material Fade" }))
+    {
+        bool texturesChanged = DecalTextureRow("Albedo", d.albedo,
+                                               "sRGB colour, alpha = coverage. Empty = white.");
+        texturesChanged |= DecalTextureRow("Normal", d.normal,
+                                           "Tangent-space normal map. Empty keeps the surface normal.");
+        if (texturesChanged)
+            s_decalTextureReload = index;
+        if (s_decalTextureReload >= 0 && !ImGui::IsAnyItemActive())
+        {
+            if (s_decalTextureReload == index)
+                scene.ReloadDecalTextures(index);
+            s_decalTextureReload = -1;
+        }
+        PG::Color("Color", d.color.data(), 3, def.color.data(), false, "Linear tint of the albedo.");
+        PG::Slider("Opacity", d.opacity, def.opacity, 0.0f, 1.0f, "%.2f");
+        PG::Slider("Roughness", d.roughness, def.roughness, 0.0f, 1.0f, "%.2f");
+        PG::Slider("Metallic", d.metallic, def.metallic, 0.0f, 1.0f, "%.2f");
+        PG::Slider("Normal Strength", d.normalStrength, def.normalStrength, 0.0f, 1.0f, "%.2f");
+        if (PG::Slider("Angle Fade Start", d.angleFadeStart, def.angleFadeStart, 0.0f, 89.0f, "%.0f deg", 0,
+                       "Receivers tilted less than this from the decal's up axis get the full decal."))
+        {
+            d.angleFadeStart = std::clamp(d.angleFadeStart, 0.0f, 89.0f);
+            d.angleFadeEnd   = std::clamp(d.angleFadeEnd, d.angleFadeStart + 1.0f, 90.0f);
+        }
+        if (PG::Slider("Angle Fade End", d.angleFadeEnd, def.angleFadeEnd, 1.0f, 90.0f, "%.0f deg", 0,
+                       "The decal is fully faded out at this tilt."))
+        {
+            d.angleFadeEnd   = std::clamp(d.angleFadeEnd, 1.0f, 90.0f);
+            d.angleFadeStart = std::clamp(d.angleFadeStart, 0.0f, d.angleFadeEnd - 1.0f);
+        }
+        PG::Int("Sort Order", d.sortOrder, def.sortOrder, 0.2f, 0, 0,
+                "Higher draws over lower where decals overlap.");
+        PG::Bool("Affect Albedo", d.affectAlbedo, def.affectAlbedo);
+        PG::Bool("Affect Material", d.affectMaterial, def.affectMaterial, "Roughness and metallic.");
+    }
+    PG::EndCategory();
+}
+
 void DrawCameraDetails(SE::SceneRuntime& scene)
 {
     auto& cam = *scene.camera;
@@ -393,6 +468,7 @@ void DrawSelectionDetails(SE::SceneRuntime& scene, const Selection& sel,
     case Kind::Object:          DrawObjectDetails(scene, sel.index); break;
     case Kind::Emitter:         DrawEmitterProps(scene, sel.index, assets, device, shaders); break;
     case Kind::Empty:           DrawEmptyDetails(scene, sel.index); break;
+    case Kind::Decal:           DrawDecalDetails(scene, sel.index); break;
     case Kind::ReflectionProbe: DrawReflectionProbeProps(scene, sel.index); break;
     case Kind::Actor:
     case Kind::ActorPart:       break; // handled below with ScriptCatalog

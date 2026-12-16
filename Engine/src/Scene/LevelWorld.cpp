@@ -82,6 +82,8 @@ bool LevelWorld::Instantiate(const LevelAsset& asset)
             entity->AddComponent<PrimitiveRendererComponent>(*definition.primitiveRenderer);
         if (definition.particleEmitter)
             entity->AddComponent<ParticleEmitterComponent>(*definition.particleEmitter);
+        if (definition.decal)
+            entity->AddComponent<DecalComponent>(*definition.decal);
         if (definition.camera)
         {
             auto* camera = entity->AddComponent<CameraComponent>();

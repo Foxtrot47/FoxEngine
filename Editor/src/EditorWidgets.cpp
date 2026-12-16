@@ -557,6 +557,7 @@ const char* KindIcon(Selection::Kind kind)
     case Kind::Actor:           return ICON_MD_VIEW_IN_AR;
     case Kind::ActorPart:       return ICON_MD_VIEW_IN_AR;
     case Kind::ReflectionProbe: return ICON_MD_BLUR_ON;
+    case Kind::Decal:           return ICON_MD_IMAGE;
     default:                    return ICON_MD_INSERT_DRIVE_FILE;
     }
 }
@@ -578,6 +579,7 @@ ImU32 KindColor(Selection::Kind kind)
     case Kind::Actor:           return IM_COL32(255, 200, 120, 255);
     case Kind::ActorPart:       return IM_COL32(255, 200, 120, 255);
     case Kind::ReflectionProbe: return IM_COL32(120, 220, 200, 255);
+    case Kind::Decal:           return IM_COL32(240, 140, 170, 255);
     default:                    return IM_COL32(200, 200, 200, 255);
     }
 }

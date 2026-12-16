@@ -10,7 +10,7 @@ namespace Editor {
 struct Selection
 {
     enum class Kind { None, World, Camera, Sun, SpotLight, PointLight, Mesh,
-                      Object, Emitter, Empty, Actor, ActorPart, ReflectionProbe };
+                      Object, Emitter, Empty, Actor, ActorPart, ReflectionProbe, Decal };
 
     Kind kind  = Kind::None;
     int  index = 0;

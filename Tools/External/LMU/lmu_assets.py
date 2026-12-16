@@ -461,6 +461,9 @@ class Material:
         # glTF extras fox.billboard: "cylindrical" when the primitives carry a
         # per-vertex _BILLBOARD offset stream instead of expanded quads.
         self.billboard = None
+        # glTF extras fox.decal.order: set (an int) when the material is a mesh decal,
+        # geometry lying on another surface that the engine blends over it.
+        self.decal_order = None
         # KHR_materials_clearcoat: coat strength and roughness (0 = no coat) and
         # whether the albedo alpha is the coat mask (fox.clearcoatMask) rather
         # than opacity.
@@ -1010,6 +1013,8 @@ def write_gltf(path, name, primitives, generator):
                 fox["worldUV"] = world_uv
             if mat.billboard:
                 fox["billboard"] = mat.billboard
+            if mat.decal_order is not None:
+                fox["decal"] = {"order": max(-128, min(127, int(mat.decal_order)))}
             if mat.occlusion or mat.detail_albedo or mat.detail_normal or mat.vertex_tint \
                     or "clearcoatMask" in fox:
                 # LMU AOS maps pack ambient occlusion in R (occlusionChannel 0).

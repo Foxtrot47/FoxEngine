@@ -1,5 +1,6 @@
 #include "Engine/Renderer/ForwardPipeline.h"
 #include "Engine/Core/Logger.h"
+#include "Engine/Renderer/DecalRenderer.h"
 #include "Engine/Renderer/MeshVertexLayout.h"
 #include "Engine/Renderer/PrimitiveMesh.h"
 #include <windows.h>
@@ -119,6 +120,8 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
 
     if (!m_sampler.Create(device, { FilterMode::Anisotropic, AddressMode::Wrap }))
         return false;
+    if (!m_decalSampler.Create(device, { FilterMode::Anisotropic, AddressMode::Clamp, AddressMode::Clamp }))
+        return false;
 
     {
         std::vector<MeshVertex> verts;
@@ -191,6 +194,28 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
         SE_HR(device->CreateDepthStencilState(&dsd, m_transparentDepthState.GetAddressOf()));
     }
 
+    // Mesh decals lie a centimetre or so above the surface they mark: equal depth
+    // passes, and the bias below pulls them in front of it where depth precision
+    // is coarser than that gap (far away, grazing angles). Kept small: the bias
+    // also lets them through geometry just above the surface (tyres).
+    {
+        D3D11_DEPTH_STENCIL_DESC dsd = {};
+        dsd.DepthEnable    = TRUE;
+        dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+        dsd.DepthFunc      = D3D11_COMPARISON_LESS_EQUAL;
+        SE_HR(device->CreateDepthStencilState(&dsd, m_decalDepthState.GetAddressOf()));
+    }
+    {
+        // D32_FLOAT: DepthBias counts units of 2^-24 for depths in [0.5, 1).
+        D3D11_RASTERIZER_DESC rd = {};
+        rd.FillMode = D3D11_FILL_SOLID;
+        rd.CullMode = D3D11_CULL_NONE;
+        rd.DepthClipEnable = TRUE;
+        rd.DepthBias = -4;
+        rd.SlopeScaledDepthBias = -1.5f;
+        SE_HR(device->CreateRasterizerState(&rd, m_decalRS.GetAddressOf()));
+    }
+
     // Two-sided rasterizer for cutout/transparent foliage
     {
         D3D11_RASTERIZER_DESC rd = {};
@@ -225,9 +250,10 @@ void ForwardPipeline::Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Di
     m_lastCulled = 0;
     m_lastInstancedDraws = 0;
     m_lastInstancedItems = 0;
-    ApplyAlphaModeState(ctx, AlphaMode::Opaque);
+    ApplyDrawState(ctx, DrawState::Opaque);
 
     m_sampler.BindPS(ctx, 0);
+    m_decalSampler.BindPS(ctx, 3);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->IASetInputLayout(m_layout.Get());
     ctx->VSSetShader(m_perm->vs.Get(), nullptr, 0);
@@ -237,6 +263,17 @@ void ForwardPipeline::Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Di
     m_defaultBlack->BindPS(ctx, 7);
     // Bind default black to t9 (emissive = 0). Draw calls with an emissive map override it.
     m_defaultBlack->BindPSSrgb(ctx, 9);
+
+    // Projected decals (t30 data, t31 albedo array, t32 normal array); DecalMask is
+    // zero for every draw without them, so stale views are never read.
+    ID3D11ShaderResourceView* decalSRVs[3] = {};
+    if (m_decals && m_decals->GetCount() > 0)
+    {
+        decalSRVs[0] = m_decals->GetDataSRV();
+        decalSRVs[1] = m_decals->GetAlbedoSRV();
+        decalSRVs[2] = m_decals->GetNormalSRV();
+    }
+    ctx->PSSetShaderResources(30, 3, decalSRVs);
 
     ForwardShadowCBData defaultShadow = {
         static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, m_preExposure, m_envDecode,
@@ -321,7 +358,7 @@ void ForwardPipeline::UploadTransformCB(ID3D11DeviceContext* ctx, DirectX::XMMAT
 }
 
 void ForwardPipeline::UploadTransformCB(ID3D11DeviceContext* ctx, DirectX::XMMATRIX model,
-                                        DirectX::XMMATRIX prevModel)
+                                        DirectX::XMMATRIX prevModel, uint64_t decalMask)
 {
     using namespace DirectX;
     TransformCBData cb = {};
@@ -331,11 +368,14 @@ void ForwardPipeline::UploadTransformCB(ID3D11DeviceContext* ctx, DirectX::XMMAT
     XMStoreFloat4x4(&cb.prevModel,        prevModel);
     XMStoreFloat4x4(&cb.viewProjNoJitter, m_viewProjNoJitter);
     XMStoreFloat4x4(&cb.prevViewProj,     m_prevViewProj);
+    cb.decalMask[0] = static_cast<uint32_t>(decalMask);
+    cb.decalMask[1] = static_cast<uint32_t>(decalMask >> 32);
     m_transformCB.Update(ctx, cb);
     m_transformCB.BindVS(ctx, 0); m_transformCB.BindPS(ctx, 0);
 }
 
-void ForwardPipeline::UploadInstancedTransformCB(ID3D11DeviceContext* ctx, uint32_t instanceBase)
+void ForwardPipeline::UploadInstancedTransformCB(ID3D11DeviceContext* ctx, uint32_t instanceBase,
+                                                 uint64_t decalMask)
 {
     using namespace DirectX;
     TransformCBData cb = {};
@@ -345,13 +385,28 @@ void ForwardPipeline::UploadInstancedTransformCB(ID3D11DeviceContext* ctx, uint3
     XMStoreFloat4x4(&cb.prevViewProj,     m_prevViewProj);
     cb.instanceBase = instanceBase;
     cb.useInstances = 1;
+    cb.decalMask[0] = static_cast<uint32_t>(decalMask);
+    cb.decalMask[1] = static_cast<uint32_t>(decalMask >> 32);
     m_transformCB.Update(ctx, cb);
     m_transformCB.BindVS(ctx, 0); m_transformCB.BindPS(ctx, 0);
 }
 
+uint64_t ForwardPipeline::DecalMaskFor(const AABB& worldBounds) const
+{
+    if (!m_decals || !worldBounds.IsValid())
+        return 0;
+    const uint32_t count = m_decals->GetCount();
+    const AABB* bounds = m_decals->GetBounds();
+    uint64_t mask = 0;
+    for (uint32_t i = 0; i < count; ++i)
+        if (bounds[i].Overlaps(worldBounds))
+            mask |= uint64_t(1) << i;
+    return mask;
+}
+
 void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
                                   const std::vector<SubMat>& mats, bool transparent,
-                                  const DirectX::XMMATRIX* prevModel)
+                                  const DirectX::XMMATRIX* prevModel, bool receiveDecals)
 {
     using namespace DirectX;
 
@@ -368,16 +423,19 @@ void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
 
     uint32_t drawIdx = static_cast<uint32_t>(m_queuedDraws.size());
     m_queuedDraws.push_back({ &mesh, &mats });
+    receiveDecals = receiveDecals && m_decals && m_decals->GetCount() > 0;
 
     const uint32_t count = mesh.GetSubMeshCount();
     for (uint32_t i = 0; i < count; ++i)
     {
         float depth = originDepth;
         const AABB& bounds = mesh.GetSubMeshBounds(i);
+        AABB worldBounds;
         if (bounds.IsValid())
         {
+            worldBounds = Frustum::TransformAABB(bounds, model);
             // A single submesh shares the mesh bounds tested above.
-            if (count > 1 && !m_frustum.TestAABB(Frustum::TransformAABB(bounds, model)))
+            if (count > 1 && !m_frustum.TestAABB(worldBounds))
             {
                 ++m_lastCulled;
                 continue;
@@ -392,30 +450,42 @@ void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
         item.meshIndex    = drawIdx;
         item.subMeshIndex = i;
         item.sortDepth    = depth;
-        item.transparent  = transparent || (mats[i].alphaMode == AlphaMode::Transparent);
+        item.decal        = mats[i].decal && !transparent;
+        item.decalOrder   = mats[i].decalOrder;
+        item.transparent  = !item.decal && (transparent || mats[i].alphaMode == AlphaMode::Transparent);
+        item.decalMask    = 0;
+        if (receiveDecals && !item.decal && !item.transparent)
+            item.decalMask = DecalMaskFor(bounds.IsValid() ? worldBounds
+                                                           : Frustum::TransformAABB(mesh.GetBounds(), model));
         m_queue.Push(item);
     }
 }
 
-void ForwardPipeline::ApplyAlphaModeState(ID3D11DeviceContext* ctx, AlphaMode mode)
+void ForwardPipeline::ApplyDrawState(ID3D11DeviceContext* ctx, DrawState state)
 {
     const float blendFactor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    switch (mode)
+    switch (state)
     {
-    case AlphaMode::Opaque:
+    case DrawState::Opaque:
         ctx->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFF);
         ctx->OMSetDepthStencilState(nullptr, 0);
         ctx->RSSetState(nullptr);
         break;
-    case AlphaMode::Cutout:
+    case DrawState::Cutout:
         ctx->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFF);
         ctx->OMSetDepthStencilState(nullptr, 0);
         ctx->RSSetState(m_noCullRS.Get());
         break;
-    case AlphaMode::Transparent:
+    case DrawState::Transparent:
         ctx->OMSetBlendState(m_alphaBlend.Get(), blendFactor, 0xFFFFFFFF);
         ctx->OMSetDepthStencilState(m_transparentDepthState.Get(), 0);
         ctx->RSSetState(m_noCullRS.Get());
+        break;
+    case DrawState::Decal:
+        // Colour only, like glass: normal and velocity stay the surface's below.
+        ctx->OMSetBlendState(m_alphaBlend.Get(), blendFactor, 0xFFFFFFFF);
+        ctx->OMSetDepthStencilState(m_decalDepthState.Get(), 0);
+        ctx->RSSetState(m_decalRS.Get());
         break;
     }
     if (viewShading == ViewShading::Wireframe) ctx->RSSetState(m_wireframeRS.Get());
@@ -423,7 +493,7 @@ void ForwardPipeline::ApplyAlphaModeState(ID3D11DeviceContext* ctx, AlphaMode mo
 
 bool ForwardPipeline::MaterialBinding::operator==(const MaterialBinding& other) const
 {
-    return alphaMode == other.alphaMode && kind == other.kind &&
+    return alphaMode == other.alphaMode && kind == other.kind && decal == other.decal &&
            std::memcmp(textures, other.textures, sizeof(textures)) == 0 &&
            std::memcmp(&cb, &other.cb, sizeof(cb)) == 0;
 }
@@ -515,6 +585,7 @@ void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& o
     t[19] = mat.clearcoatRoughnessTex.get();
     out.alphaMode = mat.alphaMode;
     out.kind = mat.kind;
+    out.decal = mat.decal;
 }
 
 void ForwardPipeline::UploadMaterialCB(ID3D11DeviceContext* ctx, const MaterialParamsCBData& data)
@@ -548,13 +619,13 @@ void ForwardPipeline::BindSubMaterial(ID3D11DeviceContext* ctx, const SubMat& ma
     BindMaterial(ctx, binding);
 }
 
-void ForwardPipeline::ApplyMaterialState(ID3D11DeviceContext* ctx, AlphaMode mode, MaterialKind kind,
-                                         AlphaMode& boundMode, MaterialKind& boundKind)
+void ForwardPipeline::ApplyMaterialState(ID3D11DeviceContext* ctx, DrawState state, MaterialKind kind,
+                                         DrawState& boundState, MaterialKind& boundKind)
 {
-    if (mode != boundMode)
+    if (state != boundState)
     {
-        ApplyAlphaModeState(ctx, mode);
-        boundMode = mode;
+        ApplyDrawState(ctx, state);
+        boundState = state;
     }
     if (kind != boundKind)
     {
@@ -607,7 +678,7 @@ bool ForwardPipeline::UploadInstances(ID3D11DeviceContext* ctx)
     return true;
 }
 
-void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, AlphaMode& boundMode,
+void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& boundState,
                                           MaterialKind& boundKind)
 {
     using namespace DirectX;
@@ -618,7 +689,7 @@ void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, AlphaMode& b
     m_candidates.clear();
     for (uint32_t i = 0; i < items.size(); ++i)
     {
-        if (items[i].transparent)
+        if (items[i].transparent || items[i].decal)
             continue;
         const QueuedDraw& draw = m_queuedDraws[items[i].meshIndex];
         m_candidates.push_back({ draw.mesh, &(*draw.mats)[items[i].subMeshIndex],
@@ -691,6 +762,7 @@ void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, AlphaMode& b
                 group.item          = m_candidates[groupBegin].item;
                 group.binding       = m_candidates[groupBegin].binding;
                 group.depth         = items[group.item].sortDepth;
+                group.decalMask     = 0;
                 for (size_t c = groupBegin; c < groupEnd; ++c)
                 {
                     const RenderItem& item = items[m_candidates[c].item];
@@ -700,6 +772,7 @@ void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, AlphaMode& b
                     m_instanceData.push_back(data);
                     m_instanced[m_candidates[c].item] = 1;
                     group.depth = (std::min)(group.depth, item.sortDepth);
+                    group.decalMask |= item.decalMask;
                 }
                 m_groups.push_back(group);
             }
@@ -721,9 +794,10 @@ void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, AlphaMode& b
     for (const InstanceGroup& group : m_groups)
     {
         const MaterialBinding& binding = m_bindings[group.binding];
-        ApplyMaterialState(ctx, binding.alphaMode, binding.kind, boundMode, boundKind);
+        ApplyMaterialState(ctx, StateOf(binding.alphaMode, binding.decal), binding.kind,
+                           boundState, boundKind);
         BindMaterial(ctx, binding);
-        UploadInstancedTransformCB(ctx, group.firstInstance);
+        UploadInstancedTransformCB(ctx, group.firstInstance, group.decalMask);
         const RenderItem& item = items[group.item];
         m_queuedDraws[item.meshIndex].mesh->DrawSubMeshInstanced(ctx, item.subMeshIndex, group.count);
         ++m_lastDrawCalls;
@@ -736,10 +810,10 @@ void ForwardPipeline::Flush(ID3D11DeviceContext* ctx)
 {
     m_queue.Sort();
 
-    AlphaMode boundMode = AlphaMode::Opaque;
+    DrawState boundState = DrawState::Opaque;
     MaterialKind boundKind = MaterialKind::Standard; // Begin() binds the standard permutation
 
-    DrawInstancedGroups(ctx, boundMode, boundKind);
+    DrawInstancedGroups(ctx, boundState, boundKind);
 
     const std::vector<RenderItem>& items = m_queue.Items();
     for (size_t i = 0; i < items.size(); ++i)
@@ -750,15 +824,16 @@ void ForwardPipeline::Flush(ID3D11DeviceContext* ctx)
         const QueuedDraw& draw = m_queuedDraws[item.meshIndex];
         const SubMat& mat = (*draw.mats)[item.subMeshIndex];
 
-        UploadTransformCB(ctx, item.model, item.prevModel);
-        ApplyMaterialState(ctx, mat.alphaMode, mat.kind, boundMode, boundKind);
+        UploadTransformCB(ctx, item.model, item.prevModel, item.decalMask);
+        ApplyMaterialState(ctx, item.decal ? DrawState::Decal : static_cast<DrawState>(mat.alphaMode),
+                           mat.kind, boundState, boundKind);
         BindSubMaterial(ctx, mat);
         draw.mesh->DrawSubMesh(ctx, item.subMeshIndex);
         ++m_lastDrawCalls;
     }
 
-    if (boundMode != AlphaMode::Opaque)
-        ApplyAlphaModeState(ctx, AlphaMode::Opaque);
+    if (boundState != DrawState::Opaque)
+        ApplyDrawState(ctx, DrawState::Opaque);
     if (boundKind != MaterialKind::Standard)
     {
         ctx->VSSetShader(m_perm->vs.Get(), nullptr, 0);
@@ -993,7 +1068,8 @@ void ForwardPipeline::DrawPBRSphere(ID3D11DeviceContext* ctx,
 
     const XMMATRIX model =
         XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z);
-    UploadTransformCB(ctx, model, prevModel ? *prevModel : model);
+    UploadTransformCB(ctx, model, prevModel ? *prevModel : model,
+                      DecalMaskFor(AABB::FromCenterExtents(position, { radius, radius, radius })));
 
     m_sphereVB.Bind(ctx);
     m_sphereIB.Bind(ctx);
@@ -1019,7 +1095,8 @@ void ForwardPipeline::DrawPBRPlane(ID3D11DeviceContext* ctx,
 
     const XMMATRIX model =
         XMMatrixScaling(halfSizeX, 1.0f, halfSizeZ) * XMMatrixTranslation(center.x, center.y, center.z);
-    UploadTransformCB(ctx, model, prevModel ? *prevModel : model);
+    UploadTransformCB(ctx, model, prevModel ? *prevModel : model,
+                      DecalMaskFor(AABB::FromCenterExtents(center, { halfSizeX, 0.0f, halfSizeZ })));
 
     m_planeVB.Bind(ctx);
     m_planeIB.Bind(ctx);

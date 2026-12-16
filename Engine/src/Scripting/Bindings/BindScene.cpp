@@ -774,6 +774,151 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
                 return sol::make_object(s, sol::lua_nil);
             });
 
+    // --- fox.decal ----------------------------------------------------------------
+
+    ApiDocs::Block& decalOptions = api.DocClass("fox.DecalOptions", "Options of fox.decal.spawn.");
+    decalOptions.fields = {
+        { "size", "number|fox.Vec3?",
+          "Box size in metres: width, depth along the normal, length; a number s is (s, s / 2, s). Default 1." },
+        { "rotation", "number?", "Degrees about the normal (default 0)." },
+        { "normal_map", "string?", "Tangent-space normal map (\"Assets/...\")." },
+        { "color", "fox.Vec3?", "Linear tint of the texture (default white)." },
+        { "opacity", "number?", "0..1 (default 1)." },
+        { "roughness", "number?", "0..1 (default 0.5)." },
+        { "metallic", "number?", "0..1 (default 0)." },
+        { "normal_strength", "number?", "0..1 (default 1)." },
+        { "angle_fade_start", "number?", "Degrees from the normal where the decal starts to fade (default 60)." },
+        { "angle_fade_end", "number?", "Degrees where it is gone (default 80, at most 90)." },
+        { "sort_order", "integer?", "Higher draws over lower (default 0; later spawns win ties)." },
+        { "lifetime", "number?", "Seconds before it is removed (default 0 = until removed)." },
+        { "fade_time", "number?", "Seconds of fade-out at the end of its lifetime (default 1)." },
+    };
+
+    api.Module("decal",
+        "Projected decals spawned at runtime (impacts, scorch marks, tyre marks): a box\n"
+        "projecting a texture onto every static surface inside it. Not saved; the next\n"
+        "scene load removes them. At most 256 exist (the oldest goes first) and the 64\n"
+        "nearest the camera are drawn, together with the level's decal entities.")
+        .Function("spawn", "(texture: string, position: fox.Vec3, normal: fox.Vec3, options?: fox.DecalOptions) -> integer",
+            "Projects texture (colour, alpha = coverage) onto the surface at position, facing\n"
+            "normal (e.g. a fox.physics.raycast hit). Returns the decal's id.",
+            [&ctx](const std::string& texture, const ScriptVec3& position, const ScriptVec3& normal,
+                   const sol::object& options) {
+                SceneRuntime& scene = RequireScene(ctx, "fox.decal.spawn");
+                const auto requireFile = [](const std::string& path, const char* what) {
+                    std::error_code error;
+                    if (!std::filesystem::is_regular_file(path, error))
+                        Raise("fox.decal.spawn: %s '%s' not found", what, path.c_str());
+                };
+                requireFile(texture, "texture");
+                SceneRuntime::RuntimeDecalDesc desc;
+                desc.decal.albedo = texture;
+                XMFLOAT3 size = { 1.0f, 0.5f, 1.0f };
+                float rotation = 0.0f;
+                const sol::type optionsType = options.get_type();
+                if (optionsType == sol::type::table)
+                {
+                    for (const auto& [key, value] : options.as<sol::table>())
+                    {
+                        const std::string name = key.get_type() == sol::type::string ? key.as<std::string>()
+                                                                                      : std::string();
+                        const auto number = [&](double low, double high) {
+                            if (value.get_type() != sol::type::number)
+                                Raise("fox.decal.spawn: options.%s must be a number", name.c_str());
+                            return Clamped(value.as<double>(), low, high, name.c_str());
+                        };
+                        LevelDecalDefinition& d = desc.decal;
+                        if (name == "size")
+                        {
+                            if (value.is<ScriptVec3>())
+                            {
+                                const ScriptVec3 v = value.as<ScriptVec3>();
+                                size = { Clamped(v.x, 0.001, 1000.0, "size.x"), Clamped(v.y, 0.001, 1000.0, "size.y"),
+                                         Clamped(v.z, 0.001, 1000.0, "size.z") };
+                            }
+                            else
+                            {
+                                const float s = number(0.001, 1000.0);
+                                size = { s, s * 0.5f, s };
+                            }
+                        }
+                        else if (name == "rotation")
+                            rotation = number(-1e6, 1e6);
+                        else if (name == "normal_map")
+                        {
+                            if (value.get_type() != sol::type::string)
+                                Raise("fox.decal.spawn: options.normal_map must be a string");
+                            d.normal = value.as<std::string>();
+                            requireFile(d.normal, "normal_map");
+                        }
+                        else if (name == "color")
+                        {
+                            if (!value.is<ScriptVec3>())
+                                Raise("fox.decal.spawn: options.color must be a fox.Vec3");
+                            const ScriptVec3 c = value.as<ScriptVec3>();
+                            d.color = { Clamped(c.x, 0.0, 100.0, "color"), Clamped(c.y, 0.0, 100.0, "color"),
+                                        Clamped(c.z, 0.0, 100.0, "color") };
+                        }
+                        else if (name == "opacity")
+                            d.opacity = number(0.0, 1.0);
+                        else if (name == "roughness")
+                            d.roughness = number(0.0, 1.0);
+                        else if (name == "metallic")
+                            d.metallic = number(0.0, 1.0);
+                        else if (name == "normal_strength")
+                            d.normalStrength = number(0.0, 1.0);
+                        else if (name == "angle_fade_start")
+                            d.angleFadeStart = number(0.0, 90.0);
+                        else if (name == "angle_fade_end")
+                            d.angleFadeEnd = number(0.0, 90.0);
+                        else if (name == "sort_order")
+                            d.sortOrder = static_cast<int>(number(-1e6, 1e6));
+                        else if (name == "lifetime")
+                            desc.lifetime = number(0.0, 1e7);
+                        else if (name == "fade_time")
+                            desc.fadeTime = number(0.0, 1e7);
+                        else
+                            Raise("fox.decal.spawn: unknown option '%s' (allowed: size, rotation, normal_map, color, "
+                                  "opacity, roughness, metallic, normal_strength, angle_fade_start, angle_fade_end, "
+                                  "sort_order, lifetime, fade_time)", name.c_str());
+                    }
+                    if (desc.decal.angleFadeEnd <= desc.decal.angleFadeStart)
+                        Raise("fox.decal.spawn: angle_fade_end must be greater than angle_fade_start");
+                }
+                else if (optionsType != sol::type::lua_nil && optionsType != sol::type::none)
+                {
+                    Raise("fox.decal.spawn: options must be a table");
+                }
+
+                // Box +Y along the normal; +X level (or world +X on floors and ceilings),
+                // so the texture reads upright on walls; then turned about the normal.
+                const XMFLOAT3 n = Normalized(ToFloat3(normal), "fox.decal.spawn");
+                const XMVECTOR up = XMLoadFloat3(&n);
+                const XMVECTOR reference = std::fabs(n.y) > 0.99f ? XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f)
+                                                                  : XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
+                const XMVECTOR spin = XMQuaternionRotationNormal(up, XMConvertToRadians(rotation));
+                const XMVECTOR axisX = XMVector3Rotate(XMVector3Normalize(XMVector3Cross(up, reference)), spin);
+                const XMVECTOR axisZ = XMVector3Cross(axisX, up);
+                const XMFLOAT3 p = ToFloat3(position);
+                XMMATRIX world;
+                world.r[0] = XMVectorScale(axisX, size.x);
+                world.r[1] = XMVectorScale(up, size.y);
+                world.r[2] = XMVectorScale(axisZ, size.z);
+                world.r[3] = XMVectorSet(p.x, p.y, p.z, 1.0f);
+                XMStoreFloat4x4(&desc.world, world);
+                return static_cast<lua_Integer>(scene.SpawnDecal(desc));
+            })
+        .Function("remove", "(id: integer) -> boolean",
+            "Removes a spawned decal; false when it is already gone (expired or replaced).",
+            [&ctx](lua_Integer id) {
+                return id > 0 && id <= 0xFFFFFFFFll &&
+                       RequireScene(ctx, "fox.decal.remove").DestroyDecal(static_cast<uint32_t>(id));
+            })
+        .Function("clear", "() -> nil", "Removes every spawned decal (level decals stay).",
+            [&ctx] { RequireScene(ctx, "fox.decal.clear").ClearRuntimeDecals(); })
+        .ReadOnly("count", "integer", "Spawned decals alive.",
+            [&ctx] { return static_cast<lua_Integer>(RequireRuntime(ctx, "fox.decal").RuntimeDecalCount()); });
+
     // --- fox.camera ---------------------------------------------------------------
 
     api.Module("camera",

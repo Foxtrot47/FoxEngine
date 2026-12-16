@@ -725,6 +725,48 @@ function fox.world.actors(class) end
 ---@return fox.Actor?
 function fox.world.find(name) end
 
+---Options of fox.decal.spawn.
+---@class fox.DecalOptions
+---@field size number|fox.Vec3? Box size in metres: width, depth along the normal, length; a number s is (s, s / 2, s). Default 1.
+---@field rotation number? Degrees about the normal (default 0).
+---@field normal_map string? Tangent-space normal map ("Assets/...").
+---@field color fox.Vec3? Linear tint of the texture (default white).
+---@field opacity number? 0..1 (default 1).
+---@field roughness number? 0..1 (default 0.5).
+---@field metallic number? 0..1 (default 0).
+---@field normal_strength number? 0..1 (default 1).
+---@field angle_fade_start number? Degrees from the normal where the decal starts to fade (default 60).
+---@field angle_fade_end number? Degrees where it is gone (default 80, at most 90).
+---@field sort_order integer? Higher draws over lower (default 0; later spawns win ties).
+---@field lifetime number? Seconds before it is removed (default 0 = until removed).
+---@field fade_time number? Seconds of fade-out at the end of its lifetime (default 1).
+
+---Projected decals spawned at runtime (impacts, scorch marks, tyre marks): a box
+---projecting a texture onto every static surface inside it. Not saved; the next
+---scene load removes them. At most 256 exist (the oldest goes first) and the 64
+---nearest the camera are drawn, together with the level's decal entities.
+---@class fox.decal
+---@field count integer Spawned decals alive.
+fox.decal = {}
+
+---Projects texture (colour, alpha = coverage) onto the surface at position, facing
+---normal (e.g. a fox.physics.raycast hit). Returns the decal's id.
+---@param texture string
+---@param position fox.Vec3
+---@param normal fox.Vec3
+---@param options? fox.DecalOptions
+---@return integer
+function fox.decal.spawn(texture, position, normal, options) end
+
+---Removes a spawned decal; false when it is already gone (expired or replaced).
+---@param id integer
+---@return boolean
+function fox.decal.remove(id) end
+
+---Removes every spawned decal (level decals stay).
+---@return nil
+function fox.decal.clear() end
+
 ---The scene camera that renders the game view. Yaw turns clockwise from +Z
 ---seen from above; pitch is degrees above the horizon (clamped to +-89.9).
 ---@class fox.camera

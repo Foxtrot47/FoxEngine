@@ -207,6 +207,8 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!environmentLighting.Init(device, shaders)) return false;
     if (!lights.Init(device))                return false;
     if (!pipeline.Init(device, assets, shaders)) return false;
+    if (!decalRenderer.Init(device, shaders)) return false;
+    pipeline.SetDecals(&decalRenderer);
     if (!m_shadowBatcher.Init(device, shaders)) return false;
     if (!shadowMap.Init(device, shaders, 2048)) return false;
 
@@ -660,6 +662,27 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
         }
     }
 
+    std::vector<LoadedDecal> newDecals;
+    newDecals.reserve(desc.decals.size());
+    for (size_t decalIndex = 0; decalIndex < desc.decals.size(); ++decalIndex)
+    {
+        const auto& def = desc.decals[decalIndex];
+        Entity* decalEntity = newWorld.FindBySourceID(def.sourceEntityID);
+        LoadedDecal loaded;
+        loaded.def = def;
+        if (!decalEntity || !(loaded.transform = decalEntity->GetComponent<TransformComponent>()))
+        {
+            sceneLoadError = "Decal entity was not instantiated";
+            return false;
+        }
+        if (decalIndex < prepared.decalTextures.size())
+        {
+            loaded.albedo = std::move(prepared.decalTextures[decalIndex].first);
+            loaded.normal = std::move(prepared.decalTextures[decalIndex].second);
+        }
+        newDecals.push_back(std::move(loaded));
+    }
+
     std::vector<LoadedEmpty> newEmptyEntities;
     newEmptyEntities.reserve(desc.empties.size());
     for (const auto& def : desc.empties)
@@ -765,6 +788,8 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     selectedParticlePreset = std::move(newSelectedParticlePreset);
     loadedMeshes     = std::move(newLoadedMeshes);
     emptyEntities    = std::move(newEmptyEntities);
+    decals           = std::move(newDecals);
+    m_runtimeDecals.clear();
     actors           = std::move(newActors);
     environmentTexture = std::move(prepared.environment);
     iblTexture = std::move(prepared.iblEnvironment);
@@ -915,6 +940,19 @@ void SceneRuntime::SyncDescriptorFromRuntime()
                           empty.transform->scale.z };
         }
         desc.empties.push_back(std::move(def));
+    }
+    desc.decals.clear();
+    for (const auto& decal : decals)
+    {
+        SceneDescriptor::DecalEntry def = decal.def;
+        if (decal.transform)
+        {
+            const auto& t = *decal.transform;
+            def.position = { t.position.x, t.position.y, t.position.z };
+            def.rotation = { t.eulerDeg.x, t.eulerDeg.y, t.eulerDeg.z };
+            def.scale = { t.scale.x, t.scale.y, t.scale.z };
+        }
+        desc.decals.push_back(std::move(def));
     }
     // Placed actors (spawned ones are runtime-only).
     desc.actors.clear();
@@ -1409,9 +1447,14 @@ void SceneRuntime::SetEntityActive(Entity& entity, bool active)
     entity.active = active;
 
     if (const auto* transform = entity.GetComponent<TransformComponent>())
+    {
         for (auto& mesh : loadedMeshes)
             if (mesh.transform == transform)
                 mesh.visible = active;
+        for (auto& decal : decals)
+            if (decal.transform == transform)
+                decal.visible = active;
+    }
 
     if (entity.GetComponent<ActorComponent>())
     {
@@ -1464,6 +1507,7 @@ void SceneRuntime::Update(float dt, float totalTime)
         physicsWorld.Step(dt);
     PumpVehicleSpawn();
     UpdateVehicleLamps();
+    UpdateRuntimeDecals(dt);
     for (auto& ps : particleSystems)
         ps->Update(ctx, dt);
     for (auto& actor : actors)
@@ -1583,6 +1627,9 @@ void SceneRuntime::Render(float aspect)
     if (!irradianceSRV) irradianceSRV = fallbackEnvironment;
     if (!specularSRV) specularSRV = fallbackEnvironment;
     if (!brdfLutSRV) brdfLutSRV = fallbackEnvironment;
+
+    // Decals first: every lit pass of the frame (probes, planar, mirrors, main) shades them.
+    PrepareDecals(ctx, camera->eye);
 
     if (m_probesDirty)
     {
@@ -1719,6 +1766,7 @@ void SceneRuntime::ForEachActorMeshInstance(Fn& fn) const
             instance.shadowSubMeshes  = &part.shadowSubMeshes;
             instance.castsShadows     = part.def.castShadows;
             instance.isStatic         = stationary;
+            instance.receivesDecals   = stationary;
             fn(instance);
         }
     }
@@ -1749,6 +1797,7 @@ void SceneRuntime::ForEachVehicleMeshInstance(Fn& fn) const
             instance.shadowSubMeshes = &part.shadowSubMeshes;
             instance.castsShadows    = castsShadows;
             instance.isStatic        = validPrev && std::memcmp(&mF, &pF, sizeof(XMFLOAT4X4)) == 0;
+            instance.receivesDecals  = false;
             fn(instance);
         };
         submit(vehicle->body, chassis, prevChassis);
@@ -2012,7 +2061,7 @@ void SceneRuntime::SubmitMeshInstances(ID3D11DeviceContext* ctx)
     bool submitted = false;
     ForEachMeshInstance([&](const MeshInstance& instance) {
         pipeline.SubmitMesh(*instance.mesh, instance.model, *instance.materials,
-                            false, &instance.prevModel);
+                            false, &instance.prevModel, instance.receivesDecals);
         submitted = true;
     });
     if (submitted)

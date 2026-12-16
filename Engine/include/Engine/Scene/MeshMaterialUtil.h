@@ -1,4 +1,5 @@
 #pragma once
+#include <d3d11.h>
 #include <string>
 #include <vector>
 #include "Engine/Renderer/ForwardPipeline.h"
@@ -18,5 +19,9 @@ std::string MaterialTexturePath(const std::string& directory, const std::string&
 // the AssetManager cache; missing maps fall back to the 1x1 defaults.
 std::vector<ForwardPipeline::SubMat> BuildSubMeshMaterials(AssetManager& assets,
                                                            const Mesh& mesh);
+
+// Texture from the asset cache; decoded and uploaded now (and cached) when
+// missing. Null for an empty path or a file that cannot be decoded (logged).
+AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, ID3D11Device* device, const std::string& path);
 
 } // namespace SE

@@ -176,6 +176,35 @@ ojson WriteSpotLight(const SceneDescriptor::SpotLightDesc& light)
     };
 }
 
+ojson WriteDecalComponents(const SceneDescriptor::DecalEntry& entry)
+{
+    const LevelDecalDefinition& decal = entry.decal;
+    ojson out = ojson::object();
+    if (!decal.albedo.empty())
+        out["albedo"] = decal.albedo;
+    if (!decal.normal.empty())
+        out["normal"] = decal.normal;
+    out["color"] = decal.color;
+    out["opacity"] = decal.opacity;
+    out["roughness"] = decal.roughness;
+    out["metallic"] = decal.metallic;
+    out["normalStrength"] = decal.normalStrength;
+    out["angleFadeStart"] = decal.angleFadeStart;
+    out["angleFadeEnd"] = decal.angleFadeEnd;
+    out["sortOrder"] = decal.sortOrder;
+    out["affectAlbedo"] = decal.affectAlbedo;
+    out["affectMaterial"] = decal.affectMaterial;
+
+    ojson components = ojson::object();
+    components["transform"] = {
+        { "position", entry.position },
+        { "rotationDegrees", entry.rotation },
+        { "scale", entry.scale }
+    };
+    components["decal"] = std::move(out);
+    return components;
+}
+
 ojson WriteObject(const SceneDescriptor::SceneObject& object)
 {
     ojson material = ojson::object();
@@ -279,6 +308,7 @@ ojson WriteEntities(const SceneDescriptor& desc)
     observe(desc.objects);
     observe(desc.particles);
     observe(desc.empties);
+    observe(desc.decals);
     observe(desc.actors);
 
     std::unordered_set<uint64_t> usedIDs;
@@ -353,6 +383,9 @@ ojson WriteEntities(const SceneDescriptor& desc)
         addEntity(empty.sourceEntityID, empty.name.empty() ? "Empty" : empty.name,
                   std::move(components));
     }
+    for (const auto& decal : desc.decals)
+        addEntity(decal.sourceEntityID, decal.name.empty() ? "Decal" : decal.name,
+                  WriteDecalComponents(decal));
     // Actors: the class path plus only what the level overrides.
     for (const auto& actor : desc.actors)
     {

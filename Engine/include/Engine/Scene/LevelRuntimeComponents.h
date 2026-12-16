@@ -55,6 +55,13 @@ struct ParticleEmitterComponent : Component
     LevelParticleEmitterDefinition definition;
 };
 
+struct DecalComponent : Component
+{
+    explicit DecalComponent(LevelDecalDefinition definition)
+        : definition(std::move(definition)) {}
+    LevelDecalDefinition definition;
+};
+
 // Marks an actor's root entity. SceneRuntime adds it when it builds the actor
 // (level placement or fox.world.spawn); the ScriptSystem instantiates the
 // class with these property overrides.

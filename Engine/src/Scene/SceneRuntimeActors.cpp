@@ -49,27 +49,6 @@ XMFLOAT3 WorldPosition(const TransformComponent& transform)
     return position;
 }
 
-// Texture from the asset cache; decoded and uploaded now when missing.
-AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, ID3D11Device* device, const std::string& path)
-{
-    const std::string normalized = LevelDependencyPlan::NormalizePath(path);
-    if (normalized.empty())
-        return {};
-    if (auto cached = assets.FindTexture(Wide(normalized)))
-        return cached;
-    TextureSourceData source;
-    if (!Texture2D::Decode(Wide(normalized).c_str(), source))
-    {
-        SE_LOG_WARN("Actor: texture '%s' could not be decoded", normalized.c_str());
-        return {};
-    }
-    auto texture = std::make_shared<Texture2D>();
-    if (!texture->Upload(device, source))
-        return {};
-    assets.CacheTexture(Wide(normalized), texture);
-    return texture;
-}
-
 } // namespace
 
 // --- Assets -------------------------------------------------------------------

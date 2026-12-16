@@ -18,6 +18,8 @@ using Kind = Selection::Kind;
 
 constexpr float k_minProbeExtent  = 0.05f;
 constexpr float k_pointHalfExtent = 0.25f; // world box of point targets (lights, emitters, empties)
+// A decal projects through the unit cube [-0.5, 0.5]^3 under its transform.
+const SE::AABB k_decalBox = SE::AABB::FromCenterExtents({ 0.0f, 0.0f, 0.0f }, { 0.5f, 0.5f, 0.5f });
 constexpr float k_floorProbeLift  = 0.01f; // floor rays start this far above the entity's bottom
 
 bool operator==(const XMFLOAT3& a, const XMFLOAT3& b)
@@ -171,7 +173,7 @@ UndoStack::Entry MakeTransformEntry(SE::SceneRuntime& scene, const char* label,
 
 bool HasFullTransform(Selection::Kind kind)
 {
-    return kind == Kind::Mesh || kind == Kind::Empty || kind == Kind::Actor ||
+    return kind == Kind::Mesh || kind == Kind::Empty || kind == Kind::Decal || kind == Kind::Actor ||
            kind == Kind::ActorPart;
 }
 
@@ -204,6 +206,10 @@ bool CaptureTransform(SE::SceneRuntime& scene, const Selection& sel, TransformSn
     case Kind::Empty:
         if (!InRange(sel.index, scene.emptyEntities.size())) return false;
         t = scene.emptyEntities[sel.index].transform;
+        break;
+    case Kind::Decal:
+        if (!InRange(sel.index, scene.decals.size())) return false;
+        t = scene.decals[sel.index].transform;
         break;
     case Kind::Actor:
         if (!InRange(sel.index, scene.actors.size())) return false;
@@ -287,6 +293,19 @@ void ApplyTransform(SE::SceneRuntime& scene, const Selection& sel, const Transfo
         empty.def.position = { s.position.x, s.position.y, s.position.z };
         empty.def.rotation = { s.euler.x, s.euler.y, s.euler.z };
         empty.def.scale    = { s.scale.x, s.scale.y, s.scale.z };
+        return;
+    }
+    case Kind::Decal:
+    {
+        if (!InRange(sel.index, scene.decals.size())) return;
+        auto& decal = scene.decals[sel.index];
+        if (!decal.transform) return;
+        decal.transform->position = s.position;
+        decal.transform->eulerDeg = s.euler;
+        decal.transform->scale    = s.scale;
+        decal.def.position = { s.position.x, s.position.y, s.position.z };
+        decal.def.rotation = { s.euler.x, s.euler.y, s.euler.z };
+        decal.def.scale    = { s.scale.x, s.scale.y, s.scale.z };
         return;
     }
     case Kind::Actor:
@@ -501,6 +520,13 @@ bool ExtentBounds(SE::SceneRuntime& scene, const Selection& sel, XMFLOAT3& outMi
             any = AccumulateMesh(part.mesh.get(), part.transform, wmin, wmax);
         }
         break;
+    case Kind::Decal:
+        if (InRange(sel.index, scene.decals.size()) && scene.decals[sel.index].transform)
+        {
+            AccumulateBox(k_decalBox, scene.decals[sel.index].transform->GetWorldMatrix(), wmin, wmax);
+            any = true;
+        }
+        break;
     case Kind::Object:
         if (InRange(sel.index, scene.sceneObjects.size()))
         {
@@ -595,21 +621,19 @@ bool RayAABB(XMVECTOR origin, XMVECTOR dir, const SE::AABB& box, float& tOut,
     return true;
 }
 
-// World-space hit distance for a mesh drawn with transform, or FLT_MAX on
-// miss. The ray is tested in mesh-local space against the mesh AABB. With
-// insideUsesExit, a ray starting inside the bounds scores the exit distance
-// (level geometry around the camera stays a fallback hit); otherwise it misses.
-float HitDistanceMesh(const PickRay& ray, const SE::Mesh* mesh, const SE::TransformComponent* transform,
-                      bool insideUsesExit = true)
+// World-space hit distance for box in transform's local space, or FLT_MAX on
+// miss. With insideUsesExit, a ray starting inside the box scores the exit
+// distance (level geometry around the camera stays a fallback hit);
+// otherwise it misses.
+float HitDistanceLocalBox(const PickRay& ray, const SE::AABB& box, const SE::TransformComponent& transform,
+                          bool insideUsesExit)
 {
-    if (!mesh || !transform || !mesh->GetBounds().IsValid())
-        return FLT_MAX;
-    XMMATRIX world    = transform->GetWorldMatrix();
+    XMMATRIX world    = transform.GetWorldMatrix();
     XMMATRIX invWorld = XMMatrixInverse(nullptr, world);
     XMVECTOR lo = XMVector3TransformCoord(ray.origin, invWorld);
     XMVECTOR ld = XMVector3TransformNormal(ray.dir, invWorld);
     float t, tExit;
-    if (!RayAABB(lo, ld, mesh->GetBounds(), t, &tExit))
+    if (!RayAABB(lo, ld, box, t, &tExit))
         return FLT_MAX;
     if (t <= 0.0f)
     {
@@ -619,6 +643,15 @@ float HitDistanceMesh(const PickRay& ray, const SE::Mesh* mesh, const SE::Transf
     }
     XMVECTOR hitWorld = XMVector3TransformCoord(XMVectorAdd(lo, XMVectorScale(ld, t)), world);
     return XMVectorGetX(XMVector3Length(XMVectorSubtract(hitWorld, ray.origin)));
+}
+
+// Mesh hit tested in mesh-local space against the mesh AABB.
+float HitDistanceMesh(const PickRay& ray, const SE::Mesh* mesh, const SE::TransformComponent* transform,
+                      bool insideUsesExit = true)
+{
+    if (!mesh || !transform || !mesh->GetBounds().IsValid())
+        return FLT_MAX;
+    return HitDistanceLocalBox(ray, mesh->GetBounds(), *transform, insideUsesExit);
 }
 
 // Nearest hit over an actor's mesh parts; actors without meshes pick through
@@ -1142,7 +1175,7 @@ bool SnapSelectionToFloor(SE::SceneRuntime& scene, const SelectionSet& sel, Undo
         // (lights, emitters, empties, probe centres) land on it.
         XMFLOAT3 base = c.before.position;
         XMFLOAT3 bmin, bmax;
-        if (s.kind != Kind::ReflectionProbe && ExtentBounds(scene, s, bmin, bmax))
+        if (s.kind != Kind::ReflectionProbe && s.kind != Kind::Decal && ExtentBounds(scene, s, bmin, bmax))
             base = { (bmin.x + bmax.x) * 0.5f, bmin.y, (bmin.z + bmax.z) * 0.5f };
         float floorY;
         if (!FindFloorBelow(scene, s, base, floorY))
@@ -1189,6 +1222,10 @@ Selection PickScene(SE::SceneRuntime& scene, ImVec2 imageMin, ImVec2 imageMax,
             consider(HitDistanceObject(ray, scene.sceneObjects[i]), Kind::Object, i);
     for (int i = 0; i < static_cast<int>(scene.actors.size()); ++i)
         consider(HitDistanceActor(ray, scene.actors[i]), Kind::Actor, i);
+    // Decals pick through their projected box (from outside only) or their icon.
+    for (int i = 0; i < static_cast<int>(scene.decals.size()); ++i)
+        if (scene.decals[i].transform && IsEntityVisible(scene, { Kind::Decal, i }))
+            consider(HitDistanceLocalBox(ray, k_decalBox, *scene.decals[i].transform, false), Kind::Decal, i);
 
     // Invisible helpers: small proxy boxes for lights and emitters. Probes
     // are picked through their viewport icon instead of their large box.
@@ -1248,6 +1285,9 @@ std::vector<Selection> PickSceneRect(SE::SceneRuntime& scene, ImVec2 imageMin, I
             addBounds(Kind::Object, i);
     for (int i = 0; i < static_cast<int>(scene.actors.size()); ++i)
         addBounds(Kind::Actor, i);
+    for (int i = 0; i < static_cast<int>(scene.decals.size()); ++i)
+        if (IsEntityVisible(scene, { Kind::Decal, i }))
+            addBounds(Kind::Decal, i);
     for (int i = 0; i < scene.lights.numLights; ++i)
         addPoint(Kind::PointLight, i);
     for (int i = 0; i < static_cast<int>(scene.spotLights.size()); ++i)

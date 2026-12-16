@@ -163,6 +163,23 @@ void DecodeComponent(LevelEntityDefinition& entity, const std::string& type,
     }
     else if (type == "particleEmitter")
         entity.particleEmitter = DecodeParticleEmitter(value);
+    else if (type == "decal")
+    {
+        LevelDecalDefinition out;
+        if (value.contains("albedo")) out.albedo = value["albedo"].get<std::string>();
+        if (value.contains("normal")) out.normal = value["normal"].get<std::string>();
+        out.color = ReadFloatArray(value, "color", out.color);
+        if (value.contains("opacity")) out.opacity = value["opacity"].get<float>();
+        if (value.contains("roughness")) out.roughness = value["roughness"].get<float>();
+        if (value.contains("metallic")) out.metallic = value["metallic"].get<float>();
+        if (value.contains("normalStrength")) out.normalStrength = value["normalStrength"].get<float>();
+        if (value.contains("angleFadeStart")) out.angleFadeStart = value["angleFadeStart"].get<float>();
+        if (value.contains("angleFadeEnd")) out.angleFadeEnd = value["angleFadeEnd"].get<float>();
+        if (value.contains("sortOrder")) out.sortOrder = value["sortOrder"].get<int>();
+        if (value.contains("affectAlbedo")) out.affectAlbedo = value["affectAlbedo"].get<bool>();
+        if (value.contains("affectMaterial")) out.affectMaterial = value["affectMaterial"].get<bool>();
+        entity.decal = std::move(out);
+    }
     else if (type == "sphereRenderer" || type == "planeRenderer")
     {
         LevelPrimitiveRendererDefinition out;
@@ -328,7 +345,7 @@ void ValidateComponent(LevelAssetLoadResult& result, const std::string& type,
 {
     static const std::unordered_set<std::string> kKnownComponents = {
         "transform", "meshRenderer", "camera", "directionalLight", "pointLight",
-        "spotLight", "particleEmitter", "sphereRenderer", "planeRenderer"
+        "spotLight", "particleEmitter", "sphereRenderer", "planeRenderer", "decal"
     };
 
     if (kKnownComponents.find(type) == kKnownComponents.end())
@@ -436,6 +453,32 @@ void ValidateComponent(LevelAssetLoadResult& result, const std::string& type,
              (component["spawnShape"] != "sphere" && component["spawnShape"] != "box")))
             AddDiagnostic(result, Severity::Error, path + "/spawnShape",
                           "expected 'sphere' or 'box'");
+    }
+    else if (type == "decal")
+    {
+        for (const char* field : { "albedo", "normal" })
+            if (component.contains(field))
+                AddDependency(result, component[field], path + "/" + field);
+        ValidateVector(result, component, "color", 3, path);
+        for (const char* field : { "opacity", "roughness", "metallic", "normalStrength" })
+            if (component.contains(field) &&
+                (!component[field].is_number() || component[field].get<float>() < 0.0f ||
+                 component[field].get<float>() > 1.0f))
+                AddDiagnostic(result, Severity::Error, path + "/" + field, "expected a number between 0 and 1");
+        for (const char* field : { "angleFadeStart", "angleFadeEnd" })
+            if (component.contains(field) &&
+                (!component[field].is_number() || component[field].get<float>() < 0.0f ||
+                 component[field].get<float>() > 90.0f))
+                AddDiagnostic(result, Severity::Error, path + "/" + field, "expected degrees between 0 and 90");
+        const float fadeStart = component.contains("angleFadeStart") && component["angleFadeStart"].is_number()
+            ? component["angleFadeStart"].get<float>() : LevelDecalDefinition{}.angleFadeStart;
+        const float fadeEnd = component.contains("angleFadeEnd") && component["angleFadeEnd"].is_number()
+            ? component["angleFadeEnd"].get<float>() : LevelDecalDefinition{}.angleFadeEnd;
+        if (fadeEnd <= fadeStart)
+            AddDiagnostic(result, Severity::Error, path + "/angleFadeEnd", "must be greater than angleFadeStart");
+        ValidateInteger(result, component, "sortOrder", path);
+        ValidateBoolean(result, component, "affectAlbedo", path);
+        ValidateBoolean(result, component, "affectMaterial", path);
     }
     else if (type == "sphereRenderer" || type == "planeRenderer")
     {

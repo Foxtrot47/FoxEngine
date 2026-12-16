@@ -443,6 +443,17 @@ void DrawEmptyTripod(LineBuilder& lines, const SE::TransformComponent& transform
     lines.Line(origin, origin + world.r[2] * length, { Rgba(0.3f, 0.5f, 1.0f, alpha), width, false });
 }
 
+// The projected volume (unit cube [-0.5, 0.5]^3 under the transform) and an
+// arrow from its centre to the bottom face along the projection (local -Y).
+void DrawDecalVolume(LineBuilder& lines, const SE::TransformComponent& transform)
+{
+    const XMMATRIX world = transform.GetWorldMatrix();
+    const Pen pen = { Widgets::KindColor(Kind::Decal), k_selectedLineWidth, false };
+    lines.WireBox(XMMatrixScaling(0.5f, 0.5f, 0.5f) * world, pen);
+    const XMVECTOR center = XMVectorSetW(world.r[3], 1.0f);
+    lines.Arrow(center, center - world.r[1] * 0.5f, pen);
+}
+
 void DrawCharacterSpawn(LineBuilder& lines, const SE::SceneRuntime& scene)
 {
     const auto& spawn = scene.currentDesc.physics.characterSpawn;
@@ -586,6 +597,10 @@ bool EntityPosition(const SE::SceneRuntime& scene, const Selection& entity, XMVE
         if (i < 0 || i >= static_cast<int>(scene.emptyEntities.size()) || !scene.emptyEntities[i].transform) return false;
         out = TransformPosition(*scene.emptyEntities[i].transform);
         return true;
+    case Kind::Decal:
+        if (i < 0 || i >= static_cast<int>(scene.decals.size()) || !scene.decals[i].transform) return false;
+        out = TransformPosition(*scene.decals[i].transform);
+        return true;
     case Kind::Actor:
         if (i < 0 || i >= static_cast<int>(scene.actors.size()) || !scene.actors[i].transform) return false;
         out = TransformPosition(*scene.actors[i].transform);
@@ -664,6 +679,10 @@ void BuildLines(LineBuilder& lines, SE::SceneRuntime& scene, const SelectionSet&
             if (i < static_cast<int>(scene.actors.size()) && IsActorActive(scene.actors[i]) &&
                 entity.part >= 0 && entity.part < static_cast<int>(scene.actors[i].parts.size()))
                 DrawActorPart(lines, scene.actors[i].parts[entity.part]);
+            break;
+        case Kind::Decal:
+            if (i < static_cast<int>(scene.decals.size()) && scene.decals[i].transform)
+                DrawDecalVolume(lines, *scene.decals[i].transform);
             break;
         case Kind::Object:
             // Primitives have no Mesh for the outline mask: outline their shape.
@@ -1228,6 +1247,10 @@ void CollectIcons(std::vector<Icon>& icons, const SE::SceneRuntime& scene, const
         if (scene.emptyEntities[i].transform)
             AddIcon(icons, { Kind::Empty, i }, TransformPosition(*scene.emptyEntities[i].transform), Kind::Empty,
                     Widgets::KindColor(Kind::Empty), false);
+    for (int i = 0; i < static_cast<int>(scene.decals.size()); ++i)
+        if (scene.decals[i].transform)
+            AddIcon(icons, { Kind::Decal, i }, TransformPosition(*scene.decals[i].transform), Kind::Decal,
+                    Widgets::KindColor(Kind::Decal), !IsEntityVisible(scene, { Kind::Decal, i }));
     for (int i = 0; i < static_cast<int>(scene.actors.size()); ++i)
     {
         const auto& actor = scene.actors[i];

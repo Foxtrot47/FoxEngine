@@ -39,6 +39,7 @@ struct LevelEntityDefinition
     std::optional<LevelSpotLightDefinition> spotLight;
     std::optional<LevelPrimitiveRendererDefinition> primitiveRenderer;
     std::optional<LevelParticleEmitterDefinition> particleEmitter;
+    std::optional<LevelDecalDefinition> decal;
 
     // "actor" (class path) plus "properties" and the non-transform keys of
     // "components". Only actors carry behaviour.

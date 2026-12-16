@@ -81,6 +81,16 @@ test.case("projectile glow holds for a second, then fades to an ember", function
     test.expect_eq(Projectile.glow_at(10, 1.5), 0.08)
 end)
 
+test.case("projectiles scorch the level and blocks, never moving bodies", function()
+    local Block = require("Actors.Block")
+    local Crate = require("Actors.Crate")
+    local entity = {} -- any non-nil entity handle
+    test.expect(Projectile.scorches({ entity = nil }), "level geometry is scorched")
+    test.expect(Projectile.scorches({ entity = entity, actor = setmetatable({}, Block) }), "a block is scorched")
+    test.expect(not Projectile.scorches({ entity = entity, actor = setmetatable({}, Crate) }), "a crate moves")
+    test.expect(not Projectile.scorches({ entity = entity }), "a physics ball moves")
+end)
+
 -- Height of a projectile launched along direction at speed when it has
 -- travelled the horizontal distance to `to`.
 local function height_at_target(from, to, direction, speed, g)

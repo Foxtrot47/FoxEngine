@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include "Engine/Core/Logger.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Renderer/Mesh.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
@@ -69,6 +70,26 @@ std::string MaterialTexturePath(const std::string& directory, const std::string&
     return fallback;
 }
 
+AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, ID3D11Device* device, const std::string& path)
+{
+    const std::string normalized = LevelDependencyPlan::NormalizePath(path);
+    if (normalized.empty())
+        return {};
+    if (auto cached = assets.FindTexture(Wide(normalized)))
+        return cached;
+    TextureSourceData source;
+    if (!Texture2D::Decode(Wide(normalized).c_str(), source))
+    {
+        SE_LOG_WARN("texture '%s' could not be decoded", normalized.c_str());
+        return {};
+    }
+    auto texture = std::make_shared<Texture2D>();
+    if (!texture->Upload(device, source))
+        return {};
+    assets.CacheTexture(Wide(normalized), texture);
+    return texture;
+}
+
 std::vector<ForwardPipeline::SubMat> BuildSubMeshMaterials(AssetManager& assets,
                                                            const Mesh& mesh)
 {
@@ -126,6 +147,8 @@ std::vector<ForwardPipeline::SubMat> BuildSubMeshMaterials(AssetManager& assets,
         material.clearcoatRoughness = info.clearcoatRoughness;
         material.clearcoatMaskFromAlbedoAlpha = info.clearcoatMaskFromAlbedoAlpha;
         material.billboard = info.billboard;
+        material.decal = info.decal;
+        material.decalOrder = info.decalOrder;
         material.clearcoatTex = resolve(info.clearcoatTex);
         material.clearcoatRoughnessTex = resolve(info.clearcoatRoughnessTex);
         const auto copySlot = [](const TextureSlot& src, ForwardPipeline::SlotTransform& dst) {

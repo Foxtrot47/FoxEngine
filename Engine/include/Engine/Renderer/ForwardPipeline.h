@@ -16,6 +16,8 @@
 
 namespace SE {
 
+class DecalRenderer;
+
 class ForwardPipeline
 {
 public:
@@ -90,6 +92,10 @@ public:
         float     clearcoatRoughness = 0.0f;
         bool      clearcoatMaskFromAlbedoAlpha = false;
         bool      billboard = false; // cylindrical billboard: VS turns the card about +Y to the camera
+        // Mesh decal (SubMeshInfo::decal): blended after opaque geometry with a depth
+        // bias, ordered by decalOrder; never receives projected decals.
+        bool      decal = false;
+        int8_t    decalOrder = 0;
         // Emissive multiplier (0 switches a lamp off) and how physically the emission
         // follows exposure (ToneMap::SelfLitScale weight).
         float     emissiveIntensity = 1.0f;
@@ -101,6 +107,11 @@ public:
     // Bind shaders + shared pipeline state; cache view/proj for this frame.
     // Also binds a default ForwardShadowCB (b4) with zero point shadow casters.
     void Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, DirectX::XMMATRIX proj);
+
+    // Projected decals of this frame (t30-t32), bound by every Begin(); null or an
+    // empty renderer disables them. Draws submitted with receiveDecals shade the
+    // decals whose bounds touch theirs.
+    void SetDecals(const DecalRenderer* decals) { m_decals = decals; }
 
     // Matrices for motion vector output (TAA). Call after Begin(). Both must be
     // jitter-free; without this call velocity resolves to zero.
@@ -147,10 +158,12 @@ public:
     // prevModel: last frame's model matrix for per-object motion vectors;
     // nullptr means the object did not move (velocity from camera only).
     // Culls the whole mesh, then each submesh, against the view frustum; each
-    // submesh sorts by the view depth of its own bounds centre.
+    // submesh sorts by the view depth of its own bounds centre. receiveDecals:
+    // opaque and cutout submeshes take the projected decals (SetDecals) that touch
+    // their bounds; off for moving objects (vehicles), which would slide under them.
     void SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
                     const std::vector<SubMat>& mats, bool transparent = false,
-                    const DirectX::XMMATRIX* prevModel = nullptr);
+                    const DirectX::XMMATRIX* prevModel = nullptr, bool receiveDecals = true);
     // Opaque and cutout submeshes submitted at least k_minInstanceGroup times with
     // identical GPU bindings are drawn first as one DrawIndexedInstanced each;
     // the rest follow in sorted order.
@@ -226,7 +239,7 @@ private:
         DirectX::XMFLOAT4X4 prevViewProj;      // last frame, no TAA jitter
         uint32_t instanceBase;  // first InstanceData of an instanced draw
         uint32_t useInstances;  // 1: Model/PrevModel come from the t29 instance buffer
-        uint32_t pad[2];
+        uint32_t decalMask[2];  // projected decals to shade (bit i = DecalRenderer decal i)
     };
     // Element of the VS t29 instance buffer (Basic.hlsl InstanceData).
     struct InstanceData
@@ -279,8 +292,15 @@ private:
         const Texture2D*     textures[k_materialTextureCount];
         AlphaMode            alphaMode;
         MaterialKind         kind;
+        bool                 decal;
         bool operator==(const MaterialBinding& other) const;
     };
+    // Blend, depth and raster state of a draw: the alpha mode, or a mesh decal.
+    enum class DrawState : uint8_t { Opaque, Cutout, Transparent, Decal };
+    static DrawState StateOf(AlphaMode mode, bool decal)
+    {
+        return decal ? DrawState::Decal : static_cast<DrawState>(mode);
+    }
 
     // Stored per-submit for Flush() to reference.
     struct QueuedDraw
@@ -305,6 +325,7 @@ private:
         uint32_t item;          // a member, for mesh and submesh
         uint32_t binding;       // into m_bindings
         float    depth;         // nearest member's sort depth
+        uint64_t decalMask;     // union of the members' masks
     };
 
     const ShaderPermutation*                   m_perm = nullptr;        // Basic.hlsl
@@ -313,7 +334,9 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer>       m_lineBuffer;
 
     ConstantBuffer<TransformCBData>           m_transformCB;
-    void ApplyAlphaModeState(ID3D11DeviceContext* ctx, AlphaMode mode);
+    void ApplyDrawState(ID3D11DeviceContext* ctx, DrawState state);
+    // Projected decals (SetDecals) whose bounds touch worldBounds, as DecalMask bits.
+    uint64_t DecalMaskFor(const AABB& worldBounds) const;
     void BuildMaterialBinding(const SubMat& mat, MaterialBinding& out) const;
     void BindMaterial(ID3D11DeviceContext* ctx, const MaterialBinding& binding);
     // Uploads MaterialCB and binds it at b3 for the VS (billboards) and the PS.
@@ -321,13 +344,14 @@ private:
     void BindSubMaterial(ID3D11DeviceContext* ctx, const SubMat& mat);
     void UploadTransformCB(ID3D11DeviceContext* ctx, DirectX::XMMATRIX model);
     void UploadTransformCB(ID3D11DeviceContext* ctx, DirectX::XMMATRIX model,
-                           DirectX::XMMATRIX prevModel);
-    void UploadInstancedTransformCB(ID3D11DeviceContext* ctx, uint32_t instanceBase);
+                           DirectX::XMMATRIX prevModel, uint64_t decalMask = 0);
+    void UploadInstancedTransformCB(ID3D11DeviceContext* ctx, uint32_t instanceBase,
+                                    uint64_t decalMask);
     // Groups the sorted queue's repeated opaque/cutout submeshes and draws each
     // group instanced; marks their items in m_instanced.
-    void DrawInstancedGroups(ID3D11DeviceContext* ctx, AlphaMode& boundMode, MaterialKind& boundKind);
-    void ApplyMaterialState(ID3D11DeviceContext* ctx, AlphaMode mode, MaterialKind kind,
-                            AlphaMode& boundMode, MaterialKind& boundKind);
+    void DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& boundState, MaterialKind& boundKind);
+    void ApplyMaterialState(ID3D11DeviceContext* ctx, DrawState state, MaterialKind kind,
+                            DrawState& boundState, MaterialKind& boundKind);
     bool UploadInstances(ID3D11DeviceContext* ctx);
 
     ConstantBuffer<MaterialParamsCBData>      m_materialCB;
@@ -342,6 +366,7 @@ private:
     float                                     m_envDecode = 1.0f;
     ConstantBuffer<PlanarReflectionCBData>    m_planarCB;
     SamplerState                              m_sampler;
+    SamplerState                              m_decalSampler; // s3: anisotropic clamp for the decal arrays
     SplitMeshVB                          m_sphereVB;
     IndexBuffer                          m_sphereIB;
     SplitMeshVB                          m_wireSphereVB;
@@ -357,7 +382,10 @@ private:
 
     Microsoft::WRL::ComPtr<ID3D11BlendState>        m_alphaBlend;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> m_transparentDepthState;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> m_decalDepthState;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState>   m_noCullRS;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState>   m_decalRS;
+    const DecalRenderer*                            m_decals = nullptr;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState>  m_wireframeRS;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState>  m_wireOverlayRS;
 

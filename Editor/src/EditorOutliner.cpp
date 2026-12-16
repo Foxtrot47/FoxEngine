@@ -44,7 +44,7 @@ CategoryKinds KindsOf(Category category)
     case Category::Lighting:   return { { Kind::PointLight, Kind::SpotLight }, 2 };
     case Category::Reflection: return { { Kind::ReflectionProbe, Kind::None }, 1 };
     case Category::Geometry:   return { { Kind::Mesh, Kind::Object }, 2 };
-    case Category::Effects:    return { { Kind::Emitter, Kind::None }, 1 };
+    case Category::Effects:    return { { Kind::Emitter, Kind::Decal }, 2 };
     case Category::Markers:    return { { Kind::Empty, Kind::None }, 1 };
     case Category::Actors:     return { { Kind::Actor, Kind::None }, 1 };
     default:                   return { { Kind::None, Kind::None }, 0 };
@@ -60,7 +60,8 @@ Category CategoryOf(Kind kind)
     case Kind::ReflectionProbe: return Category::Reflection;
     case Kind::Mesh:
     case Kind::Object:          return Category::Geometry;
-    case Kind::Emitter:         return Category::Effects;
+    case Kind::Emitter:
+    case Kind::Decal:           return Category::Effects;
     case Kind::Empty:           return Category::Markers;
     case Kind::Actor:
     case Kind::ActorPart:       return Category::Actors;
@@ -200,6 +201,7 @@ const char* TypeLabel(const SE::SceneRuntime& scene, const Selection& s, char* b
     case Kind::Object:          return IsPlane(scene, s) ? "Plane" : "Sphere";
     case Kind::Emitter:         return "Particle Emitter";
     case Kind::Empty:           return "Empty";
+    case Kind::Decal:           return "Decal";
     case Kind::ReflectionProbe: return "Reflection Probe";
     case Kind::Actor:
         if (s.index >= 0 && s.index < static_cast<int>(scene.actors.size()))
@@ -732,6 +734,11 @@ void DrawAddMenu(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
         spawned.Set(Kind::Emitter, static_cast<int>(scene.particleSystems.size()) - 1);
         label = "Add Particle Emitter";
     }
+    if (KindMenuItem(Kind::Decal, "Decal") && scene.AddDecal(spawnPos))
+    {
+        spawned.Set(Kind::Decal, static_cast<int>(scene.decals.size()) - 1);
+        label = "Add Decal";
+    }
     Widgets::MenuSection("Actors");
     const std::vector<std::string> actorClasses = scripts.ActorClasses();
     for (const std::string& path : actorClasses)
@@ -921,6 +928,9 @@ std::string* EntityName(SE::SceneRuntime& scene, Selection::Kind kind, int index
     case Kind::Empty:
         return index < (int)scene.emptyEntities.size()
             ? &scene.emptyEntities[index].def.name : nullptr;
+    case Kind::Decal:
+        return index < (int)scene.decals.size()
+            ? &scene.decals[index].def.name : nullptr;
     case Kind::Actor:
         return index < (int)scene.actors.size()
             ? &scene.actors[index].def.name : nullptr;

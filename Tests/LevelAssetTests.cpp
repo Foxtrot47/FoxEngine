@@ -933,7 +933,8 @@ static bool SameMaterial(const SE::SubMeshInfo& a, const SE::SubMeshInfo& b, boo
          a.detailAlbedoNeutral != b.detailAlbedoNeutral ||
          a.detailNormalStrength != b.detailNormalStrength || a.vertexTint != b.vertexTint ||
          a.clearcoat != b.clearcoat || a.clearcoatRoughness != b.clearcoatRoughness ||
-         a.clearcoatMaskFromAlbedoAlpha != b.clearcoatMaskFromAlbedoAlpha || a.billboard != b.billboard))
+         a.clearcoatMaskFromAlbedoAlpha != b.clearcoatMaskFromAlbedoAlpha || a.billboard != b.billboard ||
+         a.decal != b.decal || a.decalOrder != b.decalOrder))
         return false;
     if (gltfExtras)
     {
@@ -1609,6 +1610,153 @@ static void TestBillboardMaterial()
     std::filesystem::remove_all(cacheDir);
 }
 
+// extras.fox.decal makes a mesh decal: blended (alphaMode Transparent whatever the glTF
+// says, so it never casts shadows or collides) with its order, through import and the
+// MeshCache round trip. An out-of-range order keeps the decal at order 0.
+static void TestMeshDecalMaterial()
+{
+    const auto checkSource = [](const SE::MeshSourceData& data, const char* label) {
+        const auto check = [label](bool ok, const char* msg) {
+            if (!ok)
+                throw std::runtime_error(std::string("decal.gltf ") + label + ": " + msg);
+        };
+        check(data.subMeshes.size() == 4, "submesh count mismatch");
+        const SE::SubMeshInfo& lines = data.subMeshes[0].material;
+        check(lines.decal && lines.decalOrder == -3, "decal object lost its order");
+        check(lines.alphaMode == SE::AlphaMode::Transparent, "opaque glTF decal was not made Transparent");
+        const SE::SubMeshInfo& skid = data.subMeshes[1].material;
+        check(skid.decal && skid.decalOrder == 0 && skid.alphaMode == SE::AlphaMode::Transparent,
+              "decal: true was not a decal at order 0");
+        const SE::SubMeshInfo& plain = data.subMeshes[2].material;
+        check(!plain.decal && plain.alphaMode == SE::AlphaMode::Opaque, "material without the key is a decal");
+        const SE::SubMeshInfo& bad = data.subMeshes[3].material;
+        check(bad.decal && bad.decalOrder == 0 && bad.alphaMode == SE::AlphaMode::Transparent,
+              "out-of-range order did not fall back to a decal at order 0");
+    };
+
+    SE::MeshSourceData imported;
+    Require(SE::Mesh::Import("Assets/TestFixtures/decal.gltf", imported), "failed to import decal.gltf");
+    checkSource(imported, "import");
+
+    const std::filesystem::path cacheDir = std::filesystem::temp_directory_path() / "FoxEngineDecalCache";
+    std::filesystem::remove_all(cacheDir);
+    const SE::MeshCache cache(cacheDir.string());
+    SE::MeshSourceData firstLoad, cachedLoad;
+    bool hit = true;
+    Require(cache.Load("Assets/TestFixtures/decal.gltf", firstLoad, {}, nullptr, &hit) && !hit,
+            "decal.gltf first cache load did not import");
+    Require(cache.Load("Assets/TestFixtures/decal.gltf", cachedLoad, {}, nullptr, &hit) && hit,
+            "decal.gltf second cache load missed");
+    checkSource(cachedLoad, "cache");
+    std::filesystem::remove_all(cacheDir);
+}
+
+// A `decal` entity: decoded with its transform, validated (ranges, fade order, texture
+// paths below Assets/), turned into a descriptor entry, instantiated with a
+// DecalComponent, listed in the dependency plan and saved/reloaded unchanged.
+static void TestDecalComponent()
+{
+    const json decal = {
+        { "albedo", "Assets/Textures/decal_albedo.dds" },
+        { "normal", "Assets/Textures/decal_normal.dds" },
+        { "color", { 0.5, 0.25, 1.0 } },
+        { "opacity", 0.75 },
+        { "roughness", 0.2 },
+        { "metallic", 1.0 },
+        { "normalStrength", 0.5 },
+        { "angleFadeStart", 30.0 },
+        { "angleFadeEnd", 45.0 },
+        { "sortOrder", 7 },
+        { "affectAlbedo", false },
+        { "affectMaterial", true }
+    };
+    const json level = {
+        { "format", "FoxLevel" }, { "version", 2 }, { "name", "Decals" },
+        { "entities", json::array({ {
+            { "id", "00000000000000A1" }, { "name", "Scorch" },
+            { "components", {
+                { "transform", { { "position", { 1.0, 2.0, 3.0 } }, { "rotationDegrees", { 0.0, 90.0, 0.0 } },
+                                 { "scale", { 4.0, 0.5, 2.0 } } } },
+                { "decal", decal }
+            } }
+        } }) }
+    };
+    const auto parsed = LevelAssetLoader::Parse(level, "decals.json");
+    Require(parsed.Succeeded(), "decal level failed validation");
+    Require(parsed.asset.entities.size() == 1 && parsed.asset.entities[0].decal.has_value(),
+            "decal component was not decoded");
+    const SE::LevelDecalDefinition& def = *parsed.asset.entities[0].decal;
+    Require(def.albedo == "Assets/Textures/decal_albedo.dds" && def.normal == "Assets/Textures/decal_normal.dds" &&
+            def.color == std::array<float, 3>{ 0.5f, 0.25f, 1.0f } && def.opacity == 0.75f &&
+            def.roughness == 0.2f && def.metallic == 1.0f && def.normalStrength == 0.5f &&
+            def.angleFadeStart == 30.0f && def.angleFadeEnd == 45.0f && def.sortOrder == 7 &&
+            !def.affectAlbedo && def.affectMaterial,
+            "decal fields were not decoded");
+
+    const auto plan = SE::LevelDependencyPlan::Build(parsed.asset);
+    Require(plan.Find("Assets/Textures/decal_albedo.dds", SE::LevelDependencyKind::Texture) &&
+            plan.Find("Assets/Textures/decal_normal.dds", SE::LevelDependencyKind::Texture),
+            "decal textures are missing from the dependency plan");
+
+    SE::LevelWorld world;
+    Require(world.Instantiate(parsed.asset), "decal level did not instantiate");
+    const SE::Entity* entity = world.FindBySourceID(0xA1);
+    Require(entity && entity->GetComponent<SE::DecalComponent>() &&
+            entity->GetComponent<SE::TransformComponent>()->scale.x == 4.0f,
+            "decal entity lacks its DecalComponent or transform");
+
+    SE::SceneDescriptor desc;
+    Require(SE::SceneLoader::BuildDescriptor(parsed.asset, desc), "decal level did not build a descriptor");
+    Require(desc.decals.size() == 1 && desc.empties.empty(), "decal entity is not a descriptor decal");
+    const SE::SceneDescriptor::DecalEntry& entry = desc.decals[0];
+    Require(entry.sourceEntityID == 0xA1 && entry.name == "Scorch" &&
+            entry.position == std::array<float, 3>{ 1.0f, 2.0f, 3.0f } &&
+            entry.rotation == std::array<float, 3>{ 0.0f, 90.0f, 0.0f } &&
+            entry.scale == std::array<float, 3>{ 4.0f, 0.5f, 2.0f } && entry.decal.sortOrder == 7,
+            "descriptor decal lost its identity, transform or fields");
+
+    const std::string text = SE::SceneSaver::ToJson(desc);
+    const auto reparsed = LevelAssetLoader::Parse(json::parse(text), "decals.json");
+    Require(reparsed.Succeeded(), "saved decal level failed validation");
+    SE::SceneDescriptor reloaded;
+    Require(SE::SceneLoader::BuildDescriptor(reparsed.asset, reloaded) && reloaded.decals.size() == 1,
+            "saved decal level lost its decal");
+    const SE::SceneDescriptor::DecalEntry& again = reloaded.decals[0];
+    Require(again.sourceEntityID == entry.sourceEntityID && again.position == entry.position &&
+            again.rotation == entry.rotation && again.scale == entry.scale &&
+            again.decal.albedo == def.albedo && again.decal.normal == def.normal &&
+            again.decal.color == def.color && again.decal.opacity == def.opacity &&
+            again.decal.roughness == def.roughness && again.decal.metallic == def.metallic &&
+            again.decal.normalStrength == def.normalStrength &&
+            again.decal.angleFadeStart == def.angleFadeStart && again.decal.angleFadeEnd == def.angleFadeEnd &&
+            again.decal.sortOrder == def.sortOrder && again.decal.affectAlbedo == def.affectAlbedo &&
+            again.decal.affectMaterial == def.affectMaterial,
+            "decal changed through save and reload");
+    Require(SE::SceneSaver::ToJson(reloaded) == text, "decal serialization is not stable");
+
+    // A decal without textures saves no texture keys (an empty path is invalid).
+    SE::SceneDescriptor plain;
+    plain.decals.emplace_back();
+    const auto plainParsed = LevelAssetLoader::Parse(json::parse(SE::SceneSaver::ToJson(plain)), "plain.json");
+    Require(plainParsed.Succeeded(), "a decal without textures does not save as a valid level");
+
+    const auto invalid = [&](const char* field, const json& value, const char* message) {
+        json broken = level;
+        broken["entities"][0]["components"]["decal"][field] = value;
+        const auto result = LevelAssetLoader::Parse(broken, "broken.json");
+        if (result.Succeeded() || !HasErrorContaining(result, message))
+            throw std::runtime_error(std::string("decal ") + field + " was not rejected");
+    };
+    invalid("opacity", 1.5, "between 0 and 1");
+    invalid("roughness", "rough", "between 0 and 1");
+    invalid("angleFadeEnd", 120.0, "between 0 and 90");
+    invalid("angleFadeEnd", 20.0, "greater than angleFadeStart");
+    invalid("sortOrder", 1.5, "integer");
+    invalid("affectAlbedo", 1, "boolean");
+    invalid("albedo", "C:/textures/decal.dds", "below Assets/");
+    invalid("color", json::array({ 1.0, 1.0 }), "array of 3 numbers");
+}
+
 // World-planar slots (extras.fox.worldUV -> uvSet 3, zero offset) and detail albedo
 // overlay neutral (extras.fox.detailAlbedo.neutral), through import and MeshCache round trip.
 static void TestWorldUVAndDetailNeutral()
@@ -2263,6 +2411,7 @@ static void RunTests()
     TestLevelWorldComponentPositions();
     TestActorShapeComponents();
     TestDependencyPlan();
+    TestDecalComponent();
     TestMaterialTexturePath();
     TestCpuTextureDecode();
     TestGltfImporterParity({ "Assets/TestAssets/SpecGlossVsMetalRough/SpecGlossVsMetalRough.gltf",
@@ -2284,6 +2433,7 @@ static void RunTests()
     TestTerrainMaterial();
     TestClearcoat();
     TestBillboardMaterial();
+    TestMeshDecalMaterial();
     TestWorldUVAndDetailNeutral();
     std::cout << "LevelAssetTests: all tests passed\n";
 }

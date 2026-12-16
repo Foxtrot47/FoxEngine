@@ -18,7 +18,8 @@ Projects/Showcase/Assets/Scenes/roadatlanta.json):
         surface   CollTarget instances (asphalt, kerbs, grass, gravel, pit
                   lane): static mesh collider, no shadow casting
         scenery   ShadowCaster instances (buildings, barriers, trees, props)
-        ground    everything else (far terrain, road lines, verges, decals)
+        ground    everything else (far terrain, verges, and the decal meshes:
+                  road lines and details, skid marks)
     <kind>_wide.gltf/.bin      meshes over 4 cells wide (far terrain, horizon,
                                far tree lines), kept whole
     collision.gltf/.bin        the .scn's Render=False collision proxies (walls,
@@ -55,6 +56,16 @@ Pipeline:
              texels. Materials without JSON use their GMT texture list
              (_ALB*, _MR, _NM). Night glows, puddles, runtime screens and the
              session-dependent groove (rubber) map are dropped.
+    decals -> LMU's decals are meshes lying 1-1.5 cm above the asphalt (the
+             .scn's TERRAIN DECALS group): L2IBLROADDECAL road lines and road
+             details, DECAL* materials (painted logos) and _DCA-albedo skid
+             marks. Their materials become BLEND
+             with extras.fox.decal (order = the material's sortOffset), which
+             the engine draws over the surface below after the opaque pass with
+             a depth bias, so soft edges and faint rubber keep their alpha
+             instead of a 0.5 cutout. Puddle decals are wet-weather only and
+             stay dropped; the L2IBLROAD materials' own decalMap layer (asphalt
+             patches, SdfBlend) is not reproduced.
     terrain (L2IBLTERRAIN grass) -> a <material>.foxmat sidecar next to the
              glTFs (four world-planar albedo/rough layers, layer normals, splat
              map, overlay) that the engine's terrain shader blends per pixel;
@@ -115,6 +126,22 @@ CONSTANT_MATERIALS = {COLLISION_MATERIAL: ((0.5, 0.5, 0.5), 1.0, 0.0)}
 MISSING_ALBEDO = (0.18, 0.18, 0.19)
 
 KIND_CAST_SHADOWS = {"surface": False, "scenery": True, "ground": False}
+
+
+def decal_order(definition):
+    """The LMU sortOffset of a decal material, or None for any other material.
+
+    Decals are geometry lying on another surface (road lines and details, skid
+    marks, painted logos): an L2IBL*DECAL shader, a DECAL* material (Daytona's
+    DECALLEMANS, DECALROADA on L2IBLSTANDARD), or LMU's _DCA (decal with alpha)
+    albedo."""
+    shader = definition.get("shader", "")
+    name = (definition.get("name") or "").upper()
+    albedo = next((t.get("Texture") or "" for t in definition.get("textures") or []
+                   if t.get("Name") == "albedoMap"), "")
+    if "DECAL" in shader or name.startswith("DECAL") or albedo.upper().endswith("_DCA"):
+        return int(definition.get("sortOffset") or 0)
+    return None
 
 
 # --------------------------------------------------------------------------- .scn
@@ -302,7 +329,17 @@ class TrackMaterialBuilder(MaterialBuilder):
         definition = self.raw.json(name)
         return bool(definition) and definition.get("shader", "").startswith("L2IBLVEGETATION")
 
+    def _build_from_json(self, mat, name, definition):
+        mat.decal_order = decal_order(definition)
+        super()._build_from_json(mat, name, definition)
+        if mat.decal_order is not None:
+            self.report.append(f"{name}: mesh decal, order {mat.decal_order}")
+
     def _alpha_mode(self, lmu, albedo):
+        if decal_order(lmu.definition) is not None:
+            # Coverage blends over the surface below; a cutout would drop soft
+            # edges and most of the skid marks (85% of their alpha is below 0.5).
+            return "BLEND"
         mode = super()._alpha_mode(lmu, albedo)
         if mode == "OPAQUE" and albedo and not self._alpha_is_data(lmu) and cutout_alpha(albedo):
             return "MASK"

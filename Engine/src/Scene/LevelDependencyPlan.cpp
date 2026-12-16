@@ -48,6 +48,11 @@ LevelDependencyPlan LevelDependencyPlan::Build(const LevelAsset& level)
         if (e.particleEmitter)
             add(e.particleEmitter->texture, LevelDependencyKind::ParticleTexture, false,
                 owner + "/particle/texture");
+        if (e.decal)
+        {
+            add(e.decal->albedo, LevelDependencyKind::Texture, false, owner + "/decal/albedo");
+            add(e.decal->normal, LevelDependencyKind::Texture, false, owner + "/decal/normal");
+        }
     }
 
     if (level.settings.contains("environment") && level.settings["environment"].is_object())

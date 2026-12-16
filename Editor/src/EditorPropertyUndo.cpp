@@ -50,6 +50,10 @@ struct EntityState
     SE::SceneDescriptor::EmptyEntity emptyDef;
     DirectX::XMFLOAT3 emptyPosition = {}, emptyEuler = {}, emptyScale = {};
 
+    // Decal
+    SE::SceneDescriptor::DecalEntry decalDef;
+    DirectX::XMFLOAT3 decalPosition = {}, decalEuler = {}, decalScale = {};
+
     // Actor: the placement with its root transform
     SE::SceneDescriptor::ActorEntry actorDef;
 
@@ -71,6 +75,7 @@ const char* EditLabel(Kind kind)
     case Kind::Object:     return "Edit Object";
     case Kind::Emitter:    return "Edit Emitter";
     case Kind::Empty:      return "Edit Empty";
+    case Kind::Decal:      return "Edit Decal";
     case Kind::Actor:      return "Edit Actor";
     case Kind::ActorPart:  return "Edit Component";
     case Kind::ReflectionProbe: return "Edit Reflection Probe";
@@ -159,6 +164,17 @@ std::shared_ptr<const EntityState> Capture(SE::SceneRuntime& scene, const Select
         s->emptyPosition = e.transform->position;
         s->emptyEuler    = e.transform->eulerDeg;
         s->emptyScale    = e.transform->scale;
+        return s;
+    }
+    case Kind::Decal:
+    {
+        if (i < 0 || i >= (int)scene.decals.size()) return nullptr;
+        const auto& d = scene.decals[i];
+        if (!d.transform) return nullptr;
+        s->decalDef      = d.def;
+        s->decalPosition = d.transform->position;
+        s->decalEuler    = d.transform->eulerDeg;
+        s->decalScale    = d.transform->scale;
         return s;
     }
     case Kind::Actor:
@@ -262,6 +278,21 @@ void Apply(SE::SceneRuntime& scene, const EntityState& s, ID3D11Device* device,
         e.transform->position = s.emptyPosition;
         e.transform->eulerDeg = s.emptyEuler;
         e.transform->scale    = s.emptyScale;
+        return;
+    }
+    case Kind::Decal:
+    {
+        if (i < 0 || i >= (int)scene.decals.size()) return;
+        auto& d = scene.decals[i];
+        if (!d.transform) return;
+        const bool texturesChanged = d.def.decal.albedo != s.decalDef.decal.albedo ||
+                                     d.def.decal.normal != s.decalDef.decal.normal;
+        d.def                 = s.decalDef;
+        d.transform->position = s.decalPosition;
+        d.transform->eulerDeg = s.decalEuler;
+        d.transform->scale    = s.decalScale;
+        if (texturesChanged)
+            scene.ReloadDecalTextures(i);
         return;
     }
     case Kind::Actor:

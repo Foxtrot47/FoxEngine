@@ -499,6 +499,9 @@ void LevelLoadOperation::PumpUploads(ID3D11Device* device, ID3D11DeviceContext* 
         m_prepared->objectMaterials.push_back(ResolveObjectMaterial(assets, object));
     for (const auto& particle : m_prepared->descriptor.particles)
         m_prepared->particleTextures.push_back(FindTexture(assets, particle.texture));
+    for (const auto& decal : m_prepared->descriptor.decals)
+        m_prepared->decalTextures.emplace_back(FindTexture(assets, decal.decal.albedo),
+                                               FindTexture(assets, decal.decal.normal));
     ResolveEnvironmentTextures(assets, *m_prepared);
     m_status.timings.push_back({ "GPU uploads", m_uploadMilliseconds });
     m_prepared->diagnostics.insert(m_prepared->diagnostics.end(),

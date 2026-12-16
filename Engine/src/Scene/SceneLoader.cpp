@@ -158,6 +158,20 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
             emitter.sourceEntityID = entity.id;
             emitter.name = entity.name;
         }
+        if (entity.decal)
+        {
+            SceneDescriptor::DecalEntry decal;
+            decal.sourceEntityID = entity.id;
+            decal.name = entity.name;
+            decal.decal = *entity.decal;
+            if (entity.transform)
+            {
+                decal.position = entity.transform->position;
+                decal.rotation = entity.transform->rotationDegrees;
+                decal.scale = entity.transform->scale;
+            }
+            out.decals.push_back(std::move(decal));
+        }
         if (entity.primitiveRenderer)
         {
             const auto& source = *entity.primitiveRenderer;
@@ -208,7 +222,7 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
 
         const bool hasKnownComponent = entity.meshRenderer || entity.camera ||
             entity.directionalLight || entity.pointLight || entity.spotLight ||
-            entity.primitiveRenderer || entity.particleEmitter;
+            entity.primitiveRenderer || entity.particleEmitter || entity.decal;
         if (!hasKnownComponent)
         {
             SceneDescriptor::EmptyEntity empty;

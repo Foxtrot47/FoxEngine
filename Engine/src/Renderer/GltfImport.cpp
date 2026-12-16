@@ -177,8 +177,8 @@ TextureSlot ReadExtrasSlot(const cgltf_data* data, const nlohmann::json& ref, co
 }
 
 // materials[i].extras.fox: occlusionChannel, detailAlbedo (+ mode/strength/neutral), detailNormal (+ strength),
-// worldUV, vertexTint, clearcoatMask, billboard, material (.foxmat sidecar path relative to the glTF file,
-// returned in `foxmat`).
+// worldUV, vertexTint, clearcoatMask, billboard, decal, material (.foxmat sidecar path relative to the
+// glTF file, returned in `foxmat`).
 void ReadFoxExtras(const cgltf_data* data, const cgltf_material* material, const char* path,
                    SubMeshInfo& out, std::string& foxmat)
 {
@@ -343,6 +343,32 @@ void ReadFoxExtras(const cgltf_data* data, const cgltf_material* material, const
         else
             SE_LOG_WARN("glTF material '%s': unknown billboard '%s'",
                         material->name ? material->name : "", mode.c_str());
+    }
+    const auto decal = fox->find("decal");
+    if (decal != fox->end())
+    {
+        // true, or { "order": n } (-128..127; higher draws over lower).
+        if (decal->is_boolean())
+            out.decal = decal->get<bool>();
+        else if (decal->is_object())
+        {
+            out.decal = true;
+            const auto order = decal->find("order");
+            if (order != decal->end())
+            {
+                if (order->is_number_integer() && order->get<int>() >= -128 && order->get<int>() <= 127)
+                    out.decalOrder = static_cast<int8_t>(order->get<int>());
+                else
+                    SE_LOG_WARN("glTF material '%s': decal order must be an integer in -128..127",
+                                material->name ? material->name : "");
+            }
+        }
+        else
+        {
+            const std::string raw = decal->dump();
+            SE_LOG_WARN("glTF material '%s': unknown decal '%s'",
+                        material->name ? material->name : "", raw.c_str());
+        }
     }
     const auto sidecar = fox->find("material");
     if (sidecar != fox->end() && sidecar->is_string())
@@ -579,6 +605,10 @@ SubMeshInfo ReadMaterial(const cgltf_data* data, const cgltf_material* material,
     else if (material->alpha_mode == cgltf_alpha_mode_blend)
         out.alphaMode = AlphaMode::Transparent;
     out.alphaCutoff = material->alpha_cutoff;
+    // A decal blends over the surface below by its albedo alpha whatever its glTF
+    // alphaMode, so it never casts shadows or becomes part of a collider.
+    if (out.decal)
+        out.alphaMode = AlphaMode::Transparent;
     // Clearcoat albedo-alpha mask is honoured only for opaque materials; cutout/blend alpha stays opacity.
     if (out.alphaMode != AlphaMode::Opaque)
         out.clearcoatMaskFromAlbedoAlpha = false;

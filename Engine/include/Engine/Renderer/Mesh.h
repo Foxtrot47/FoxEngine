@@ -125,6 +125,11 @@ struct SubMeshInfo
     // Cylindrical billboard (glTF extras.fox.billboard): vertices sit at the card's base
     // point, (u2, v2) hold the (side, up) offset in metres and UV set 2 is unavailable.
     bool        billboard = false;
+    // Mesh decal (glTF extras.fox.decal): geometry lying on another surface, alpha-blended
+    // over it after the opaque pass with a depth bias; alphaMode is Transparent.
+    // decalOrder sorts overlapping decals (higher draws later, on top).
+    bool        decal = false;
+    int8_t      decalOrder = 0;
 };
 
 // Calls fn(const std::string&) for every non-empty texture path of the material.

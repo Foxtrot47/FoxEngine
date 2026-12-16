@@ -111,7 +111,7 @@ The Show menu toggles each group:
 
 - Ground grid (adaptive 1/10/100 m, red X and blue Z axes) in perspective;
   axis-aligned orthographic views keep the drafting grid
-- Billboard icons for the sun, lights, emitters, probes, empties and
+- Billboard icons for the sun, lights, emitters, probes, empties, decals and
   mesh-less actors (clickable)
 - Orange selection outline for meshes and actor meshes
 - Point light radius, spot light inner/outer cones, sun direction
@@ -158,6 +158,14 @@ Empty entities (`+ Add > Empty Entity`) carry only a transform and scripts; they
 support rename, duplicate, delete, gizmos and undo, and are picked through
 their viewport icon.
 
+Decals (`+ Add > Decal`, listed under Effects) project their albedo and
+normal textures onto the surfaces inside their box, along local -Y; the
+transform scale is the box size in metres. A selected decal shows its box and
+projection arrow. They are picked through their icon or their box, support
+the eye toggle, rename, duplicate, delete, gizmos (move, rotate, scale) and
+undo, and Details edits their textures, tint, opacity, roughness, metallic,
+normal strength, angle fade, sort order and the albedo/material toggles.
+
 ## Undo and scene files
 
 Undo covers gizmo transforms (multi-selection drags and Alt+drag duplicates
@@ -195,12 +203,16 @@ the start of the frame, so calls see the same state as the UI. Tools:
 | Play | `play` (`start`/`stop`), `eval_lua`, `play_input`, `wait_frames` |
 
 Entities are addressed as `{kind, index}`, `{id}` or `{name}`; kinds include
-`reflection_probe` (no id; named `Reflection Probe N`). `select` takes one
+`reflection_probe` (no id; named `Reflection Probe N`) and `decal` (described
+with `visible` and its decal fields `albedo`, `normal`, `color`, `opacity`,
+`roughness`, `metallic`, `normalStrength`, `angleFadeStart`, `angleFadeEnd`,
+`sortOrder`, `affectAlbedo`, `affectMaterial`; `add_entity` type `decal`; edit
+those fields through `apply_scene_json`). `select` takes one
 `target`, several `targets` with `mode` (`set`, `add`, `toggle`, `remove`) or
 `clear`; `editor_status` reports the primary `selection`, every `selected` ref
 and `selected_count`. `set_transform` takes rotation for meshes, empties,
-actors and spot lights (pitch, yaw) and scale for meshes, empties, actors and
-probes (half extents). `set_view_options` sets each show flag as
+decals, actors and spot lights (pitch, yaw) and scale for meshes, empties,
+decals, actors and probes (half extents). `set_view_options` sets each show flag as
 `show_<flag>` (`show_grid`, `show_icons`, `show_selection_outline`,
 `show_light_radius`, `show_light_cones`, `show_reflection_probes`,
 `show_particle_shapes`, `show_actor_components`, `show_empties`,

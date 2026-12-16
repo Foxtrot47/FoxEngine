@@ -18,6 +18,7 @@
 #include "Engine/Renderer/Bloom.h"
 #include "Engine/Renderer/CascadedShadowMap.h"
 #include "Engine/Renderer/ContactShadows.h"
+#include "Engine/Renderer/DecalRenderer.h"
 #include "Engine/Renderer/EnvironmentLighting.h"
 #include "Engine/Renderer/FSRUpscaler.h"
 #include "Engine/Renderer/FXAA.h"
@@ -95,6 +96,29 @@ public:
         SceneDescriptor::EmptyEntity def;
         TransformComponent*          transform = nullptr;
     };
+
+    // A level decal (`decal` component): its world entity's transform places the
+    // projected box (scale = size in metres). Tooling edits def.decal in place;
+    // def's position/rotation/scale are refreshed from the transform on save.
+    struct LoadedDecal
+    {
+        SceneDescriptor::DecalEntry def;
+        TransformComponent*         transform = nullptr;
+        bool                        visible   = true;  // the entity's active flag
+        AssetHandle<Texture2D>      albedo;            // def.decal.albedo; null = white
+        AssetHandle<Texture2D>      normal;            // def.decal.normal; null = surface normal kept
+    };
+
+    // A decal spawned by a script (fox.decal.spawn): not saved, gone on the next
+    // scene load. The box is the unit cube under `world`, as for level decals.
+    struct RuntimeDecalDesc
+    {
+        DirectX::XMFLOAT4X4  world = {};
+        LevelDecalDefinition decal;
+        float                lifetime = 0.0f; // seconds; 0 = until removed
+        float                fadeTime = 1.0f; // opacity fades to 0 over the last fadeTime seconds
+    };
+    static constexpr size_t k_maxRuntimeDecals = 256;
 
     ~SceneRuntime();
 
@@ -222,6 +246,23 @@ public:
     LoadedEmpty RemoveEmpty(int index);
     void InsertEmpty(int index, LoadedEmpty empty);
     int DuplicateEmpty(int index);
+    // Level decals, managed like empties (Remove keeps the world entity alive).
+    // AddDecal places a white 2 x 1 x 2 m decal projecting straight down.
+    bool AddDecal(const DirectX::XMFLOAT3& position);
+    LoadedDecal RemoveDecal(int index);
+    void InsertDecal(int index, LoadedDecal decal);
+    int DuplicateDecal(int index);
+    // Reloads the decal's albedo/normal from def.decal's paths (after tooling
+    // edits them); a path that cannot be loaded leaves that texture null (logged).
+    void ReloadDecalTextures(int index);
+
+    // Runtime decals. Spawn returns the decal's id (never 0); past
+    // k_maxRuntimeDecals the oldest is replaced. Textures load synchronously.
+    uint32_t SpawnDecal(const RuntimeDecalDesc& desc);
+    // False when no decal has this id (already expired or removed).
+    bool DestroyDecal(uint32_t id);
+    void ClearRuntimeDecals();
+    size_t RuntimeDecalCount() const { return m_runtimeDecals.size(); }
 
     // --- Scripted entity state (fox.Entity / fox.Transform) ---
     // Pushes the entity's world position into the runtime state it drives:
@@ -471,6 +512,7 @@ public:
     EnvironmentLighting      environmentLighting;
     LightEnvironment       lights;
     ForwardPipeline        pipeline;
+    DecalRenderer          decalRenderer;
     CascadedShadowMap      shadowMap;
     LocalShadowAtlas       localShadowAtlas;
     SpotLight              spotLightBinder;
@@ -506,6 +548,7 @@ public:
     std::vector<LoadedMesh>                        loadedMeshes;
     std::vector<LoadedObject>                      sceneObjects;
     std::vector<LoadedEmpty>                       emptyEntities;
+    std::vector<LoadedDecal>                       decals;
     std::vector<LoadedActor>                       actors;
     std::vector<std::unique_ptr<ParticleSystem>>   particleSystems;
     std::vector<SceneDescriptor::ParticleEmitterDesc> particleEmitterDescs;
@@ -603,6 +646,9 @@ private:
         const std::vector<ShadowSubMesh>*   shadowSubMeshes  = nullptr;
         bool               castsShadows      = true;
         bool               isStatic          = true;
+        // Projected decals shade it: off for vehicles and moving actor parts, which
+        // would slide under world-fixed decals.
+        bool               receivesDecals    = true;
     };
     template <typename Fn> void ForEachMeshInstance(Fn&& fn) const;
     template <typename Fn> void ForEachLoadedMeshInstance(Fn& fn) const;
@@ -739,6 +785,23 @@ private:
     std::string        m_pendingSceneLoad;
     std::string        m_loadingScenePath;
     bool               m_completeSceneLoadNextFrame = false;
+
+    // Script-spawned decals, oldest first.
+    struct RuntimeDecal
+    {
+        uint32_t               id = 0;
+        RuntimeDecalDesc       desc;
+        AssetHandle<Texture2D> albedo;
+        AssetHandle<Texture2D> normal;
+        float                  age = 0.0f;
+    };
+    std::vector<RuntimeDecal>  m_runtimeDecals;
+    uint32_t                   m_nextDecalId = 1;
+    std::vector<DecalInstance> m_frameDecals; // PrepareDecals scratch
+    // Ages runtime decals and drops the expired ones.
+    void UpdateRuntimeDecals(float dt);
+    // Level and runtime decals of this frame into decalRenderer (before any lit pass).
+    void PrepareDecals(ID3D11DeviceContext* ctx, DirectX::XMFLOAT3 eye);
 
     // Collect all enabled spot lights (scene spot lights + active vehicle headlights) up to k_maxSpotLights.
     int GatherActiveSpotLights(SpotLight* outLights, int maxCount) const;

@@ -93,6 +93,7 @@ constexpr KindEntry k_kinds[] = {
     { Kind::Object, "object" },        { Kind::Emitter, "emitter" },
     { Kind::Empty, "empty" },          { Kind::Actor, "actor" },
     { Kind::ReflectionProbe, "reflection_probe" },
+    { Kind::Decal, "decal" },
 };
 
 const char* KindName(Kind kind)
@@ -477,9 +478,11 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
              "{}"),
         Spec("list_entities", true,
              "Entities of the open scene in kind order camera, sun, spot_light, point_light, mesh, "
-             "object, emitter, empty, actor, reflection_probe. Each has {kind, index, id, name}, its "
+             "object, emitter, empty, actor, reflection_probe, decal. Each has {kind, index, id, name}, its "
              "transform and kind-specific fields (reflection probes: position, extents = half "
-             "extents, blend_distance; they have no id). Indices change when entities are added or "
+             "extents, blend_distance; they have no id; decals: visible and their decal fields albedo, "
+             "normal, color, opacity, roughness, metallic, normalStrength, angleFadeStart, angleFadeEnd, "
+             "sortOrder, affectAlbedo, affectMaterial). Indices change when entities are added or "
              "deleted.",
              R"({"kind":{"type":"string","description":"Only this kind; world lists the level root"},
                  "name_contains":{"type":"string","description":"Case-insensitive name filter"}})"),
@@ -513,7 +516,7 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
              "deselects; or clear: true to deselect everything. Allowed while playing.",
              SelectProperties(), {}, true),
         Spec("set_transform", false,
-             "Move an entity (undoable). Meshes, empties and actors take position, rotation "
+             "Move an entity (undoable). Meshes, empties, decals and actors take position, rotation "
              "(degrees: pitch, yaw, roll) and scale; spot lights position and rotation (pitch, "
              "yaw of their direction; roll is ignored); reflection probes position and scale (half "
              "extents, > 0); point lights, emitters and objects position only. Mesh colliders keep "
@@ -527,8 +530,9 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
         Spec("add_entity", false,
              "Add an entity (undoable) and select it. Meshes cannot be added here: add a mesh "
              "entity to the get_scene_json JSON and use apply_scene_json. Reflection probes (at "
-             "most 8) get 4 m half extents.",
-             R"({"type":{"type":"string","enum":["point_light","spot_light","particle_emitter","sphere","plane","empty","actor","reflection_probe"]},
+             "most 8) get 4 m half extents. Decals are white 2 x 1 x 2 m boxes projecting straight down; "
+             "edit their decal fields through get_scene_json and apply_scene_json.",
+             R"({"type":{"type":"string","enum":["point_light","spot_light","particle_emitter","sphere","plane","empty","decal","actor","reflection_probe"]},
                  "actor_class":{"type":"string","description":"Required for actor: Assets/Scripts/....lua, a fox.actor class"},
                  "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,
                              "description":"Default: 8 m in front of the editor camera"}})",
@@ -867,6 +871,7 @@ uint64_t McpTools::EntityId(const Selection& sel) const
     case Kind::Object:     return i < scene.sceneObjects.size() ? scene.sceneObjects[i].def.sourceEntityID : 0;
     case Kind::Emitter:    return i < scene.particleEmitterDescs.size() ? scene.particleEmitterDescs[i].sourceEntityID : 0;
     case Kind::Empty:      return i < scene.emptyEntities.size() ? scene.emptyEntities[i].def.sourceEntityID : 0;
+    case Kind::Decal:      return i < scene.decals.size() ? scene.decals[i].def.sourceEntityID : 0;
     case Kind::Actor:      return i < scene.actors.size() ? scene.actors[i].def.sourceEntityID : 0;
     default:               return 0;
     }
@@ -895,6 +900,7 @@ std::string McpTools::DisplayName(const Selection& sel) const
     case Kind::Object:     return "Object " + n;
     case Kind::Emitter:    return "Particle Emitter " + n;
     case Kind::Empty:      return "Empty";
+    case Kind::Decal:      return "Decal";
     case Kind::Actor:      return "Actor";
     case Kind::ActorPart:
         if (sel.index >= 0 && sel.index < static_cast<int>(scene.actors.size()) &&
@@ -980,6 +986,25 @@ json McpTools::Describe(const Selection& sel) const
             d["part_type"] = SE::ActorComponentTypeName(part.def.type);
         }
         break;
+    case Kind::Decal:
+    {
+        const auto& decal = scene.decals[i];
+        const SE::LevelDecalDefinition& def = decal.def.decal;
+        d["visible"]        = decal.visible;
+        d["albedo"]         = def.albedo;
+        d["normal"]         = def.normal;
+        d["color"]          = def.color;
+        d["opacity"]        = def.opacity;
+        d["roughness"]      = def.roughness;
+        d["metallic"]       = def.metallic;
+        d["normalStrength"] = def.normalStrength;
+        d["angleFadeStart"] = def.angleFadeStart;
+        d["angleFadeEnd"]   = def.angleFadeEnd;
+        d["sortOrder"]      = def.sortOrder;
+        d["affectAlbedo"]   = def.affectAlbedo;
+        d["affectMaterial"] = def.affectMaterial;
+        break;
+    }
     case Kind::ReflectionProbe:
     {
         const SE::SceneDescriptor::ReflectionProbeDesc& probe = scene.ReflectionProbeDescs()[i];
@@ -1254,6 +1279,7 @@ McpTools::Outcome McpTools::EditorStatus()
                       { "object", scene.sceneObjects.size() }, { "emitter", scene.particleSystems.size() },
                       { "empty", scene.emptyEntities.size() }, { "actor", scene.actors.size() },
                       { "reflection_probe", scene.ReflectionProbeDescs().size() },
+                      { "decal", scene.decals.size() },
                       { "vehicle", scene.vehicles.size() } } },
         { "diagnostics", diagnostics },
         { "mcp_port", m_port },
@@ -1335,6 +1361,7 @@ McpTools::Outcome McpTools::GetEntity(const json& args)
         break;
     }
     case Kind::ReflectionProbe:
+    case Kind::Decal: // found by its decal component below
         break;
     default:
         inLevel = false;
@@ -1358,7 +1385,19 @@ McpTools::Outcome McpTools::GetEntity(const json& args)
         else
         {
             const json* entity = nullptr;
-            if (level.is_object() && level.contains("entities") && index < level["entities"].size())
+            if (sel.kind == Kind::Decal)
+            {
+                size_t ordinal = 0;
+                if (level.is_object() && level.contains("entities"))
+                    for (const json& candidate : level["entities"])
+                        if (candidate.contains("components") && candidate["components"].contains("decal") &&
+                            ordinal++ == i)
+                        {
+                            entity = &candidate;
+                            break;
+                        }
+            }
+            else if (level.is_object() && level.contains("entities") && index < level["entities"].size())
                 entity = &level["entities"][index];
             if (entity && entity->value("name", std::string()) == d["name"].get<std::string>())
                 d["level"] = *entity;
@@ -1626,6 +1665,12 @@ McpTools::Outcome McpTools::AddEntity(const json& args)
             return Fail("could not add an empty");
         spawned.Set(Kind::Empty, static_cast<int>(scene.emptyEntities.size()) - 1);
     }
+    else if (*type == "decal")
+    {
+        if (!scene.AddDecal(at))
+            return Fail("could not add a decal");
+        spawned.Set(Kind::Decal, static_cast<int>(scene.decals.size()) - 1);
+    }
     else if (*type == "actor")
     {
         if (!actorClass)
@@ -1649,7 +1694,7 @@ McpTools::Outcome McpTools::AddEntity(const json& args)
     }
     else
         return Fail("type must be point_light, spot_light, particle_emitter, sphere, plane, empty, "
-                    "actor or reflection_probe");
+                    "decal, actor or reflection_probe");
 
     m_access.selection->Set(spawned);
     PushSpawnUndo(scene, *m_access.undo, *m_access.selection, spawned, "Add");

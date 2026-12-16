@@ -112,6 +112,28 @@ struct LevelSpotLightDefinition
     float shadowBias = 0.0005f;
 };
 
+// A projected box decal (`decal` component). The entity transform places the box:
+// the unit cube [-0.5, 0.5]^3 scaled by transform.scale (metres), projecting along
+// its local -Y onto whatever opaque surface lies inside it. Texture u runs along
+// local +X, v along local -Z.
+struct LevelDecalDefinition
+{
+    std::string albedo;  // sRGB colour, alpha = coverage; empty = white
+    std::string normal;  // tangent-space normal map (RG); empty = keep the surface normal
+    std::array<float, 3> color = { 1.0f, 1.0f, 1.0f }; // linear tint of the albedo
+    float opacity = 1.0f;          // 0..1, multiplies the albedo alpha
+    float roughness = 0.5f;        // replaces the surface roughness by coverage
+    float metallic = 0.0f;         // replaces the surface metallic by coverage
+    float normalStrength = 1.0f;   // 0..1 weight of the normal map
+    // Receiver normals within angleFadeStart degrees of the decal's +Y take the full
+    // decal; it fades out by angleFadeEnd (> start, <= 90).
+    float angleFadeStart = 60.0f;
+    float angleFadeEnd = 80.0f;
+    int   sortOrder = 0;           // higher draws over lower where decals overlap
+    bool  affectAlbedo = true;     // colour (off: only normal/roughness/metallic)
+    bool  affectMaterial = true;   // roughness and metallic
+};
+
 struct LevelMaterialDefinition
 {
     std::string albedo;

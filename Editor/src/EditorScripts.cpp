@@ -202,6 +202,8 @@ void ForEachLevelEntity(const SE::SceneRuntime& scene, Fn&& fn)
         fn(emitter.sourceEntityID, emitter.name, "Emitter");
     for (const auto& empty : scene.emptyEntities)
         fn(empty.def.sourceEntityID, empty.def.name, "Empty");
+    for (const auto& decal : scene.decals)
+        fn(decal.def.sourceEntityID, decal.def.name, "Decal");
     for (const auto& actor : scene.actors)
         if (!actor.spawned)
             fn(actor.def.sourceEntityID, actor.def.name, "Actor");

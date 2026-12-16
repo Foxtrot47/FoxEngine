@@ -28,6 +28,7 @@ struct DetachedEntity
     SE::SceneRuntime::LoadedObject           object;
     SE::SceneRuntime::LoadedMesh             mesh;
     SE::SceneRuntime::LoadedEmpty            empty;
+    SE::SceneRuntime::LoadedDecal            decal;
     SE::SceneDescriptor::ActorEntry          actor;
     SE::SceneDescriptor::ReflectionProbeDesc probe;
 };
@@ -36,7 +37,7 @@ bool IsStructuralKind(Kind kind)
 {
     return kind == Kind::PointLight || kind == Kind::SpotLight || kind == Kind::Mesh ||
            kind == Kind::Object || kind == Kind::Emitter || kind == Kind::Empty ||
-           kind == Kind::Actor || kind == Kind::ReflectionProbe;
+           kind == Kind::Actor || kind == Kind::ReflectionProbe || kind == Kind::Decal;
 }
 
 bool InRange(const SE::SceneRuntime& scene, const Selection& entity)
@@ -58,6 +59,7 @@ void Detach(SE::SceneRuntime& scene, Selection target, DetachedEntity& out)
     case Kind::Object:     out.object  = scene.RemoveSceneObject(target.index); break;
     case Kind::Mesh:       out.mesh    = scene.RemoveMesh(target.index); break;
     case Kind::Empty:      out.empty   = scene.RemoveEmpty(target.index); break;
+    case Kind::Decal:      out.decal   = scene.RemoveDecal(target.index); break;
     case Kind::Actor:      out.actor   = scene.RemoveActor(target.index); break;
     case Kind::ReflectionProbe:
     {
@@ -83,6 +85,7 @@ void Attach(SE::SceneRuntime& scene, Selection target, DetachedEntity& in)
     case Kind::Object:     scene.InsertSceneObject(target.index, std::move(in.object)); break;
     case Kind::Mesh:       scene.InsertMesh(target.index, std::move(in.mesh)); break;
     case Kind::Empty:      scene.InsertEmpty(target.index, std::move(in.empty)); break;
+    case Kind::Decal:      scene.InsertDecal(target.index, std::move(in.decal)); break;
     case Kind::Actor:      scene.InsertActor(target.index, in.actor); break;
     case Kind::ReflectionProbe:
     {
@@ -107,6 +110,7 @@ int DuplicateEntity(SE::SceneRuntime& scene, Selection source)
     case Kind::Object:     return scene.DuplicateSceneObject(source.index);
     case Kind::Emitter:    return scene.DuplicateParticleEmitter(source.index);
     case Kind::Empty:      return scene.DuplicateEmpty(source.index);
+    case Kind::Decal:      return scene.DuplicateDecal(source.index);
     case Kind::Actor:      return scene.DuplicateActor(source.index);
     case Kind::ReflectionProbe:
     {
@@ -138,6 +142,7 @@ int EntityCount(const SE::SceneRuntime& scene, Selection::Kind kind)
     case Kind::Object:          return static_cast<int>(scene.sceneObjects.size());
     case Kind::Emitter:         return static_cast<int>(scene.particleSystems.size());
     case Kind::Empty:           return static_cast<int>(scene.emptyEntities.size());
+    case Kind::Decal:           return static_cast<int>(scene.decals.size());
     case Kind::Actor:           return static_cast<int>(scene.actors.size());
     case Kind::ReflectionProbe: return static_cast<int>(scene.ReflectionProbeDescs().size());
     default:                    return 0;
@@ -283,6 +288,7 @@ bool HasVisibilityToggle(const SE::SceneRuntime& scene, const Selection& entity)
     case Kind::SpotLight:
     case Kind::Mesh:
     case Kind::Object:
+    case Kind::Decal:
         return InRange(scene, entity);
     case Kind::Emitter:
         return InRange(scene, entity) && scene.particleSystems[entity.index] != nullptr;
@@ -310,6 +316,7 @@ bool IsEntityVisible(const SE::SceneRuntime& scene, const Selection& entity)
     case Kind::SpotLight:  return scene.spotLights[entity.index].enabled;
     case Kind::Mesh:       return scene.loadedMeshes[entity.index].visible;
     case Kind::Object:     return scene.sceneObjects[entity.index].visible;
+    case Kind::Decal:      return scene.decals[entity.index].visible;
     case Kind::Emitter:    return scene.particleSystems[entity.index]->enabled;
     case Kind::Actor:      return scene.actors[entity.index].entity->active;
     case Kind::ActorPart:  return scene.actors[entity.index].parts[entity.part].transform->GetOwner()->active;
@@ -327,6 +334,7 @@ void SetEntityVisible(SE::SceneRuntime& scene, const Selection& entity, bool vis
     case Kind::SpotLight:  scene.spotLights[entity.index].enabled = visible; break;
     case Kind::Mesh:       scene.loadedMeshes[entity.index].visible = visible; break;
     case Kind::Object:     scene.sceneObjects[entity.index].visible = visible; break;
+    case Kind::Decal:      scene.decals[entity.index].visible = visible; break;
     case Kind::Emitter:    scene.particleSystems[entity.index]->enabled = visible; break;
     case Kind::Actor:      scene.SetEntityActive(*scene.actors[entity.index].entity, visible); break;
     case Kind::ActorPart:
@@ -345,7 +353,7 @@ void HideSelection(SE::SceneRuntime& scene, const SelectionSet& sel)
 void UnhideAll(SE::SceneRuntime& scene)
 {
     for (Kind kind : { Kind::PointLight, Kind::SpotLight, Kind::Mesh, Kind::Object, Kind::Emitter,
-                       Kind::Actor })
+                       Kind::Actor, Kind::Decal })
     {
         const int count = EntityCount(scene, kind);
         for (int i = 0; i < count; ++i)
@@ -364,7 +372,7 @@ void SelectAll(const SE::SceneRuntime& scene, SelectionSet& sel)
     const Selection primary = sel.Primary();
     sel.Clear();
     for (Kind kind : { Kind::Sun, Kind::SpotLight, Kind::PointLight, Kind::Mesh, Kind::Object,
-                       Kind::Emitter, Kind::Empty, Kind::Actor, Kind::ReflectionProbe })
+                       Kind::Emitter, Kind::Empty, Kind::Actor, Kind::ReflectionProbe, Kind::Decal })
     {
         const int count = EntityCount(scene, kind);
         for (int i = 0; i < count; ++i)

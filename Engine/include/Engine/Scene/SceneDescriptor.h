@@ -159,6 +159,18 @@ struct SceneDescriptor
     };
     std::vector<EmptyEntity> empties;
 
+    // Projected box decals: the transform places the box (scale = size in metres).
+    struct DecalEntry
+    {
+        uint64_t sourceEntityID = 0;
+        std::string name = "Decal";
+        std::array<float, 3> position = { 0.0f, 0.0f, 0.0f };
+        std::array<float, 3> rotation = { 0.0f, 0.0f, 0.0f }; // euler degrees (pitch, yaw, roll)
+        std::array<float, 3> scale = { 1.0f, 1.0f, 1.0f };
+        LevelDecalDefinition decal;
+    };
+    std::vector<DecalEntry> decals;
+
     // Particle emitters
     using ParticleEmitterDesc = LevelParticleEmitterDefinition;
     std::vector<ParticleEmitterDesc> particles;

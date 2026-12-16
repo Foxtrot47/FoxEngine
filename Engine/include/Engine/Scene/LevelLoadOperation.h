@@ -50,6 +50,8 @@ struct PreparedLevel
     std::vector<std::shared_ptr<const StaticMeshCollider>> colliders;
     std::vector<ForwardPipeline::SubMat> objectMaterials;
     std::vector<AssetHandle<Texture2D>> particleTextures;
+    // Parallel to descriptor.decals: albedo and normal (null when absent or not loaded).
+    std::vector<std::pair<AssetHandle<Texture2D>, AssetHandle<Texture2D>>> decalTextures;
     AssetHandle<Texture2D> environment;
     AssetHandle<Texture2D> iblEnvironment; // reflectionPanorama override, else == environment
     std::vector<AssetHandle<Texture2D>> textures;
