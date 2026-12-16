@@ -198,7 +198,7 @@ function FirstPersonPlayer:update_look(dt)
     end
     self.yaw, self.pitch = CameraMath.apply_look(self.yaw, self.pitch, dx, dy, self.look_sensitivity)
 
-    local pad = fox.input.gamepad(0)
+    local pad = fox.input.gamepad()
     if pad.connected then
         local turn = self.gamepad_look_speed * dt
         self.yaw = self.yaw + pad.right_x * turn
@@ -209,7 +209,7 @@ end
 function FirstPersonPlayer:update_move(dt)
     local forward = CameraMath.axis(fox.input.action_down("move_forward"), fox.input.action_down("move_back"))
     local right = CameraMath.axis(fox.input.action_down("move_right"), fox.input.action_down("move_left"))
-    local pad = fox.input.gamepad(0)
+    local pad = fox.input.gamepad()
     if pad.connected then
         forward = forward + pad.left_y
         right = right + pad.left_x
@@ -233,7 +233,7 @@ end
 
 function FirstPersonPlayer:update_fire(dt)
     local trigger = fox.input.action_down("fire")
-    local pad = fox.input.gamepad(0)
+    local pad = fox.input.gamepad()
     if pad.connected and pad.right_trigger > 0.5 then
         trigger = true
     end

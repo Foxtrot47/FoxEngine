@@ -35,6 +35,13 @@ uint32_t PadIndex(sol::optional<lua_Integer> index)
     return static_cast<uint32_t>(value);
 }
 
+uint32_t ResolvePadIndex(const InputManager* input, sol::optional<lua_Integer> index)
+{
+    if (index)
+        return PadIndex(index);
+    return input ? input->GetActiveGamepadIndex() : 0u;
+}
+
 // Input is neutral without focus (editor not playing in the viewport, player
 // window inactive) and in headless sessions.
 const InputManager* FocusedInput(const ScriptContext& ctx)
@@ -144,9 +151,10 @@ void BindInput(ScriptApi& api, ScriptContext& ctx)
                       const InputManager* input = FocusedInput(ctx);
                       return input ? static_cast<double>(input->GetMouseWheelDelta()) : 0.0;
                   })
-        .Function("gamepad", "(index?: integer) -> fox.Gamepad", "Stick and trigger state of pad 0..3 (default 0).",
+        .Function("gamepad", "(index?: integer) -> fox.Gamepad",
+                  "Stick and trigger state of pad 0..3 (defaults to the active pad).",
                   [&ctx](sol::optional<lua_Integer> index, sol::this_state s) {
-                      const uint32_t padIndex = PadIndex(index);
+                      const uint32_t padIndex = ResolvePadIndex(ctx.host.input, index);
                       sol::state_view lua(s);
                       sol::table result = lua.create_table();
                       const InputManager* input = FocusedInput(ctx);
@@ -162,18 +170,18 @@ void BindInput(ScriptApi& api, ScriptContext& ctx)
                       return result;
                   })
         .Function("gamepad_down", "(button: fox.GamepadButton, index?: integer) -> boolean",
-                  "True while the button is held on pad index (default 0).",
+                  "True while the button is held on pad index (defaults to the active pad).",
                   [&ctx](const std::string& button, sol::optional<lua_Integer> index) {
                       const uint16_t mask = ParseGamepadButton(button);
                       const InputManager* input = FocusedInput(ctx);
-                      return input && input->GetGamepad(PadIndex(index)).IsButtonDown(mask);
+                      return input && input->GetGamepad(ResolvePadIndex(input, index)).IsButtonDown(mask);
                   })
         .Function("gamepad_pressed", "(button: fox.GamepadButton, index?: integer) -> boolean",
-                  "True on the frame the button went down on pad index (default 0).",
+                  "True on the frame the button went down on pad index (defaults to the active pad).",
                   [&ctx](const std::string& button, sol::optional<lua_Integer> index) {
                       const uint16_t mask = ParseGamepadButton(button);
                       const InputManager* input = FocusedInput(ctx);
-                      return input && input->GetGamepad(PadIndex(index)).IsButtonPressed(mask);
+                      return input && input->GetGamepad(ResolvePadIndex(input, index)).IsButtonPressed(mask);
                   })
         .Function("set_rumble", "(index: integer, left: number, right: number) -> nil",
                   "Sets the pad's motor speeds (0..1).",

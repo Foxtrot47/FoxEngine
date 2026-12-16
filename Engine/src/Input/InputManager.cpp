@@ -1,5 +1,7 @@
 #include "Engine/Input/InputManager.h"
 #include "Engine/Core/Logger.h"
+#include <algorithm>
+#include <cmath>
 #include <vector>
 #include <Xinput.h>
 #pragma comment(lib, "xinput.lib")
@@ -32,51 +34,142 @@ bool InputManager::Init(HWND hwnd)
 
 static float NormalizeStick(int16_t value, int16_t deadZone)
 {
-    if (value >  deadZone) return static_cast<float>(value - deadZone)  / (32767.0f - deadZone);
-    if (value < -deadZone) return static_cast<float>(value + deadZone)  / (32767.0f - deadZone);
+    if (value >  deadZone) return std::clamp(static_cast<float>(value - deadZone) / (32767.0f - deadZone), 0.0f, 1.0f);
+    if (value < -deadZone) return std::clamp(static_cast<float>(value + deadZone) / (32767.0f - deadZone), -1.0f, 0.0f);
     return 0.0f;
 }
 
 static float NormalizeTrigger(uint8_t value)
 {
     if (value <= XINPUT_GAMEPAD_TRIGGER_THRESHOLD) return 0.0f;
-    return static_cast<float>(value - XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
-         / (255.0f - XINPUT_GAMEPAD_TRIGGER_THRESHOLD);
+    return std::clamp(static_cast<float>(value - XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
+                    / (255.0f - XINPUT_GAMEPAD_TRIGGER_THRESHOLD), 0.0f, 1.0f);
 }
 
-void InputManager::PollGamepads()
+static float MaxAxisMagnitude(const GamepadState& s)
 {
+    return (std::max)({
+        std::fabs(s.leftX),
+        std::fabs(s.leftY),
+        std::fabs(s.rightX),
+        std::fabs(s.rightY),
+        s.leftTrigger,
+        s.rightTrigger
+    });
+}
+
+static float MaxAxisDelta(const GamepadState& a, const GamepadState& b)
+{
+    return (std::max)({
+        std::fabs(a.leftX - b.leftX),
+        std::fabs(a.leftY - b.leftY),
+        std::fabs(a.rightX - b.rightX),
+        std::fabs(a.rightY - b.rightY),
+        std::fabs(a.leftTrigger - b.leftTrigger),
+        std::fabs(a.rightTrigger - b.rightTrigger)
+    });
+}
+
+void InputManager::UpdateGamepads(const std::array<GamepadRawInput, k_MaxGamepads>& raw)
+{
+    std::array<GamepadState, k_MaxGamepads> prevStates;
     for (uint32_t i = 0; i < k_MaxGamepads; ++i)
     {
-        XINPUT_STATE xs = {};
-        bool connected  = (XInputGetState(i, &xs) == ERROR_SUCCESS);
-
+        prevStates[i] = m_gamepads[i];
         GamepadState& gs = m_gamepads[i];
-        gs.connected = connected;
 
-        if (!connected)
+        if (!raw[i].connected)
         {
             gs = GamepadState{};
             m_prevButtons[i] = 0;
             continue;
         }
 
-        const XINPUT_GAMEPAD& xg = xs.Gamepad;
+        gs.connected = true;
 
-        uint16_t cur = xg.wButtons;
-        uint16_t prev = m_prevButtons[i];
+        const uint16_t cur  = raw[i].buttons;
+        const uint16_t prev = m_prevButtons[i];
         gs.buttonsHeld     = cur;
         gs.buttonsPressed  = cur & ~prev;
         gs.buttonsReleased = prev & ~cur;
         m_prevButtons[i]   = cur;
 
-        gs.leftX  = NormalizeStick(xg.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-        gs.leftY  = NormalizeStick(xg.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-        gs.rightX = NormalizeStick(xg.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
-        gs.rightY = NormalizeStick(xg.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
-        gs.leftTrigger  = NormalizeTrigger(xg.bLeftTrigger);
-        gs.rightTrigger = NormalizeTrigger(xg.bRightTrigger);
+        gs.leftX        = NormalizeStick(raw[i].leftX,  XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+        gs.leftY        = NormalizeStick(raw[i].leftY,  XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+        gs.rightX       = NormalizeStick(raw[i].rightX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
+        gs.rightY       = NormalizeStick(raw[i].rightY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
+        gs.leftTrigger  = NormalizeTrigger(raw[i].leftTrigger);
+        gs.rightTrigger = NormalizeTrigger(raw[i].rightTrigger);
     }
+
+    if (!m_gamepads[m_activeGamepad].connected)
+    {
+        m_activeGamepad = 0;
+        for (uint32_t i = 0; i < k_MaxGamepads; ++i)
+        {
+            if (m_gamepads[i].connected)
+            {
+                m_activeGamepad = i;
+                break;
+            }
+        }
+    }
+
+    // Switch to another pad when it receives deliberate button or axis input,
+    // ignoring tiny static stick drift on idle pads.
+    constexpr float k_axisSwitchThreshold = 0.15f;
+    constexpr float k_axisMoveThreshold   = 0.10f;
+    constexpr float k_axisDeltaThreshold  = 0.08f;
+
+    auto hasSignificantInput = [&](const GamepadState& s) {
+        return s.connected && (s.buttonsHeld != 0 || MaxAxisMagnitude(s) >= k_axisSwitchThreshold);
+    };
+
+    const bool activeBusy = hasSignificantInput(m_gamepads[m_activeGamepad]);
+
+    for (uint32_t i = 0; i < k_MaxGamepads; ++i)
+    {
+        if (i == m_activeGamepad || !m_gamepads[i].connected)
+            continue;
+
+        const GamepadState& cur  = m_gamepads[i];
+        const GamepadState& prev = prevStates[i];
+        const float curMax  = MaxAxisMagnitude(cur);
+        const float prevMax = MaxAxisMagnitude(prev);
+        const float delta   = MaxAxisDelta(cur, prev);
+
+        const bool buttonTriggered = cur.buttonsPressed != 0;
+        const bool axisCrossed     = curMax >= k_axisSwitchThreshold && prevMax < k_axisSwitchThreshold;
+        const bool axisMoved       = curMax >= k_axisMoveThreshold && delta >= k_axisDeltaThreshold;
+        const bool tookOverIdle    = !activeBusy && hasSignificantInput(cur);
+
+        if (buttonTriggered || axisCrossed || axisMoved || tookOverIdle)
+        {
+            m_activeGamepad = i;
+            break;
+        }
+    }
+}
+
+void InputManager::PollGamepads()
+{
+    std::array<GamepadRawInput, k_MaxGamepads> raw{};
+    for (uint32_t i = 0; i < k_MaxGamepads; ++i)
+    {
+        XINPUT_STATE xs = {};
+        if (XInputGetState(i, &xs) != ERROR_SUCCESS)
+            continue;
+
+        raw[i].connected    = true;
+        raw[i].buttons      = xs.Gamepad.wButtons;
+        raw[i].leftX        = xs.Gamepad.sThumbLX;
+        raw[i].leftY        = xs.Gamepad.sThumbLY;
+        raw[i].rightX       = xs.Gamepad.sThumbRX;
+        raw[i].rightY       = xs.Gamepad.sThumbRY;
+        raw[i].leftTrigger  = xs.Gamepad.bLeftTrigger;
+        raw[i].rightTrigger = xs.Gamepad.bRightTrigger;
+    }
+    UpdateGamepads(raw);
 }
 
 void InputManager::NewFrame()
@@ -206,6 +299,11 @@ const GamepadState& InputManager::GetGamepad(uint32_t index) const
 {
     static const GamepadState k_disconnected{};
     return (index < k_MaxGamepads) ? m_gamepads[index] : k_disconnected;
+}
+
+const GamepadState& InputManager::GetActiveGamepad() const
+{
+    return GetGamepad(m_activeGamepad);
 }
 
 void InputManager::SetRumble(uint32_t index, float leftMotor, float rightMotor)

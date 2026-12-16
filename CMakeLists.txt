@@ -92,6 +92,11 @@ if(BUILD_TESTING)
     target_compile_options(MirrorTests PRIVATE /W4 /WX /MP)
     add_test(NAME MirrorTests COMMAND MirrorTests)
 
+    add_executable(InputManagerTests Tests/InputManagerTests.cpp)
+    target_link_libraries(InputManagerTests PRIVATE FoxEngine)
+    target_compile_options(InputManagerTests PRIVATE /W4 /WX /MP)
+    add_test(NAME InputManagerTests COMMAND InputManagerTests)
+
     # The LuaLS reference is generated from the bindings; fail when it drifts.
     add_test(NAME LuaApiStubs COMMAND FoxProject api --check)
     add_test(NAME ShowcaseProject COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" check)
@@ -100,7 +105,7 @@ if(BUILD_TESTING)
     add_test(NAME ActorPlacementCheck
         COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ActorCheckProject" check)
     set_tests_properties(ActorPlacementCheck PROPERTIES PASS_REGULAR_EXPRESSION "check: 7 error\\(s\\), 0 warning\\(s\\)")
-    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests PhysicsWorldTests VehicleTests VehicleSoundTests)
+    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests PhysicsWorldTests VehicleTests VehicleSoundTests InputManagerTests)
         fox_deploy_vcpkg_deps(${_test_tgt})
     endforeach()
 endif()

@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <array>
 #include <cstdint>
 #include "Engine/Input/GamepadState.h"
 
@@ -27,6 +28,9 @@ public:
 
     // Gamepad — index 0-3; always safe to call even if not connected
     const GamepadState& GetGamepad(uint32_t index = 0) const;
+    const GamepadState& GetActiveGamepad() const;
+    uint32_t GetActiveGamepadIndex() const { return m_activeGamepad; }
+    void UpdateGamepads(const std::array<GamepadRawInput, k_MaxGamepads>& raw);
     void SetRumble(uint32_t index, float leftMotor, float rightMotor);
 
     // Call before SetCursorPos so the resulting WM_MOUSEMOVE doesn't count as input delta.
@@ -80,6 +84,7 @@ private:
 
     GamepadState m_gamepads[k_MaxGamepads];
     uint16_t     m_prevButtons[k_MaxGamepads] = {};
+    uint32_t     m_activeGamepad = 0;
 };
 
 } // namespace SE

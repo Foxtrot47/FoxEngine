@@ -513,18 +513,18 @@ function fox.input.mouse_position() end
 ---@return number
 function fox.input.mouse_wheel() end
 
----Stick and trigger state of pad 0..3 (default 0).
+---Stick and trigger state of pad 0..3 (defaults to the active pad).
 ---@param index? integer
 ---@return fox.Gamepad
 function fox.input.gamepad(index) end
 
----True while the button is held on pad index (default 0).
+---True while the button is held on pad index (defaults to the active pad).
 ---@param button fox.GamepadButton
 ---@param index? integer
 ---@return boolean
 function fox.input.gamepad_down(button, index) end
 
----True on the frame the button went down on pad index (default 0).
+---True on the frame the button went down on pad index (defaults to the active pad).
 ---@param button fox.GamepadButton
 ---@param index? integer
 ---@return boolean

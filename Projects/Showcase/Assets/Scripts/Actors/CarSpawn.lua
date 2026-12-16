@@ -201,7 +201,7 @@ function CarSpawn:on_update(dt)
     end
 
     self:handle_driver_actions(car)
-    local pad = fox.input.gamepad(0)
+    local pad = fox.input.gamepad()
     local throttle = pedal_value(pad.right_trigger, "drive_throttle")
     local brake = pedal_value(pad.left_trigger, "drive_brake")
     self:update_steering(car, pad, dt)
@@ -345,7 +345,7 @@ function CarSpawn:update_trackside_camera(car, spec)
 end
 
 function CarSpawn:update_chase_camera(dt, car)
-    local pad = fox.input.gamepad(0)
+    local pad = fox.input.gamepad()
     -- The right stick's direction picks the viewing direction around the car
     -- (right = right side, down = behind); released, the view returns forward.
     local target = 0

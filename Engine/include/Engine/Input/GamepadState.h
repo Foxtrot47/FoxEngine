@@ -22,6 +22,18 @@ namespace GamepadButton {
     inline constexpr uint16_t Y             = XINPUT_GAMEPAD_Y;
 }
 
+struct GamepadRawInput
+{
+    bool     connected    = false;
+    uint16_t buttons      = 0;
+    int16_t  leftX        = 0;
+    int16_t  leftY        = 0;
+    int16_t  rightX       = 0;
+    int16_t  rightY       = 0;
+    uint8_t  leftTrigger  = 0;
+    uint8_t  rightTrigger = 0;
+};
+
 struct GamepadState
 {
     bool connected = false;
