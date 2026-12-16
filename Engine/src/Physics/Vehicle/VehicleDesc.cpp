@@ -63,8 +63,8 @@ bool ReadJson(const fs::path& path, json& out, std::string* error)
     return true;
 }
 
-// Reader for the generated tires.json/aero.json: every key is required,
-// unknown keys are errors. Only the first failure is kept.
+// Reader for the generated tires.json/aero.json: every key is required unless
+// listed as optional, unknown keys are errors. Only the first failure is kept.
 class StrictReader
 {
 public:
@@ -85,22 +85,28 @@ public:
     }
 
     const json& Object(const json& parent, const std::string& at, const char* key,
-                       std::initializer_list<const char*> keys)
+                       std::initializer_list<const char*> keys,
+                       std::initializer_list<const char*> optional = {})
     {
         const json& o = Member(parent, at, key);
-        CheckObject(o, Join(at, key), keys);
+        CheckObject(o, Join(at, key), keys, optional);
         return o;
     }
 
-    void CheckObject(const json& o, const std::string& at, std::initializer_list<const char*> keys)
+    void CheckObject(const json& o, const std::string& at, std::initializer_list<const char*> keys,
+                     std::initializer_list<const char*> optional = {})
     {
         if (!o.is_object())
         {
             Fail(at.empty() ? "(root)" : at, "expected an object");
             return;
         }
+        const auto listed = [&](const std::string& key) {
+            const auto is = [&](const char* k) { return key == k; };
+            return std::any_of(keys.begin(), keys.end(), is) || std::any_of(optional.begin(), optional.end(), is);
+        };
         for (const auto& item : o.items())
-            if (std::none_of(keys.begin(), keys.end(), [&](const char* k) { return item.key() == k; }))
+            if (!listed(item.key()))
                 Fail(Join(at, item.key()), "unknown key");
         for (const char* k : keys)
             if (!o.contains(k))
@@ -240,7 +246,8 @@ void ReadTireAxis(StrictReader& r, const json& axle, const std::string& at, cons
 void ReadTireAxle(StrictReader& r, const json& root, const char* key, TireParams& out)
 {
     const json& a = r.Object(root, "", key, { "lateral", "longitudinal", "speedEffects", "camber",
-                                              "rollingResistance", "verticalStiffness", "verticalDamping" });
+                                              "rollingResistance", "verticalStiffness" },
+                                        { "verticalDamping" });
     const std::string at = key;
     ReadTireAxis(r, a, at, "lateral", out.lateral);
     ReadTireAxis(r, a, at, "longitudinal", out.longitudinal);

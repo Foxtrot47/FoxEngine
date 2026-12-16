@@ -422,8 +422,9 @@ void WriteJsonFile(const std::filesystem::path& path, const nlohmann::json& j)
 
 std::filesystem::path ScratchDir() { return std::filesystem::temp_directory_path() / "FoxVehicleTests"; }
 
-// Loads a Porsche copy with one generated file edited; expects an error naming the file and key.
-void ExpectLoadError(const char* file, const std::function<void(nlohmann::json&)>& edit, const char* key)
+// Loads a Porsche copy with one generated file edited.
+bool LoadEdited(const char* file, const std::function<void(nlohmann::json&)>& edit, SE::VehicleDesc& desc,
+                std::string& error)
 {
     namespace fs = std::filesystem;
     const fs::path source = fs::absolute(k_vehiclePath).parent_path();
@@ -439,9 +440,15 @@ void ExpectLoadError(const char* file, const std::function<void(nlohmann::json&)
             edit(j);
         WriteJsonFile(dir / name, j);
     }
+    return SE::LoadVehicleDesc((dir / "vehicle.json").string(), desc, &error);
+}
+
+// Expects the edited copy to fail with an error naming the file and key.
+void ExpectLoadError(const char* file, const std::function<void(nlohmann::json&)>& edit, const char* key)
+{
     SE::VehicleDesc desc;
     std::string error;
-    const bool loaded = SE::LoadVehicleDesc((dir / "vehicle.json").string(), desc, &error);
+    const bool loaded = LoadEdited(file, edit, desc, error);
     std::printf("  %s\n", error.c_str());
     Require(!loaded && error.find(file) != std::string::npos && error.find(key) != std::string::npos,
             "invalid generated file is rejected with its file and key");
@@ -461,6 +468,14 @@ void TestLoaderValidation()
     ExpectLoadError("aero.json", [](nlohmann::json& j) { j["diffuser"]["limits"] = { 0.01, 0.1 }; },
                     "diffuser.limits");
     ExpectLoadError("aero.json", [](nlohmann::json& j) { j["body"].erase("maxHeight"); }, "body.maxHeight");
+    // Tires exported before verticalDamping existed keep loading with the default.
+    SE::VehicleDesc older;
+    Require(LoadEdited("tires.json", [](nlohmann::json& j) {
+                j["front"].erase("verticalDamping");
+                j["rear"].erase("verticalDamping");
+            }, older, error), error.c_str());
+    Require(older.front.tire.verticalDamping == SE::TireParams{}.verticalDamping,
+            "tires without verticalDamping use the default");
     std::filesystem::remove_all(ScratchDir());
 }
 
