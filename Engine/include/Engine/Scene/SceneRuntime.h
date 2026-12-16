@@ -33,6 +33,7 @@
 #include "Engine/Renderer/ReflectionProbes.h"
 #include "Engine/Renderer/RenderTarget.h"
 #include "Engine/Renderer/GTAO.h"
+#include "Engine/Core/GraphicsSettings.h"
 #include "Engine/Renderer/SSAO.h"
 #include "Engine/Renderer/SkyboxRenderer.h"
 #include "Engine/Renderer/ProceduralSky.h"
@@ -425,9 +426,18 @@ public:
     // so dynamic actors keep their placement (editor edit mode).
     bool simulatePhysics = true;
 
+    // The project's rendering settings (project.json `graphics`). The host sets them
+    // before the first scene load; every scene load applies them to the renderer,
+    // replacing whatever scripts changed through fox.graphics.
+    GraphicsSettings graphics;
+
+    // Pushes `graphics` into the live renderer (shadows, tone mapping, bloom, motion
+    // blur, ambient occlusion, anti-aliasing). Temporal history restarts when the
+    // anti-aliasing method changes; auto exposure keeps its adapted value.
+    void ApplyGraphicsSettings();
+
     // Cascaded shadow range in metres; 0 keeps the camera far plane.
-    float& ShadowDistance() { return m_shadowDistance; }
-    float  ShadowDistance() const { return m_shadowDistance; }
+    float ShadowDistance() const { return m_shadowDistance; }
 
     // Re-renders every level reflection probe at the start of the next Render
     // (also done automatically after a level loads).
@@ -449,7 +459,7 @@ public:
     ContactShadows         contactShadows;
     ToneMap                toneMap;
     Bloom                  bloom;
-    // Ambient occlusion: one technique runs when aoEnabled (not saved with the level).
+    // Ambient occlusion: one technique runs when aoEnabled.
     enum class AOTechnique { SSAO, GTAO };
     bool                   aoEnabled   = true;
     AOTechnique            aoTechnique = AOTechnique::GTAO;

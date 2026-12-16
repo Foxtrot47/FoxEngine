@@ -37,6 +37,7 @@
 #include "EditorIcons.h"
 #include "EditorWidgets.h"
 #include "EditorPreferences.h"
+#include "EditorProjectSettings.h"
 #include "EditorShortcuts.h"
 #include "EditorShowMenu.h"
 #include "EditorStatsOverlay.h"
@@ -66,8 +67,8 @@ public:
         m_console.Detach();
     }
 
-    // mcpPort 0 disables the MCP server.
-    bool Setup(const std::string& scenePath, uint16_t mcpPort)
+    // mcpPort 0 disables the MCP server. graphics: project.json's settings.
+    bool Setup(const std::string& scenePath, uint16_t mcpPort, const SE::GraphicsSettings& graphics)
     {
         m_console.Attach();
         // Keep editor dock layout separate from the player's imgui.ini.
@@ -83,6 +84,9 @@ public:
                           GetWindow().GetHandle(),
                           GetWindow().GetWidth(), GetWindow().GetHeight()))
             return false;
+        // Before the first scene load, which applies them.
+        m_scene.graphics = graphics;
+        m_projectSettings.SetSaved(graphics);
         // A failure (logged) only disables the editor viewport helpers.
         m_viewportRenderer.Init(GetRenderer().GetDevice(), GetShaders());
         // Script schemas for Details; a failure only disables property editing.
@@ -92,6 +96,7 @@ public:
         m_scene.actorClassResolver = [this](const std::string& path) {
             return m_scriptCatalog.ResolveActorClass(path);
         };
+        actorEditor.graphics = &m_scene.graphics;
 
         const auto sceneFiles = SE::SceneLoader::ScanSceneDirectory("Assets/Scenes");
         if (sceneFiles.empty() && scenePath.empty())
@@ -456,6 +461,7 @@ private:
         UpdateWindowTitle();
     }
 
+    // Copies the color grading and fog settings tuned during play into the
     // Deferred work that must not run inside script callbacks.
     void UpdatePlayTransitions()
     {
@@ -758,6 +764,9 @@ private:
             m_scripts.DrawGui();
         HandleHotkeys();
         m_preferences.DrawWindow(m_showPreferences);
+        if (m_projectSettings.DrawWindow(m_showProjectSettings, m_scene, m_viewportRT.GetWidth(),
+                                         m_viewportRT.GetHeight()))
+            m_actorEditors.ApplyGraphicsSettings();
         Editor::DrawShortcutsWindow(m_showShortcuts);
         if (m_viewOptions.immersive) return;
         const bool playing = IsPlaySession();
@@ -774,7 +783,6 @@ private:
         if (m_panels.details)
             Editor::DrawDetailsPanel(m_scene, m_selection, m_undo, GetAssets(),
                                      GetRenderer().GetDevice(), GetShaders(),
-                                     m_viewportRT.GetWidth(), m_viewportRT.GetHeight(),
                                      m_scriptCatalog, playing);
         if (m_panels.contentBrowser)
             m_contentBrowser.Draw(m_scene, m_selection, m_undo, GetAssets(),
@@ -925,6 +933,8 @@ private:
                      IsPlaySession() ? "Stop" : "Play", "F5", CanTogglePlay()))
             m_togglePlayRequested = true;
         Editor::Widgets::MenuSeparator();
+        if (MenuItem(ICON_MD_TUNE, "Project Settings..."))
+            m_showProjectSettings = true;
         if (MenuItem(ICON_MD_SETTINGS, "Editor Preferences..."))
             m_showPreferences = true;
         Editor::Widgets::EndMenu();
@@ -1066,8 +1076,15 @@ private:
         DrawPlayButton(size);
 
         ImGui::SameLine();
-        const float settingsX = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - size;
+        const float settingsX = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x -
+                                2.0f * size - 2.0f;
         ImGui::SetCursorPosX((std::max)(ImGui::GetCursorPosX(), settingsX));
+        if (IconButton("projectSettings", ICON_MD_TUNE,
+                       m_projectSettings.IsDirty() ? "Project Settings\nUnsaved changes"
+                                                   : "Project Settings",
+                       m_showProjectSettings, size))
+            m_showProjectSettings = !m_showProjectSettings;
+        ImGui::SameLine(0.0f, 2.0f);
         if (IconButton("preferences", ICON_MD_SETTINGS, "Editor Preferences", m_showPreferences, size))
             m_showPreferences = !m_showPreferences;
     }
@@ -1827,6 +1844,7 @@ private:
     Editor::PanelVisibility m_panels;
     std::vector<std::string> m_recentScenes;
     Editor::Preferences   m_preferences;   // binds the five members above
+    Editor::ProjectSettingsWindow m_projectSettings;
     Editor::StatusBar     m_statusBar;
     float m_previewTime = 0.0f;
     bool m_pendingPick = false;
@@ -1843,6 +1861,7 @@ private:
     bool             m_firstFrame      = true;
     bool             m_resetLayout     = false;
     bool             m_showPreferences = false;
+    bool             m_showProjectSettings = false;
     bool             m_showShortcuts   = false;
     bool             m_openAbout       = false;
     uint16_t         m_mcpPort         = 0;
@@ -2017,7 +2036,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     if (!app.Initialize(desc)) return 1;
     for (const std::string& warning : options.warnings)
         SE_LOG_WARN("%s", warning.c_str());
-    if (!app.Setup(scenePath, options.mcp ? options.mcpPort : uint16_t(0))) return 1;
+    if (!app.Setup(scenePath, options.mcp ? options.mcpPort : uint16_t(0), loaded.project.graphics))
+        return 1;
     app.Run();
     app.Shutdown();
     return 0;

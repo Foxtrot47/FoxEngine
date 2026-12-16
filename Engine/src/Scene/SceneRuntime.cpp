@@ -457,8 +457,6 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
     skyTurbidity = desc.skyTurbidity;
     skybox.intensity = desc.skyIntensity;
     skybox.rotationDegrees = desc.skyRotation;
-    m_shadowDistance = desc.shadows.distance;
-    contactShadows.enabled = desc.shadows.contactShadows;
     lights.numLights = (std::min)(static_cast<int>(desc.pointLights.size()), 8);
     pointLightDescs = desc.pointLights;
     std::fill(std::begin(lightCastsShadow), std::end(lightCastsShadow), false);
@@ -471,15 +469,7 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
         lights.lights[i].enabled = true;
         lightCastsShadow[i] = light.castShadow;
     }
-    toneMap.op = static_cast<ToneMap::Operator>(desc.toneMapping.op);
-    toneMap.exposure = desc.toneMapping.exposure;
-    toneMap.autoExposure = desc.toneMapping.autoExposure;
-    toneMap.minEV100 = desc.toneMapping.minEV100;
-    toneMap.maxEV100 = desc.toneMapping.maxEV100;
-    toneMap.exposureCurve = desc.toneMapping.exposureCurve;
-    toneMap.adaptSpeedUp = desc.toneMapping.adaptSpeedUp;
-    toneMap.adaptSpeedDown = desc.toneMapping.adaptSpeedDown;
-    toneMap.purkinje = desc.toneMapping.purkinje;
+    ApplyGraphicsSettings();
     toneMap.ResetAutoExposure();
     toneMap.temperature = desc.colorGrading.temperature;
     toneMap.tint = desc.colorGrading.tint;
@@ -487,10 +477,6 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
     toneMap.contrast = desc.colorGrading.contrast;
     toneMap.vignette = desc.colorGrading.vignette;
     toneMap.vignetteFeather = desc.colorGrading.vignetteFeather;
-    bloom.enabled = desc.bloom.enabled;
-    bloom.threshold = desc.bloom.threshold;
-    bloom.intensity = desc.bloom.intensity;
-    bloom.scatter = desc.bloom.scatter;
     volFog.enabled = desc.fog.enabled;
     volFog.density = desc.fog.density;
     volFog.anisotropy = desc.fog.anisotropy;
@@ -506,11 +492,73 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
     volFog.noiseSpeed = desc.fog.noiseSpeed;
     volFog.nearClearDistance = desc.fog.nearClearDistance;
     volFog.distanceDensity = desc.fog.distanceDensity;
-    motionBlur.enabled = desc.motionBlur.enabled;
-    motionBlur.shutterAngle = desc.motionBlur.shutterAngle;
-    motionBlur.maxBlurPixels = desc.motionBlur.maxBlurPixels;
-    motionBlur.samples = desc.motionBlur.samples;
     m_reflectionProbeDescs = desc.reflectionProbes;
+}
+
+void SceneRuntime::ApplyGraphicsSettings()
+{
+    const GraphicsSettings& g = graphics;
+
+    m_shadowDistance = g.shadows.distance;
+    contactShadows.enabled = g.shadows.contactShadows;
+
+    const auto& tm = g.toneMapping;
+    toneMap.op = static_cast<ToneMap::Operator>(tm.op);
+    toneMap.exposure = tm.exposure;
+    toneMap.autoExposure = tm.autoExposure;
+    toneMap.minEV100 = tm.minEV100;
+    toneMap.maxEV100 = tm.maxEV100;
+    toneMap.exposureCurve = tm.exposureCurve;
+    toneMap.adaptSpeedUp = tm.adaptSpeedUp;
+    toneMap.adaptSpeedDown = tm.adaptSpeedDown;
+    toneMap.purkinje = tm.purkinje;
+
+    bloom.enabled = g.bloom.enabled;
+    bloom.threshold = g.bloom.threshold;
+    bloom.intensity = g.bloom.intensity;
+    bloom.scatter = g.bloom.scatter;
+
+    motionBlur.enabled = g.motionBlur.enabled;
+    motionBlur.shutterAngle = g.motionBlur.shutterAngle;
+    motionBlur.maxBlurPixels = g.motionBlur.maxBlurPixels;
+    motionBlur.samples = g.motionBlur.samples;
+
+    const auto& ao = g.ambientOcclusion;
+    aoEnabled = ao.enabled;
+    aoTechnique = static_cast<AOTechnique>(ao.technique);
+    ssao.radius = ao.ssao.radius;
+    ssao.bias = ao.ssao.bias;
+    ssao.power = ao.ssao.power;
+    gtao.radius = ao.gtao.radius;
+    gtao.falloff = ao.gtao.falloff;
+    gtao.power = ao.gtao.power;
+    gtao.slices = ao.gtao.slices;
+    gtao.steps = ao.gtao.steps;
+    gtao.thinOccluder = ao.gtao.thinOccluder;
+    gtao.temporalFrames = ao.gtao.temporalFrames;
+    gtao.denoisePasses = ao.gtao.denoisePasses;
+    gtao.directLightAO = ao.gtao.directLightAO;
+    gtao.bounceAlbedo = ao.gtao.bounceAlbedo;
+
+    using Method = GraphicsSettings::AntiAliasing::Method;
+    const auto& aa = g.antiAliasing;
+    const bool newFsr = aa.method == Method::FSR;
+    const bool newTaa = aa.method == Method::TAA;
+    if (newFsr != fsrEnabled || newTaa != taa.enabled)
+        taa.ResetHistory();
+    fsrEnabled = newFsr;
+    taa.enabled = newTaa;
+    fsrQuality = static_cast<int>(aa.fsr.quality);
+    fsrSharpen = aa.fsr.sharpen;
+    fsrSharpness = aa.fsr.sharpness;
+    fsrVelocityFactor = aa.fsr.velocityFactor;
+    fsr.SetVelocityFactor(fsrVelocityFactor);
+    taa.blendFactor = aa.taa.blendFactor;
+    taa.clampGamma = aa.taa.clampGamma;
+    fxaa.enabled = aa.fxaa.enabled;
+    fxaa.subpixQuality = aa.fxaa.subpixQuality;
+    fxaa.edgeThreshold = aa.fxaa.edgeThreshold;
+    fxaa.edgeThresholdMin = aa.fxaa.edgeThresholdMin;
 }
 
 bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prepared,
@@ -781,8 +829,6 @@ void SceneRuntime::SyncDescriptorFromRuntime()
     desc.skyTurbidity = skyTurbidity;
     desc.skyIntensity = skybox.intensity;
     desc.skyRotation = skybox.rotationDegrees;
-    desc.shadows.distance = m_shadowDistance;
-    desc.shadows.contactShadows = contactShadows.enabled;
 
     // Point lights: descs hold base color + flicker settings; position and
     // radius are edited on the bound lights, shadow casting in the flag array.
@@ -853,25 +899,12 @@ void SceneRuntime::SyncDescriptorFromRuntime()
     desc.physics.floor.min[1] = floorY - floorThickness;
 
     // Post-process
-    desc.toneMapping.op = static_cast<int>(toneMap.op);
-    desc.toneMapping.exposure = toneMap.exposure;
-    desc.toneMapping.autoExposure = toneMap.autoExposure;
-    desc.toneMapping.minEV100 = toneMap.minEV100;
-    desc.toneMapping.maxEV100 = toneMap.maxEV100;
-    desc.toneMapping.exposureCurve = toneMap.exposureCurve;
-    desc.toneMapping.adaptSpeedUp = toneMap.adaptSpeedUp;
-    desc.toneMapping.adaptSpeedDown = toneMap.adaptSpeedDown;
-    desc.toneMapping.purkinje = toneMap.purkinje;
     desc.colorGrading.temperature = toneMap.temperature;
     desc.colorGrading.tint = toneMap.tint;
     desc.colorGrading.saturation = toneMap.saturation;
     desc.colorGrading.contrast = toneMap.contrast;
     desc.colorGrading.vignette = toneMap.vignette;
     desc.colorGrading.vignetteFeather = toneMap.vignetteFeather;
-    desc.bloom.enabled = bloom.enabled;
-    desc.bloom.threshold = bloom.threshold;
-    desc.bloom.intensity = bloom.intensity;
-    desc.bloom.scatter = bloom.scatter;
     desc.fog.enabled = volFog.enabled;
     desc.fog.density = volFog.density;
     desc.fog.anisotropy = volFog.anisotropy;
@@ -888,10 +921,6 @@ void SceneRuntime::SyncDescriptorFromRuntime()
     desc.fog.noiseSpeed = volFog.noiseSpeed;
     desc.fog.nearClearDistance = volFog.nearClearDistance;
     desc.fog.distanceDensity = volFog.distanceDensity;
-    desc.motionBlur.enabled = motionBlur.enabled;
-    desc.motionBlur.shutterAngle = motionBlur.shutterAngle;
-    desc.motionBlur.maxBlurPixels = motionBlur.maxBlurPixels;
-    desc.motionBlur.samples = motionBlur.samples;
     desc.reflectionProbes = m_reflectionProbeDescs;
 }
 

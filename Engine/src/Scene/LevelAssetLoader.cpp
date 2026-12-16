@@ -598,120 +598,13 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
         }
     }
 
-    if (result.asset.settings.contains("shadows"))
-    {
-        const auto& shadows = result.asset.settings["shadows"];
-        if (!shadows.is_object())
-            AddDiagnostic(result, Severity::Error, "/settings/shadows", "expected an object");
-        else
-        {
-            if (shadows.contains("distance") &&
-                (!shadows["distance"].is_number() || shadows["distance"].get<float>() <= 0.0f))
-                AddDiagnostic(result, Severity::Error, "/settings/shadows/distance",
-                              "settings.shadows.distance must be a number greater than 0");
-            if (shadows.contains("contactShadows") && !shadows["contactShadows"].is_boolean())
-                AddDiagnostic(result, Severity::Error, "/settings/shadows/contactShadows",
-                              "expected a boolean");
-        }
-    }
-    if (result.asset.settings.contains("toneMapping"))
-    {
-        const auto& tm = result.asset.settings["toneMapping"];
-        const std::string path = "/settings/toneMapping";
-        if (!tm.is_object())
-            AddDiagnostic(result, Severity::Error, path, "expected an object");
-        else
-        {
-            if (tm.contains("operator") &&
-                (!tm["operator"].is_string() ||
-                 (tm["operator"] != "ACES" && tm["operator"] != "Reinhard")))
-                AddDiagnostic(result, Severity::Error, path + "/operator",
-                              "expected 'ACES' or 'Reinhard'");
-            ValidateBoolean(result, tm, "autoExposure", path);
-            if (tm.contains("exposure") &&
-                (!tm["exposure"].is_number() || tm["exposure"].get<float>() <= 0.0f))
-                AddDiagnostic(result, Severity::Error, path + "/exposure",
-                              "expected a number greater than 0");
-            for (const char* field : { "minEV100", "maxEV100" })
-                if (tm.contains(field) && (!tm[field].is_number() ||
-                                           std::fabs(tm[field].get<float>()) > 30.0f))
-                    AddDiagnostic(result, Severity::Error, path + "/" + field,
-                                  "expected a number between -30 and 30");
-            if (tm.contains("minEV100") && tm.contains("maxEV100") &&
-                tm["minEV100"].is_number() && tm["maxEV100"].is_number() &&
-                tm["minEV100"].get<float>() > tm["maxEV100"].get<float>())
-                AddDiagnostic(result, Severity::Error, path + "/minEV100",
-                              "minEV100 must not exceed maxEV100");
-            if (tm.contains("exposureCurve"))
-            {
-                const auto& curve = tm["exposureCurve"];
-                // At most ToneMap::k_maxCurvePoints points.
-                bool valid = curve.is_array() && !curve.empty() && curve.size() <= 8;
-                float prevEV = -std::numeric_limits<float>::infinity();
-                for (size_t i = 0; valid && i < curve.size(); ++i)
-                {
-                    const auto& point = curve[i];
-                    valid = point.is_array() && point.size() == 2 &&
-                            point[0].is_number() && point[1].is_number() &&
-                            point[0].get<float>() > prevEV;
-                    if (valid)
-                        prevEV = point[0].get<float>();
-                }
-                if (!valid)
-                    AddDiagnostic(result, Severity::Error, path + "/exposureCurve",
-                                  "expected 1 to 8 [EV100, compensation] number pairs with ascending EV100");
-            }
-            for (const char* field : { "adaptSpeedUp", "adaptSpeedDown" })
-                if (tm.contains(field) &&
-                    (!tm[field].is_number() || tm[field].get<float>() < 0.0f))
-                    AddDiagnostic(result, Severity::Error, path + "/" + field,
-                                  "expected a number of at least 0");
-            if (tm.contains("purkinje") &&
-                (!tm["purkinje"].is_number() || tm["purkinje"].get<float>() < 0.0f ||
-                 tm["purkinje"].get<float>() > 1.0f))
-                AddDiagnostic(result, Severity::Error, path + "/purkinje",
-                              "expected a number between 0 and 1");
-        }
-    }
-    if (result.asset.settings.contains("motionBlur"))
-    {
-        const auto& mb = result.asset.settings["motionBlur"];
-        if (!mb.is_object())
-            AddDiagnostic(result, Severity::Error, "/settings/motionBlur", "expected an object");
-        else
-        {
-            if (mb.contains("enabled") && !mb["enabled"].is_boolean())
-                AddDiagnostic(result, Severity::Error, "/settings/motionBlur/enabled",
-                              "expected a boolean");
-            if (mb.contains("shutterAngle"))
-            {
-                if (!mb["shutterAngle"].is_number())
-                    AddDiagnostic(result, Severity::Error, "/settings/motionBlur/shutterAngle",
-                                  "expected a number");
-                else if (const float v = mb["shutterAngle"].get<float>(); v < 1.0f || v > 360.0f)
-                    AddDiagnostic(result, Severity::Error, "/settings/motionBlur/shutterAngle",
-                                  "settings.motionBlur.shutterAngle out of range");
-            }
-            if (mb.contains("maxBlurPixels"))
-            {
-                if (!mb["maxBlurPixels"].is_number())
-                    AddDiagnostic(result, Severity::Error, "/settings/motionBlur/maxBlurPixels",
-                                  "expected a number");
-                else if (const float v = mb["maxBlurPixels"].get<float>(); v < 1.0f || v > 128.0f)
-                    AddDiagnostic(result, Severity::Error, "/settings/motionBlur/maxBlurPixels",
-                                  "settings.motionBlur.maxBlurPixels out of range");
-            }
-            if (mb.contains("samples"))
-            {
-                if (!mb["samples"].is_number_integer())
-                    AddDiagnostic(result, Severity::Error, "/settings/motionBlur/samples",
-                                  "expected an integer");
-                else if (const int v = mb["samples"].get<int>(); v < 4 || v > 32)
-                    AddDiagnostic(result, Severity::Error, "/settings/motionBlur/samples",
-                                  "settings.motionBlur.samples out of range");
-            }
-        }
-    }
+    // These moved to the project's `graphics` settings; a level's copy is ignored.
+    for (const char* field : { "shadows", "toneMapping", "bloom", "motionBlur" })
+        if (result.asset.settings.contains(field))
+            AddDiagnostic(result, Severity::Warning, std::string("/settings/") + field,
+                          std::string("settings.") + field +
+                              " is ignored: it is a project-wide setting now (project.json graphics." + field +
+                              "); remove it from the level");
     ValidateReflectionProbes(result);
 }
 
@@ -915,8 +808,7 @@ void ConvertLegacy(LevelAssetLoadResult& result, const json& root)
             environment[field] = root[field];
     if (!environment.empty())
         settings["environment"] = std::move(environment);
-    for (const char* field : { "toneMapping", "colorGrading", "bloom", "fog", "shadows", "motionBlur",
-                               "reflectionProbes", "physics" })
+    for (const char* field : { "colorGrading", "fog", "reflectionProbes", "physics" })
         if (root.contains(field))
             settings[field] = root[field];
 

@@ -58,29 +58,20 @@ ojson WriteSettings(const SceneDescriptor& desc)
         { "characterSpawn", desc.physics.characterSpawn },
         { "gravity", desc.physics.gravity }
     };
-    ojson toneMapping = {
-        { "operator", desc.toneMapping.op == 0 ? "Reinhard" : "ACES" },
-        { "exposure", desc.toneMapping.exposure }
-    };
     const SceneDescriptor::ToneMappingDesc defaultTm;
     if (!desc.toneMapping.autoExposure)
         toneMapping["autoExposure"] = false;
     else
-    {
         if (desc.toneMapping.minEV100 != defaultTm.minEV100)
             toneMapping["minEV100"] = desc.toneMapping.minEV100;
         if (desc.toneMapping.maxEV100 != defaultTm.maxEV100)
             toneMapping["maxEV100"] = desc.toneMapping.maxEV100;
-        if (!desc.toneMapping.exposureCurve.empty())
-            toneMapping["exposureCurve"] = desc.toneMapping.exposureCurve;
         if (desc.toneMapping.adaptSpeedUp != defaultTm.adaptSpeedUp)
             toneMapping["adaptSpeedUp"] = desc.toneMapping.adaptSpeedUp;
         if (desc.toneMapping.adaptSpeedDown != defaultTm.adaptSpeedDown)
             toneMapping["adaptSpeedDown"] = desc.toneMapping.adaptSpeedDown;
-    }
     if (desc.toneMapping.purkinje != defaultTm.purkinje)
         toneMapping["purkinje"] = desc.toneMapping.purkinje;
-    settings["toneMapping"] = std::move(toneMapping);
     settings["colorGrading"] = {
         { "temperature", desc.colorGrading.temperature },
         { "tint", desc.colorGrading.tint },
@@ -88,12 +79,6 @@ ojson WriteSettings(const SceneDescriptor& desc)
         { "contrast", desc.colorGrading.contrast },
         { "vignette", desc.colorGrading.vignette },
         { "vignetteFeather", desc.colorGrading.vignetteFeather }
-    };
-    settings["bloom"] = {
-        { "enabled", desc.bloom.enabled },
-        { "threshold", desc.bloom.threshold },
-        { "intensity", desc.bloom.intensity },
-        { "scatter", desc.bloom.scatter }
     };
     settings["fog"] = {
         { "enabled", desc.fog.enabled },
@@ -114,14 +99,8 @@ ojson WriteSettings(const SceneDescriptor& desc)
         { "distanceDensity", desc.fog.distanceDensity }
     };
     if (desc.shadows.distance > 0.0f || !desc.shadows.contactShadows)
-    {
-        ojson shadows = ojson::object();
-        if (desc.shadows.distance > 0.0f)
-            shadows["distance"] = desc.shadows.distance;
         if (!desc.shadows.contactShadows)
             shadows["contactShadows"] = false;
-        settings["shadows"] = std::move(shadows);
-    }
     const SceneDescriptor::MotionBlurDesc defaultMb;
     if (desc.motionBlur.enabled ||
         desc.motionBlur.shutterAngle != defaultMb.shutterAngle ||

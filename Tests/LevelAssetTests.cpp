@@ -1,5 +1,6 @@
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Assets/MeshCache.h"
+#include "Engine/Core/Project.h"
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Scene/SceneLoader.h"
 #include "Engine/Scene/SceneSaver.h"
@@ -265,53 +266,28 @@ static void TestValidationFailures()
                   d.message.find("rotationDegrees") != std::string::npos;
     Require(legacy.Succeeded() && warned, "an unknown transform key should warn and name rotationDegrees");
 
-    // Shadow distance is a length in metres, so zero and negatives are invalid.
-    const json badShadows = {
+    // Tone mapping, bloom, motion blur and shadows are project settings now: a level that
+    // still carries them loads, with a warning per ignored key.
+    const json stale = {
         { "format", "FoxLevel" },
         { "version", 2 },
-        { "name", "BadShadows" },
-        { "settings", { { "shadows", { { "distance", -1.0f } } } } },
+        { "name", "StaleSettings" },
+        { "settings", {
+            { "shadows", { { "distance", 950.0f } } },
+            { "toneMapping", { { "exposure", 2.0f } } },
+            { "bloom", { { "enabled", false } } },
+            { "motionBlur", { { "samples", 64 } } }
+        } },
         { "entities", json::array() }
     };
-    const auto shadows = LevelAssetLoader::Parse(badShadows, "badShadows");
-    Require(!shadows.Succeeded(), "a negative shadow distance unexpectedly succeeded");
-    Require(HasErrorContaining(shadows, "settings.shadows.distance must be a number greater than 0"),
-            "shadow distance range error was not diagnosed");
-    const json badShutter = {
-        { "format", "FoxLevel" },
-        { "version", 2 },
-        { "name", "BadMotionBlurShutter" },
-        { "settings", { { "motionBlur", { { "shutterAngle", 0.0f } } } } },
-        { "entities", json::array() }
-    };
-    const auto shutterRes = LevelAssetLoader::Parse(badShutter, "badShutter");
-    Require(!shutterRes.Succeeded(), "out-of-range shutterAngle unexpectedly succeeded");
-    Require(HasErrorContaining(shutterRes, "settings.motionBlur.shutterAngle out of range"),
-            "motionBlur.shutterAngle range error was not diagnosed");
-
-    const json badMaxPx = {
-        { "format", "FoxLevel" },
-        { "version", 2 },
-        { "name", "BadMotionBlurMaxPx" },
-        { "settings", { { "motionBlur", { { "maxBlurPixels", 256.0f } } } } },
-        { "entities", json::array() }
-    };
-    const auto maxPxRes = LevelAssetLoader::Parse(badMaxPx, "badMaxPx");
-    Require(!maxPxRes.Succeeded(), "out-of-range maxBlurPixels unexpectedly succeeded");
-    Require(HasErrorContaining(maxPxRes, "settings.motionBlur.maxBlurPixels out of range"),
-            "motionBlur.maxBlurPixels range error was not diagnosed");
-
-    const json badSamples = {
-        { "format", "FoxLevel" },
-        { "version", 2 },
-        { "name", "BadMotionBlurSamples" },
-        { "settings", { { "motionBlur", { { "samples", 64 } } } } },
-        { "entities", json::array() }
-    };
-    const auto samplesRes = LevelAssetLoader::Parse(badSamples, "badSamples");
-    Require(!samplesRes.Succeeded(), "out-of-range motionBlur samples unexpectedly succeeded");
-    Require(HasErrorContaining(samplesRes, "settings.motionBlur.samples out of range"),
-            "motionBlur.samples range error was not diagnosed");
+    const auto staleResult = LevelAssetLoader::Parse(stale, "stale");
+    int ignoredWarnings = 0;
+    for (const auto& d : staleResult.diagnostics)
+        ignoredWarnings += d.severity == LevelDiagnosticSeverity::Warning &&
+                           d.message.find("is ignored") != std::string::npos &&
+                           d.message.find("project.json graphics.") != std::string::npos;
+    Require(staleResult.Succeeded() && ignoredWarnings == 4,
+            "level settings that moved to the project must load with one warning each");
 }
 
 static void TestLegacyConversion()
@@ -447,12 +423,9 @@ static void TestSaveRoundTrip()
                 loaded.physics.floor.min == original.physics.floor.min &&
                 loaded.physics.floor.max == original.physics.floor.max,
                 "round trip: physics changed");
-        Require(loaded.toneMapping.op == original.toneMapping.op &&
-                loaded.toneMapping.exposure == original.toneMapping.exposure,
-                "round trip: tone mapping changed");
-        Require(loaded.bloom.enabled == original.bloom.enabled &&
-                loaded.bloom.threshold == original.bloom.threshold,
-                "round trip: bloom changed");
+        Require(loaded.colorGrading.saturation == original.colorGrading.saturation &&
+                loaded.colorGrading.vignette == original.colorGrading.vignette,
+                "round trip: color grading changed");
         Require(loaded.fog.enabled == original.fog.enabled &&
                 loaded.fog.density == original.fog.density &&
                 loaded.fog.noiseScale == original.fog.noiseScale,
@@ -465,112 +438,173 @@ static void TestSaveRoundTrip()
     }
 }
 
-// Shadow distance survives load -> save -> load, and an unset distance stays
-// out of the saved settings so existing scenes serialize identically.
-static void TestShadowDistanceRoundTrip()
+    desc.colorGrading.saturation = 0.1f;
+            text.find("\"saturation\": 0.1") != std::string::npos &&
+// project.json `graphics`: every setting parses, saves and reads back the same.
+static void TestGraphicsSettingsRoundTrip()
 {
-    const json level = {
-        { "format", "FoxLevel" },
-        { "version", 2 },
-        { "name", "ShadowDistance" },
-        { "settings", { { "shadows", { { "distance", 950.0f } } } } },
-        { "entities", json::array() }
+    using SE::GraphicsSettings;
+    const json graphics = {
+        { "shadows", { { "distance", 950.0f }, { "contactShadows", false } } },
+        { "toneMapping", {
+            { "operator", "Reinhard" }, { "exposure", 1.25f }, { "autoExposure", true },
+            { "minEV100", -2.0f }, { "maxEV100", 18.0f },
+            { "exposureCurve", json::array({ json::array({ 0.0f, -3.0f }), json::array({ 12.0f, 0.0f }) }) },
+            { "adaptSpeedUp", 4.0f }, { "adaptSpeedDown", 1.0f }, { "purkinje", 0.45f } } },
+        { "bloom", { { "enabled", false }, { "threshold", 1.2f }, { "intensity", 0.07f }, { "scatter", 0.55f } } },
+        { "motionBlur", { { "enabled", true }, { "shutterAngle", 240.0f }, { "maxBlurPixels", 48.0f }, { "samples", 16 } } },
+        { "ambientOcclusion", {
+            { "enabled", true }, { "technique", "SSAO" },
+            { "ssao", { { "radius", 0.8f }, { "bias", 0.03f }, { "power", 3.0f } } },
+            { "gtao", { { "radius", 1.5f }, { "slices", 3 }, { "steps", 6 }, { "temporalFrames", 8 } } } } },
+        { "antiAliasing", {
+            { "method", "taa" },
+            { "fsr", { { "quality", "balanced" }, { "sharpen", false }, { "sharpness", 0.6f }, { "velocityFactor", 0.5f } } },
+            { "taa", { { "blendFactor", 0.9f }, { "clampGamma", 1.5f } } },
+            { "fxaa", { { "enabled", true }, { "subpixQuality", 0.5f }, { "edgeThreshold", 0.125f }, { "edgeThresholdMin", 0.0312f } } } } }
     };
-    const auto parsed = LevelAssetLoader::Parse(level, "shadowDistance");
-    Require(parsed.Succeeded(), "shadow distance settings failed to parse");
+    std::vector<std::string> errors;
+    GraphicsSettings parsed;
+    SE::ParseGraphicsSettings(graphics, "graphics", parsed,
+                              [&](const std::string& where, const std::string& message) { errors.push_back(where + ": " + message); });
+    Require(errors.empty(), "valid graphics settings produced errors");
+    Require(parsed.shadows.distance == 950.0f && !parsed.shadows.contactShadows, "graphics: shadows");
+    Require(parsed.toneMapping.op == GraphicsSettings::ToneMapping::Operator::Reinhard &&
+            parsed.toneMapping.exposure == 1.25f && parsed.toneMapping.minEV100 == -2.0f &&
+            parsed.toneMapping.maxEV100 == 18.0f && parsed.toneMapping.exposureCurve.size() == 2 &&
+            parsed.toneMapping.exposureCurve[0][1] == -3.0f && parsed.toneMapping.exposureCurve[1][0] == 12.0f &&
+            parsed.toneMapping.adaptSpeedUp == 4.0f && parsed.toneMapping.purkinje == 0.45f,
+            "graphics: tone mapping");
+    Require(!parsed.bloom.enabled && parsed.bloom.threshold == 1.2f && parsed.bloom.scatter == 0.55f,
+            "graphics: bloom");
+    Require(parsed.motionBlur.enabled && parsed.motionBlur.shutterAngle == 240.0f &&
+            parsed.motionBlur.maxBlurPixels == 48.0f && parsed.motionBlur.samples == 16,
+            "graphics: motion blur");
+    Require(parsed.ambientOcclusion.technique == GraphicsSettings::AmbientOcclusion::Technique::SSAO &&
+            parsed.ambientOcclusion.ssao.radius == 0.8f && parsed.ambientOcclusion.gtao.slices == 3 &&
+            parsed.ambientOcclusion.gtao.temporalFrames == 8 &&
+            parsed.ambientOcclusion.gtao.denoisePasses == GraphicsSettings{}.ambientOcclusion.gtao.denoisePasses,
+            "graphics: ambient occlusion (an omitted key must keep its default)");
+    Require(parsed.antiAliasing.method == GraphicsSettings::AntiAliasing::Method::TAA &&
+            parsed.antiAliasing.fsr.quality == GraphicsSettings::AntiAliasing::FSR::Quality::Balanced &&
+            !parsed.antiAliasing.fsr.sharpen && parsed.antiAliasing.taa.clampGamma == 1.5f &&
+            parsed.antiAliasing.fxaa.enabled && parsed.antiAliasing.fxaa.edgeThresholdMin == 0.0312f,
+            "graphics: anti-aliasing");
 
-    SE::SceneDescriptor descriptor;
-    Require(SE::SceneLoader::BuildDescriptor(parsed.asset, descriptor),
-            "shadow distance descriptor build failed");
-    Require(descriptor.shadows.distance == 950.0f,
-            "shadow distance was not propagated to the descriptor");
+    // Saved floats are in their shortest form and the output reads back to the same settings.
+    const std::string text = SE::GraphicsSettingsToJson(parsed).dump(2);
+    Require(text.find("\"intensity\": 0.07,") != std::string::npos &&
+            text.find("\"edgeThreshold\": 0.125,") != std::string::npos,
+            "graphics floats are not saved in their shortest form");
+    GraphicsSettings reparsed;
+    SE::ParseGraphicsSettings(json::parse(text), "graphics", reparsed,
+                              [&](const std::string& where, const std::string& message) { errors.push_back(where + ": " + message); });
+    Require(errors.empty() && SE::GraphicsSettingsToJson(reparsed).dump(2) == text,
+            "graphics settings did not survive the round trip");
+    Require(SE::GraphicsSettingsToJson(GraphicsSettings{}).dump(2) ==
+            SE::GraphicsSettingsToJson(reparsed = GraphicsSettings{}).dump(2),
+            "default graphics settings serialize differently");
+}
 
-    const std::string text = SE::SceneSaver::ToJson(descriptor);
-    const auto reparsed = LevelAssetLoader::Parse(json::parse(text), "shadowDistance");
-    Require(reparsed.Succeeded(), "saved shadow distance failed validation");
-
-    SE::SceneDescriptor loaded;
-    Require(SE::SceneLoader::BuildDescriptor(reparsed.asset, loaded),
-            "saved shadow distance failed to rebuild a descriptor");
-    Require(loaded.shadows.distance == 950.0f,
-            "shadow distance did not survive the round trip");
-    Require(SE::SceneSaver::ToJson(loaded) == text,
-            "shadow distance serialization is not stable");
-
-    SE::SceneDescriptor unset;
     Require(SE::SceneSaver::ToJson(unset).find("\"shadows\"") == std::string::npos,
             "unset default shadow settings must not be serialized");
-
-    const json noContact = {
-        { "format", "FoxLevel" },
-        { "version", 2 },
-        { "name", "NoContactShadows" },
-        { "settings", { { "shadows", { { "contactShadows", false } } } } },
-        { "entities", json::array() }
-    };
-    const auto ncParsed = LevelAssetLoader::Parse(noContact, "noContactShadows");
-    Require(ncParsed.Succeeded(), "contactShadows=false failed to parse");
-    SE::SceneDescriptor ncDesc;
-    Require(SE::SceneLoader::BuildDescriptor(ncParsed.asset, ncDesc) && !ncDesc.shadows.contactShadows,
-            "contactShadows=false was not propagated to the descriptor");
-    const std::string ncText = SE::SceneSaver::ToJson(ncDesc);
-    const auto ncReparsed = LevelAssetLoader::Parse(json::parse(ncText), "noContactShadows");
-    SE::SceneDescriptor ncLoaded;
-    Require(ncReparsed.Succeeded() && SE::SceneLoader::BuildDescriptor(ncReparsed.asset, ncLoaded) &&
-            !ncLoaded.shadows.contactShadows,
-            "contactShadows=false did not survive the round trip");
-}
-// Motion blur settings survive load -> save -> load, and default disabled
-// motion blur is omitted from saved JSON so existing scenes stay clean.
-static void TestMotionBlurRoundTrip()
+// Bad `graphics` values are reported with the project.json location and never applied.
+static void TestGraphicsSettingsErrors()
 {
-    const json level = {
-        { "format", "FoxLevel" },
-        { "version", 2 },
-        { "name", "MotionBlur" },
-        { "settings", { { "motionBlur", {
-            { "enabled", true },
-            { "shutterAngle", 240.0f },
-            { "maxBlurPixels", 48.0f },
-            { "samples", 16 }
-        } } } },
-        { "entities", json::array() }
+    const auto errorsOf = [](json graphics) {
+        const json project = { { "name", "G" }, { "graphics", std::move(graphics) } };
+        return SE::Project::Parse(project, "project.json").errors;
     };
-    const auto parsed = LevelAssetLoader::Parse(level, "motionBlur");
-    Require(parsed.Succeeded(), "motion blur settings failed to parse");
+    const auto has = [](const std::vector<std::string>& errors, const char* text) {
+        for (const std::string& error : errors)
+            if (error.find(text) != std::string::npos)
+                return true;
+        return false;
+    };
+    Require(errorsOf(json::object()).empty(), "an empty graphics object must be valid");
+    Require(has(errorsOf({ { "shadows", { { "distance", -1.0f } } } }), "graphics.shadows.distance"),
+            "negative shadow distance was not diagnosed");
+    Require(has(errorsOf({ { "motionBlur", { { "shutterAngle", 0.0f } } } }), "graphics.motionBlur.shutterAngle"),
+            "out-of-range shutterAngle was not diagnosed");
+    Require(has(errorsOf({ { "motionBlur", { { "samples", 64 } } } }), "graphics.motionBlur.samples"),
+            "out-of-range motion blur samples were not diagnosed");
+    Require(has(errorsOf({ { "toneMapping", { { "operator", "Filmic" } } } }), "graphics.toneMapping.operator"),
+            "unknown tone-map operator was not diagnosed");
+    Require(has(errorsOf({ { "toneMapping", { { "minEV100", 10.0f }, { "maxEV100", 5.0f } } } }),
+                "minEV100 must not exceed maxEV100"),
+            "inverted EV100 limits were not diagnosed");
+    Require(has(errorsOf({ { "toneMapping", { { "exposureCurve", json::array({ json::array({ 10.0f, 0.0f }),
+                                                                               json::array({ 5.0f, -1.0f }) }) } } } }),
+                "graphics.toneMapping.exposureCurve"),
+            "descending exposureCurve was not diagnosed");
+    Require(has(errorsOf({ { "toneMapping", { { "exposureCurve", json::array() } } } }),
+                "graphics.toneMapping.exposureCurve"),
+            "empty exposureCurve was not diagnosed");
+    Require(has(errorsOf({ { "antiAliasing", { { "method", "msaa" } } } }), "graphics.antiAliasing.method"),
+            "unknown anti-aliasing method was not diagnosed");
+    Require(has(errorsOf({ { "ambientOcclusion", { { "gtao", { { "slices", 9 } } } } } }),
+                "graphics.ambientOcclusion.gtao.slices"),
+            "out-of-range GTAO slices were not diagnosed");
+    Require(has(errorsOf({ { "bloom", { { "glow", 1 } } } }), "graphics.bloom.glow: unknown key"),
+            "unknown graphics key was not diagnosed");
+    Require(has(errorsOf({ { "colorGrading", json::object() } }), "graphics.colorGrading: unknown key"),
+            "colorGrading is a level setting and must be rejected under graphics");
+}
+// motion blur is omitted from saved JSON so existing scenes stay clean.
 
-    SE::SceneDescriptor descriptor;
-    Require(SE::SceneLoader::BuildDescriptor(parsed.asset, descriptor),
-            "motion blur descriptor build failed");
-    Require(descriptor.motionBlur.enabled &&
-            descriptor.motionBlur.shutterAngle == 240.0f &&
-            descriptor.motionBlur.maxBlurPixels == 48.0f &&
-            descriptor.motionBlur.samples == 16,
-            "motion blur fields were not propagated to the descriptor");
+// SaveGraphics rewrites only the `graphics` member: comments, key order and the other
+// members stay, an existing member is replaced and a missing one appended.
+static void TestSaveGraphicsKeepsProjectFile()
+{
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "FoxGraphicsSave";
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "project.json").string();
+    const auto write = [&](const std::string& text) { std::ofstream(path, std::ios::binary | std::ios::trunc) << text; };
+    const auto read = [&]() {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    };
 
-    const std::string text = SE::SceneSaver::ToJson(descriptor);
-    const auto reparsed = LevelAssetLoader::Parse(json::parse(text), "motionBlur");
-    Require(reparsed.Succeeded(), "saved motion blur failed validation");
+    SE::GraphicsSettings graphics;
+    graphics.bloom.enabled = false;
+    graphics.shadows.distance = 600.0f;
+    std::string error;
 
-    SE::SceneDescriptor loaded;
-    Require(SE::SceneLoader::BuildDescriptor(reparsed.asset, loaded),
-            "saved motion blur failed to rebuild a descriptor");
-    Require(loaded.motionBlur.enabled &&
-            loaded.motionBlur.shutterAngle == 240.0f &&
-            loaded.motionBlur.maxBlurPixels == 48.0f &&
-            loaded.motionBlur.samples == 16,
-            "motion blur did not survive the round trip");
-    Require(SE::SceneSaver::ToJson(loaded) == text,
-            "motion blur serialization is not stable");
+    // No graphics member yet: appended after the last one, comments kept.
+    write("// game\n{\n  \"name\": \"G\", // title\n  \"input\": { \"jump\": [\"Space\"] }\n}\n");
+    Require(SE::Project::SaveGraphics(path, graphics, error), "SaveGraphics failed on a commented project file");
+    std::string text = read();
+    Require(text.find("// game") == 0 && text.find("// title") != std::string::npos &&
+            text.find("{ \"jump\": [\"Space\"] }") != std::string::npos,
+            "SaveGraphics changed parts of the project file it must not touch");
+    auto loaded = SE::Project::Parse(json::parse(text, nullptr, true, true), "project.json");
+    Require(loaded.Succeeded() && !loaded.project.graphics.bloom.enabled &&
+            loaded.project.graphics.shadows.distance == 600.0f && loaded.project.name == "G",
+            "saved graphics did not load back");
 
-    SE::SceneDescriptor nonDefaultDisabled;
-    nonDefaultDisabled.motionBlur.shutterAngle = 90.0f;
-    Require(SE::SceneSaver::ToJson(nonDefaultDisabled).find("\"motionBlur\"") != std::string::npos,
-            "non-default disabled motion blur must be serialized");
+    // An existing member is replaced in place, even when it is not the last one.
+    graphics.shadows.distance = 750.0f;
+    write("{\n  \"graphics\": { \"bloom\": { \"enabled\": true } },\n  \"name\": \"G\"\n}\n");
+    Require(SE::Project::SaveGraphics(path, graphics, error), "SaveGraphics failed replacing graphics");
+    text = read();
+    loaded = SE::Project::Parse(json::parse(text), "project.json");
+    Require(loaded.Succeeded() && loaded.project.graphics.shadows.distance == 750.0f &&
+            !loaded.project.graphics.bloom.enabled && text.find("\"name\": \"G\"") != std::string::npos &&
+            text.find("\"graphics\"") == text.rfind("\"graphics\""),
+            "SaveGraphics did not replace the existing graphics member");
 
-    SE::SceneDescriptor unset;
+    // Saving twice is stable.
+    Require(SE::Project::SaveGraphics(path, graphics, error) && read() == text,
+            "SaveGraphics is not idempotent");
+
     Require(SE::SceneSaver::ToJson(unset).find("\"motionBlur\"") == std::string::npos,
             "default disabled motion blur must not be serialized");
+    // An empty object gets the member too.
+    write("{}");
+    Require(SE::Project::SaveGraphics(path, graphics, error) &&
+            SE::Project::Parse(json::parse(read()), "project.json").project.graphics.shadows.distance == 750.0f,
+            "SaveGraphics failed on an empty project object");
+    std::filesystem::remove_all(dir);
 }
 
 // settings.reflectionProbes parses, round-trips through the saver, and rejects
@@ -649,6 +683,7 @@ static void TestReflectionProbeSchema()
 }
 
 // Low-light environment and tone-mapping fields round-trip cleanly and omit defaults.
+// Low-light environment fields round-trip cleanly and are always written.
 static void TestLowLightEnvironmentSchema()
 {
     const json level = {
@@ -662,17 +697,6 @@ static void TestLowLightEnvironmentSchema()
                 { "skyIntensity", 0.04f },
                 { "skyRotation", 135.0f },
                 { "skyTurbidity", 1.8f }
-            } },
-            { "toneMapping", {
-                { "operator", "ACES" },
-                { "exposure", 1.25f },
-                { "autoExposure", true },
-                { "minEV100", -2.0f },
-                { "maxEV100", 18.0f },
-                { "exposureCurve", json::array({ json::array({ 0.0f, -3.0f }), json::array({ 12.0f, 0.0f }) }) },
-                { "adaptSpeedUp", 4.0f },
-                { "adaptSpeedDown", 1.0f },
-                { "purkinje", 0.45f }
             } }
         } },
         { "entities", json::array() }
@@ -687,15 +711,6 @@ static void TestLowLightEnvironmentSchema()
         Require(std::fabs(d.skyIntensity - 0.04f) < 1e-5f, msg);
         Require(std::fabs(d.skyRotation - 135.0f) < 1e-5f, msg);
         Require(std::fabs(d.skyTurbidity - 1.8f) < 1e-5f, msg);
-        Require(d.toneMapping.autoExposure, msg);
-        Require(std::fabs(d.toneMapping.minEV100 + 2.0f) < 1e-5f, msg);
-        Require(std::fabs(d.toneMapping.maxEV100 - 18.0f) < 1e-5f, msg);
-        Require(d.toneMapping.exposureCurve.size() == 2 &&
-                d.toneMapping.exposureCurve[0][0] == 0.0f && d.toneMapping.exposureCurve[0][1] == -3.0f &&
-                d.toneMapping.exposureCurve[1][0] == 12.0f && d.toneMapping.exposureCurve[1][1] == 0.0f, msg);
-        Require(std::fabs(d.toneMapping.adaptSpeedUp - 4.0f) < 1e-5f, msg);
-        Require(std::fabs(d.toneMapping.adaptSpeedDown - 1.0f) < 1e-5f, msg);
-        Require(std::fabs(d.toneMapping.purkinje - 0.45f) < 1e-5f, msg);
     };
     check(desc, "night environment settings did not parse");
     const std::string text = SE::SceneSaver::ToJson(desc);
@@ -716,30 +731,11 @@ static void TestLowLightEnvironmentSchema()
             "default autoExposure must not be serialized");
     Require(defaultText.find("\"purkinje\"") == std::string::npos,
             "default purkinje must not be serialized");
-
-    SE::SceneDescriptor manual;
-    manual.toneMapping.autoExposure = false;
-    const auto manualParsed = LevelAssetLoader::Parse(json::parse(SE::SceneSaver::ToJson(manual)), "manual");
-    Require(manualParsed.Succeeded(), "saved manual exposure failed to reparse");
-    SE::SceneDescriptor manualLoaded;
-    Require(SE::SceneLoader::BuildDescriptor(manualParsed.asset, manualLoaded),
-            "saved manual exposure failed to rebuild descriptor");
-    Require(!manualLoaded.toneMapping.autoExposure, "manual exposure did not survive round trip");
-
-    const auto curveLevel = [](json curve) {
-        return json{ { "format", "FoxLevel" }, { "version", 2 }, { "name", "Curve" },
-                     { "settings", { { "toneMapping", { { "exposureCurve", std::move(curve) } } } } },
-                     { "entities", json::array() } };
-    };
-    Require(!LevelAssetLoader::Parse(curveLevel(json::array({ json::array({ 10.0f, 0.0f }),
-                                                              json::array({ 5.0f, -1.0f }) })),
-                                     "descendingCurve").Succeeded(),
-            "descending exposureCurve unexpectedly succeeded");
-    Require(!LevelAssetLoader::Parse(curveLevel(json::array({ json::array({ 10.0f }) })),
-                                     "shortPoint").Succeeded(),
-            "exposureCurve point without compensation unexpectedly succeeded");
-    Require(!LevelAssetLoader::Parse(curveLevel(json::array()), "emptyCurve").Succeeded(),
-            "empty exposureCurve unexpectedly succeeded");
+    Require(defaultText.find("\"toneMapping\"") == std::string::npos &&
+            defaultText.find("\"bloom\"") == std::string::npos &&
+            defaultText.find("\"motionBlur\"") == std::string::npos &&
+            defaultText.find("\"shadows\"") == std::string::npos,
+            "project-wide graphics settings must not be saved with a level");
 
     const json badSky = {
         { "format", "FoxLevel" },
@@ -2221,8 +2217,9 @@ static void RunTests()
     TestLegacyConversion();
     TestRepositoryScenes();
     TestSaveRoundTrip();
-    TestShadowDistanceRoundTrip();
-    TestMotionBlurRoundTrip();
+    TestGraphicsSettingsRoundTrip();
+    TestGraphicsSettingsErrors();
+    TestSaveGraphicsKeepsProjectFile();
     TestReflectionProbeSchema();
     TestLowLightEnvironmentSchema();
     TestBistroRuntimeDescriptor();

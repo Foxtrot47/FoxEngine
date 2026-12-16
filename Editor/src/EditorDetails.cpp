@@ -380,11 +380,11 @@ bool DrawActorPartDetails(SE::SceneRuntime& scene, int index, int partIndex, Scr
 
 void DrawSelectionDetails(SE::SceneRuntime& scene, const Selection& sel,
                           SE::AssetManager& assets, ID3D11Device* device,
-                          SE::ShaderLibrary& shaders, uint32_t outWidth, uint32_t outHeight)
+                          SE::ShaderLibrary& shaders)
 {
     switch (sel.kind)
     {
-    case Kind::World:           DrawWorldProps(scene, outWidth, outHeight); break;
+    case Kind::World:           DrawWorldProps(scene); break;
     case Kind::Camera:          DrawCameraDetails(scene); break;
     case Kind::Sun:             DrawSunProps(scene); break;
     case Kind::SpotLight:       DrawSpotLightProps(scene, sel.index); break;
@@ -413,8 +413,7 @@ void ApplyPendingActorRebuild(SE::SceneRuntime& scene)
 
 void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
                       SE::AssetManager& assets, ID3D11Device* device,
-                      SE::ShaderLibrary& shaders, uint32_t outWidth, uint32_t outHeight,
-                      ScriptCatalog& scripts, bool playing)
+                      SE::ShaderLibrary& shaders, ScriptCatalog& scripts, bool playing)
 {
     ImGui::Begin("Details");
     if (!scene.HasScene())
@@ -443,6 +442,8 @@ void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& und
     DrawSearchBox();
     if (playing)
         ImGui::TextColored(k_playColor, ICON_MD_PLAY_ARROW "  Playing: stop (F5) to edit");
+            Widgets::Tooltip("Copies the color grading and fog settings now in effect to the level\n"
+                             "being edited. Without it Stop restores the values from before Play.");
     ImGui::Spacing();
 
     ImGui::BeginChild("##properties", { 0.0f, 0.0f }, ImGuiChildFlags_None);
@@ -450,7 +451,7 @@ void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& und
         ImGui::BeginDisabled();
     s_propertyUndo.Begin(scene, primary);
     PG::Begin("details", &s_detailsFilter);
-    DrawSelectionDetails(scene, primary, assets, device, shaders, outWidth, outHeight);
+    DrawSelectionDetails(scene, primary, assets, device, shaders);
     if (primary.kind == Kind::Actor && DrawActorDetails(scene, primary.index, scripts))
         s_propertyUndo.MarkEdited();
     else if (primary.kind == Kind::ActorPart &&

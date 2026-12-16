@@ -46,5 +46,73 @@
   "window": {
     "width": 1280,
     "height": 720
+  },
+  "graphics": {
+    "shadows": {
+      "distance": 1000.0,
+      "contactShadows": true
+    },
+    "toneMapping": {
+      "operator": "ACES",
+      "exposure": 1.0,
+      "autoExposure": true,
+      "minEV100": -2.5,
+      "maxEV100": 14.0,
+      "adaptSpeedUp": 3.0,
+      "adaptSpeedDown": 1.5,
+      "purkinje": 0.6
+    },
+    "bloom": {
+      "enabled": false,
+      "threshold": 1.0,
+      "intensity": 0.01,
+      "scatter": 0.9
+    },
+    "motionBlur": {
+      "enabled": false,
+      "shutterAngle": 180.0,
+      "maxBlurPixels": 32.0,
+      "samples": 12
+    },
+    "ambientOcclusion": {
+      "enabled": true,
+      "technique": "GTAO",
+      "ssao": {
+        "radius": 0.5,
+        "bias": 0.025,
+        "power": 2.0
+      },
+      "gtao": {
+        "radius": 0.75,
+        "falloff": 0.6,
+        "power": 1.5,
+        "slices": 2,
+        "steps": 4,
+        "thinOccluder": 0.0,
+        "temporalFrames": 24,
+        "denoisePasses": 1,
+        "directLightAO": 0.5,
+        "bounceAlbedo": 0.4
+      }
+    },
+    "antiAliasing": {
+      "method": "fsr",
+      "fsr": {
+        "quality": "native",
+        "sharpen": true,
+        "sharpness": 0.4,
+        "velocityFactor": 0.0
+      },
+      "taa": {
+        "blendFactor": 0.93,
+        "clampGamma": 1.25
+      },
+      "fxaa": {
+        "enabled": false,
+        "subpixQuality": 0.75,
+        "edgeThreshold": 0.166,
+        "edgeThresholdMin": 0.0833
+      }
+    }
   }
 }

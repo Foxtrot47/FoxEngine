@@ -1,5 +1,6 @@
 #include "Engine/Core/Project.h"
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -160,6 +161,12 @@ struct Parser
         }
     }
 
+    void Graphics(const json& value)
+    {
+        ParseGraphicsSettings(value, "graphics", result.project.graphics,
+            [this](const std::string& where, const std::string& message) { Error(where, message); });
+    }
+
     void Root(const json& root)
     {
         if (!root.is_object())
@@ -185,6 +192,8 @@ struct Parser
                 Input(value);
             else if (key == "window")
                 Window(value);
+            else if (key == "graphics")
+                Graphics(value);
             else if (key == "published")
             {
                 if (!value.is_boolean())
@@ -193,10 +202,81 @@ struct Parser
                     project.published = value.get<bool>();
             }
             else
-                Error(key, "unknown key (allowed: name, startupScene, scenes, autoload, input, window, published)");
+                Error(key, "unknown key (allowed: name, startupScene, scenes, autoload, input, window, graphics, published)");
         }
         if (project.window.title.empty())
             project.window.title = project.name;
+    }
+};
+
+// Scanner over JSON text that may hold // and /* */ comments, just enough to find the
+// extent of the members of the top-level object.
+struct JsonText
+{
+    const std::string& text;
+    size_t pos = 0;
+
+    void SkipTrivia()
+    {
+        while (pos < text.size())
+        {
+            if (std::isspace(static_cast<unsigned char>(text[pos])))
+                ++pos;
+            else if (text.compare(pos, 2, "//") == 0)
+                pos = (std::min)(text.find('\n', pos), text.size());
+            else if (text.compare(pos, 2, "/*") == 0)
+                pos = (std::min)(text.find("*/", pos + 2), text.size() - 2) + 2;
+            else
+                break;
+        }
+    }
+
+    // pos is on the opening quote; returns the raw text between the quotes.
+    std::string String()
+    {
+        const size_t begin = ++pos;
+        while (pos < text.size() && text[pos] != '"')
+            pos += text[pos] == '\\' ? 2 : 1;
+        const std::string value = text.substr(begin, pos - begin);
+        ++pos;
+        return value;
+    }
+
+    void Value()
+    {
+        SkipTrivia();
+        if (pos >= text.size())
+            return;
+        if (text[pos] == '"')
+        {
+            String();
+            return;
+        }
+        if (text[pos] == '{' || text[pos] == '[')
+        {
+            int depth = 0;
+            while (pos < text.size())
+            {
+                const char c = text[pos];
+                if (c == '"')
+                    String();
+                else if (text.compare(pos, 2, "//") == 0 || text.compare(pos, 2, "/*") == 0)
+                    SkipTrivia();
+                else
+                {
+                    ++pos;
+                    if (c == '{' || c == '[')
+                        ++depth;
+                    else if ((c == '}' || c == ']') && --depth == 0)
+                        return;
+                }
+            }
+            return;
+        }
+        while (pos < text.size() && !std::isspace(static_cast<unsigned char>(text[pos])) &&
+               text[pos] != ',' && text[pos] != '}' && text[pos] != ']' && text.compare(pos, 2, "//") != 0 &&
+               text.compare(pos, 2, "/*") != 0)
+            ++pos;
     }
 };
 
@@ -232,6 +312,113 @@ ProjectLoadResult Project::Load(const std::string& path)
         result.errors.push_back(path + ": invalid JSON: " + error.what());
         return result;
     }
+}
+
+bool Project::SaveGraphics(const std::string& path, const GraphicsSettings& graphics, std::string& error)
+{
+    std::string text;
+    {
+        std::ifstream file(path, std::ios::binary);
+        if (!file.is_open())
+        {
+            error = path + ": cannot open the project file";
+            return false;
+        }
+        std::stringstream buffer;
+        buffer << file.rdbuf();
+        text = buffer.str();
+    }
+
+    const bool crlf = text.find("\r\n") != std::string::npos;
+    std::string block = GraphicsSettingsToJson(graphics).dump(2);
+    // Members of the top-level object are indented by two spaces.
+    for (size_t at = block.find('\n'); at != std::string::npos; at = block.find('\n', at + 3))
+        block.replace(at, 1, "\n  ");
+    if (crlf)
+        for (size_t at = block.find('\n'); at != std::string::npos; at = block.find('\n', at + 2))
+            block.insert(at, "\r");
+
+    JsonText scan{ text };
+    scan.SkipTrivia();
+    if (scan.pos >= text.size() || text[scan.pos] != '{')
+    {
+        error = path + ": the project file must contain a JSON object";
+        return false;
+    }
+    ++scan.pos;
+    size_t graphicsBegin = std::string::npos, graphicsEnd = 0;
+    size_t lastMemberEnd = std::string::npos;
+    while (true)
+    {
+        scan.SkipTrivia();
+        if (scan.pos >= text.size() || text[scan.pos] == '}')
+            break;
+        if (text[scan.pos] == ',')
+        {
+            ++scan.pos;
+            continue;
+        }
+        if (text[scan.pos] != '"')
+        {
+            error = path + ": cannot locate the members of the project file";
+            return false;
+        }
+        const std::string key = scan.String();
+        scan.SkipTrivia();
+        if (scan.pos >= text.size() || text[scan.pos] != ':')
+        {
+            error = path + ": cannot locate the members of the project file";
+            return false;
+        }
+        ++scan.pos;
+        scan.SkipTrivia();
+        const size_t valueBegin = scan.pos;
+        scan.Value();
+        lastMemberEnd = scan.pos;
+        if (key == "graphics")
+        {
+            graphicsBegin = valueBegin;
+            graphicsEnd = scan.pos;
+        }
+    }
+
+    const std::string newline = crlf ? "\r\n" : "\n";
+    if (graphicsBegin != std::string::npos)
+        text.replace(graphicsBegin, graphicsEnd - graphicsBegin, block);
+    else if (lastMemberEnd != std::string::npos)
+        text.insert(lastMemberEnd, "," + newline + "  \"graphics\": " + block);
+    else
+        text.insert(text.find('{') + 1, newline + "  \"graphics\": " + block + newline);
+
+    try
+    {
+        (void)json::parse(text, nullptr, /*allow_exceptions*/ true, /*ignore_comments*/ true);
+    }
+    catch (const json::parse_error& parseError)
+    {
+        error = path + ": the rewritten project file would be invalid JSON (" + parseError.what() + "); not saved";
+        return false;
+    }
+
+    const std::string temp = path + ".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        out << text;
+        if (!out)
+        {
+            error = temp + ": cannot write";
+            return false;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(temp, path, ec);
+    if (ec)
+    {
+        std::filesystem::remove(temp, ec);
+        error = path + ": cannot replace the project file";
+        return false;
+    }
+    return true;
 }
 
 std::vector<std::string> Project::SceneList(const ProjectSettings& project)

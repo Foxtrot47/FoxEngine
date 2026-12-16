@@ -52,13 +52,6 @@ struct SceneDescriptor
     float skyRotation  = 0.0f;
     float skyTurbidity = 1.0f;
 
-    // Range of the cascaded shadow maps in metres; 0 keeps the camera far plane.
-    struct ShadowsDesc {
-        float distance = 0.0f;
-        bool  contactShadows = true;
-    };
-    ShadowsDesc shadows;
-
     // Point lights
     using PointLightDesc = LevelPointLightDefinition;
     std::vector<PointLightDesc> pointLights;
@@ -77,22 +70,9 @@ struct SceneDescriptor
     };
     PhysicsDesc physics;
 
-    // Tone mapping
-    struct ToneMappingDesc {
-        int   op             = 1; // 0=Reinhard, 1=ACES
-        float exposure       = 1.0f;
-        bool  autoExposure   = true;  // false: `exposure` is an absolute multiplier
-        float minEV100       = -5.0f;  // auto-exposure adaptation limits
-        float maxEV100       = 20.0f;
-        // Compensation curve (EV100, EV) points, ascending; empty = engine default.
-        std::vector<std::array<float, 2>> exposureCurve;
-        float adaptSpeedUp   = 3.0f;
-        float adaptSpeedDown = 1.5f;
-        float purkinje       = 0.6f;
-    };
-    ToneMappingDesc toneMapping;
+    // Tone mapping, bloom, motion blur, shadows, ambient occlusion and anti-aliasing
+    // are project-wide (GraphicsSettings in project.json), not part of a level.
 
-    // Bloom
     struct ColorGradingDesc {
         float temperature     = 0.0f; // -1 cool .. +1 warm
         float tint            = 0.0f; // -1 magenta .. +1 green
@@ -102,14 +82,6 @@ struct SceneDescriptor
         float vignetteFeather = 0.5f;
     };
     ColorGradingDesc colorGrading;
-
-    struct BloomDesc {
-        bool  enabled   = true;
-        float threshold = 1.0f;
-        float intensity = 0.1f;
-        float scatter   = 0.7f;
-    };
-    BloomDesc bloom;
 
     // Volumetric fog
     struct FogDesc {
@@ -130,13 +102,6 @@ struct SceneDescriptor
         float distanceDensity   = 0.0f;
     };
     FogDesc fog;
-    struct MotionBlurDesc {
-        bool  enabled       = false;
-        float shutterAngle  = 180.0f;
-        float maxBlurPixels = 32.0f;
-        int   samples       = 12;
-    };
-    MotionBlurDesc motionBlur;
     // Box-projected reflection probes (settings.reflectionProbes); the first 8 are used.
     struct ReflectionProbeDesc {
         std::array<float, 3> position = { 0.0f, 0.0f, 0.0f };

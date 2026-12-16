@@ -676,8 +676,7 @@ def read_probes(instances, raw):
 
 # --------------------------------------------------------------------------- scene
 
-def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, floor_top,
-                shadow_distance=None, probes=None):
+def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, floor_top, probes=None):
     forward = np.array([math.sin(math.radians(yaw)), 0.0, math.cos(math.radians(yaw))])
     eye = pole - forward * 8.0 + [0.0, 2.5, 0.0]
     entities = [
@@ -713,14 +712,9 @@ def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, flo
                 "characterSpawn": rounded(pole + [0.0, 1.0, 0.0], 3),
                 "gravity": True,
             },
-            "toneMapping": {"operator": "ACES", "exposure": 1.0},
-            "bloom": {"enabled": True, "threshold": 1.0, "intensity": 0.12, "scatter": 0.6},
-            "motionBlur": {"enabled": True},
         },
         "entities": entities,
     }
-    if shadow_distance is not None:
-        level["settings"]["shadows"] = {"distance": shadow_distance}
     if probes:
         level["settings"]["reflectionProbes"] = probes
     path.write_text(json.dumps(level, indent=2, allow_nan=False) + "\n", encoding="ascii",
@@ -804,9 +798,11 @@ def main():
     everything = np.concatenate([g.pos for g in gmts.values()])
     write_scene(args.scene, args.name, mesh_entries, pole, yaw, everything.min(axis=0),
                 everything.max(axis=0), float(positions[:, 1].min()) - 40.0,
-                shadow_distance, probes)
-
+                probes)
     print(f"Output: {args.out}  scene: {args.scene}")
+    if shadow_distance is not None:
+        print(f"  the track's shadow range is {shadow_distance:g} m: shadows, tone mapping, bloom and motion "
+              "blur are project-wide now (Project Settings); set the shadow distance there")
     print("Triangles: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
     print(f"  {len(mesh_entries)} meshes, {len(builder.cache)} materials, {len(textures.written)} textures")
     print(f"  {len(probes)} reflection probes, {camera_facing} camera-facing, {fixed} fixed")

@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 #include <nlohmann/json_fwd.hpp>
+#include "Engine/Core/GraphicsSettings.h"
 
 namespace SE {
 
@@ -25,6 +26,7 @@ struct ProjectSettings
     // Input actions for fox.input.action_*: action -> key names ("W", "Gamepad.A").
     std::vector<std::pair<std::string, std::vector<std::string>>> inputActions;
     ProjectWindowSettings window;
+    GraphicsSettings graphics;                // project-wide rendering settings (shadows, post-processing, anti-aliasing)
     bool published = false;                   // set by `FoxProject publish`
 };
 
@@ -47,6 +49,10 @@ public:
     // missing scene/script files are errors.
     static ProjectLoadResult Load(const std::string& path = k_fileName);
     static ProjectLoadResult Parse(const nlohmann::json& root, const std::string& sourceName = k_fileName);
+
+    // Writes `graphics` as the `graphics` key of the project file at `path`, leaving
+    // the rest of the file (comments, formatting, key order) untouched.
+    static bool SaveGraphics(const std::string& path, const GraphicsSettings& graphics, std::string& error);
 
     // The scenes a published build contains: project.scenes, or every scene
     // in Assets/Scenes when the list is empty. Includes startupScene.

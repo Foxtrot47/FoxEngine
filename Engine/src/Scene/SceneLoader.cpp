@@ -70,8 +70,7 @@ static json BuildSettingsJson(const LevelAsset& asset)
             if (environment.contains(field))
                 root[field] = environment[field];
     }
-    for (const char* field : { "physics", "toneMapping", "colorGrading", "bloom", "fog", "shadows", "motionBlur",
-                               "reflectionProbes" })
+    for (const char* field : { "physics", "colorGrading", "fog", "reflectionProbes" })
         if (asset.settings.contains(field))
             root[field] = asset.settings[field];
 
@@ -256,27 +255,6 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
         if (p.contains("gravity"))    out.physics.gravity    = p["gravity"].get<bool>();
     }
 
-    // Tone mapping
-    if (root.contains("toneMapping"))
-    {
-        auto& tm = root["toneMapping"];
-        if (tm.contains("operator"))
-        {
-            std::string op = tm["operator"].get<std::string>();
-            out.toneMapping.op = (op == "Reinhard") ? 0 : 1;
-        }
-        if (tm.contains("exposure"))       out.toneMapping.exposure       = tm["exposure"].get<float>();
-        if (tm.contains("autoExposure"))   out.toneMapping.autoExposure   = tm["autoExposure"].get<bool>();
-        if (tm.contains("minEV100"))       out.toneMapping.minEV100       = tm["minEV100"].get<float>();
-        if (tm.contains("maxEV100"))       out.toneMapping.maxEV100       = tm["maxEV100"].get<float>();
-        if (tm.contains("exposureCurve"))
-            for (const auto& point : tm["exposureCurve"])
-                out.toneMapping.exposureCurve.push_back({ point[0].get<float>(), point[1].get<float>() });
-        if (tm.contains("adaptSpeedUp"))   out.toneMapping.adaptSpeedUp   = tm["adaptSpeedUp"].get<float>();
-        if (tm.contains("adaptSpeedDown")) out.toneMapping.adaptSpeedDown = tm["adaptSpeedDown"].get<float>();
-        if (tm.contains("purkinje"))       out.toneMapping.purkinje       = tm["purkinje"].get<float>();
-    }
-
     // Color grading
     if (root.contains("colorGrading"))
     {
@@ -287,16 +265,6 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
         if (cg.contains("contrast"))        out.colorGrading.contrast        = cg["contrast"].get<float>();
         if (cg.contains("vignette"))        out.colorGrading.vignette        = cg["vignette"].get<float>();
         if (cg.contains("vignetteFeather")) out.colorGrading.vignetteFeather = cg["vignetteFeather"].get<float>();
-    }
-
-    // Bloom
-    if (root.contains("bloom"))
-    {
-        auto& b = root["bloom"];
-        if (b.contains("enabled"))   out.bloom.enabled   = b["enabled"].get<bool>();
-        if (b.contains("threshold")) out.bloom.threshold = b["threshold"].get<float>();
-        if (b.contains("intensity")) out.bloom.intensity = b["intensity"].get<float>();
-        if (b.contains("scatter"))   out.bloom.scatter   = b["scatter"].get<float>();
     }
 
     if (root.contains("fog"))
@@ -320,22 +288,6 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
         if (f.contains("distanceDensity"))   out.fog.distanceDensity   = f["distanceDensity"].get<float>();
     }
 
-    // Shadows
-    if (root.contains("shadows"))
-    {
-        auto& s = root["shadows"];
-        if (s.contains("distance"))       out.shadows.distance       = s["distance"].get<float>();
-        if (s.contains("contactShadows")) out.shadows.contactShadows = s["contactShadows"].get<bool>();
-    }
-    // Motion blur
-    if (root.contains("motionBlur"))
-    {
-        auto& mb = root["motionBlur"];
-        if (mb.contains("enabled"))       out.motionBlur.enabled       = mb["enabled"].get<bool>();
-        if (mb.contains("shutterAngle"))  out.motionBlur.shutterAngle  = mb["shutterAngle"].get<float>();
-        if (mb.contains("maxBlurPixels")) out.motionBlur.maxBlurPixels = mb["maxBlurPixels"].get<float>();
-        if (mb.contains("samples"))       out.motionBlur.samples       = mb["samples"].get<int>();
-    }
     // Reflection probes (validated by LevelAssetLoader)
     if (root.contains("reflectionProbes") && root["reflectionProbes"].is_array())
     {

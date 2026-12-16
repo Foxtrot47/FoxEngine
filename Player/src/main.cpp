@@ -163,6 +163,7 @@ public:
             return false;
 
         m_startupScene = startupScene;
+        m_scene.graphics = project.graphics;
         m_scene.RequestSceneLoad(startupScene);
         SE_LOG_INFO("Player: running '%s' from %s", project.name.c_str(), startupScene.c_str());
         return true;
