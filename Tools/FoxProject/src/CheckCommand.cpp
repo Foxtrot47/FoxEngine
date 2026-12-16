@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <set>
 #include <nlohmann/json.hpp>
@@ -204,6 +205,46 @@ std::vector<std::string> ScenesToCheck(const SE::ProjectSettings& project)
     return { scenes.begin(), scenes.end() };
 }
 
+using ErrorSink = std::function<void(const std::string& where, const std::string& message)>;
+
+// Checks overrides of the properties a script or actor class declares.
+void CheckPropertyOverrides(const std::string& path, const SE::ScriptDescription& description,
+                            const json& overrides, const std::string& base,
+                            const std::set<uint64_t>& entityIds, const ErrorSink& error,
+                            std::set<std::string>& referencedScenes, std::set<std::string>& referencedFiles)
+{
+    if (!overrides.is_object())
+    {
+        error(base, "expected an object");
+        return;
+    }
+    for (const auto& item : overrides.items())
+    {
+        const std::string& key = item.key();
+        const json& value = item.value();
+        const std::string where = base + "/" + key;
+        const auto property = std::find_if(description.properties.begin(), description.properties.end(),
+            [&](const SE::ScriptPropertyInfo& info) { return info.name == key; });
+        if (property == description.properties.end())
+        {
+            std::vector<std::string> names;
+            for (const SE::ScriptPropertyInfo& info : description.properties)
+                names.push_back(info.name);
+            error(where, "'" + path + "' declares no property '" + key + "'" +
+                         (names.empty() ? std::string(" (it declares none)")
+                                        : " (declared: " + Join(names, ", ") + ")"));
+            continue;
+        }
+        const std::string problem = ValidatePropertyValue(*property, value, entityIds);
+        if (!problem.empty())
+            error(where, problem);
+        else if (property->type == "scene" && value.is_string() && !value.get<std::string>().empty())
+            referencedScenes.insert(NormalizePath(value.get<std::string>()));
+        else if (property->type == "file" && value.is_string() && !value.get<std::string>().empty())
+            referencedFiles.insert(NormalizePath(value.get<std::string>()));
+    }
+}
+
 void CheckEntityBehaviour(const SceneCheck& scene, ScriptChecker& checker, CheckReport& report,
                           std::set<std::string>& referencedScenes,
                           std::set<std::string>& referencedFiles)
@@ -217,39 +258,10 @@ void CheckEntityBehaviour(const SceneCheck& scene, ScriptChecker& checker, Check
     for (const SE::LevelEntityDefinition& entity : scene.result.asset.entities)
         entityIds.insert(entity.id);
 
-    // Overrides of the properties a script or actor class declares.
     const auto checkProperties = [&](const std::string& path, const SE::ScriptDescription& description,
                                      const json& overrides, const std::string& base) {
-        if (!overrides.is_object())
-        {
-            error(base, "expected an object");
-            return;
-        }
-        for (const auto& item : overrides.items())
-        {
-            const std::string& key = item.key();
-            const json& value = item.value();
-            const std::string where = base + "/" + key;
-            const auto property = std::find_if(description.properties.begin(), description.properties.end(),
-                [&](const SE::ScriptPropertyInfo& info) { return info.name == key; });
-            if (property == description.properties.end())
-            {
-                std::vector<std::string> names;
-                for (const SE::ScriptPropertyInfo& info : description.properties)
-                    names.push_back(info.name);
-                error(where, "'" + path + "' declares no property '" + key + "'" +
-                             (names.empty() ? std::string(" (it declares none)")
-                                            : " (declared: " + Join(names, ", ") + ")"));
-                continue;
-            }
-            const std::string problem = ValidatePropertyValue(*property, value, entityIds);
-            if (!problem.empty())
-                error(where, problem);
-            else if (property->type == "scene" && value.is_string() && !value.get<std::string>().empty())
-                referencedScenes.insert(NormalizePath(value.get<std::string>()));
-            else if (property->type == "file" && value.is_string() && !value.get<std::string>().empty())
-                referencedFiles.insert(NormalizePath(value.get<std::string>()));
-        }
+        CheckPropertyOverrides(path, description, overrides, base, entityIds, error,
+                               referencedScenes, referencedFiles);
     };
 
     // Loads a referenced class; nullptr (after reporting) when it is unusable.
@@ -330,7 +342,9 @@ CheckReport RunCheck(ToolContext& context)
     // Scenes are parsed first: their entity scripts decide whether a script is
     // validated as a component (Describe) or as a plain module (require).
     std::vector<SceneCheck> scenes;
-    std::set<std::string> components(project.project.autoloads.begin(), project.project.autoloads.end());
+    std::set<std::string> components;
+    for (const SE::ProjectAutoload& autoload : project.project.autoloads)
+        components.insert(autoload.script);
     for (const std::string& path : ScenesToCheck(project.project))
     {
         SceneCheck scene;
@@ -389,6 +403,28 @@ CheckReport RunCheck(ToolContext& context)
     // (c) scenes
     std::set<std::string> referencedScenes;
     std::set<std::string> referencedFiles;
+    if (scriptsRunning)
+    {
+        for (size_t i = 0; i < project.project.autoloads.size(); ++i)
+        {
+            const SE::ProjectAutoload& autoload = project.project.autoloads[i];
+            if (autoload.properties.empty() || !IsRegularFile(autoload.script))
+                continue;
+            const SE::ScriptDescription& description = checker.Describe(autoload.script);
+            if (!description.ok)
+                continue;   // reported above
+            const std::string base = "autoload[" + std::to_string(i + 1) + "].properties";
+            const auto error = [&](const std::string& where, const std::string& message) {
+                PrintDiagnostic(Severity::Error, SE::Project::k_fileName, where + ": " + message);
+                ++report.errors;
+            };
+            if (description.actor)
+                error(base, "'" + autoload.script + "' is an actor class (fox.actor); autoloads take fox.script classes");
+            else
+                CheckPropertyOverrides(autoload.script, description, autoload.properties, base, {}, error,
+                                       referencedScenes, referencedFiles);
+        }
+    }
     for (const SceneCheck& scene : scenes)
     {
         if (!scene.exists)

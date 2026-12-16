@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
+#include "Engine/Core/Project.h"
 #include "Engine/Scene/ActorTypes.h"
 
 namespace SE {
@@ -108,9 +109,10 @@ public:
     ScriptSystem& operator=(const ScriptSystem&) = delete;
 
     // Creates a fresh VM (sandbox, bindings, runtime prelude) and instantiates
-    // the autoload scripts in order. Returns false only if the VM could not be
-    // created; script errors are logged and counted instead.
-    bool Start(const ScriptHost& host, const std::vector<std::string>& autoloads = {});
+    // the autoload scripts in order, with their project property overrides.
+    // Returns false only if the VM could not be created; script errors are
+    // logged and counted instead.
+    bool Start(const ScriptHost& host, const std::vector<ProjectAutoload>& autoloads = {});
     // Calls on_destroy on every instance (reverse creation order) and closes the VM.
     void Stop();
     bool IsRunning() const;

@@ -83,6 +83,60 @@ struct Parser
         }
     }
 
+    // Each entry is a script path or { "script": path, "properties": { name: value } }.
+    void Autoloads(const json& value, const std::string& where)
+    {
+        if (!value.is_array())
+        {
+            Error(where, "expected an array of script paths or { \"script\", \"properties\" } objects");
+            return;
+        }
+        for (size_t i = 0; i < value.size(); ++i)
+        {
+            const std::string entryWhere = where + "[" + std::to_string(i + 1) + "]";
+            const json& entry = value[i];
+            ProjectAutoload autoload;
+            if (!entry.is_object())
+            {
+                if (File(entry, entryWhere, ".lua", autoload.script))
+                    result.project.autoloads.push_back(std::move(autoload));
+                continue;
+            }
+            bool valid = true;
+            bool hasScript = false;
+            for (const auto& [key, field] : entry.items())
+            {
+                if (key == "script")
+                {
+                    hasScript = true;
+                    valid = File(field, entryWhere + ".script", ".lua", autoload.script) && valid;
+                }
+                else if (key == "properties")
+                {
+                    if (field.is_object())
+                        autoload.properties = field;
+                    else
+                    {
+                        Error(entryWhere + ".properties", "expected an object of property name -> value");
+                        valid = false;
+                    }
+                }
+                else
+                {
+                    Error(entryWhere + "." + key, "unknown key (allowed: script, properties)");
+                    valid = false;
+                }
+            }
+            if (!hasScript)
+            {
+                Error(entryWhere, "missing \"script\"");
+                valid = false;
+            }
+            if (valid)
+                result.project.autoloads.push_back(std::move(autoload));
+        }
+    }
+
     void Input(const json& value)
     {
         if (!value.is_object())
@@ -187,7 +241,7 @@ struct Parser
             else if (key == "scenes")
                 FileList(value, key, ".json", project.scenes);
             else if (key == "autoload")
-                FileList(value, key, ".lua", project.autoloads);
+                Autoloads(value, key);
             else if (key == "input")
                 Input(value);
             else if (key == "window")

@@ -1479,7 +1479,7 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         return true;
     }
 
-    bool Start(const ScriptHost& host, const std::vector<std::string>& autoloads)
+    bool Start(const ScriptHost& host, const std::vector<ProjectAutoload>& autoloads)
     {
         Stop();
         m_ctx = ScriptContext{};
@@ -1506,8 +1506,8 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         }
 
         DispatchScope dispatch(*this);
-        for (const std::string& path : autoloads)
-            CreateFromJson(path, json::object(), 0, true);
+        for (const ProjectAutoload& autoload : autoloads)
+            CreateFromJson(autoload.script, autoload.properties, 0, true);
         return true;
     }
 
@@ -1965,7 +1965,7 @@ ScriptSystem::ScriptSystem() : m_impl(std::make_unique<Impl>()) {}
 
 ScriptSystem::~ScriptSystem() = default;
 
-bool ScriptSystem::Start(const ScriptHost& host, const std::vector<std::string>& autoloads)
+bool ScriptSystem::Start(const ScriptHost& host, const std::vector<ProjectAutoload>& autoloads)
 {
     return m_impl->Start(host, autoloads);
 }

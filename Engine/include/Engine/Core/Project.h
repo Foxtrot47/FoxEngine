@@ -3,7 +3,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 #include "Engine/Core/GraphicsSettings.h"
 
 namespace SE {
@@ -16,13 +16,21 @@ struct ProjectWindowSettings
     bool        fullscreen = false;
 };
 
+// A script instantiated once for the whole session; `properties` override the
+// defaults its fox.script declares.
+struct ProjectAutoload
+{
+    std::string script;                                    // project-relative .lua path
+    nlohmann::json properties = nlohmann::json::object();
+};
+
 // project.json at the project root: what the player runs and publishes.
 struct ProjectSettings
 {
     std::string name = "Untitled";
     std::string startupScene;                 // project-relative scene path
     std::vector<std::string> scenes;          // published scenes; empty: every scene in Assets/Scenes
-    std::vector<std::string> autoloads;       // script paths instantiated in order at startup
+    std::vector<ProjectAutoload> autoloads;   // instantiated in order at startup
     // Input actions for fox.input.action_*: action -> key names ("W", "Gamepad.A").
     std::vector<std::pair<std::string, std::vector<std::string>>> inputActions;
     ProjectWindowSettings window;
