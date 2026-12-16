@@ -202,6 +202,7 @@ function fox.Actor:is_a(class) end
 ---@field mass number? Dynamic body mass in kg (default 1).
 ---@field friction number? Default 0.5.
 ---@field restitution number? Bounciness 0..1 (default 0.2).
+---@field surface string? box/sphere: kinematic collider's ground surface, an entry of the level's settings.physics.surfaces table (wheel grip, bumps, track limits; default none).
 
 ---Argument of fox.script.
 ---@class fox.ScriptDefinition
@@ -958,6 +959,13 @@ fox.Vehicle = {}
 ---@return nil
 function fox.Vehicle:set_input(throttle, brake, steer, handbrake) end
 
+---Ground surface under a wheel's tread centre (1 front left, 2 front right,
+---3 rear left, 4 rear right): its name in the level's surface table, ""
+---for unnamed ground or a wheel in the air.
+---@param wheel integer
+---@return string
+function fox.Vehicle:wheel_surface(wheel) end
+
 ---Queues the next higher gear (forces manual).
 ---@return nil
 function fox.Vehicle:shift_up() end
@@ -995,8 +1003,8 @@ function fox.Vehicle:camera_mount(name) end
 fox.vehicle = {}
 
 ---Starts spawning a vehicle definition ("Assets/Vehicles/Car/vehicle.json")
----with its wheels on the position (default origin). One spawn may be in
----flight at a time; the returned handle is usable once `ready` is true.
+---with its wheels on the position (default origin). Spawns load one after
+---another in call order; the returned handle is usable once `ready` is true.
 ---@param path string
 ---@param position? fox.Vec3
 ---@param yaw? number
