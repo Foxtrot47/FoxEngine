@@ -15,7 +15,10 @@ constexpr float k_dampingRatio  = 0.7f;  // low-speed tire damping vs critical
 constexpr float k_maxSlip       = 5.0f;
 constexpr float k_slipSpeedFloor = 1.0f; // m/s, slip-ratio denominator floor near standstill
 constexpr float k_slopeEpsilon  = 1e-3f; // slip step for the tire force slope
-constexpr float k_autoShiftHold = 0.5f;  // s after a shift before the automatic may shift again
+constexpr float k_autoUpshiftHold   = 0.5f;  // s after an upshift before the automatic may shift again
+constexpr float k_autoDownshiftHold = 0.16f; // s between rapid braking downshifts to stay in the rev band
+constexpr float k_blipThrottle  = 0.82f; // throttle of the auto-blip that rev-matches a downshift
+constexpr float k_blipSeconds   = 0.055f;
 constexpr float k_shiftMarginRpm = 500.0f;
 // Driver aids (TC/ABS): intervention starts at k_aidSlipStart x the tire's
 // peak slip and reaches full cut k_aidSlipWindow x peak later.
@@ -154,6 +157,7 @@ void Vehicle::ResetState()
     }
     m_gear = m_pendingGear = 1;
     m_shiftTimer  = 0.0f;
+    m_blipTimer   = 0.0f;
     m_engineOmega = m_desc.engine.idleRpm / k_rpmPerRad;
     m_limiterCut  = false;
     m_tcFactor    = 1.0f;
@@ -189,8 +193,11 @@ void Vehicle::SelectGear(int gear)
 {
     const int top = static_cast<int>(m_desc.gearbox.ratios.size());
     gear = std::clamp(gear, -1, top);
-    if (gear == (m_shiftTimer > 0.0f ? m_pendingGear : m_gear))
+    const int current = m_shiftTimer > 0.0f ? m_pendingGear : m_gear;
+    if (gear == current)
         return;
+    if (gear >= 1 && gear < current)
+        m_blipTimer = k_blipSeconds;
     m_pendingGear = gear;
     m_shiftTimer  = m_desc.gearbox.shiftTime;
 }
@@ -231,9 +238,10 @@ bool Vehicle::AdvanceShiftTimer(float dt)
     m_shiftTimer -= dt;
     if (m_shiftTimer > 0.0f)
         return true;
+    const bool wasDownshift = m_pendingGear >= 1 && m_pendingGear < m_gear;
     m_shiftTimer = 0.0f;
     m_gear = m_pendingGear;
-    m_autoShiftHold = k_autoShiftHold;
+    m_autoShiftHold = wasDownshift ? k_autoDownshiftHold : k_autoUpshiftHold;
     return true;
 }
 
@@ -324,6 +332,21 @@ void Vehicle::PrepareDrivetrain(float dt, StepState& out)
     throttle = IdleThrottle(throttle, engineRpm);
 
     out.shifting = m_shiftTimer > 0.0f;
+    out.revMatchOmega = 0.0f;
+    m_blipTimer  = (std::max)(m_blipTimer - dt, 0.0f);
+    if (out.shifting && m_gear > 0)
+    {
+        // An upshift cuts the throttle so the unloaded engine does not flare; a downshift
+        // blips it up to the crank speed of the target gear and no further.
+        if (m_pendingGear > m_gear)
+            throttle = 0.0f;
+        else if (m_pendingGear >= 1)
+        {
+            out.revMatchOmega = fabsf(drivelineOmega * GearRatio(m_pendingGear));
+            if (m_engineOmega < out.revMatchOmega)
+                throttle = (std::max)(throttle, k_blipThrottle);
+        }
+    }
     out.ratio    = out.shifting ? 0.0f : GearRatio(m_gear);
     out.throttle = throttle;
     out.clutch   = LaunchClutch(engineRpm, out.ratio);
@@ -580,6 +603,8 @@ float Vehicle::IntegrateSubstep(float h, const StepState& step, float engineOmeg
     const float clutchTorque = ClutchTorqueForSubstep(h, step, engineOmega, engineTorque);
     engineOmega = (std::max)(engineOmega + h * (engineTorque - clutchTorque) / m_desc.engine.inertia,
                              0.0f);
+    if (step.revMatchOmega > 0.0f && engineOmega > step.revMatchOmega)
+        engineOmega = step.revMatchOmega;
     DistributeDifferential(h, step, clutchTorque);
     m_clutchTorque += clutchTorque / k_subSteps;
     IntegrateWheelSpeeds(h);
@@ -682,7 +707,7 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
     t.engineRpm = m_engineOmega * k_rpmPerRad;
     t.gear      = step.shifting ? m_pendingGear : m_gear;
     t.clutch    = step.clutch;
-    t.throttle  = step.throttle;
+    t.throttle  = m_blipTimer > 0.0f ? (std::max)(step.throttle, k_blipThrottle) : step.throttle;
     const float carrier = 0.5f * (m_wheels[step.drivenLeft].omega + m_wheels[step.drivenRight].omega);
     t.transmissionRpm    = fabsf(carrier) * m_desc.gearbox.finalDrive * k_rpmPerRad;
     t.transmissionTorque = m_clutchTorque;
@@ -719,10 +744,15 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
 XMMATRIX Vehicle::GetSpindleLocalMatrix(int wheel) const
 {
     const WheelState& ws = m_wheels[wheel];
-    const auto& sus = m_desc.AxleOf(wheel).suspension;
+    const auto& axle = m_desc.AxleOf(wheel);
+    const auto& sus = axle.suspension;
     XMFLOAT3 center = m_desc.wheels[wheel].center;
     center.y += (std::min)(ws.compression, sus.bumpTravel + sus.droopTravel) - sus.droopTravel;
-    return XMMatrixRotationY(ws.steer) * XMMatrixTranslation(center.x, center.y, center.z);
+    // Negative camber leans the wheel top inboard: a -Z rotation tilts +Y toward +X (left
+    // wheels, even), a +Z rotation toward -X (right wheels, odd).
+    const float camberZ = XMConvertToRadians(axle.camberDeg) * (wheel % 2 == 1 ? -1.0f : 1.0f);
+    return XMMatrixRotationZ(camberZ) * XMMatrixRotationY(ws.steer) *
+           XMMatrixTranslation(center.x, center.y, center.z);
 }
 
 XMMATRIX Vehicle::GetWheelLocalMatrix(int wheel) const

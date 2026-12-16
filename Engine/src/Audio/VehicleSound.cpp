@@ -16,7 +16,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr float k_throttleFilterSeconds = 0.08f;
+constexpr float k_throttleFilterSeconds = 0.025f;
 
 bool Fail(std::string* error, const std::string& message)
 {

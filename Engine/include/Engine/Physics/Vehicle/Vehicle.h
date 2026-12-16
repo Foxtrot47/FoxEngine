@@ -152,6 +152,7 @@ private:
         float handbrake = 0.0f;
         float clutch = 0.0f;
         float ratio = 0.0f; // signed crank-to-axle, 0 while shifting
+        float revMatchOmega = 0.0f; // target crank rad/s during a downshift blip (0 otherwise)
         float drivenInertia = 1.0f;
         int   drivenLeft = 0;
         int   drivenRight = 1;
@@ -220,6 +221,7 @@ private:
     int   m_gear        = 1;
     int   m_pendingGear = 1;
     float m_shiftTimer  = 0.0f;
+    float m_blipTimer   = 0.0f; // electronic downshift throttle auto-blip
     float m_autoShiftHold = 0.0f;
     float m_engineOmega = 0.0f;
     float m_clutchTorque = 0.0f; // N·m at the crank, mean over the last step's sub-steps

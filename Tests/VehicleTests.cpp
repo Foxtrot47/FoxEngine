@@ -535,6 +535,47 @@ SkidpadResult Skidpad(float radius, float startKmh, float endKmh)
     return best;
 }
 
+void TestWheelSpinOnAxis()
+{
+    TestTrack track;
+    track.Run(1.0f, {});
+    SE::VehicleInput drive;
+    drive.throttle = 0.4f;
+    drive.steer = 0.25f;
+    track.car.SetInput(drive);
+    const auto& desc = track.car.GetDesc();
+    float maxAxisDrift = 0.0f;
+    for (int step = 0; step < 360; ++step)
+    {
+        track.world.Step(k_dt);
+        for (int w = 0; w < SE::VehicleDesc::WheelCount; ++w)
+        {
+            const XMMATRIX wheelM   = track.car.GetWheelLocalMatrix(w);
+            const XMMATRIX spindleM = track.car.GetSpindleLocalMatrix(w);
+            // Any point on the wheel's local X spin axis (e.g. outer rim face) must stay fixed
+            // in the spindle frame regardless of spin angle — zero off-center orbit or wobble.
+            const float sign = (w % 2 == 1) ? 1.0f : -1.0f;
+            const XMVECTOR rimCenter = XMVectorSet(sign * 0.2f, 0.0f, 0.0f, 1.0f);
+            const XMVECTOR pWheel   = XMVector3TransformCoord(rimCenter, wheelM);
+            const XMVECTOR pSpindle = XMVector3TransformCoord(rimCenter, spindleM);
+            const float drift = XMVectorGetX(XMVector3Length(XMVectorSubtract(pWheel, pSpindle)));
+            maxAxisDrift = (std::max)(maxAxisDrift, drift);
+
+            // Negative setup camber must lean the spindle's local +Y axis inboard (+X for left, -X for right)
+            // independently of wheel spin.
+            const XMVECTOR spindleUp = XMVector3TransformNormal(XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), spindleM);
+            const float steer = track.car.GetTelemetry().wheels[w].steerAngle;
+            const XMVECTOR unsteeredUp = XMVector3TransformNormal(spindleUp, XMMatrixRotationY(-steer));
+            const float camberRad = XMConvertToRadians(desc.AxleOf(w).camberDeg);
+            const float expectedX = -sign * sinf(-camberRad);
+            Require(std::fabs(XMVectorGetX(unsteeredUp) - expectedX) < 1e-4f,
+                    "visual setup camber leans wheel top inboard");
+        }
+    }
+    std::printf("  max rim-axis drift over 3 s of rolling + steering: %.6f m\n", maxAxisDrift);
+    Require(maxAxisDrift < 1e-5f, "wheel spins purely about its cambered spindle axis without wobble");
+}
+
 void PrintRealLifeCheck()
 {
     for (auto [radius, start, end] : { std::tuple<float, float, float>{ 40.0f, 60.0f, 130.0f },
@@ -579,6 +620,7 @@ int main()
     std::puts("cornering:");  TestSteadyStateCornering();
     std::puts("slide:");      TestSidewaysSlideStaysOnWheels();
     std::puts("aero squat:"); TestAeroSquatAtSpeed();
+    std::puts("wheel spin axis:"); TestWheelSpinOnAxis();
     std::puts("real-life check (printed, not asserted):"); PrintRealLifeCheck();
     std::puts("VehicleTests: all groups passed");
     return 0;
