@@ -41,6 +41,7 @@ test.case("aids_label shows the gearbox and active aids", function()
     car.traction_control = false
     car.abs = false
     test.expect_eq(CarSpawn.aids_label(car), "MAN")
+    test.expect_eq(CarSpawn.aids_label(car, true), "MAN SA")
 end)
 
 test.case("wants_reverse only at a standstill while braking", function()

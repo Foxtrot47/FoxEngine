@@ -113,6 +113,16 @@ function PauseMenu:draw_menu()
         fox.ui.separator_text("Graphics")
         self:draw_graphics_settings()
 
+        local cars = fox.world.actors("Assets/Scripts/Actors/CarSpawn.lua")
+        if #cars > 0 then
+            fox.ui.spacing()
+            fox.ui.separator_text("Driving")
+            local assist, assist_changed = fox.ui.checkbox("Steering assist", cars[1].steering_assist)
+            if assist_changed then
+                for _, car in ipairs(cars) do car.steering_assist = assist end
+            end
+        end
+
         fox.ui.spacing()
         fox.ui.separator_text("Level")
         self:draw_level_select()

@@ -8,13 +8,18 @@
 -- Controls: drive_throttle/drive_brake pedals, drive_left/drive_right steer,
 -- drive_handbrake drifts, drive_shift_up/down shifts (forces manual), reset
 -- returns to the spawn, drive_toggle_auto toggles the gearbox, drive_tc and
--- drive_abs toggle the driver aids. A gamepad uses the left stick to steer,
+-- drive_abs toggle the driver aids (the speed-sensitive steering lock is off by
+-- default; the pause menu toggles it). A gamepad uses the left stick to steer,
 -- the triggers for pedals, the right stick to orbit the chase camera and the
 -- shoulders to shift.
 -- drive_camera (C, right stick click) cycles chase, bumper, driver and two
 -- track-side cameras.
 
-local k_steerRefSpeed      = 18.0  -- m/s where the assisted lock halves
+-- Below k_steerFullLockSpeed the assist keeps full lock (hairpins, donuts: a
+-- sliding car relaunching at walking pace must not lose steering); above it the
+-- lock halves k_steerRefSpeed later, close to the old 1 / (1 + v / 18) at speed.
+local k_steerFullLockSpeed = 12.0  -- m/s
+local k_steerRefSpeed      = 13.7  -- m/s past full-lock speed where the assisted lock halves
 local k_steerStiffnessPad  = 10.0  -- 1/s: how fast steering follows the thumbstick
 local k_steerStiffnessKeys = 6.0   -- 1/s: how fast steering follows keyboard input
 local k_reverseDelay   = 0.25  -- s held at standstill before engaging reverse
@@ -41,6 +46,8 @@ local CarSpawn = fox.actor {
           tooltip = "Chase camera height above the car origin in m." },
         { name = "camera_look_ahead", type = "number", default = 6, min = 0, max = 50,
           tooltip = "How far past the car the camera aims, in m." },
+        { name = "steering_assist", type = "boolean", default = false,
+          tooltip = "Reduce steering lock above 43 km/h, so a thumbstick or keys cannot overload the front tires (toggle in the pause menu)." },
     },
 }
 
@@ -67,8 +74,11 @@ function CarSpawn.gear_label(gear)
     return tostring(gear)
 end
 
-function CarSpawn.aids_label(car)
+function CarSpawn.aids_label(car, steering_assist)
     local aids = car.automatic and "AUTO" or "MAN"
+    if steering_assist then
+        aids = aids .. " SA"
+    end
     if car.traction_control then
         aids = aids .. (car.traction_control_active and " [TC]" or " TC")
     end
@@ -251,13 +261,15 @@ function CarSpawn:cycle_camera(car)
     fox.camera.fov = k_cameraModes[mode].fov or self.base_fov or fox.camera.fov
 end
 
--- Steering assist: progressive stick curve and reduced lock with speed
+-- Progressive stick curve, plus with steering_assist reduced lock with speed
 -- (a thumbstick has no force feedback to find the grip limit).
 function CarSpawn:update_steering(car, pad, dt)
     local stick = stick_curve(pad.left_x)
     local keys = key_steer()
     local using_stick = math.abs(stick) > math.abs(keys) * 0.5
-    local lock = 1 / (1 + math.abs(car.speed) / k_steerRefSpeed)
+    local lock = self.steering_assist
+        and 1 / (1 + math.max(math.abs(car.speed) - k_steerFullLockSpeed, 0) / k_steerRefSpeed)
+        or 1
     local target = (using_stick and stick or keys) * lock
     local stiffness = using_stick and k_steerStiffnessPad or k_steerStiffnessKeys
     self.steer = self.steer + (target - self.steer) * (1 - math.exp(-dt * stiffness))
@@ -391,29 +403,29 @@ function CarSpawn:on_gui()
         fox.ui.draw_text(24, height - 48, "Loading car...", fox.ui.rgba(1, 1, 1, 0.9))
         return
     end
-    CarSpawn.draw_dashboard(car, width, height)
+    CarSpawn.draw_dashboard(car, width, height, self.steering_assist)
     fox.ui.draw_text(24, 24, "Camera: " .. k_cameraModes[self.camera_mode].label .. "  (C to switch)",
                      fox.ui.rgba(1, 1, 1, 0.85))
 end
 
-function CarSpawn.draw_dashboard(car, width, height)
+function CarSpawn.draw_dashboard(car, width, height, steering_assist)
     local speed = math.abs(car.speed) * 3.6
     fox.ui.draw_text(width - 250, height - 120, string.format("%3.0f", speed),
                      fox.ui.rgba(1, 1, 1, 0.95))
     fox.ui.draw_text(width - 150, height - 104, "km/h", fox.ui.rgba(0.8, 0.8, 0.8, 0.9))
     fox.ui.draw_text(width - 96, height - 124, CarSpawn.gear_label(car.gear),
                      fox.ui.rgba(1, 0.82, 0.24, 1))
-    CarSpawn.draw_rpm_bar(car, width, height)
+    CarSpawn.draw_rpm_bar(car, width, height, steering_assist)
 end
 
-function CarSpawn.draw_rpm_bar(car, width, height)
+function CarSpawn.draw_rpm_bar(car, width, height, steering_assist)
     -- Full scale sits a little past the limiter so it stays visible.
     local ratio = math.min(car.rpm / (car.limiter_rpm * 1.01), 1)
     local x, y, w, h = width - 250, height - 54, 240, 10
     fox.ui.draw_rect(x, y, w, h, fox.ui.rgba(0, 0, 0, 0.55), true)
     local color = ratio > 0.9 and fox.ui.rgba(1, 0.28, 0.16, 1) or fox.ui.rgba(0.31, 0.78, 1, 1)
     fox.ui.draw_rect(x, y, w * ratio, h, color, true)
-    fox.ui.draw_text(x, y + 14, string.format("%5.0f rpm  %s", car.rpm, CarSpawn.aids_label(car)),
+    fox.ui.draw_text(x, y + 14, string.format("%5.0f rpm  %s", car.rpm, CarSpawn.aids_label(car, steering_assist)),
                      fox.ui.rgba(0.86, 0.86, 0.86, 0.9))
 end
 
