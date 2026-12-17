@@ -57,6 +57,8 @@ cbuffer EmitCB : register(b0)
     float  RandomSeed;
     float3 SpawnBoxExtents;
     uint   SpawnShape;
+    float3 EmitterPrevPos; // a moving emitter spreads this batch over prev -> current
+    float  _emitPad;
 };
 
 float hash(float n) { return frac(sin(n) * 43758.5453123f); }
@@ -105,7 +107,7 @@ void CS_Emit(uint3 dtid : SV_DispatchThreadID)
     {
         offset = randomDir(seed) * SpawnRadius * hash(seed + 0.3f);
     }
-    p.position   = EmitterPos + offset;
+    p.position   = lerp(EmitterPrevPos, EmitterPos, hash(seed + 5.3f)) + offset;
     p.velocity.x = randomRange(VelocityMin.x, VelocityMax.x, seed + 1.0f);
     p.velocity.y = randomRange(VelocityMin.y, VelocityMax.y, seed + 2.0f);
     p.velocity.z = randomRange(VelocityMin.z, VelocityMax.z, seed + 3.0f);

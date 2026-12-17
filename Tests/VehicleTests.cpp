@@ -685,6 +685,82 @@ void TestLockedWheelBraking()
     Require(ratio > 1.15f && ratio < 1.6f, "locked-wheel stop is 15-60% longer than with ABS");
 }
 
+// Tire smoke intensity stays zero during clean rolling, and rises strongly
+// during brake lockup (ABS off), wheelspin/donut (TC off) and sideways sliding.
+void TestTireSmokeTelemetry()
+{
+    // 1. Clean acceleration with TC on stays nearly smoke-free; ABS-off lockup smokes heavily.
+    {
+        TestTrack track;
+        track.Run(1.0f, {});
+        SE::VehicleInput accel;
+        accel.throttle = 1.0f;
+        track.car.SetInput(accel);
+        float maxCleanSmoke = 0.0f;
+        while (track.SpeedKmh() < 100.0f)
+        {
+            track.world.Step(k_dt);
+            for (const auto& w : track.car.GetTelemetry().wheels)
+                maxCleanSmoke = (std::max)(maxCleanSmoke, w.smokeIntensity);
+        }
+
+        track.car.SetAbs(false);
+        SE::VehicleInput brake;
+        brake.brake = 1.0f;
+        track.car.SetInput(brake);
+        float maxLockupSmoke = 0.0f;
+        for (float t = 0.0f; t < 2.0f; t += k_dt)
+        {
+            track.world.Step(k_dt);
+            for (const auto& w : track.car.GetTelemetry().wheels)
+                maxLockupSmoke = (std::max)(maxLockupSmoke, w.smokeIntensity);
+        }
+        std::printf("  clean accel max smoke %.2f, ABS-off lockup max smoke %.2f\n",
+                    maxCleanSmoke, maxLockupSmoke);
+        Require(maxCleanSmoke < 0.25f, "clean TC-on acceleration stays mostly smoke-free");
+        Require(maxLockupSmoke > 0.8f, "ABS-off brake lockup produces strong tire smoke");
+    }
+
+    // 2. Low-speed brake lockup produces much lighter smoke than a high-speed lockup.
+    {
+        TestTrack track;
+        track.Run(1.0f, {});
+        track.body.velocity = { 0.0f, 0.0f, 8.0f }; // ~29 km/h
+        track.car.SetAbs(false);
+        SE::VehicleInput brake;
+        brake.brake = 1.0f;
+        track.car.SetInput(brake);
+        float maxLowSpeedSmoke = 0.0f;
+        for (float t = 0.0f; t < 1.0f; t += k_dt)
+        {
+            track.world.Step(k_dt);
+            for (const auto& w : track.car.GetTelemetry().wheels)
+                maxLowSpeedSmoke = (std::max)(maxLowSpeedSmoke, w.smokeIntensity);
+        }
+        std::printf("  low-speed (29 km/h) lockup max smoke %.2f\n", maxLowSpeedSmoke);
+        Require(maxLowSpeedSmoke > 0.03f && maxLowSpeedSmoke < 0.35f,
+                "low-speed lockup produces noticeably lighter smoke than high-speed lockup");
+    }
+
+    // 3. Sideways slide produces strong lateral smoke.
+    {
+        TestTrack track;
+        track.Run(1.0f, {});
+        track.body.velocity = { 20.0f, 0.0f, 0.0f };
+        float maxSlideSmoke = 0.0f;
+        for (float t = 0.0f; t < 1.0f; t += k_dt)
+        {
+            track.world.Step(k_dt);
+            for (const auto& w : track.car.GetTelemetry().wheels)
+                maxSlideSmoke = (std::max)(maxSlideSmoke, w.smokeIntensity);
+        }
+        std::printf("  broadside slide max smoke %.2f\n", maxSlideSmoke);
+        Require(maxSlideSmoke > 0.8f, "sideways slide produces strong tire smoke");
+        for (const auto& w : track.car.GetTelemetry().wheels)
+            Require(w.availableForce > 1000.0f, "a loaded wheel reports the force its tire can carry (drives the skid sound)");
+    }
+}
+
 int main()
 {
     std::puts("tire peak slip:");       TestTirePeakSlip();
@@ -706,6 +782,7 @@ int main()
     std::puts("sliding force direction:"); TestTireSlidingForceDirection();
     std::puts("locked braking:"); TestLockedWheelBraking();
     std::puts("donut:"); TestDonutKeepsEngineRunning();
+    std::puts("tire smoke:"); TestTireSmokeTelemetry();
     std::puts("real-life check (printed, not asserted):"); PrintRealLifeCheck();
     std::puts("VehicleTests: all groups passed");
     return 0;

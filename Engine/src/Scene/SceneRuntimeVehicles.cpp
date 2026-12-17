@@ -8,6 +8,7 @@
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/LevelDependencyPlan.h"
 #include "Engine/Scene/Scene.h"
 
 namespace SE {
@@ -320,6 +321,48 @@ bool LoadVehicleSound(const std::string& vehiclePath, const std::string& path, V
 
 constexpr float k_listenerVelocitySeconds = 0.1f; // camera velocity smoothing
 constexpr float k_cameraCutSpeed          = 200.0f; // m/s; faster camera moves are cuts
+constexpr const char* k_tireSmokeTexture         = "Assets/Particles/tire_smoke.dds";
+
+AssetHandle<Texture2D> LoadTextureByPath(AssetManager& assets, ID3D11Device* device, const char* path)
+{
+    const std::string normalized = LevelDependencyPlan::NormalizePath(path);
+    const std::wstring wide(normalized.begin(), normalized.end());
+    if (auto cached = assets.FindTexture(wide))
+        return cached;
+    TextureSourceData source;
+    if (!Texture2D::Decode(wide.c_str(), source))
+        return {};
+    auto texture = std::make_shared<Texture2D>();
+    if (!texture->Upload(device, source))
+        return {};
+    assets.CacheTexture(wide, texture);
+    return texture;
+}
+
+void ConfigureTireSmokeEmitter(ParticleSystem& ps, const AssetHandle<Texture2D>& texture)
+{
+    auto& cfg = ps.config;
+    cfg.emitRate        = 0.0f;
+    cfg.maxParticles    = 512; // a 200 km/h lockup's trail plus the cloud it leaves
+    cfg.lifetimeMin     = 1.6f;
+    cfg.lifetimeMax     = 2.8f;
+    cfg.sizeStart       = 0.42f;
+    cfg.sizeEnd         = 2.8f;
+    cfg.colorStart      = { 0.62f, 0.64f, 0.68f, 0.36f };
+    cfg.colorEnd        = { 0.58f, 0.61f, 0.66f, 0.0f };
+    cfg.gravity         = { 0.0f, 0.30f, 0.0f };
+    cfg.spawnRadius     = 0.18f;
+    cfg.spawnShape      = 0;
+    cfg.softDistance    = 0.75f;
+    cfg.blendMode       = 1;
+    cfg.drag            = 1.8f;
+    cfg.shaderMode      = 2;
+    cfg.emitMode        = 0;
+    cfg.randomRotation  = true;
+    cfg.lightingInfluence = 1.0f;
+    if (texture)
+        ps.SetTexture(texture);
+}
 
 } // namespace
 
@@ -517,6 +560,17 @@ void SceneRuntime::PumpVehicleSpawn()
         else
             SE_LOG_ERROR("Vehicle %s has no sound: %s", pending.desc.name.c_str(), soundError.c_str());
     }
+    if (m_renderer && m_shaders && m_assets)
+    {
+        const AssetHandle<Texture2D> smokeTex = LoadTextureByPath(*m_assets, m_renderer->GetDevice(), k_tireSmokeTexture);
+        for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+        {
+            auto ps = std::make_unique<ParticleSystem>();
+            ConfigureTireSmokeEmitter(*ps, smokeTex);
+            if (ps->Init(m_renderer->GetDevice(), *m_shaders))
+                instance->tireSmoke[w] = std::move(ps);
+        }
+    }
     SE_LOG_INFO("Vehicle spawned: %s", pending.desc.name.c_str());
     vehicles.push_back(std::move(instance));
     m_pendingVehicle.reset();
@@ -541,6 +595,58 @@ void SceneRuntime::UpdateVehicleLamps()
             lamp.lit = level > 0.0f;
             for (ForwardPipeline::SubMat& material : lamp.part.materials)
                 material.emissiveIntensity = lamp.desc.intensity * level;
+        }
+    }
+}
+
+void SceneRuntime::UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt)
+{
+    using namespace DirectX;
+    for (const auto& instance : vehicles)
+    {
+        const VehicleTelemetry& tm = instance->vehicle->GetTelemetry();
+        for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+        {
+            ParticleSystem* ps = instance->tireSmoke[w].get();
+            if (!ps)
+                continue;
+            const WheelTelemetry& wt = tm.wheels[w];
+            const float intensity = wt.smokeIntensity;
+            if (intensity > 0.01f)
+            {
+                const XMVECTOR point  = XMLoadFloat3(&wt.contactPoint);
+                const XMVECTOR normal = XMLoadFloat3(&wt.contactNormal);
+                XMStoreFloat3(&ps->config.position, XMVectorAdd(point, XMVectorScale(normal, 0.10f)));
+
+                XMVECTOR kick = XMVectorScale(XMLoadFloat3(&wt.slipVelocity), 0.20f);
+                const float kickLen = XMVectorGetX(XMVector3Length(kick));
+                constexpr float k_maxKickSpeed = 5.5f;
+                if (kickLen > k_maxKickSpeed)
+                    kick = XMVectorScale(kick, k_maxKickSpeed / kickLen);
+                XMFLOAT3 k;
+                XMStoreFloat3(&k, kick);
+
+                const float spread = 0.45f + 0.85f * intensity;
+                const float baseUp = (std::max)(k.y, 0.0f);
+                ps->config.velocityMin = { k.x - spread, baseUp + 0.20f, k.z - spread };
+                ps->config.velocityMax = { k.x + spread, baseUp + 0.85f + 0.75f * intensity, k.z + spread };
+                ps->config.emitRate    = 3.0f + 57.0f * intensity;
+                // Puffs ~0.4 m apart along the path, so a fast slide leaves a trail, not beads.
+                ps->config.emitPerMeter = 2.5f;
+                // Thick smoke from a sustained slide hangs around as a cloud.
+                ps->config.lifetimeMin = 1.2f + 2.0f * intensity;
+                ps->config.lifetimeMax = 1.8f + 3.2f * intensity;
+                ps->config.sizeStart   = 0.28f + 0.30f * intensity;
+                ps->config.sizeEnd     = 1.2f + 2.7f * intensity;
+                ps->config.colorStart  = { 0.72f, 0.74f, 0.78f, 0.05f + 0.57f * intensity };
+                ps->config.colorEnd    = { 0.68f, 0.71f, 0.76f, 0.0f };
+            }
+            else
+            {
+                ps->config.emitRate     = 0.0f;
+                ps->config.emitPerMeter = 0.0f;
+            }
+            ps->Update(ctx, dt);
         }
     }
 }

@@ -14,6 +14,7 @@ namespace SE {
 struct ParticleEmitterConfig
 {
     float emitRate        = 50.0f;
+    float emitPerMeter    = 0.0f; // extra particles per metre the emitter moves (trails at speed)
     int   maxParticles    = 1000;
 
     float lifetimeMin     = 1.0f;
@@ -117,6 +118,8 @@ private:
         float randomSeed;
         DirectX::XMFLOAT3 spawnBoxExtents;
         uint32_t spawnShape;
+        DirectX::XMFLOAT3 emitterPrevPos; // particles spawn along prev -> current
+        float _pad;
     };
 
     struct UpdateCB
@@ -159,6 +162,10 @@ private:
     };
 
     DirectX::XMFLOAT3 m_worldPos = { 0, 0, 0 };
+    // Emitter position at the last emission: a moving emitter spreads each
+    // frame's particles over the path since then instead of beading them.
+    DirectX::XMFLOAT3 m_lastEmitPos = { 0, 0, 0 };
+    bool  m_wasEmitting = false;
     float m_emitAccum = 0.0f;
     float m_time      = 0.0f;
 

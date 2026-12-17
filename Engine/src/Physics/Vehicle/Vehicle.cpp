@@ -26,6 +26,15 @@ constexpr float k_shiftMarginRpm = 500.0f;
 constexpr float k_aidSlipStart  = 1.2f;
 constexpr float k_aidSlipWindow = 0.8f;
 constexpr float k_aidResponse   = 25.0f; // 1/s
+// Tire smoke: sliding friction power (|F| x slide speed) heats the tread surface,
+// which smokes from k_smokePowerStart and fully at k_smokePowerFull. Below
+// k_smokeSlipStart x the combined peak slip most of the patch still grips.
+constexpr float k_smokeSlipStart  = 1.2f;
+constexpr float k_smokeSlipFull   = 2.5f;
+constexpr float k_smokePowerStart = 6000.0f;  // W
+constexpr float k_smokePowerFull  = 50000.0f; // W
+constexpr float k_smokeHeatRise   = 0.25f;    // s
+constexpr float k_smokeHeatFall   = 0.7f;     // s
 
 XMVECTOR Load(const XMFLOAT3& v) { return XMLoadFloat3(&v); }
 XMFLOAT3 Store(FXMVECTOR v) { XMFLOAT3 out; XMStoreFloat3(&out, v); return out; }
@@ -163,6 +172,7 @@ void Vehicle::ResetState()
     m_limiterCut  = false;
     m_tcFactor    = 1.0f;
     m_absFactor   = { 1.0f, 1.0f, 1.0f, 1.0f };
+    m_slideHeat   = {};
     m_prevVelocity = {};
     m_steeringWheel = 0.0f;
     m_telemetry = VehicleTelemetry{};
@@ -741,6 +751,7 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
         const WheelState& ws = m_wheels[w];
+        const WheelContact& c = m_contacts[w];
         WheelTelemetry& wt = t.wheels[w];
         wt.contact           = ws.contact;
         wt.compression       = ws.compression;
@@ -752,6 +763,39 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
         wt.angularVelocity   = ws.omega;
         wt.steerAngle        = ws.steer;
         wt.camber            = ws.camber;
+        float slidePower = 0.0f;
+        const bool grounded = ws.contact && ws.load > 0.0f;
+        if (grounded)
+        {
+            wt.contactPoint  = Store(c.point);
+            wt.contactNormal = c.hit.normal;
+            const float r = m_desc.wheels[w].radius;
+            const float vSlipLong = c.vx - ws.omega * r;
+            const float vSlipLat  = c.vy;
+            const XMVECTOR slipVel = XMVectorAdd(XMVectorScale(c.forward, vSlipLong),
+                                                 XMVectorScale(c.lateral, vSlipLat));
+            wt.slipVelocity = Store(slipVel);
+            wt.slideSpeed   = hypotf(vSlipLong, vSlipLat);
+
+            const float patchSpeed = PatchSpeed(w);
+            const float combinedSlip = hypotf(ws.slipRatio / m_tires[w].PeakSlipRatio(ws.load, patchSpeed),
+                                              sinf(wt.slipAngle) / m_tires[w].PeakLateralSlip(ws.load, patchSpeed));
+            slidePower = hypotf(ws.fx, ws.fy) * wt.slideSpeed *
+                         Smoothstep(k_smokeSlipStart, k_smokeSlipFull, combinedSlip);
+            wt.availableForce = m_tires[w].PeakLateralForce(ws.load, patchSpeed);
+        }
+        else
+        {
+            wt.availableForce = 0.0f;
+            wt.contactPoint  = {};
+            wt.contactNormal = { 0.0f, 1.0f, 0.0f };
+            wt.slipVelocity  = {};
+            wt.slideSpeed    = 0.0f;
+        }
+        float& heat = m_slideHeat[w];
+        const float tau = slidePower > heat ? k_smokeHeatRise : k_smokeHeatFall;
+        heat += (slidePower - heat) * (1.0f - expf(-dt / tau));
+        wt.smokeIntensity = grounded ? Smoothstep(k_smokePowerStart, k_smokePowerFull, heat) : 0.0f;
     }
 }
 

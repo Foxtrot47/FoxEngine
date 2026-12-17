@@ -32,6 +32,12 @@ struct WheelTelemetry
     float angularVelocity   = 0.0f; // rad/s
     float steerAngle        = 0.0f; // rad
     float camber            = 0.0f; // inclination to the road, rad; > 0 = top leaning toward +lateral
+    DirectX::XMFLOAT3 contactPoint  = {}; // world-space contact patch
+    DirectX::XMFLOAT3 contactNormal = { 0.0f, 1.0f, 0.0f };
+    DirectX::XMFLOAT3 slipVelocity  = {}; // world-space tread velocity relative to road (m/s)
+    float slideSpeed     = 0.0f; // |slipVelocity|, m/s
+    float smokeIntensity = 0.0f; // 0..1 from the tread's sliding heat (lockup, wheelspin, slide)
+    float availableForce = 0.0f; // N, peak lateral force the tire can carry at its load (rFactor "available force")
 };
 
 struct VehicleTelemetry
@@ -230,6 +236,8 @@ private:
     bool  m_abs         = true;
     float m_tcFactor    = 1.0f;
     std::array<float, VehicleDesc::WheelCount> m_absFactor = { 1.0f, 1.0f, 1.0f, 1.0f };
+    // Sliding friction power heating each tread, W, low-passed (smoke builds up and lingers).
+    std::array<float, VehicleDesc::WheelCount> m_slideHeat = {};
     DirectX::XMFLOAT3 m_prevVelocity = {};
 };
 

@@ -63,6 +63,8 @@ public:
     TireForces Evaluate(const TireInput& input) const;
     // Slip ratio of peak longitudinal force; TC/ABS intervene around it.
     float PeakSlipRatio(float load, float speed) const;
+    // sin(alpha) of peak lateral force.
+    float PeakLateralSlip(float load, float speed) const;
     // dFy/dalpha at zero slip, N/rad (low-speed lateral damping).
     float CorneringStiffness(float load, float speed) const;
     // Pure-lateral peak force without camber, N (damper clamp).

@@ -63,7 +63,45 @@ struct PSInput
     float  age       : TEXCOORD4;
     float  seed      : TEXCOORD5;
     float3 normal    : TEXCOORD6;
+    float2 localUV   : TEXCOORD7;
+    float  radius    : TEXCOORD8;
 };
+
+static const float INV_PI = 0.318309886f;
+
+float hash21(float2 p)
+{
+    p = frac(p * float2(123.34f, 456.21f));
+    p += dot(p, p + 45.32f);
+    return frac(p.x * p.y);
+}
+
+float valueNoise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0f - 2.0f * f);
+    float a = hash21(i);
+    float b = hash21(i + float2(1.0f, 0.0f));
+    float c = hash21(i + float2(0.0f, 1.0f));
+    float d = hash21(i + float2(1.0f, 1.0f));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+float fbm4(float2 p)
+{
+    float v = 0.0f;
+    float a = 0.5f;
+    float2x2 rot = float2x2(0.8f, -0.6f, 0.6f, 0.8f);
+    [unroll]
+    for (int i = 0; i < 4; ++i)
+    {
+        v += a * valueNoise(p);
+        p = mul(p, rot) * 2.05f + float2(13.7f, 7.3f);
+        a *= 0.5f;
+    }
+    return v;
+}
 
 PSInput VS_Main(VSInput input)
 {
@@ -74,7 +112,9 @@ PSInput VS_Main(VSInput input)
     float  size   = inst.posAndSize.w;
 
     // Billboard rotation: user angle + optional per-particle random variation
-    float angle = RotationRadians + (inst.seed * 6.28318 * RandomRotation);
+    float angle = RotationRadians + (inst.seed * 6.28318f * RandomRotation);
+    if (ShaderMode > 1.5f)
+        angle += inst.normalizedAge * ((inst.seed - 0.5f) * 2.2f);
     float cosA = cos(angle);
     float sinA = sin(angle);
     // Apply aspect ratio before rotation (stretch X)
@@ -149,6 +189,8 @@ PSInput VS_Main(VSInput input)
     float row1 = floor(frame1 / cols);
     o.uvNext = float2((col1 + uvRot.x) * invCols,
                       (row1 + uvRot.y) * invRows);
+    o.localUV = input.uv;
+    o.radius  = size * 0.5f;
 
     return o;
 }
@@ -156,8 +198,39 @@ PSInput VS_Main(VSInput input)
 float4 PS_Main(PSInput input) : SV_TARGET
 {
     float4 result;
+    float smokeWisp = 0.5f;
 
-    if (ShaderMode > 0.5)
+    if (ShaderMode > 1.5f)
+    {
+        // --- Mode 2: Volumetric wispy smoke ---
+        float4 tex = g_particleTex.Sample(g_sampler, input.uv);
+        float2 centered = (input.localUV - 0.5f) * 2.0f;
+        float r2 = dot(centered, centered);
+        float edgeMask = saturate(1.0f - r2);
+
+        float2 noiseUV = (input.localUV - 0.5f) * 3.8f +
+                         float2(input.seed * 19.3f, input.seed * 37.1f - input.age * 0.75f);
+        smokeWisp = fbm4(noiseUV);
+
+        // Erode puffs into lacy filaments as they expand and disperse.
+        float erodeLo = input.age * 0.45f;
+        float erode = smoothstep(erodeLo, erodeLo + 0.48f, smokeWisp);
+        float shape = saturate(tex.a * 1.45f) * edgeMask;
+        float density = shape * lerp(0.50f, 1.65f, smokeWisp) * lerp(0.28f, 1.0f, erode);
+
+        // Smooth fade-in at spawn (fade-out already comes from input.color.a lerp to 0).
+        float fadeIn  = smoothstep(0.0f, 0.06f, input.age);
+        // Near-camera fade, relative to the puff's own radius: a camera inside or beside a
+        // big puff would otherwise see a solid white sheet and the car veiled behind it.
+        float camFade = smoothstep(max(1.0f, input.radius * 0.8f), max(2.8f, input.radius * 2.2f), input.linearZ);
+
+        float alpha = saturate(density * input.color.a * 1.1f * fadeIn * camFade);
+        // Subtle vertical + wispy self-shadow variation inside the cloud volume.
+        float heightGrad = saturate(1.0f - input.localUV.y * 0.35f);
+        float3 baseCol = tex.rgb * input.color.rgb * 0.82f * lerp(0.70f, 1.15f, smokeWisp * 0.70f + heightGrad * 0.30f);
+        result = float4(baseCol, alpha);
+    }
+    else if (ShaderMode > 0.5f)
     {
         // --- Mode 1: Ember/spark glow ---
         float2 centered = input.uv - 0.5;
@@ -202,8 +275,24 @@ float4 PS_Main(PSInput input) : SV_TARGET
     float3 lighting = float3(1.0f, 1.0f, 1.0f);
     if (LightingInfluence > 0.0f)
     {
-        float ndotl = saturate(dot(normalize(input.normal), normalize(LightDirection)));
-        lighting = AmbientIntensity.xxx + LightColor * ndotl;
+        if (ShaderMode > 1.5f)
+        {
+            float3 toLight = normalize(LightDirection);
+            float sunWrap = dot(normalize(input.normal), toLight) * 0.5f + 0.5f;
+            float shade = lerp(0.45f, 1.15f, sunWrap * 0.55f + smokeWisp * 0.45f);
+            // Smoke scatters forward: brighter looking toward the sun (Henyey-Greenstein,
+            // g = 0.35, relative to isotropic), dimmer with the sun behind the camera.
+            static const float g = 0.35f;
+            float cosTheta = dot(normalize(cross(CamRight, CamUp)), toLight);
+            float phase = (1.0f - g * g) / pow(abs(1.0f + g * g - 2.0f * g * cosTheta), 1.5f);
+            lighting = AmbientIntensity.xxx * float3(0.92f, 0.96f, 1.05f) +
+                       (LightColor * INV_PI) * shade * lerp(1.0f, phase, 0.6f);
+        }
+        else
+        {
+            float ndotl = saturate(dot(normalize(input.normal), normalize(LightDirection)));
+            lighting = AmbientIntensity.xxx + LightColor * ndotl;
+        }
     }
     result.rgb *= lerp(SelfLitScale.xxx, lighting * PreExposure, saturate(LightingInfluence));
 

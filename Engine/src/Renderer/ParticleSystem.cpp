@@ -234,7 +234,18 @@ void ParticleSystem::Update(ID3D11DeviceContext* ctx, float dt)
     if (!enabled) return;
 
     m_time += dt;
+    // A move longer than this is a teleport (respawn, reset), not motion.
+    constexpr float k_maxEmitTrail = 20.0f;
+    const float moved = XMVectorGetX(XMVector3Length(
+        XMVectorSubtract(XMLoadFloat3(&config.position), XMLoadFloat3(&m_worldPos))));
     m_worldPos = config.position;
+    // Only a continuous emission spreads particles over the path; one that just
+    // started, or a teleport, starts its trail here.
+    const bool emitting = config.emitMode == 0 && (config.emitRate > 0.0f || config.emitPerMeter > 0.0f);
+    const bool trailing = emitting && m_wasEmitting && moved < k_maxEmitTrail;
+    if (!trailing)
+        m_lastEmitPos = m_worldPos;
+    m_wasEmitting = emitting;
 
     // 1) Reset draw args (instanceCount = 0)
     ctx->CSSetShader(m_csResetArgs->Get(), nullptr, 0);
@@ -244,7 +255,7 @@ void ParticleSystem::Update(ID3D11DeviceContext* ctx, float dt)
     ctx->Dispatch(1, 1, 1);
 
     if (config.emitMode == 0)
-        m_emitAccum += config.emitRate * dt;
+        m_emitAccum += config.emitRate * dt + (trailing ? config.emitPerMeter * moved : 0.0f);
 
     int toEmit = static_cast<int>(m_emitAccum);
     if (toEmit > 0)
@@ -266,6 +277,8 @@ void ParticleSystem::Update(ID3D11DeviceContext* ctx, float dt)
         ecb.randomSeed = m_time * 1000.0f;
         ecb.spawnBoxExtents = config.spawnBoxExtents;
         ecb.spawnShape = static_cast<uint32_t>(config.spawnShape);
+        ecb.emitterPrevPos = m_lastEmitPos;
+        m_lastEmitPos = m_worldPos;
         m_emitCB.Update(ctx, ecb);
         m_emitCB.BindCS(ctx, 0);
 

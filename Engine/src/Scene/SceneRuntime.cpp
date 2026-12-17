@@ -1507,6 +1507,7 @@ void SceneRuntime::Update(float dt, float totalTime)
         physicsWorld.Step(dt);
     PumpVehicleSpawn();
     UpdateVehicleLamps();
+    UpdateVehicleSmoke(ctx, dt);
     UpdateRuntimeDecals(dt);
     for (auto& ps : particleSystems)
         ps->Update(ctx, dt);
@@ -2601,6 +2602,10 @@ void SceneRuntime::RenderParticles(ID3D11DeviceContext* ctx)
         for (auto& part : actor.parts)
             if (part.particles)
                 systems.push_back(part.particles.get());
+    for (auto& vehicle : vehicles)
+        for (auto& ps : vehicle->tireSmoke)
+            if (ps)
+                systems.push_back(ps.get());
     if (systems.empty())
         return;
 

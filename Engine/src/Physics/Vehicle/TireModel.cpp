@@ -145,6 +145,11 @@ float TireModel::PeakSlipRatio(float load, float speed) const
     return PeakSlip(m_params.longitudinal, (std::max)(load, 0.0f), speed);
 }
 
+float TireModel::PeakLateralSlip(float load, float speed) const
+{
+    return PeakSlip(m_params.lateral, (std::max)(load, 0.0f), speed);
+}
+
 float TireModel::PeakLateralForce(float load, float speed) const
 {
     if (load <= 0.0f)

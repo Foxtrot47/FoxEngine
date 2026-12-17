@@ -360,6 +360,7 @@ public:
         VehiclePart              steeringWheel; // optional
         std::array<VehiclePart, VehicleDesc::WheelCount> wheels;   // suspension, steering, spin
         std::array<VehiclePart, VehicleDesc::WheelCount> spindles; // suspension, steering; optional
+        std::array<std::unique_ptr<ParticleSystem>, VehicleDesc::WheelCount> tireSmoke;
         // Previous chassis and wheel transforms for per-object motion vectors
         // (TAA). Wheel rotation is part of the matrix, so spinning wheels need
         // their own previous pose instead of reusing this frame's.
@@ -807,6 +808,7 @@ private:
     int GatherActiveSpotLights(SpotLight* outLights, int maxCount) const;
     // Brake state and lamp visibility of every vehicle for this frame.
     void UpdateVehicleLamps();
+    void UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt);
 
     // Body + wheel meshes import on MeshAddOperation workers while the vehicle
     // id is already handed to scripts.
