@@ -17,6 +17,8 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr float k_throttleFilterSeconds = 0.025f;
+constexpr float k_absAttackSeconds  = 0.03f;
+constexpr float k_absReleaseSeconds = 0.12f;
 
 bool Fail(std::string* error, const std::string& message)
 {
@@ -90,9 +92,15 @@ struct Reader
             f.key = SoundKey::TransmissionRpm;
         else if (key == "transmissionTorque")
             f.key = SoundKey::TransmissionTorque;
+        else if (key == "slipSpeed")
+            f.key = SoundKey::SlipSpeed;
+        else if (key == "availForce")
+            f.key = SoundKey::AvailForce;
+        else if (key == "abs")
+            f.key = SoundKey::Abs;
         else
-            Error(at + ".key", "expected \"rpm\", \"throttle\", \"speed\", \"transmissionRpm\" or "
-                               "\"transmissionTorque\"");
+            Error(at + ".key", "expected \"rpm\", \"throttle\", \"speed\", \"transmissionRpm\", "
+                               "\"transmissionTorque\", \"slipSpeed\", \"availForce\" or \"abs\"");
         const json& points = v.contains("points") ? v.at("points") : json();
         if (!points.is_array() || points.empty())
         {
@@ -141,7 +149,8 @@ struct Reader
 
     void Clip(const json& c, const std::string& at, const fs::path& dir, bool loop, std::vector<VehicleSoundClip>& out)
     {
-        if (loop ? !Keys(c, at, { "sample", "loopStart", "position", "direction", "cone", "volume", "pitch", "gear" })
+        if (loop ? !Keys(c, at, { "sample", "loopStart", "position", "direction", "cone", "volume", "pitch", "gear",
+                                  "wheel" })
                  : !Keys(c, at, { "sample", "position", "direction", "cone", "volume", "pitch" }))
             return;
         VehicleSoundClip clip;
@@ -174,6 +183,14 @@ struct Reader
                 Error(at + ".gear", "expected a gear number (-1 reverse)");
             else
                 clip.gear = c.at("gear").get<int>();
+        }
+        if (c.contains("wheel"))
+        {
+            if (!c.at("wheel").is_number_integer() || c.at("wheel").get<int>() < 0 ||
+                c.at("wheel").get<int>() >= VehicleDesc::WheelCount)
+                Error(at + ".wheel", "expected a wheel index 0..3 (FL, FR, RL, RR); omit for the mean of all four");
+            else
+                clip.wheel = c.at("wheel").get<int>();
         }
         clip.volume = Factors(c, "volume", at);
         clip.pitch  = Factors(c, "pitch", at);
@@ -222,7 +239,8 @@ struct Reader
 
     void Bank(const json& b, const std::string& at, const fs::path& dir, VehicleSoundBank& out)
     {
-        if (!Keys(b, at, { "volume", "refDistance", "engine", "transmission", "starter", "shiftUp", "shiftDown" }))
+        if (!Keys(b, at, { "volume", "refDistance", "engine", "transmission", "tires", "starter", "shiftUp",
+                           "shiftDown" }))
             return;
         if (b.contains("volume"))
             out.volume = Number(b.at("volume"), at + ".volume");
@@ -234,6 +252,7 @@ struct Reader
         }
         Loops(b, "engine", at, dir, out.loops);
         Loops(b, "transmission", at, dir, out.loops);
+        Loops(b, "tires", at, dir, out.loops);
         Choices(b, "starter", at, dir, out.starter);
         Choices(b, "shiftUp", at, dir, out.shiftUp);
         Choices(b, "shiftDown", at, dir, out.shiftDown);
@@ -283,6 +302,9 @@ float EvaluateSoundFactors(const std::vector<SoundFactor>& factors, const SoundI
         case SoundKey::Speed:              x = inputs.speed; break;
         case SoundKey::TransmissionRpm:    x = inputs.transmissionRpm; break;
         case SoundKey::TransmissionTorque: x = inputs.transmissionTorque; break;
+        case SoundKey::SlipSpeed:          x = inputs.slipSpeed; break;
+        case SoundKey::AvailForce:         x = inputs.availForce; break;
+        case SoundKey::Abs:                x = inputs.abs; break;
         }
         value *= EvaluateSoundCurve(f.points, x);
     }
@@ -416,8 +438,12 @@ void VehicleSound::Update(const Frame& frame)
 
     const VehicleTelemetry& telemetry = *frame.telemetry;
     m_throttle += (telemetry.throttle - m_throttle) * (1.0f - expf(-frame.dt / k_throttleFilterSeconds));
-    const SoundInputs inputs = { telemetry.engineRpm, m_throttle, fabsf(telemetry.speed),
-                                 telemetry.transmissionRpm, telemetry.transmissionTorque, telemetry.gear };
+    const float absTarget = telemetry.absActive ? 1.0f : 0.0f;
+    m_abs += (absTarget - m_abs) *
+             (1.0f - expf(-frame.dt / (absTarget > m_abs ? k_absAttackSeconds : k_absReleaseSeconds)));
+    SoundInputs inputs = { telemetry.engineRpm, m_throttle, fabsf(telemetry.speed),
+                           telemetry.transmissionRpm, telemetry.transmissionTorque, telemetry.gear };
+    inputs.abs = m_abs;
     const bool hasInside = !m_desc.banks[VehicleSoundDesc::Inside].loops.empty();
     m_bank = hasInside && frame.onboard ? VehicleSoundDesc::Inside : VehicleSoundDesc::Outside;
     const VehicleSoundBank& bank = m_desc.banks[m_bank];
@@ -441,8 +467,24 @@ void VehicleSound::Update(const Frame& frame)
         {
             const VehicleSoundClip& clip = clips[i];
             const bool audible = b == m_bank && (!clip.gear || *clip.gear == inputs.gear);
-            const float volume = audible ? bank.volume * EvaluateSoundFactors(clip.volume, inputs) : 0.0f;
-            Place(m_loops[b][i], clip, b, frame, volume, EvaluateSoundFactors(clip.pitch, inputs));
+            SoundInputs clipInputs = inputs;
+            if (clip.wheel >= 0)
+            {
+                clipInputs.slipSpeed  = telemetry.wheels[clip.wheel].slideSpeed;
+                clipInputs.availForce = telemetry.wheels[clip.wheel].availableForce;
+            }
+            else
+            {
+                // One loop for the whole car: the sliding wheel sets the level (a mean over four would halve a
+                // donut, where only the rears slide), the available force is the mean.
+                for (const WheelTelemetry& wheel : telemetry.wheels)
+                {
+                    clipInputs.slipSpeed = (std::max)(clipInputs.slipSpeed, wheel.slideSpeed);
+                    clipInputs.availForce += wheel.availableForce * 0.25f;
+                }
+            }
+            const float volume = audible ? bank.volume * EvaluateSoundFactors(clip.volume, clipInputs) : 0.0f;
+            Place(m_loops[b][i], clip, b, frame, volume, EvaluateSoundFactors(clip.pitch, clipInputs));
             m_loops[b][i].SetRunning(true);
         }
     }

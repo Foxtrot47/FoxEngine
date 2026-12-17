@@ -92,6 +92,30 @@ void TestLoading()
                 inside.shiftUp[1].options.size() == 1,
             "inside shiftUp choices parsed with their silent outcomes");
 
+    const std::string tires = WriteTemp("fox_sound_tires.json", R"({
+        "format": "FoxVehicleSound", "version": 2,
+        "banks": { "outside": { "tires": [
+            { "sample": "skid.wav", "volume": [ { "key": "slipSpeed", "points": [[9, 0, 0], [50, 1, 0]] },
+                                                 { "key": "availForce", "points": [[200, 0, 0], [13000, 1.6, 0]] } ] },
+            { "sample": "skid.wav", "wheel": 2, "volume": [ { "key": "abs", "points": [[0, 1, 0], [1, 0.2, 0]] } ] } ] } } })");
+    Require(LoadVehicleSoundDesc(tires, desc, &error), error.c_str());
+    const std::vector<VehicleSoundClip>& skids = desc.banks[VehicleSoundDesc::Outside].loops;
+    Require(skids.size() == 2 && skids[0].wheel == -1 && skids[1].wheel == 2 &&
+                skids[0].volume[0].key == SoundKey::SlipSpeed && skids[0].volume[1].key == SoundKey::AvailForce &&
+                skids[1].volume[0].key == SoundKey::Abs,
+            "tire loops parsed with their wheel (none = whole car) and keys");
+    SoundInputs sliding;
+    sliding.slipSpeed  = 30.0f;
+    sliding.availForce = 6600.0f;
+    Require(Near(EvaluateSoundFactors(skids[0].volume, sliding), (21.0f / 41.0f) * 0.8f),
+            "tire volume multiplies the slide-speed and available-force curves");
+
+    const std::string badWheel = WriteTemp("fox_sound_badwheel.json", R"({
+        "format": "FoxVehicleSound", "version": 2,
+        "banks": { "outside": { "tires": [ { "sample": "skid.wav", "wheel": 4 } ] } } })");
+    Require(!LoadVehicleSoundDesc(badWheel, desc, &error) && error.find("wheel") != std::string::npos,
+            "a wheel index outside 0..3 is rejected and named");
+
     const std::string badKey = WriteTemp("fox_sound_badkey.json", R"({
         "format": "FoxVehicleSound", "version": 2,
         "banks": { "outside": { "engine": [ { "sample": "a.wav",

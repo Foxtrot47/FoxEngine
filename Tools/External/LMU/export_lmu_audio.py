@@ -13,16 +13,22 @@ referenced sample under <out>/Audio/ with the basename and extension it has on
 disk, and prints a per-bank summary.
 
 The document's top-level `events` lists one entry per bank (`inside`, `outside`),
-each a tree of sound events. Only six named events per bank are exported:
+each a tree of sound events. Only seven named events per bank are exported:
 `engine`, `ignition` (the cockpit's constant ignition hum, written with the
-engine loops) and `transmission` (every loop below each), `starting`, `shiftUp`
-and `shiftDown` (every burst below each). A leaf inherits the volume and pitch
+engine loops), `transmission` and `skid` (the tire loops, written as `tires`;
+every loop below each), `starting`, `shiftUp` and `shiftDown` (every burst
+below each). A leaf inherits the volume and pitch
 factors of all its ancestors from the named event down; positions add up;
 direction and cone come from the nearest ancestor that sets one. Curves are
 sorted by knot and keyed `engineRPM` -> rpm, `filteredThrottle`/`throttle` ->
 throttle, `velocity` -> speed (m/s), `transmissionRPM` -> transmissionRpm
-(gearbox output shaft) and `transmissionTorque` -> transmissionTorque (N·m,
-negative on the overrun); any other key is an error. Event `template` nodes are
+(gearbox output shaft), `transmissionTorque` -> transmissionTorque (N·m,
+negative on the overrun), `slipSpeed<wheel>` -> slipSpeed (tread slide speed,
+m/s), `availForce<wheel>` -> availForce (the tire's peak force at its load, N)
+and `ABS` -> abs; any other key is an error. The `skid` event's per-wheel
+templates and `crossfade` nodes (`position: wheelFL`, ..., `wheelAvg`) become
+a `wheel` index on each loop (0 FL, 1 FR, 2 RL, 3 RR; none = the fastest-sliding wheel's speed, the mean force);
+only a crossfade's `road` branch is exported, as the engine has no surface types. Event `template` nodes are
 expanded into one copy of their `event` per `replace` value, with `find`
 substituted in strings. A `multibank` keyed by `gear` (the GT3 R's straight-cut
 gear whine: one loop per gear) gives each child the gear its name spells (`R`
@@ -51,6 +57,7 @@ Choices:
 import argparse
 import json
 import math
+import re
 import shutil
 import wave
 from pathlib import Path
@@ -61,13 +68,17 @@ EXPORTED_EVENTS = (
     ("engine", "engine", "loop"),
     ("ignition", "engine", "loop"),
     ("transmission", "transmission", "loop"),
+    ("skid", "tires", "loop"),
     ("starting", "starter", "burst"),
     ("shiftUp", "shiftUp", "burst"),
     ("shiftDown", "shiftDown", "burst"),
 )
 CURVE_KEYS = {"engineRPM": "rpm", "filteredThrottle": "throttle", "throttle": "throttle",
               "velocity": "speed", "transmissionRPM": "transmissionRpm",
-              "transmissionTorque": "transmissionTorque"}
+              "transmissionTorque": "transmissionTorque", "ABS": "abs"}
+# Tire loops are driven per wheel (`slipSpeedFL`, `availForceRR`, ... or `...Avg` for the mean of the four).
+WHEEL_CURVE_KEYS = {"slipSpeed": "slipSpeed", "availForce": "availForce"}
+WHEELS = {"FL": 0, "FR": 1, "RL": 2, "RR": 3, "Avg": None}
 
 
 # --------------------------------------------------------------------------- document
@@ -108,9 +119,15 @@ def factor(value, path):
         return value
     if isinstance(value, dict) and "key" in value and "value" in value:
         key = value["key"]
-        if key not in CURVE_KEYS:
+        wheel_key = re.fullmatch(r"(slipSpeed|availForce)(FL|FR|RL|RR|Avg)", key)
+        if wheel_key:
+            key = wheel_key.group(1)
+            out_key = WHEEL_CURVE_KEYS[key]
+        elif key in CURVE_KEYS:
+            out_key = CURVE_KEYS[key]
+        else:
             raise SystemExit(f"{path}: unsupported curve key '{key}'")
-        return {"key": CURVE_KEYS[key], "points": sorted(value["value"], key=lambda point: point[0])}
+        return {"key": out_key, "points": sorted(value["value"], key=lambda point: point[0])}
     raise SystemExit(f"{path}: unsupported volume/pitch value {value!r}")
 
 
@@ -183,7 +200,26 @@ def gear_of(name, path):
 
 
 def flatten(node, node_type, path, state, bank, output, expected):
-    volume, pitch, position, direction, cone, gear, group = state
+    volume, pitch, position, direction, cone, gear, group, wheel = state
+    if node_type == "crossfade":
+        # A terrain crossfade (`terrainXX` bank key) picks the loops of the surface under a wheel; the
+        # engine has one surface, so only the `road` branch is exported, bound to the crossfade's wheel.
+        wheel_name = str(node.get("position", ""))
+        if not wheel_name.startswith("wheel") or wheel_name[5:] not in WHEELS:
+            raise SystemExit(f"{path}: unsupported crossfade position {node.get('position')!r}")
+        road = [child for child in node.get("events", [])
+                if len(child) == 1 and next(iter(child.values())).get("name") == "road"]
+        for child in node.get("events", []):
+            name = next(iter(child.values())).get("name")
+            if name != "road":
+                bank.warn(f"{path}/{name}: terrain loops are not exported (one surface)")
+        if len(road) != 1:
+            raise SystemExit(f"{path}: crossfade needs exactly one 'road' branch")
+        (child_type, child_body) = next(iter(road[0].items()))
+        flatten(child_body, child_type, f"{path}/road",
+                (volume, pitch, position, direction, cone, gear, group, WHEELS[wheel_name[5:]]),
+                bank, output, expected)
+        return
     if "volume" in node:
         volume = volume + [factor(node["volume"], path)]
     if "pitch" in node:
@@ -213,7 +249,7 @@ def flatten(node, node_type, path, state, bank, output, expected):
                                  f"got {sorted(copy)}")
             (copy_type, copy_body) = next(iter(copy.items()))
             flatten(copy_body, copy_type, f"{path}[{replacement}]",
-                    (volume, pitch, position, direction, cone, gear, group),
+                    (volume, pitch, position, direction, cone, gear, group, wheel),
                     bank, output, expected)
         return
 
@@ -228,7 +264,7 @@ def flatten(node, node_type, path, state, bank, output, expected):
             child_path = f"{path}/{child_body.get('name') or child_type}"
             child_gear = gear_of(child_body.get("name"), child_path) if node_type == "multibank" else gear
             flatten(child_body, child_type, child_path,
-                    (volume, pitch, position, direction, cone, child_gear, group),
+                    (volume, pitch, position, direction, cone, child_gear, group, wheel),
                     bank, output, expected)
         return
 
@@ -259,6 +295,7 @@ def flatten(node, node_type, path, state, bank, output, expected):
         "volume": volume,
         "pitch": pitch,
         "gear": gear,
+        "wheel": wheel,
         "group": group,
     })
 
@@ -273,7 +310,7 @@ def collect(bank):
             if name != event_name:
                 continue
             flatten(body, node_type, f"{bank.name}/{event_name}",
-                    ([], [], [0.0, 0.0, 0.0], None, None, None, None),
+                    ([], [], [0.0, 0.0, 0.0], None, None, None, None, None),
                     bank, output, expected)
 
 
@@ -316,11 +353,13 @@ def clip_entry(record, source, frames, output_name, loop_gains):
     if record["cone"] is not None:
         entry["cone"] = record["cone"]
     entry["volume"] = record["volume"]
-    if output_name == "engine" and source.name.lower() in loop_gains:
+    if output_name in ("engine", "tires") and source.name.lower() in loop_gains:
         entry["volume"] = entry["volume"] + [loop_gains[source.name.lower()]]
     entry["pitch"] = record["pitch"]
     if record["gear"] is not None:
         entry["gear"] = record["gear"]
+    if record["wheel"] is not None:
+        entry["wheel"] = record["wheel"]
     return entry
 
 
@@ -390,6 +429,7 @@ def print_summary(bank, copied):
     bytes_copied = sum(copied[source] for source in bank.sources)
     print(f"{bank.name}: {len(bank.records['engine'])} loops, "
           f"transmission {len(bank.records['transmission'])}, "
+          f"tires {len(bank.records['tires'])}, "
           f"starter {len(bank.records['starter'])}, "
           f"shiftUp {len(bank.records['shiftUp'])}, "
           f"shiftDown {len(bank.records['shiftDown'])}, "
@@ -456,10 +496,11 @@ def main():
         collect(ordered[name])
     payloads = {name: bank_json(ordered[name], files, wav_cache, loop_gains[name]) for name in BANKS}
     for name in BANKS:
-        used = {entry["sample"].lower() for _source, entry in ordered[name].records["engine"]}
+        used = {entry["sample"].lower() for output in ("engine", "tires")
+                for _source, entry in ordered[name].records[output]}
         for sample in loop_gains[name]:
             if sample not in used:
-                raise SystemExit(f"--loop-gain: bank '{name}' has no engine loop playing '{sample}'")
+                raise SystemExit(f"--loop-gain: bank '{name}' has no engine or tire loop playing '{sample}'")
     copied = copy_samples([ordered[name] for name in BANKS], audio_dir)
 
     document = {
