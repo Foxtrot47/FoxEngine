@@ -31,6 +31,9 @@
       ],
       "gravity": true,
       "surfaces": "Assets/Physics/surfaces.json"
+    },
+    "ai": {
+      "track": "Assets/AI/monza_track.json"
     }
   },
   "entities": [

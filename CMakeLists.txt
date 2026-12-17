@@ -76,6 +76,11 @@ if(BUILD_TESTING)
     add_test(NAME PhysicsWorldTests COMMAND PhysicsWorldTests)
     set_tests_properties(PhysicsWorldTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+    add_executable(TrackNavTests Tests/TrackNavTests.cpp)
+    target_link_libraries(TrackNavTests PRIVATE FoxEngine)
+    target_compile_options(TrackNavTests PRIVATE /W4 /WX /MP)
+    add_test(NAME TrackNavTests COMMAND TrackNavTests)
+
     add_executable(VehicleTests Tests/VehicleTests.cpp)
     target_link_libraries(VehicleTests PRIVATE FoxEngine)
     target_compile_options(VehicleTests PRIVATE /W4 /WX /MP)

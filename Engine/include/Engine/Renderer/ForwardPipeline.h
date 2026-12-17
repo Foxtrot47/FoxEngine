@@ -185,6 +185,9 @@ public:
                      DirectX::XMMATRIX world, DirectX::XMFLOAT3 color);
     void DrawLine(ID3D11DeviceContext* ctx,
                   DirectX::XMFLOAT3 from, DirectX::XMFLOAT3 to, DirectX::XMFLOAT3 color);
+    // Line list in one draw: points holds pairs of world-space endpoints.
+    void DrawLines(ID3D11DeviceContext* ctx, const std::vector<DirectX::XMFLOAT3>& points,
+                   DirectX::XMFLOAT3 color);
     // Triangle edges of the mesh's opaque submeshes (what a static mesh
     // collider is built from), drawn over the shaded surface.
     void DrawWireMesh(ID3D11DeviceContext* ctx, const Mesh& mesh,
@@ -332,6 +335,10 @@ private:
     const ShaderPermutation*                   m_terrainPerm = nullptr; // Basic.hlsl with FOX_TERRAIN=1
     Microsoft::WRL::ComPtr<ID3D11InputLayout>  m_layout;
     Microsoft::WRL::ComPtr<ID3D11Buffer>       m_lineBuffer;
+    SplitMeshVB                                m_lineBatch;       // DrawLines, grown on demand
+    size_t                                     m_lineBatchCapacity = 0;
+    std::vector<MeshVertexPos>                 m_linePositions;
+    std::vector<MeshVertexAttrs>               m_lineAttrs;
 
     ConstantBuffer<TransformCBData>           m_transformCB;
     void ApplyDrawState(ID3D11DeviceContext* ctx, DrawState state);

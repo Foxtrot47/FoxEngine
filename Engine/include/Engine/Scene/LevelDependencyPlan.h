@@ -6,7 +6,7 @@
 
 namespace SE {
 
-enum class LevelDependencyKind { Mesh, Texture, ParticleTexture, Environment, Surfaces };
+enum class LevelDependencyKind { Mesh, Texture, ParticleTexture, Environment, Surfaces, Track };
 
 struct LevelDependency
 {

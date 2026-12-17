@@ -346,12 +346,16 @@ static void TestSaveRoundTrip()
         "Assets/Scenes/bistro.json",
         "Assets/Scenes/showcase.json",
         "Assets/Scenes/sponza.json",
-        "Assets/Scenes/suntemple.json"
+        "Assets/Scenes/suntemple.json",
+        "Assets/Scenes/monza.json"
     })
     {
         SE::SceneDescriptor original;
         Require(SE::SceneLoader::LoadFromFile(path, original),
                 "round trip: scene failed to load");
+        if (std::string(path) == "Assets/Scenes/monza.json")
+            Require(!original.ai.track.empty() && !original.physics.surfaces.empty(),
+                    "monza names its AI track and surface table");
 
         const std::string text = SE::SceneSaver::ToJson(original);
         const auto reparsed = LevelAssetLoader::Parse(json::parse(text), path);
@@ -362,6 +366,8 @@ static void TestSaveRoundTrip()
                 "round trip: saved level failed to rebuild a descriptor");
 
         Require(loaded.name == original.name, "round trip: name changed");
+        Require(loaded.ai.track == original.ai.track, "round trip: AI track changed");
+        Require(loaded.physics.surfaces == original.physics.surfaces, "round trip: surface table changed");
         Require(loaded.skybox == original.skybox, "round trip: skybox changed");
         Require(loaded.reflectionPanorama == original.reflectionPanorama,
                 "round trip: reflection panorama changed");

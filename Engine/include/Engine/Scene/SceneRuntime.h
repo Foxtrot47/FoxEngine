@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "Engine/AI/TrackNav.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Physics/CharacterController.h"
 #include "Engine/Physics/OBB.h"
@@ -578,6 +579,9 @@ public:
     PhysicsWorld            physicsWorld;
     // Level surface table (settings.physics.surfaces); never null once a level loaded.
     std::shared_ptr<const SurfaceTable> surfaces = std::make_shared<const SurfaceTable>();
+    // AI track corridor (settings.ai.track), probed against the level's colliders
+    // at load; null when the level names none.
+    std::shared_ptr<const TrackNav> track;
     BodyHandle              floorBody     = k_invalidBody;
     float                   floorY        = 0.0f;
     OBB                     obbFloor;
@@ -591,6 +595,7 @@ public:
 
     // --- Debug toggles ---
     bool showColliders = false;
+    bool showTrack     = false; // AI track corridor overlay
     bool drawDebugHelpers = true; // viewport-only; never serialized
     bool castRay       = false;
     bool debugShadow   = false;
@@ -707,6 +712,9 @@ private:
     void DrawBalls(ID3D11DeviceContext* ctx);
     void RecordPrevTransforms();
     void RenderDebugShapes(ID3D11DeviceContext* ctx);
+    // The track corridor near the camera: centreline, legal/kerb/drivable/wall
+    // edges, corners by type, pit lane, start line.
+    void RenderTrackOverlay(ID3D11DeviceContext* ctx);
     void RenderParticles(ID3D11DeviceContext* ctx);
     void UpdateEnvironmentLighting(ID3D11DeviceContext* ctx, bool forceRebuild, bool markProbesDirty);
     void GetActiveDirectionalLight(DirectX::XMFLOAT3& outDir, DirectX::XMFLOAT3& outColor) const;

@@ -175,7 +175,7 @@ struct BoolOption
 
 // Boolean view options of set_view_options and editor_status: the toolbar
 // toggles, then every ShowFlags member as show_<snake_name>.
-std::array<BoolOption, 19> ViewBoolOptions(ViewportOptions& o, bool& showColliders)
+std::array<BoolOption, 20> ViewBoolOptions(ViewportOptions& o, bool& showColliders, bool& showTrack)
 {
     ShowFlags& s = o.show;
     return { {
@@ -185,6 +185,7 @@ std::array<BoolOption, 19> ViewBoolOptions(ViewportOptions& o, bool& showCollide
         { "show_stats", &o.showStats },
         { "immersive", &o.immersive },
         { "show_colliders", &showColliders },
+        { "show_track", &showTrack },
         { "show_grid", &s.grid },
         { "show_icons", &s.icons },
         { "show_selection_outline", &s.selectionOutline },
@@ -454,9 +455,9 @@ json SelectProperties()
 json ViewOptionsProperties()
 {
     ViewportOptions options;
-    bool colliders = false;
+    bool colliders = false, trackOverlay = false;
     json props = json::object();
-    for (const BoolOption& option : ViewBoolOptions(options, colliders))
+    for (const BoolOption& option : ViewBoolOptions(options, colliders, trackOverlay))
         props[option.key] = { { "type", "boolean" } };
     props["shading"] = { { "type", "string" },
                          { "enum", json::array({ "lit", "unlit", "wireframe" }) } };
@@ -574,7 +575,7 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
              { "target" }, true),
         Spec("set_view_options", false,
              "Viewport display options: toolbar toggles (realtime, game_view, show_axes, "
-             "show_stats, immersive, show_colliders), show flags (show_grid, show_icons, "
+             "show_stats, immersive, show_colliders, show_track), show flags (show_grid, show_icons, "
              "show_selection_outline, show_light_radius, show_light_cones, show_reflection_probes, "
              "show_particle_shapes, show_actor_components, show_empties, show_character_spawn, "
              "show_physics_floor, show_bounds, show_pivot), shading mode and gizmo tool. Returns "
@@ -1183,7 +1184,7 @@ json McpTools::ViewOptionsJson() const
     default: break;
     }
     json options = { { "shading", shading }, { "gizmo", gizmo } };
-    for (const BoolOption& option : ViewBoolOptions(*m_access.viewOptions, m_access.scene->showColliders))
+    for (const BoolOption& option : ViewBoolOptions(*m_access.viewOptions, m_access.scene->showColliders, m_access.scene->showTrack))
         options[option.key] = *option.field;
     return options;
 }
@@ -1941,7 +1942,7 @@ McpTools::Outcome McpTools::FrameEntity(const json& args)
 McpTools::Outcome McpTools::SetViewOptions(const json& args)
 {
     std::string error;
-    const auto options = ViewBoolOptions(*m_access.viewOptions, m_access.scene->showColliders);
+    const auto options = ViewBoolOptions(*m_access.viewOptions, m_access.scene->showColliders, m_access.scene->showTrack);
     std::optional<bool> values[std::tuple_size_v<decltype(options)>];
     for (size_t i = 0; i < std::size(options); ++i)
         if (!ReadBool(args, options[i].key, values[i], error))

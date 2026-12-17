@@ -217,7 +217,7 @@ decals, actors and probes (half extents). `set_view_options` sets each show flag
 `show_light_radius`, `show_light_cones`, `show_reflection_probes`,
 `show_particle_shapes`, `show_actor_components`, `show_empties`,
 `show_character_spawn`, `show_physics_floor`, `show_bounds`, `show_pivot`)
-besides `show_colliders`, `show_axes`, `show_stats`, `game_view`, `realtime`,
+besides `show_colliders`, `show_track` (the AI track corridor), `show_axes`, `show_stats`, `game_view`, `realtime`,
 `immersive`, `shading` and `gizmo`. Edits are refused
 while playing or loading. `play_input` holds keys (`fox.Key` names) or project
 input actions and adds mouse deltas for N frames; while it runs the game has

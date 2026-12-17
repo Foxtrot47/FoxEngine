@@ -136,7 +136,10 @@
         ],
         "blendDistance": 5.0
       }
-    ]
+    ],
+    "ai": {
+      "track": "Assets/Tracks/RoadAtlanta/track.json"
+    }
   },
   "entities": [
     {

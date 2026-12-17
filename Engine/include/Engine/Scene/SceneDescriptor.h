@@ -76,6 +76,12 @@ struct SceneDescriptor
     };
     PhysicsDesc physics;
 
+    // AI drivers
+    struct AiDesc {
+        std::string track; // FoxTrack corridor path ("" = none)
+    };
+    AiDesc ai;
+
     // Tone mapping, bloom, motion blur, shadows, ambient occlusion and anti-aliasing
     // are project-wide (GraphicsSettings in project.json), not part of a level.
 

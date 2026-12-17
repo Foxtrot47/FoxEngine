@@ -1024,6 +1024,46 @@ void ForwardPipeline::DrawLine(ID3D11DeviceContext* ctx,
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }
 
+void ForwardPipeline::DrawLines(ID3D11DeviceContext* ctx, const std::vector<DirectX::XMFLOAT3>& points,
+                               DirectX::XMFLOAT3 color)
+{
+    using namespace DirectX;
+    const size_t count = points.size() & ~size_t(1);
+    if (count == 0)
+        return;
+    if (count > m_lineBatchCapacity)
+    {
+        Microsoft::WRL::ComPtr<ID3D11Device> device;
+        ctx->GetDevice(&device);
+        m_lineBatchCapacity = (std::max)(count, m_lineBatchCapacity * 2);
+        if (!m_lineBatch.CreateDynamic(device.Get(), m_lineBatchCapacity))
+        {
+            m_lineBatchCapacity = 0;
+            return;
+        }
+        MeshVertexAttrs attrs;
+        attrs.ny = 1.0f;
+        m_lineAttrs.assign(m_lineBatchCapacity, attrs);
+    }
+    m_linePositions.resize(count);
+    for (size_t i = 0; i < count; ++i)
+        m_linePositions[i] = { points[i].x, points[i].y, points[i].z };
+
+    MaterialParamsCBData mc = {};
+    mc.albedoTint = color; mc.roughnessScale = 1.0f; mc.unlit = 1.0f;
+    UploadMaterialCB(ctx, mc);
+    m_defaultWhite->BindPSSrgb(ctx, 0);
+    m_defaultWhite->BindPS(ctx, 1);
+    m_defaultNormal->BindPS(ctx, 2);
+    UploadTransformCB(ctx, XMMatrixIdentity());
+
+    m_lineBatch.Update(ctx, m_linePositions.data(), m_lineAttrs.data(), count);
+    m_lineBatch.Bind(ctx);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+    ctx->Draw(static_cast<UINT>(count), 0);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+}
+
 void ForwardPipeline::DrawWireDisc(ID3D11DeviceContext* ctx,
                                     DirectX::XMFLOAT3 center, float radius,
                                     DirectX::XMFLOAT3 color)

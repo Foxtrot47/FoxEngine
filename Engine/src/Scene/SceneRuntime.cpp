@@ -767,6 +767,16 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
         newActors.push_back(std::move(actor));
     }
 
+    // The track corridor's edges come from the new world's colliders (level
+    // meshes and actor parts) and the level's surface table.
+    if (prepared.track)
+    {
+        const TrackProbeStats stats = prepared.track->Probe(newPhysicsWorld, *prepared.surfaces);
+        SE_LOG_INFO("Track '%s': %.0f m, %zu corners, probed %d stations in %.2f s (%d without ground)",
+                    prepared.track->Name().c_str(), prepared.track->Main().Length(),
+                    prepared.track->Corners().size(), stats.stations, stats.seconds, stats.missingGround);
+    }
+
     // Commit only after every replacement mesh has completed its import.
     if (onSceneUnloading && HasScene())
         onSceneUnloading();
@@ -779,6 +789,7 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     camera           = newCamera;
     physicsWorld     = std::move(newPhysicsWorld);
     surfaces         = prepared.surfaces ? prepared.surfaces : std::make_shared<const SurfaceTable>();
+    track            = prepared.track;
     floorBody        = newFloorBody;
     floorY           = newFloorY;
     obbFloor         = newFloor;
@@ -2589,6 +2600,9 @@ void SceneRuntime::RenderDebugShapes(ID3D11DeviceContext* ctx)
         }
     }
 
+    if (showTrack && track)
+        RenderTrackOverlay(ctx);
+
     if (rayHitValid)
     {
         pipeline.DrawWireSphere(ctx, rayHit.point, 0.15f, { 1.0f, 1.0f, 1.0f });
@@ -2598,6 +2612,107 @@ void SceneRuntime::RenderDebugShapes(ID3D11DeviceContext* ctx)
               rayHit.point.z + rayHit.normal.z },
             { 1.0f, 1.0f, 0.0f });
     }
+}
+
+void SceneRuntime::RenderTrackOverlay(ID3D11DeviceContext* ctx)
+{
+    constexpr float k_range = 400.0f; // m from the camera
+    static constexpr float k_lift = 0.08f; // above the ground, against z-fighting
+    const XMVECTOR eye = XMLoadFloat3(&camera->eye);
+    const auto at = [&](const TrackStation& st, float lateral, float lift = k_lift) {
+        XMFLOAT3 out;
+        XMStoreFloat3(&out, XMVectorAdd(XMLoadFloat3(&st.position),
+                                        XMVectorAdd(XMVectorScale(XMLoadFloat3(&st.right), lateral),
+                                                    XMVectorScale(XMLoadFloat3(&st.up), lift))));
+        return out;
+    };
+    const auto inRange = [&](const TrackStation& st) {
+        return XMVectorGetX(XMVector3LengthSq(XMVectorSubtract(XMLoadFloat3(&st.position), eye))) < k_range * k_range;
+    };
+
+    std::vector<XMFLOAT3> centre, legal, kerb, drivable, wall;
+    const auto addPath = [&](const TrackPath& path, std::vector<XMFLOAT3>& centreLines, std::vector<XMFLOAT3>& legalLines) {
+        const auto& st = path.Stations();
+        const size_t count = st.size();
+        const size_t segments = path.Closed() ? count : count - 1;
+        const auto edge = [&](std::vector<XMFLOAT3>& out, const TrackStation& a, const TrackStation& b, float la, float lb) {
+            out.push_back(at(a, la));
+            out.push_back(at(b, lb));
+        };
+        for (size_t i = 0; i < segments; ++i)
+        {
+            const TrackStation& a = st[i];
+            const TrackStation& b = st[(i + 1) % count];
+            if (!inRange(a))
+                continue;
+            centreLines.push_back(at(a, 0.0f));
+            centreLines.push_back(at(b, 0.0f));
+            for (int side = 0; side < 2; ++side)
+            {
+                const float sign = side == 0 ? -1.0f : 1.0f;
+                const TrackSide& sa = a.sides[side];
+                const TrackSide& sb = b.sides[side];
+                edge(legalLines, a, b, sign * sa.legal, sign * sb.legal);
+                if (sa.kerb.Present() && sb.kerb.Present())
+                    edge(kerb, a, b, sign * sa.kerb.outer, sign * sb.kerb.outer);
+                // Drivable edges and walls sit on barrier faces: draw them just inside.
+                constexpr float k_inset = 0.1f;
+                edge(drivable, a, b, sign * (sa.drivable - k_inset), sign * (sb.drivable - k_inset));
+                if (sa.wall < TrackSide::k_noWall && sb.wall < TrackSide::k_noWall)
+                {
+                    wall.push_back(at(a, sign * (sa.wall - k_inset), 0.5f));
+                    wall.push_back(at(b, sign * (sb.wall - k_inset), 0.5f));
+                }
+            }
+        }
+    };
+    addPath(track->Main(), centre, legal);
+    std::vector<XMFLOAT3> pitCentre, pitLegal;
+    if (const TrackPath* pit = track->PitLane())
+        addPath(*pit, pitCentre, pitLegal);
+
+    // Corners: a post at the apex and bars across the legal band at entry and
+    // exit, coloured by type.
+    std::array<std::vector<XMFLOAT3>, 4> corners;
+    const TrackPath& main = track->Main();
+    for (const TrackCorner& c : track->Corners())
+    {
+        std::vector<XMFLOAT3>& lines = corners[static_cast<int>(c.type)];
+        const TrackStation apex = main.Sample(c.apex);
+        if (!inRange(apex))
+            continue;
+        const float inside = c.direction > 0 ? apex.Side(TrackSideIndex::Right).legal
+                                             : -apex.Side(TrackSideIndex::Left).legal;
+        lines.push_back(at(apex, inside, 0.0f));
+        lines.push_back(at(apex, inside, 4.0f));
+        for (const float s : { c.start, c.end })
+        {
+            const TrackStation st = main.Sample(s);
+            lines.push_back(at(st, -st.Side(TrackSideIndex::Left).legal));
+            lines.push_back(at(st, st.Side(TrackSideIndex::Right).legal));
+        }
+    }
+    std::vector<XMFLOAT3> start;
+    {
+        const TrackStation& st = main.Stations().front();
+        if (inRange(st))
+        {
+            start.push_back(at(st, -st.Side(TrackSideIndex::Left).drivable, 0.15f));
+            start.push_back(at(st, st.Side(TrackSideIndex::Right).drivable, 0.15f));
+        }
+    }
+
+    pipeline.DrawLines(ctx, drivable, { 1.0f, 0.45f, 0.0f });
+    pipeline.DrawLines(ctx, legal, { 0.1f, 1.0f, 0.2f });
+    pipeline.DrawLines(ctx, kerb, { 1.0f, 0.1f, 0.1f });
+    pipeline.DrawLines(ctx, wall, { 1.0f, 0.1f, 1.0f });
+    pipeline.DrawLines(ctx, centre, { 0.9f, 0.9f, 0.9f });
+    pipeline.DrawLines(ctx, pitCentre, { 0.2f, 0.5f, 1.0f });
+    pipeline.DrawLines(ctx, pitLegal, { 0.2f, 0.5f, 1.0f });
+    pipeline.DrawLines(ctx, start, { 0.0f, 1.0f, 1.0f });
+    const XMFLOAT3 cornerColors[4] = { { 1.0f, 0.0f, 0.0f }, { 1.0f, 0.55f, 0.0f }, { 1.0f, 1.0f, 0.0f }, { 0.3f, 1.0f, 0.3f } };
+    for (int type = 0; type < 4; ++type)
+        pipeline.DrawLines(ctx, corners[type], cornerColors[type]);
 }
 
 // Particles — render into HDR RT with depth read (no write).

@@ -16,7 +16,9 @@ FoxEngine.log
 ThirdParty/fsr3-dx11/
 Cache/
 # Extracted LMU track (proprietary); regenerate with Tools/External/LMU/import_lmu_track.py
-Projects/Showcase/Assets/Tracks/
+Projects/Showcase/Assets/Tracks/*/*.bin
+Projects/Showcase/Assets/Tracks/*/*.gltf
+Projects/Showcase/Assets/Tracks/*/textures/*.dds
 # Extracted LMU vehicle sounds (proprietary); regenerate with Tools/External/LMU/export_lmu_audio.py
 Projects/Showcase/Assets/Vehicles/*/Audio/*.wav
 # Extracted LMU vehicle meshes

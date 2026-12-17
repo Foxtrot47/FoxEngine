@@ -1019,6 +1019,116 @@ function fox.vehicle.remove_all() end
 ---@return integer
 function fox.vehicle.count() end
 
+---A world position in track coordinates.
+---@class fox.TrackPosition
+---@field s number Metres along the centreline from the start/finish line.
+---@field lateral number Metres right of the centreline (negative = left).
+---@field height number Metres above the centreline.
+---@field distance number Metres from the centreline.
+
+---The band at one s, in metres from the centreline on each side (positive outward),
+---measured from the level's colliders and their surfaces.
+---@class fox.TrackEdges
+---@field legal_left number Track limits: end of the legal surface.
+---@field legal_right number
+---@field drivable_left number End of the drivable ground (kerbs, runoff, grass, gravel).
+---@field drivable_right number
+---@field wall_left number? First barrier; nil when none is in range.
+---@field wall_right number?
+---@field kerb_left fox.TrackKerb? Kerb band at the legal edge.
+---@field kerb_right fox.TrackKerb?
+
+---A kerb band beside the legal edge.
+---@class fox.TrackKerb
+---@field inner number Metres from the centreline where it starts.
+---@field outer number Where it ends.
+---@field surface string Its surface table entry.
+
+---A corner found from the centreline's curvature (its radii are the centreline's).
+---@class fox.TrackCorner
+---@field number integer 1-based in lap order.
+---@field type "hairpin"|"slow"|"medium"|"fast" hairpin: over 120 deg under 40 m radius; otherwise by tightest radius: slow under 60 m, medium under 130, fast above.
+---@field direction "left"|"right"
+---@field start_s number
+---@field apex_s number Curvature-weighted middle.
+---@field end_s number
+---@field radius number Tightest radius, metres.
+---@field angle number Total direction change, degrees.
+---@field chicane boolean Opposite-direction neighbour within 30 m.
+
+---A source reference line at one s.
+---@class fox.TrackReference
+---@field lateral number Metres right of the centreline.
+---@field speed number? m/s, when the source gave speeds.
+
+---The level's track corridor (settings.ai.track): (s, lateral) coordinates along
+---the circuit's centreline, its edges, kerbs and corners. Functions raise when the
+---level has no track; check `available` first.
+---@class fox.track
+---@field available boolean The level has a track.
+---@field name string
+---@field length number Lap length of the centreline, metres.
+---@field pit_leave_s number? s where the pit lane branches off; nil without one.
+---@field pit_join_s number? s where the pit lane rejoins; nil without one.
+fox.track = {}
+
+---Nearest centreline point of a world position.
+---@param position fox.Vec3
+---@return fox.TrackPosition
+function fox.track.project(position) end
+
+---World position at s, lateral metres right of the centreline (default 0).
+---@param s number
+---@param lateral? number
+---@return fox.Vec3
+function fox.track.point(s, lateral) end
+
+---Unit forward of the centreline at s.
+---@param s number
+---@return fox.Vec3
+function fox.track.direction(s) end
+
+---Unit right of the centreline at s (lateral axis).
+---@param s number
+---@return fox.Vec3
+function fox.track.right(s) end
+
+---Centreline curvature at s, 1/m; positive turns right.
+---@param s number
+---@return number
+function fox.track.curvature(s) end
+
+---The band at s.
+---@param s number
+---@return fox.TrackEdges
+function fox.track.edges(s) end
+
+---The corner containing s; nil on a straight.
+---@param s number
+---@return fox.TrackCorner?
+function fox.track.corner_at(s) end
+
+---The corner containing s, else the next one (wrapping to turn 1); nil without corners.
+---@param s number
+---@return fox.TrackCorner?
+function fox.track.next_corner(s) end
+
+---Every corner in lap order.
+---@return fox.TrackCorner[]
+function fox.track.corners() end
+
+---On the pit lane rather than the circuit (false when the track has none).
+---@param position fox.Vec3
+---@return boolean
+function fox.track.in_pit_lane(position) end
+
+---A reference line from the track file (an LMU import has "fastest", "fast",
+---"block", "left" and "right"); nil when the file has no such line.
+---@param name string
+---@param s number
+---@return fox.TrackReference?
+function fox.track.reference(name, s) end
+
 ---Options for fox.ui.begin_window.
 ---@class fox.WindowOptions
 ---@field x number? Left edge relative to the game view (fixed every frame).

@@ -238,6 +238,17 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
         }
         prepared->surfaces = std::move(surfaces);
     }
+    if (!prepared->descriptor.ai.track.empty())
+    {
+        auto track = std::make_shared<TrackNav>();
+        std::string trackError;
+        if (!track->Load(prepared->descriptor.ai.track, &trackError))
+        {
+            SetTerminal(LevelLoadState::Failed, trackError);
+            return;
+        }
+        prepared->track = std::move(track);
+    }
     AddTiming("Parse level", Clock::now() - parseStart);
     {
         std::lock_guard lock(m_mutex);
@@ -349,7 +360,8 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
     };
     const auto plannedDependencies = prepared->plan.dependencies;
     for (const auto& dependency : plannedDependencies)
-        if (dependency.kind != LevelDependencyKind::Mesh && dependency.kind != LevelDependencyKind::Surfaces)
+        if (dependency.kind != LevelDependencyKind::Mesh && dependency.kind != LevelDependencyKind::Surfaces &&
+            dependency.kind != LevelDependencyKind::Track)
             addTexture(dependency, false);
     for (const auto& mesh : cpuMeshes)
         for (const auto& subMesh : mesh.source.subMeshes)

@@ -1,5 +1,6 @@
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Core/Logger.h"
+#include "Engine/AI/TrackNav.h"
 #include "Engine/Physics/Surface.h"
 
 #include <algorithm>
@@ -654,6 +655,34 @@ void ValidatePhysicsSurfaces(LevelAssetLoadResult& result)
                       "'" + floorSurface + "' is not in " + path);
 }
 
+// settings.ai.track names a FoxTrack corridor.
+void ValidateAiTrack(LevelAssetLoadResult& result)
+{
+    if (!result.asset.settings.contains("ai"))
+        return;
+    const json& ai = result.asset.settings["ai"];
+    if (!ai.is_object())
+    {
+        AddDiagnostic(result, Severity::Error, "/settings/ai", "expected an object");
+        return;
+    }
+    for (const auto& item : ai.items())
+        if (item.key() != "track")
+            AddDiagnostic(result, Severity::Warning, "/settings/ai/" + item.key(), "unknown key");
+    if (!ai.contains("track"))
+        return;
+    std::string path;
+    if (!NormalizeAssetPath(ai["track"], path))
+    {
+        AddDiagnostic(result, Severity::Error, "/settings/ai/track", "expected a project-relative path below Assets/");
+        return;
+    }
+    TrackSource source;
+    std::string error;
+    if (!TrackNav::ReadSource(path, source, &error))
+        AddDiagnostic(result, Severity::Error, "/settings/ai/track", error);
+}
+
 void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
 {
     if (root.contains("settings"))
@@ -721,6 +750,7 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
                               "); remove it from the level");
     ValidateReflectionProbes(result);
     ValidatePhysicsSurfaces(result);
+    ValidateAiTrack(result);
 }
 
 // Validates a project-relative .lua path, normalizing separators.

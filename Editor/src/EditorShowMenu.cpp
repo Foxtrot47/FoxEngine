@@ -30,6 +30,7 @@ void DrawShowFlagMenuItems(ViewportOptions& options, SE::SceneRuntime& scene)
     ImGui::MenuItem("Empties", nullptr, &show.empties);
     Widgets::MenuSection("Physics");
     ImGui::MenuItem("Collision", nullptr, &scene.showColliders);
+    ImGui::MenuItem("AI Track", nullptr, &scene.showTrack);
     ImGui::MenuItem("Physics Floor", nullptr, &show.physicsFloor);
     ImGui::MenuItem("Character Spawn", nullptr, &show.characterSpawn);
     Widgets::MenuSeparator();

@@ -70,6 +70,12 @@ LevelDependencyPlan LevelDependencyPlan::Build(const LevelAsset& level)
             add(physics["surfaces"].get<std::string>(), LevelDependencyKind::Surfaces, true,
                 "/settings/physics/surfaces");
     }
+    if (level.settings.contains("ai") && level.settings["ai"].is_object())
+    {
+        const auto& ai = level.settings["ai"];
+        if (ai.contains("track") && ai["track"].is_string())
+            add(ai["track"].get<std::string>(), LevelDependencyKind::Track, true, "/settings/ai/track");
+    }
     for (const auto& path : level.dependencies)
     {
         const std::string normalized = NormalizePath(path);
