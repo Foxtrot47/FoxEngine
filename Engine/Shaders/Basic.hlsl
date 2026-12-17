@@ -828,8 +828,13 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     float4 albedo   = g_albedo.Sample(g_sampler, SlotUV(SLOT_ALBEDO, input));
 #endif
     float albedoSampleAlpha = albedo.a;
-    // Vertex colour tint: 1 = multiply, 2 = albedo-alpha mask (alpha is mask, not opacity).
-    if (TintParams.x > 1.5f)
+    // Vertex colour tint: 1 = multiply RGB, 2 = albedo-alpha mask (alpha is mask, not opacity),
+    // 3 = multiply RGBA (ribbon/skidmark decals fading alpha per vertex).
+    if (TintParams.x > 2.5f)
+    {
+        albedo *= input.Color;
+    }
+    else if (TintParams.x > 1.5f)
     {
         albedo.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), input.Color.rgb, albedo.a);
         albedo.a = 1.0f;

@@ -322,6 +322,7 @@ bool LoadVehicleSound(const std::string& vehiclePath, const std::string& path, V
 constexpr float k_listenerVelocitySeconds = 0.1f; // camera velocity smoothing
 constexpr float k_cameraCutSpeed          = 200.0f; // m/s; faster camera moves are cuts
 constexpr const char* k_tireSmokeTexture         = "Assets/Particles/tire_smoke.dds";
+constexpr const char* k_tireSkidTexture          = "Assets/Particles/tire_skid.dds";
 
 AssetHandle<Texture2D> LoadTextureByPath(AssetManager& assets, ID3D11Device* device, const char* path)
 {
@@ -453,6 +454,7 @@ void SceneRuntime::RemoveVehicles()
         world.GetScene().DestroyEntity(instance->entity);
     }
     vehicles.clear();
+    tireMarks.Clear();
     m_pendingVehicle.reset();
     m_vehicleSpawnError.clear();
 }
@@ -570,6 +572,9 @@ void SceneRuntime::PumpVehicleSpawn()
             if (ps->Init(m_renderer->GetDevice(), *m_shaders))
                 instance->tireSmoke[w] = std::move(ps);
         }
+        if (tireMarks.GetSegmentCount() == 0 && vehicles.empty())
+            tireMarks.Init(m_renderer->GetDevice(),
+                           LoadTextureByPath(*m_assets, m_renderer->GetDevice(), k_tireSkidTexture));
     }
     SE_LOG_INFO("Vehicle spawned: %s", pending.desc.name.c_str());
     vehicles.push_back(std::move(instance));
@@ -649,6 +654,18 @@ void SceneRuntime::UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt)
             ps->Update(ctx, dt);
         }
     }
+}
+
+void SceneRuntime::UpdateVehicleTireMarks(ID3D11DeviceContext* ctx)
+{
+    for (const auto& instance : vehicles)
+    {
+        const VehicleTelemetry& tm = instance->vehicle->GetTelemetry();
+        const VehicleDesc& desc    = instance->vehicle->GetDesc();
+        for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+            tireMarks.UpdateWheel(instance->tireMarkTrails[w], tm.wheels[w], desc.wheels[w].radius * 0.95f);
+    }
+    tireMarks.Flush(ctx);
 }
 
 void SceneRuntime::UpdateAudio(float frameDt)

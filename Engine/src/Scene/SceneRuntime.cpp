@@ -1508,6 +1508,7 @@ void SceneRuntime::Update(float dt, float totalTime)
     PumpVehicleSpawn();
     UpdateVehicleLamps();
     UpdateVehicleSmoke(ctx, dt);
+    UpdateVehicleTireMarks(ctx);
     UpdateRuntimeDecals(dt);
     for (auto& ps : particleSystems)
         ps->Update(ctx, dt);
@@ -2270,6 +2271,12 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
             XMStoreFloat4x4(&lo.prevWorld, objectModel);
             lo.prevWorldValid = true;
         }
+    }
+
+    if (tireMarks.GetSegmentCount() > 0)
+    {
+        tireMarks.Submit(pipeline);
+        pipeline.Flush(ctx);
     }
 
     shadowMap.Unbind(ctx);

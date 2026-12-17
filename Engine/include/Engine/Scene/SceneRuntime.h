@@ -19,6 +19,7 @@
 #include "Engine/Renderer/CascadedShadowMap.h"
 #include "Engine/Renderer/ContactShadows.h"
 #include "Engine/Renderer/DecalRenderer.h"
+#include "Engine/Renderer/TireMarkSystem.h"
 #include "Engine/Renderer/EnvironmentLighting.h"
 #include "Engine/Renderer/FSRUpscaler.h"
 #include "Engine/Renderer/FXAA.h"
@@ -361,6 +362,7 @@ public:
         std::array<VehiclePart, VehicleDesc::WheelCount> wheels;   // suspension, steering, spin
         std::array<VehiclePart, VehicleDesc::WheelCount> spindles; // suspension, steering; optional
         std::array<std::unique_ptr<ParticleSystem>, VehicleDesc::WheelCount> tireSmoke;
+        std::array<TireMarkSystem::TrailState, VehicleDesc::WheelCount>      tireMarkTrails;
         // Previous chassis and wheel transforms for per-object motion vectors
         // (TAA). Wheel rotation is part of the matrix, so spinning wheels need
         // their own previous pose instead of reusing this frame's.
@@ -514,6 +516,7 @@ public:
     LightEnvironment       lights;
     ForwardPipeline        pipeline;
     DecalRenderer          decalRenderer;
+    TireMarkSystem         tireMarks;
     CascadedShadowMap      shadowMap;
     LocalShadowAtlas       localShadowAtlas;
     SpotLight              spotLightBinder;
@@ -809,6 +812,7 @@ private:
     // Brake state and lamp visibility of every vehicle for this frame.
     void UpdateVehicleLamps();
     void UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt);
+    void UpdateVehicleTireMarks(ID3D11DeviceContext* ctx);
 
     // Body + wheel meshes import on MeshAddOperation workers while the vehicle
     // id is already handed to scripts.

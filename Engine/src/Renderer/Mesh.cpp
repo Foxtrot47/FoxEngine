@@ -429,6 +429,21 @@ bool SplitMeshVB::Create(ID3D11Device* device, const MeshVertex* verts, size_t c
                        static_cast<uint32_t>(count * sizeof(MeshVertexAttrs)), sizeof(MeshVertexAttrs));
 }
 
+bool SplitMeshVB::CreateDynamic(ID3D11Device* device, size_t maxVertices)
+{
+    return pos.CreateDynamic(device, static_cast<uint32_t>(maxVertices * sizeof(MeshVertexPos)),
+                             sizeof(MeshVertexPos)) &&
+           attr.CreateDynamic(device, static_cast<uint32_t>(maxVertices * sizeof(MeshVertexAttrs)),
+                              sizeof(MeshVertexAttrs));
+}
+
+void SplitMeshVB::Update(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
+                         const MeshVertexAttrs* attrs, size_t count)
+{
+    pos.Update(ctx, positions, static_cast<uint32_t>(count * sizeof(MeshVertexPos)));
+    attr.Update(ctx, attrs, static_cast<uint32_t>(count * sizeof(MeshVertexAttrs)));
+}
+
 void SplitMeshVB::Bind(ID3D11DeviceContext* ctx) const
 {
     pos.Bind(ctx, 0);
@@ -451,6 +466,7 @@ bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source)
             !sm.vb.Create(device, source.vertices.data() + input.firstVertex, input.vertexCount) ||
             !sm.ib.Create(device, source.indices.data() + input.firstIndex, input.indexCount))
             return false;
+        sm.drawIndexCount = sm.ib.GetCount();
         sm.info = std::move(input.material);
         sm.bounds = input.bounds;
         m_subMeshes.push_back(std::move(sm));
@@ -460,22 +476,70 @@ bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source)
     return true;
 }
 
+bool Mesh::CreateDynamicQuadMesh(ID3D11Device* device, uint32_t maxQuads, const SubMeshInfo& info)
+{
+    m_subMeshes.clear();
+    if (maxQuads == 0)
+        return false;
+    std::vector<uint32_t> indices(static_cast<size_t>(maxQuads) * 6);
+    for (uint32_t q = 0; q < maxQuads; ++q)
+    {
+        const uint32_t v = q * 4;
+        const size_t i = static_cast<size_t>(q) * 6;
+        indices[i + 0] = v + 0;
+        indices[i + 1] = v + 1;
+        indices[i + 2] = v + 2;
+        indices[i + 3] = v + 0;
+        indices[i + 4] = v + 2;
+        indices[i + 5] = v + 3;
+    }
+    SubMesh sm;
+    if (!sm.vb.CreateDynamic(device, static_cast<size_t>(maxQuads) * 4) ||
+        !sm.ib.Create(device, indices.data(), static_cast<uint32_t>(indices.size())))
+        return false;
+    sm.drawIndexCount = 0;
+    sm.info = info;
+    sm.bounds = {};
+    m_subMeshes.push_back(std::move(sm));
+    m_directory.clear();
+    m_bounds = {};
+    return true;
+}
+
+void Mesh::UpdateDynamicSubMesh(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
+                                const MeshVertexAttrs* attrs, uint32_t vertexCount,
+                                uint32_t activeIndexCount, const AABB& bounds)
+{
+    if (m_subMeshes.empty())
+        return;
+    SubMesh& sm = m_subMeshes[0];
+    if (vertexCount > 0)
+        sm.vb.Update(ctx, positions, attrs, vertexCount);
+    sm.drawIndexCount = (std::min)(activeIndexCount, sm.ib.GetCount());
+    sm.bounds = bounds;
+    m_bounds = bounds;
+}
+
 void Mesh::Draw(ID3D11DeviceContext* ctx) const
 {
     for (const auto& sm : m_subMeshes)
     {
+        if (sm.drawIndexCount == 0)
+            continue;
         sm.vb.Bind(ctx);
         sm.ib.Bind(ctx);
-        ctx->DrawIndexed(sm.ib.GetCount(), 0, 0);
+        ctx->DrawIndexed(sm.drawIndexCount, 0, 0);
     }
 }
 
 void Mesh::DrawSubMesh(ID3D11DeviceContext* ctx, uint32_t index) const
 {
     const SubMesh& sm = m_subMeshes[index];
+    if (sm.drawIndexCount == 0)
+        return;
     sm.vb.Bind(ctx);
     sm.ib.Bind(ctx);
-    ctx->DrawIndexed(sm.ib.GetCount(), 0, 0);
+    ctx->DrawIndexed(sm.drawIndexCount, 0, 0);
 }
 
 void Mesh::DrawSubMeshInstanced(ID3D11DeviceContext* ctx, uint32_t index, uint32_t instanceCount,

@@ -51,6 +51,9 @@ struct SplitMeshVB
     VertexBuffer attr;
 
     bool Create(ID3D11Device* device, const MeshVertex* verts, size_t count);
+    bool CreateDynamic(ID3D11Device* device, size_t maxVertices);
+    void Update(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
+                const MeshVertexAttrs* attrs, size_t count);
     void Bind(ID3D11DeviceContext* ctx) const;
     void BindPositionOnly(ID3D11DeviceContext* ctx) const;
 };
@@ -64,7 +67,7 @@ enum class AlphaMode : uint8_t { Opaque, Cutout, Transparent };
 //  SpecularGloss: t1.rgb = specular color (F0), t1.a = glossiness
 enum class MaterialWorkflow : uint8_t { SeparateMR, PackedMR, SpecularGloss };
 // How vertex colour (COLOR0) tints albedo in Basic.hlsl.
-enum class VertexTint : uint8_t { None, Multiply, AlbedoAlphaMask };
+enum class VertexTint : uint8_t { None, Multiply, AlbedoAlphaMask, MultiplyAlpha };
 // How detail albedo (t14) blends with base albedo in Basic.hlsl.
 enum class DetailBlend : uint8_t { Overlay, Multiply, AlphaBlend };
 // Standard: the texture slots below. Terrain: SubMeshInfo::terrain replaces albedo,
@@ -189,6 +192,10 @@ public:
     // Directory part of `path` including the trailing separator, or "" if none.
     static std::string SourceDirectory(const std::string& path);
     bool Upload(ID3D11Device* device, MeshSourceData&& source);
+    bool CreateDynamicQuadMesh(ID3D11Device* device, uint32_t maxQuads, const SubMeshInfo& info);
+    void UpdateDynamicSubMesh(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
+                              const MeshVertexAttrs* attrs, uint32_t vertexCount,
+                              uint32_t activeIndexCount, const AABB& bounds);
     void Draw(ID3D11DeviceContext* ctx) const;
     void DrawSubMesh(ID3D11DeviceContext* ctx, uint32_t index) const;
     // Draws instanceCount instances of the submesh (both streams: slot 0 pos + slot 1 attrs).
@@ -210,6 +217,7 @@ private:
     {
         SplitMeshVB vb;
         IndexBuffer ib;
+        uint32_t    drawIndexCount = 0; // <= ib.GetCount(); allows partial draw of dynamic buffers
         SubMeshInfo info;
         AABB        bounds;
     };
