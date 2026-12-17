@@ -13,6 +13,7 @@ constexpr float k_rpmPerRad     = 60.0f / XM_2PI;
 constexpr float k_lowSpeed      = 3.0f;  // m/s below which tire damping fades in
 constexpr float k_dampingRatio  = 0.7f;  // low-speed tire damping vs critical
 constexpr float k_maxSlip       = 5.0f;
+constexpr float k_maxSlipRatio  = 30.0f;
 constexpr float k_slipSpeedFloor = 1.0f; // m/s, slip-ratio denominator floor near standstill
 constexpr float k_slopeEpsilon  = 1e-3f; // slip step for the tire force slope
 constexpr float k_autoUpshiftHold   = 0.5f;  // s after an upshift before the automatic may shift again
@@ -337,19 +338,20 @@ void Vehicle::PrepareDrivetrain(float dt, StepState& out)
     if (out.shifting && m_gear > 0)
     {
         // An upshift cuts the throttle so the unloaded engine does not flare; a downshift
-        // blips it up to the crank speed of the target gear and no further.
+        // blips it up to the crank speed of the target gear and no further, or closes it
+        // when the crank already turns faster (wheels hooking up after wheelspin).
         if (m_pendingGear > m_gear)
             throttle = 0.0f;
         else if (m_pendingGear >= 1)
         {
             out.revMatchOmega = fabsf(drivelineOmega * GearRatio(m_pendingGear));
-            if (m_engineOmega < out.revMatchOmega)
-                throttle = (std::max)(throttle, k_blipThrottle);
+            throttle = m_engineOmega < out.revMatchOmega ? (std::max)(throttle, k_blipThrottle)
+                                                         : IdleThrottle(0.0f, engineRpm);
         }
     }
     out.ratio    = out.shifting ? 0.0f : GearRatio(m_gear);
     out.throttle = throttle;
-    out.clutch   = LaunchClutch(engineRpm, out.ratio);
+    out.clutch   = LaunchClutch(engineRpm, out.ratio, std::clamp(m_input.throttle, 0.0f, 1.0f), drivelineOmega);
     out.brake    = std::clamp(m_input.brake, 0.0f, 1.0f);
     out.handbrake = std::clamp(m_input.handbrake, 0.0f, 1.0f);
     out.drivenInertia = m_desc.AxleOf(out.drivenLeft).wheelInertia;
@@ -403,14 +405,21 @@ float Vehicle::IdleThrottle(float throttle, float engineRpm) const
     return (std::max)(throttle, idle * 0.3f);
 }
 
-float Vehicle::LaunchClutch(float engineRpm, float ratio) const
+float Vehicle::LaunchClutch(float engineRpm, float ratio, float throttle, float drivelineOmega) const
 {
-    // Engagement follows engine speed, so the car neither creeps at idle nor
-    // stalls when braking to a stop in gear.
+    // Anti-stall auto-clutch: no creep at idle, no stall when stopping or rolling
+    // backwards in gear (e.g. after a spin), and a launch slip point that rises
+    // with throttle. Once the gearbox input turns safely above idle, locking it
+    // cannot stall the engine, so the clutch stays closed.
     if (ratio == 0.0f)
         return 0.0f;
-    const float idle = m_desc.engine.idleRpm;
-    return Smoothstep(idle + 500.0f, idle + 4000.0f, engineRpm);
+    const float inputRpm = drivelineOmega * ratio * k_rpmPerRad;
+    if (inputRpm < -20.0f && throttle < 0.05f)
+        return 0.0f;
+    const float idle  = m_desc.engine.idleRpm;
+    const float start = idle + 300.0f + throttle * 2200.0f;
+    return (std::max)(Smoothstep(start, start + 1000.0f, engineRpm),
+                      Smoothstep(idle + 300.0f, idle + 1000.0f, inputRpm));
 }
 
 void Vehicle::SampleContacts(PhysicsWorld& world, XMVECTOR position, XMVECTOR rotation,
@@ -534,7 +543,7 @@ void Vehicle::ComputeWheelTorques(const StepState& step)
             // through a lagging relaxation state (which makes a light wheel
             // overshoot after clutch/brake transients).
             const float vd = (std::max)(fabsf(m_contacts[w].vx), k_slipSpeedFloor);
-            ws.slipRatio = std::clamp((ws.omega * r - m_contacts[w].vx) / vd, -k_maxSlip, k_maxSlip);
+            ws.slipRatio = std::clamp((ws.omega * r - m_contacts[w].vx) / vd, -k_maxSlipRatio, k_maxSlipRatio);
             const TireModel& tire = m_tires[w];
             TireInput in;
             in.slipRatio  = ws.slipRatio;
@@ -547,10 +556,13 @@ void Vehicle::ComputeWheelTorques(const StepState& step)
             const float slope = (tire.Evaluate(in).longitudinal - f.longitudinal) / k_slopeEpsilon;
             m_forceSlope[w] = (std::max)(slope, 0.0f) * r / vd;
             ws.fx = f.longitudinal;
-            // The damper stands in for static friction, so it never pushes
-            // the lateral force past the friction limit.
-            const float limit = (std::max)(fabsf(f.lateral), tire.PeakLateralForce(ws.load, in.speed));
-            ws.fy = std::clamp(f.lateral - m_latDamping[w] * m_contacts[w].vy, -limit, limit);
+            // The damper stands in for static friction at walking pace, so it fades out
+            // when the rubber itself is sliding (spinning or skidding) and never pushes
+            // the lateral force past the remaining friction budget.
+            const float slideSpeed = hypotf(ws.omega * r - m_contacts[w].vx, m_contacts[w].vy);
+            const float dampFade = 1.0f - (std::min)(slideSpeed / k_lowSpeed, 1.0f);
+            const float limit = (std::max)(fabsf(f.lateral), tire.PeakLateralForce(ws.load, in.speed) * dampFade);
+            ws.fy = std::clamp(f.lateral - m_latDamping[w] * dampFade * m_contacts[w].vy, -limit, limit);
         }
         m_externalTorque[w] = -ws.fx * r;
         m_brakeTorque[w] = step.brake * axle.maxBrakeTorque * m_absFactor[w] +
@@ -601,9 +613,11 @@ float Vehicle::IntegrateSubstep(float h, const StepState& step, float engineOmeg
     ComputeWheelTorques(step);
     const float engineTorque = EngineTorque(engineOmega, step.throttle);
     const float clutchTorque = ClutchTorqueForSubstep(h, step, engineOmega, engineTorque);
+    const float blipFrom = engineOmega;
     engineOmega = (std::max)(engineOmega + h * (engineTorque - clutchTorque) / m_desc.engine.inertia,
                              0.0f);
-    if (step.revMatchOmega > 0.0f && engineOmega > step.revMatchOmega)
+    // The blip stops at the target; a crank already above it slows on its own.
+    if (blipFrom < step.revMatchOmega && engineOmega > step.revMatchOmega)
         engineOmega = step.revMatchOmega;
     DistributeDifferential(h, step, clutchTorque);
     m_clutchTorque += clutchTorque / k_subSteps;

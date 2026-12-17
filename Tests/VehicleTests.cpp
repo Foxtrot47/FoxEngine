@@ -291,6 +291,23 @@ void TestTireCombinedSlip()
     Require(combined > 0.0f && combined < 0.9f * pure, "combined slip reduces the longitudinal force");
 }
 
+// A locked tire sliding at 60 deg to its heading: the force opposes the
+// sliding velocity (Vx, Vy), i.e. lies along (slip ratio, tan alpha).
+void TestTireSlidingForceDirection()
+{
+    const SE::TireModel tire(PorscheDesc().front.tire);
+    SE::TireInput in;
+    in.normalLoad = 4000.0f;
+    in.slipRatio  = -1.0f;
+    in.slipAngle  = 60.0f / 57.2958f;
+    const SE::TireForces f = tire.Evaluate(in);
+    const float forceDeg   = atan2f(-f.lateral, -f.longitudinal) * 57.2958f;
+    const float slidingDeg = atan2f(tanf(in.slipAngle), -in.slipRatio) * 57.2958f;
+    std::printf("  locked at 60 deg: force %.1f deg from the heading, sliding velocity %.1f deg\n",
+                forceDeg, slidingDeg);
+    Require(std::fabs(forceDeg - slidingDeg) < 5.0f, "a sliding tire's force opposes its sliding velocity");
+}
+
 constexpr float k_kmh = 1.0f / 3.6f;
 
 SE::AeroInput StraightAero(const SE::AeroParams& p, float speed, float yawDeg = 0.0f)
@@ -603,6 +620,71 @@ void PrintRealLifeCheck()
 }
 }
 
+// Full lock and full throttle from rest with TC off and the automatic (the
+// demo's default gearbox). Downshifts while the rear tires hook up used to pull
+// the crank down to the slowing wheels (867 rpm, a stall mid-donut), and too
+// little sliding friction let the slicks spin up in 3rd and 4th.
+void TestDonutKeepsEngineRunning()
+{
+    TestTrack track;
+    track.car.SetTractionControl(false);
+    track.Run(1.0f, {});
+
+    SE::VehicleInput input;
+    input.throttle = 1.0f;
+    input.steer = 1.0f;
+    track.car.SetInput(input);
+
+    float totalYaw = 0.0f;
+    float prevYaw = track.transform.eulerDeg.y;
+    float minRpm = 1e9f;
+    int maxGear = 1;
+    for (float t = 0.0f; t < 6.0f; t += k_dt)
+    {
+        track.world.Step(k_dt);
+        float dy = track.transform.eulerDeg.y - prevYaw;
+        while (dy > 180.0f) dy -= 360.0f;
+        while (dy < -180.0f) dy += 360.0f;
+        totalYaw += dy;
+        prevYaw = track.transform.eulerDeg.y;
+        const auto& tm = track.car.GetTelemetry();
+        maxGear = (std::max)(maxGear, tm.gear);
+        if (t > 1.5f)
+            minRpm = (std::min)(minRpm, tm.engineRpm);
+    }
+    std::printf("  6 s full-lock donut (TC off, automatic): total yaw %.0f deg, min %.0f rpm, top gear %d\n",
+                totalYaw, minRpm, maxGear);
+    Require(totalYaw > 540.0f, "TC-off full-lock donut keeps rotating");
+    Require(minRpm > track.car.GetDesc().engine.idleRpm, "engine stays above idle through the donut's shifts");
+    Require(maxGear <= 2, "slicks cannot spin up in the higher gears from rest");
+}
+
+// Locked wheels slide at about 0.7-0.8 of peak friction on dry asphalt: longer
+// stops than ABS braking, but not ice.
+void TestLockedWheelBraking()
+{
+    float distance[2] = {};
+    for (int abs = 0; abs < 2; ++abs)
+    {
+        TestTrack track;
+        track.car.SetAbs(abs == 1);
+        track.Run(1.0f, {});
+        SE::VehicleInput full;
+        full.throttle = 1.0f;
+        track.car.SetInput(full);
+        while (track.SpeedKmh() < 100.0f)
+            track.world.Step(k_dt);
+        const XMFLOAT3 start = track.transform.position;
+        SE::VehicleInput brake;
+        brake.brake = 1.0f;
+        track.Run(6.0f, brake);
+        distance[abs] = Planar(track.transform.position, start);
+    }
+    const float ratio = distance[0] / distance[1];
+    std::printf("  100-0 km/h locked %.1f m, ABS %.1f m (x%.2f)\n", distance[0], distance[1], ratio);
+    Require(ratio > 1.15f && ratio < 1.6f, "locked-wheel stop is 15-60% longer than with ABS");
+}
+
 int main()
 {
     std::puts("tire peak slip:");       TestTirePeakSlip();
@@ -621,6 +703,9 @@ int main()
     std::puts("slide:");      TestSidewaysSlideStaysOnWheels();
     std::puts("aero squat:"); TestAeroSquatAtSpeed();
     std::puts("wheel spin axis:"); TestWheelSpinOnAxis();
+    std::puts("sliding force direction:"); TestTireSlidingForceDirection();
+    std::puts("locked braking:"); TestLockedWheelBraking();
+    std::puts("donut:"); TestDonutKeepsEngineRunning();
     std::puts("real-life check (printed, not asserted):"); PrintRealLifeCheck();
     std::puts("VehicleTests: all groups passed");
     return 0;

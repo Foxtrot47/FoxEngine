@@ -9,6 +9,13 @@ namespace {
 
 constexpr float k_degPerRad = 57.29577951f;
 constexpr float k_minPeakSlip = 1e-4f;
+// Friction lost once the contact patch slides outright (locked, spinning or
+// spun): dry-asphalt locked-wheel friction is about 0.7-0.8 of peak, and the
+// .tbc curve tails already sit at 0.91-0.96 of it. The drop starts past
+// 1.8x the combined peak slip, leaving peak grip, TC and ABS untouched.
+constexpr float k_slideDrop      = 0.22f;
+constexpr float k_slideDropStart = 1.8f;
+constexpr float k_slideDropFull  = 8.0f;
 
 } // namespace
 
@@ -120,9 +127,16 @@ TireForces TireModel::Evaluate(const TireInput& input) const
                      grip * camberLat;
 
     // Similarity method: both slips as fractions of their peaks, curves at the combined magnitude.
+    const float slideT = std::clamp((rho - k_slideDropStart) / (k_slideDropFull - k_slideDropStart), 0.0f, 1.0f);
+    const float sliding = 1.0f - k_slideDrop * slideT * slideT * (3.0f - 2.0f * slideT);
+    // The force direction follows the sliding velocity: slip ratio and tan(alpha) are both
+    // slip velocities over Vx, while sin(alpha) would tilt a locked or spinning tire's force
+    // toward its heading at large slip angles.
+    const float ty = ny / (std::max)(fabsf(cosf(input.slipAngle)), 1e-3f);
+    const float dirLen = sqrtf(nx * nx + ty * ty);
     const Curve& longCurve = input.slipRatio >= 0.0f ? m_traction : m_braking;
-    out.longitudinal = (nx / rho) * dx * Lookup(longCurve, rho * spx, spx);
-    out.lateral      = -(ny / rho) * dy * Lookup(m_lateral, rho * spy, spy);
+    out.longitudinal = (nx / dirLen) * dx * Lookup(longCurve, rho * spx, spx) * sliding;
+    out.lateral      = -(ty / dirLen) * dy * Lookup(m_lateral, rho * spy, spy) * sliding;
     return out;
 }
 

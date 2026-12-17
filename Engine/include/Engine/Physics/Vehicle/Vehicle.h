@@ -184,7 +184,7 @@ private:
     float TractionControlFactor(float dt, int drivenLeft, int drivenRight);
     void  UpdateAbsFactors(float dt);
     float IdleThrottle(float throttle, float engineRpm) const;
-    float LaunchClutch(float engineRpm, float ratio) const;
+    float LaunchClutch(float engineRpm, float ratio, float throttle, float drivelineOmega) const;
 
     void  ComputeLowSpeedDamping();
     void  ComputeWheelTorques(const StepState& step);
