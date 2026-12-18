@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Engine/AI/TrackNav.h"
+#include "Engine/AI/RacingLine.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Physics/CharacterController.h"
 #include "Engine/Physics/OBB.h"
@@ -67,6 +68,8 @@ class InputManager;
 //
 // Tunable state is public in the style of the individual effect classes
 // (ToneMap, Bloom, ...) so tooling UI can edit it directly.
+struct RacingLineJob; // SceneRuntimeRacingLines.cpp
+
 class SceneRuntime
 {
 public:
@@ -582,6 +585,18 @@ public:
     // AI track corridor (settings.ai.track), probed against the level's colliders
     // at load; null when the level names none.
     std::shared_ptr<const TrackNav> track;
+
+    // Racing lines of a vehicle definition on this level's track: loaded from
+    // Cache/AI or computed on a worker thread (the car's envelope, its kerb
+    // classes, then the lines), cached for the next run. Requests made before
+    // the level has a track fail; a new level cancels the work in flight.
+    enum class RacingLineState { None, Computing, Ready, Failed };
+    RacingLineState RequestRacingLines(const std::string& vehiclePath);
+    RacingLineState GetRacingLineState(const std::string& vehiclePath) const;
+    std::shared_ptr<const RacingLineSet> GetRacingLines(const std::string& vehiclePath) const;
+    std::string GetRacingLineError(const std::string& vehiclePath) const;
+    // Every ready set (overlay, tools).
+    std::vector<std::pair<std::string, std::shared_ptr<const RacingLineSet>>> GetAllRacingLines() const;
     BodyHandle              floorBody     = k_invalidBody;
     float                   floorY        = 0.0f;
     OBB                     obbFloor;
@@ -852,6 +867,19 @@ private:
     };
     bool StartVehicleMeshes(PendingVehicle& pending);
     void FailPendingVehicle(const std::string& error);
+    struct RacingLineEntry
+    {
+        std::shared_ptr<RacingLineJob> job; // while computing
+        std::shared_ptr<const RacingLineSet> set;
+        std::string error;
+    };
+    void PollRacingLines();
+    // Stops the work in flight; keepReady keeps the finished sets for RevalidateRacingLines.
+    void CancelRacingLines(bool keepReady = false);
+    // Drops the finished sets that were planned for another track than the current one.
+    void RevalidateRacingLines();
+    std::unordered_map<std::string, RacingLineEntry> m_racingLines; // by vehicle definition path
+
     // Spawns load one at a time in request order, so later cars of the same
     // definition find its meshes cached.
     std::deque<std::unique_ptr<PendingVehicle>> m_pendingVehicles;

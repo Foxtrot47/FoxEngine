@@ -252,6 +252,8 @@ void TestProbe()
         Require(Near(left.legal, 6.0f, 0.05f) && Near(right.legal, 6.0f, 0.05f), "legal edges at the road's edges");
         Require(left.kerb.Present() && Near(left.kerb.outer, 7.2f, 0.05f) && left.kerb.surface == kerbId &&
                 right.kerb.Present() && Near(right.kerb.outer, 7.0f, 0.05f), "kerb bands and their surface");
+        Require(Near(left.kerb.height, 0.02f, 0.005f) && Near(right.kerb.height, 0.02f, 0.005f),
+                "kerb height above the road");
         Require(Near(left.drivable, 20.0f, 0.05f) && Near(left.wall, 20.0f, 0.05f), "left ends at the wall");
         Require(Near(right.drivable, 25.0f, 0.05f) && right.wall >= SE::TrackSide::k_noWall,
                 "right ends where the ground does, with no wall");

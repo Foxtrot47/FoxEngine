@@ -1,0 +1,84 @@
+#pragma once
+#include <atomic>
+#include <string>
+#include <vector>
+#include "Engine/AI/VehicleEnvelope.h"
+#include "Engine/Physics/Surface.h"
+
+namespace SE {
+
+class TrackPath;
+struct VehicleDesc;
+
+// A line round the main loop: lateral offset of the car's centre and the
+// quasi-steady speed limit per main station.
+struct RacingLine
+{
+    std::string name;
+    std::vector<float> lateral; // m, along the station's right vector
+    std::vector<float> speed;   // m/s the car can carry there (envelope limit)
+    float lapTime = 0.0f;       // s at that speed profile
+
+    float LateralAt(const TrackPath& path, float s) const;
+    float SpeedAt(const TrackPath& path, float s) const;
+};
+
+// A kerb class on the track (surface and height) and how this car takes it.
+struct KerbClass
+{
+    SurfaceId surface = k_defaultSurface;
+    float height = 0.0f; // m
+    float width = 0.0f;  // m, median band width
+    int stations = 0;    // station sides with this class
+    KerbResponse response;
+};
+
+// The racing lines of one car on one track.
+//   optimal:   minimum lap time under the car's envelope
+//   geometric: minimum curvature (widest arcs, early, symmetric apexes)
+//   tight:     curvature traded against distance (shorter, tighter arcs)
+// Bounds are the range the car's centre may use per station: the legal band,
+// the kerbs this car rides (two wheels on, one tire still on the line), the
+// edge of the ones it only touches, minus `margin`.
+struct RacingLineSet
+{
+    static constexpr int k_version = 1;
+    std::string key;
+    std::vector<float> lower, upper; // m, per main station
+    std::vector<KerbClass> kerbs;
+    std::vector<RacingLine> lines;
+    float computeSeconds = 0.0f;
+
+    const RacingLine* Find(const std::string& name) const;
+    const RacingLine* Optimal() const { return Find("optimal"); }
+};
+
+struct RacingLineOptions
+{
+    float margin = 0.1f;       // m kept inside the bounds
+    float tightWeight = 0.3f;  // share of the distance term in the tight line
+    int maxEvaluations = 60000; // lap-time evaluations spent on the optimal line
+};
+
+// Speed limit per station along `lateral` (one value per main station) under
+// the envelope, with the line's curvature, banking, crests and gradients;
+// returns the lap time.
+float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& lateral, const VehicleEnvelope& envelope,
+                          std::vector<float>* speed = nullptr);
+
+// Classifies the probed kerbs for the car, bounds the line and solves the
+// three lines. `cancel`, when set, stops the work early (returns false).
+bool ComputeRacingLines(const TrackPath& main, const SurfaceTable& surfaces, const VehicleDesc& desc,
+                        const VehicleEnvelope& envelope, const RacingLineOptions& options, RacingLineSet& out,
+                        std::string* error = nullptr, const std::atomic<bool>* cancel = nullptr);
+
+// Content key of the inputs: the vehicle key, the track stations (positions,
+// frames, edges, kerbs), the kerbs' surface properties and the solver version.
+std::string RacingLineKey(const TrackPath& main, const SurfaceTable& surfaces, const std::string& vehicleKey,
+                          const RacingLineOptions& options);
+
+bool SaveRacingLines(const std::string& path, const RacingLineSet& set);
+// False when the file is missing, unreadable, for another key or another station count.
+bool LoadRacingLines(const std::string& path, const std::string& key, size_t stations, RacingLineSet& out);
+
+} // namespace SE

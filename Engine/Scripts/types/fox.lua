@@ -1042,6 +1042,7 @@ function fox.vehicle.count() end
 ---@class fox.TrackKerb
 ---@field inner number Metres from the centreline where it starts.
 ---@field outer number Where it ends.
+---@field height number Highest point above the road at the legal edge, metres.
 ---@field surface string Its surface table entry.
 
 ---A corner found from the centreline's curvature (its radii are the centreline's).
@@ -1055,6 +1056,11 @@ function fox.vehicle.count() end
 ---@field radius number Tightest radius, metres.
 ---@field angle number Total direction change, degrees.
 ---@field chicane boolean Opposite-direction neighbour within 30 m.
+
+---A racing line at one s.
+---@class fox.RacingLinePoint
+---@field lateral number Metres right of the centreline.
+---@field speed number m/s the car can carry there: the speed profile under its measured envelope.
 
 ---A source reference line at one s.
 ---@class fox.TrackReference
@@ -1121,6 +1127,30 @@ function fox.track.corners() end
 ---@param position fox.Vec3
 ---@return boolean
 function fox.track.in_pit_lane(position) end
+
+---Starts planning the racing lines of a vehicle definition (vehicle.json path) on
+---this track, or reports how far it got: "computing" while the car's envelope is
+---measured and the lines are solved (seconds; cached in Cache/AI for the next run),
+---"failed" with the reason as a second value.
+---@param vehicle string
+---@return "computing"|"ready"|"failed"
+---@return string?
+function fox.track.racing_lines(vehicle) end
+
+---A planned line at s: "optimal" (minimum lap time), "geometric" (minimum
+---curvature) or "tight" (curvature traded against distance). nil until
+---racing_lines(vehicle) is "ready" or for an unknown name.
+---@param vehicle string
+---@param name string
+---@param s number
+---@return fox.RacingLinePoint?
+function fox.track.racing_line(vehicle, name, s) end
+
+---Lap time of a planned line's speed profile, seconds; nil until ready.
+---@param vehicle string
+---@param name string
+---@return number?
+function fox.track.racing_line_lap_time(vehicle, name) end
 
 ---A reference line from the track file (an LMU import has "fastest", "fast",
 ---"block", "left" and "right"); nil when the file has no such line.

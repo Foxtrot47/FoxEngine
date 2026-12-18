@@ -185,6 +185,7 @@ std::vector<ShadowSubMesh> SceneRuntime::BuildShadowSubMeshes(
 SceneRuntime::~SceneRuntime()
 {
     m_levelLoad.Cancel();
+    CancelRacingLines();
 }
 
 bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager& assets,
@@ -783,6 +784,7 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     // Vehicles, balls and actors reference the outgoing world/physics, so they
     // go first (their entities and bodies die with the outgoing world).
     RemoveVehicles();
+    CancelRacingLines(/*keepReady=*/true);
     balls.clear();
     actors.clear();
     world            = std::move(newWorld);
@@ -790,6 +792,7 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     physicsWorld     = std::move(newPhysicsWorld);
     surfaces         = prepared.surfaces ? prepared.surfaces : std::make_shared<const SurfaceTable>();
     track            = prepared.track;
+    RevalidateRacingLines(); // an unchanged track keeps its lines (editor play sessions)
     floorBody        = newFloorBody;
     floorY           = newFloorY;
     obbFloor         = newFloor;
@@ -1515,6 +1518,7 @@ void SceneRuntime::Update(float dt, float totalTime)
     m_lastUpdateDt = dt;
 
     world.GetScene().Update(dt);
+    PollRacingLines();
     UpdateActors();
     if (simulatePhysics)
         physicsWorld.Step(dt);
@@ -1724,6 +1728,8 @@ void SceneRuntime::Render(float aspect)
     GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuForward);
     RenderForwardPass(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     if (drawDebugHelpers) RenderDebugShapes(ctx);
+    // The AI overlay stays on in play: it is how driving is watched against the plan.
+    if (showTrack && track) RenderTrackOverlay(ctx);
     if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe) RenderParticles(ctx);
 }
 
@@ -2600,9 +2606,6 @@ void SceneRuntime::RenderDebugShapes(ID3D11DeviceContext* ctx)
         }
     }
 
-    if (showTrack && track)
-        RenderTrackOverlay(ctx);
-
     if (rayHitValid)
     {
         pipeline.DrawWireSphere(ctx, rayHit.point, 0.15f, { 1.0f, 1.0f, 1.0f });
@@ -2713,6 +2716,32 @@ void SceneRuntime::RenderTrackOverlay(ID3D11DeviceContext* ctx)
     const XMFLOAT3 cornerColors[4] = { { 1.0f, 0.0f, 0.0f }, { 1.0f, 0.55f, 0.0f }, { 1.0f, 1.0f, 0.0f }, { 0.3f, 1.0f, 0.3f } };
     for (int type = 0; type < 4; ++type)
         pipeline.DrawLines(ctx, corners[type], cornerColors[type]);
+
+    // Planned optimal lines, coloured by speed: red slow through yellow to blue fast.
+    constexpr int k_speedBins = 6;
+    constexpr float k_slow = 15.0f, k_fast = 75.0f; // m/s
+    std::array<std::vector<XMFLOAT3>, k_speedBins> bins;
+    for (const auto& [path, set] : GetAllRacingLines())
+    {
+        const RacingLine* line = set->Optimal();
+        const auto& st = main.Stations();
+        if (!line || line->lateral.size() != st.size())
+            continue;
+        for (size_t i = 0; i < st.size(); ++i)
+        {
+            if (!inRange(st[i]))
+                continue;
+            const size_t j = (i + 1) % st.size();
+            const float t = std::clamp((line->speed[i] - k_slow) / (k_fast - k_slow), 0.0f, 0.999f);
+            auto& bin = bins[static_cast<int>(t * k_speedBins)];
+            bin.push_back(at(st[i], line->lateral[i], 0.12f));
+            bin.push_back(at(st[j], line->lateral[j], 0.12f));
+        }
+    }
+    const XMFLOAT3 speedColors[k_speedBins] = { { 1.0f, 0.0f, 0.0f }, { 1.0f, 0.5f, 0.0f }, { 1.0f, 1.0f, 0.0f },
+                                                 { 0.4f, 1.0f, 0.2f }, { 0.0f, 0.9f, 1.0f }, { 0.2f, 0.3f, 1.0f } };
+    for (int b = 0; b < k_speedBins; ++b)
+        pipeline.DrawLines(ctx, bins[b], speedColors[b]);
 }
 
 // Particles — render into HDR RT with depth read (no write).

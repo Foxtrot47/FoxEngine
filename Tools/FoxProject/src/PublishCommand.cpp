@@ -626,6 +626,10 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
             collector.ScanScriptLiterals(path);
     collector.AddParticlePresets();
     collector.ResolveMeshes();
+    // Measured vehicle envelopes and planned racing lines, so the game does not
+    // recompute them on first use; entries whose key went stale are recomputed.
+    for (const std::string& path : ListFilesRecursive("Cache/AI"))
+        set.Add(path, path);
 
     std::string projectJson;
     std::string projectError;

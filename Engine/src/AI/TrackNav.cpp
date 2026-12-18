@@ -322,6 +322,7 @@ TrackSide LerpSide(const TrackSide& a, const TrackSide& b, float t)
     {
         out.kerb.inner = Lerp(a.kerb.inner, b.kerb.inner, t);
         out.kerb.outer = Lerp(a.kerb.outer, b.kerb.outer, t);
+        out.kerb.height = Lerp(a.kerb.height, b.kerb.height, t);
         out.kerb.surface = t < 0.5f ? a.kerb.surface : b.kerb.surface;
     }
     else
@@ -385,6 +386,29 @@ public:
         return TrackSide::k_noWall;
     }
 
+    // Highest point of a kerb band above the road surface extended across it
+    // (the road's crossfall continued from its last half metre), sampled
+    // across the band: a kerb that only follows the camber is flat.
+    float KerbHeight(const TrackStation& st, float side, const TrackKerb& kerb, float base) const
+    {
+        constexpr float k_edgeInset = 0.05f, k_slopeRun = 0.5f;
+        const float nA = kerb.inner - k_edgeInset, nB = nA - k_slopeRun;
+        const GroundSample a = Sample(st, side, nA, base);
+        const GroundSample b = Sample(st, side, nB, base);
+        const float slope = a.ground == Ground::Legal && b.ground == Ground::Legal ? (a.height - b.height) / k_slopeRun : 0.0f;
+        const float roadAt = a.ground == Ground::Legal ? a.height : base;
+        constexpr int k_samples = 8;
+        float top = 0.0f;
+        for (int i = 0; i < k_samples; ++i)
+        {
+            const float n = Lerp(kerb.inner, kerb.outer, (i + 0.5f) / k_samples);
+            const GroundSample g = Sample(st, side, n, base);
+            if (g.ground == Ground::Kerb)
+                top = (std::max)(top, g.height - (roadAt + slope * (n - nA)));
+        }
+        return top;
+    }
+
     // Outermost offset in (inside, outside) whose class still satisfies keep.
     template <typename Keep>
     float Refine(const TrackStation& st, float side, float inside, float outside, float reference, Keep&& keep) const
@@ -413,6 +437,7 @@ public:
         TrackSide result;
         result.wall = wallRay;
         float reference = centre.height;
+        float kerbBase = 0.0f;
         float n = 0.0f;
         // Outward: the legal band, then a kerb band if one follows it, then the
         // rest of the drivable ground.
@@ -426,7 +451,11 @@ public:
                 // Still on the band at the range: a wall ray hit bounds it there.
                 const float end = range < k_probeRange ? range : n;
                 if (phase == Phase::Legal) result.legal = end;
-                if (phase == Phase::Kerb) result.kerb.outer = end;
+                if (phase == Phase::Kerb)
+                {
+                    result.kerb.outer = end;
+                    result.kerb.height = KerbHeight(st, side, result.kerb, kerbBase);
+                }
                 result.drivable = end;
                 break;
             }
@@ -439,12 +468,14 @@ public:
                 {
                     result.kerb.inner = result.legal;
                     result.kerb.surface = sample.surface;
+                    kerbBase = reference;
                     phase = Phase::Kerb;
                 }
             }
             else if (phase == Phase::Kerb && sample.ground != Ground::Kerb)
             {
                 result.kerb.outer = Refine(st, side, n, next, reference, [](Ground g) { return g == Ground::Kerb; });
+                result.kerb.height = KerbHeight(st, side, result.kerb, kerbBase);
                 phase = Phase::Rest;
             }
             if (!drivable(sample.ground))

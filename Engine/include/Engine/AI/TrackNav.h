@@ -38,6 +38,7 @@ struct TrackKerb
 {
     float inner = 0.0f;
     float outer = 0.0f;
+    float height = 0.0f; // highest point above the road at the legal edge, m
     SurfaceId surface = k_defaultSurface;
     bool Present() const { return outer > inner; }
 };

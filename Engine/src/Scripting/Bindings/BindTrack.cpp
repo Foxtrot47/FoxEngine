@@ -1,5 +1,6 @@
 #include <cmath>
 #include <string>
+#include <tuple>
 #include "Engine/AI/TrackNav.h"
 #include "Engine/Scene/SceneRuntime.h"
 #include "Scripting/ScriptApi.h"
@@ -54,6 +55,7 @@ sol::object KerbTable(sol::state_view lua, const TrackKerb& kerb)
     sol::table t = lua.create_table();
     t["inner"] = kerb.inner;
     t["outer"] = kerb.outer;
+    t["height"] = kerb.height;
     t["surface"] = SurfaceName(kerb.surface);
     return sol::make_object(lua, t);
 }
@@ -91,6 +93,7 @@ void BindTrack(ScriptApi& api, ScriptContext& ctx)
     kerb.fields = {
         { "inner", "number", "Metres from the centreline where it starts." },
         { "outer", "number", "Where it ends." },
+        { "height", "number", "Highest point above the road at the legal edge, metres." },
         { "surface", "string", "Its surface table entry." },
     };
     ApiDocs::Block& corner = api.DocClass("fox.TrackCorner",
@@ -107,6 +110,11 @@ void BindTrack(ScriptApi& api, ScriptContext& ctx)
         { "radius", "number", "Tightest radius, metres." },
         { "angle", "number", "Total direction change, degrees." },
         { "chicane", "boolean", "Opposite-direction neighbour within 30 m." },
+    };
+    ApiDocs::Block& linePoint = api.DocClass("fox.RacingLinePoint", "A racing line at one s.");
+    linePoint.fields = {
+        { "lateral", "number", "Metres right of the centreline." },
+        { "speed", "number", "m/s the car can carry there: the speed profile under its measured envelope." },
     };
     ApiDocs::Block& reference = api.DocClass("fox.TrackReference", "A source reference line at one s.");
     reference.fields = {
@@ -208,6 +216,50 @@ void BindTrack(ScriptApi& api, ScriptContext& ctx)
         .Function("in_pit_lane", "(position: fox.Vec3) -> boolean",
             "On the pit lane rather than the circuit (false when the track has none).",
             [&ctx](const ScriptVec3& p) { return RequireTrack(ctx, "fox.track.in_pit_lane").InPitLane(ToFloat3(p)); })
+        .Function("racing_lines", "(vehicle: string) -> \"computing\"|\"ready\"|\"failed\", string?",
+            "Starts planning the racing lines of a vehicle definition (vehicle.json path) on\n"
+            "this track, or reports how far it got: \"computing\" while the car's envelope is\n"
+            "measured and the lines are solved (seconds; cached in Cache/AI for the next run),\n"
+            "\"failed\" with the reason as a second value.",
+            [&ctx](const std::string& vehicle) {
+                if (!ctx.host.scene)
+                    Raise("fox.track.racing_lines: no scene");
+                RequireTrack(ctx, "fox.track.racing_lines");
+                switch (ctx.host.scene->RequestRacingLines(vehicle))
+                {
+                case SceneRuntime::RacingLineState::Ready:
+                    return std::make_tuple(std::string("ready"), sol::optional<std::string>());
+                case SceneRuntime::RacingLineState::Failed:
+                    return std::make_tuple(std::string("failed"),
+                                           sol::optional<std::string>(ctx.host.scene->GetRacingLineError(vehicle)));
+                default:
+                    return std::make_tuple(std::string("computing"), sol::optional<std::string>());
+                }
+            })
+        .Function("racing_line", "(vehicle: string, name: string, s: number) -> fox.RacingLinePoint?",
+            "A planned line at s: \"optimal\" (minimum lap time), \"geometric\" (minimum\n"
+            "curvature) or \"tight\" (curvature traded against distance). nil until\n"
+            "racing_lines(vehicle) is \"ready\" or for an unknown name.",
+            [&ctx](const std::string& vehicle, const std::string& name, double s, sol::this_state st) {
+                const TrackNav& track = RequireTrack(ctx, "fox.track.racing_line");
+                const auto set = ctx.host.scene->GetRacingLines(vehicle);
+                const RacingLine* line = set ? set->Find(name) : nullptr;
+                if (!line)
+                    return sol::make_object(st, sol::lua_nil);
+                const float ws = RequireS(s, "fox.track.racing_line");
+                sol::table r = sol::state_view(st).create_table();
+                r["lateral"] = line->LateralAt(track.Main(), ws);
+                r["speed"] = line->SpeedAt(track.Main(), ws);
+                return sol::make_object(st, r);
+            })
+        .Function("racing_line_lap_time", "(vehicle: string, name: string) -> number?",
+            "Lap time of a planned line's speed profile, seconds; nil until ready.",
+            [&ctx](const std::string& vehicle, const std::string& name, sol::this_state st) {
+                RequireTrack(ctx, "fox.track.racing_line_lap_time");
+                const auto set = ctx.host.scene->GetRacingLines(vehicle);
+                const RacingLine* line = set ? set->Find(name) : nullptr;
+                return line ? sol::make_object(st, line->lapTime) : sol::make_object(st, sol::lua_nil);
+            })
         .Function("reference", "(name: string, s: number) -> fox.TrackReference?",
             "A reference line from the track file (an LMU import has \"fastest\", \"fast\",\n"
             "\"block\", \"left\" and \"right\"); nil when the file has no such line.",
