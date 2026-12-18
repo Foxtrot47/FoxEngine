@@ -468,6 +468,8 @@ void TestLoaderValidation()
     ExpectLoadError("aero.json", [](nlohmann::json& j) { j["diffuser"]["limits"] = { 0.01, 0.1 }; },
                     "diffuser.limits");
     ExpectLoadError("aero.json", [](nlohmann::json& j) { j["body"].erase("maxHeight"); }, "body.maxHeight");
+    ExpectLoadError("tires.json", [](nlohmann::json& j) { j["front"]["verticalDamping"] = -1.0; },
+                    "front.verticalDamping");
     // Tires exported before verticalDamping existed keep loading with the default.
     SE::VehicleDesc older;
     Require(LoadEdited("tires.json", [](nlohmann::json& j) {

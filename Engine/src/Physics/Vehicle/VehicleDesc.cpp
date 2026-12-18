@@ -200,6 +200,12 @@ public:
             Fail(at, "must be positive");
     }
 
+    void NonNegative(float value, const std::string& at)
+    {
+        if (!(value >= 0.0f))
+            Fail(at, "must not be negative");
+    }
+
 private:
     std::string m_file;
     std::string m_error;
@@ -275,7 +281,10 @@ void ReadTireAxle(StrictReader& r, const json& root, const char* key, TireParams
     out.rollingResistance = r.Number(a, at, "rollingResistance");
     out.verticalStiffness = r.Number(a, at, "verticalStiffness");
     if (a.contains("verticalDamping"))
+    {
         out.verticalDamping = r.Number(a, at, "verticalDamping");
+        r.NonNegative(out.verticalDamping, at + ".verticalDamping");
+    }
     r.Positive(out.camberPeakDeg, at + ".camber[0]");
     r.Positive(out.verticalStiffness, at + ".verticalStiffness");
 }
