@@ -386,9 +386,11 @@ public:
         return TrackSide::k_noWall;
     }
 
-    // Highest point of a kerb band above the road surface extended across it
-    // (the road's crossfall continued from its last half metre), sampled
-    // across the band: a kerb that only follows the camber is flat.
+    // How uneven a kerb band is to a tire crossing it: its step up from the
+    // road surface extended across it (the road's crossfall continued from its
+    // last half metre) at the inner edge, or the highest lump above the chord
+    // between its inner and outer samples, whichever is larger. A kerb that
+    // follows the camber or rises as a smooth incline away from the road is flat.
     float KerbHeight(const TrackStation& st, float side, const TrackKerb& kerb, float base) const
     {
         constexpr float k_edgeInset = 0.05f, k_slopeRun = 0.5f;
@@ -397,15 +399,25 @@ public:
         const GroundSample b = Sample(st, side, nB, base);
         const float slope = a.ground == Ground::Legal && b.ground == Ground::Legal ? (a.height - b.height) / k_slopeRun : 0.0f;
         const float roadAt = a.ground == Ground::Legal ? a.height : base;
-        constexpr int k_samples = 8;
-        float top = 0.0f;
+        constexpr int k_samples = 12;
+        float n[k_samples], h[k_samples];
+        int count = 0;
         for (int i = 0; i < k_samples; ++i)
         {
-            const float n = Lerp(kerb.inner, kerb.outer, (i + 0.5f) / k_samples);
-            const GroundSample g = Sample(st, side, n, base);
-            if (g.ground == Ground::Kerb)
-                top = (std::max)(top, g.height - (roadAt + slope * (n - nA)));
+            const float at = Lerp(kerb.inner, kerb.outer, (i + 0.5f) / k_samples);
+            const GroundSample g = Sample(st, side, at, base);
+            if (g.ground != Ground::Kerb)
+                continue;
+            n[count] = at;
+            h[count] = g.height - (roadAt + slope * (at - nA));
+            ++count;
         }
+        if (count == 0)
+            return 0.0f;
+        float top = (std::max)(h[0], 0.0f);
+        const float span = n[count - 1] - n[0];
+        for (int i = 1; i + 1 < count && span > 0.0f; ++i)
+            top = (std::max)(top, h[i] - Lerp(h[0], h[count - 1], (n[i] - n[0]) / span));
         return top;
     }
 

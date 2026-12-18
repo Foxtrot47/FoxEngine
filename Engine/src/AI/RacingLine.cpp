@@ -27,9 +27,24 @@ constexpr float k_kerbHeightBucket = 0.02f;
 constexpr float k_touchDepth = 0.3f;   // m of an unsettling kerb the outer tire may clip
 constexpr float k_wallClearance = 0.3f;
 constexpr float k_distanceScale = 2.0e-3f; // weight of the distance term against curvature^2
-constexpr float k_throttleShare = 0.6f;    // of the engine's acceleration: above it a phase is "throttle"
-constexpr float k_flatOutAccel = 0.3f;     // m/s^2: the engine gives less near top speed (flat out)
-constexpr float k_cornerUse = 0.7f;        // of the lateral grip: above it a phase is "rolling"
+// Phases by pedal: braking takes more deceleration than lifting off gives (by
+// this margin); throttle takes at least this share of the range from lifted
+// off to full throttle; in between the driver lifts or holds the speed.
+constexpr float k_brakeMargin = 1.0f;    // m/s^2
+constexpr float k_throttleShare = 0.5f;
+// The suspension rides out height changes shorter than this (m, Gaussian
+// sigma): the load from crests and compressions follows the smoothed surface.
+constexpr float k_heaveScale = 10.0f;
+// Time charged per unit of integral (d curvature / ds)^2 ds (s m): a line
+// steered back and forth costs the car more than its curvature alone shows,
+// and the quasi-steady profile cannot be gamed by wiggles.
+constexpr float k_curvatureRateCost = 100.0f;
+constexpr float k_minGain = 1.0e-5f; // s a local change must save to be kept
+// The car cannot follow curvature spikes shorter than itself: the cornering
+// limit uses the curvature averaged over +-2 stations (weights 1 2 3 2 1).
+constexpr int k_curvatureReach = 2;
+// A driver holds a pedal phase at least this long; shorter runs merge into a neighbour.
+constexpr float k_minPhaseTime = 0.3f; // s
 
 struct V3
 {
@@ -68,6 +83,7 @@ public:
         }
         m_n.assign(m_count, 0.0f);
         m_kl.assign(m_count, 0.0f);
+        m_kc.assign(m_count, 0.0f);
         m_kv.assign(m_count, 0.0f);
         m_bank.assign(m_count, 0.0f);
         m_along.assign(m_count, 0.0f);
@@ -77,21 +93,52 @@ public:
         m_fwd.assign(m_count, 0.0f);
         m_bwd.assign(m_count, 0.0f);
         m_seg.assign(m_count, 0.0f);
+        m_pen.assign(m_count, 0.0);
         m_mechLat = e.MechanicalLateral();
         m_mechBrake = e.MechanicalBrake();
-        m_tractionShare = m_mechLat > 0.0f ? std::clamp(e.accel.empty() ? 0.5f : e.accel.front() / m_mechLat, 0.1f, 1.0f) : 0.5f;
+        m_tractionShare = e.TractionShare();
+
+        // Vertical curvature of the surface along the track, smoothed to the
+        // suspension's scale (independent of the line: a lateral move on a
+        // banked surface does not make a compression the car can use).
+        std::vector<float> kv(m_count);
+        for (int i = 0; i < m_count; ++i)
+        {
+            const V3 a = m_p[Wrap(i - 1, m_count)], b = m_p[i], c = m_p[(i + 1) % m_count];
+            const float la = (std::max)(Len(b - a), 1e-3f), lb = (std::max)(Len(c - b), 1e-3f);
+            kv[i] = Dot(((c - b) * (1.0f / lb) - (b - a) * (1.0f / la)) * (2.0f / (la + lb)), m_u[i]);
+        }
+        const float sigma = k_heaveScale / (std::max)(path.Spacing(), 0.1f);
+        const int reach = static_cast<int>(3.0f * sigma) + 1;
+        std::vector<float> weights(2 * reach + 1);
+        float total = 0.0f;
+        for (int k = -reach; k <= reach; ++k)
+            total += weights[k + reach] = expf(-0.5f * (k / sigma) * (k / sigma));
+        for (int i = 0; i < m_count; ++i)
+        {
+            float v = 0.0f;
+            for (int k = -reach; k <= reach; ++k)
+                v += weights[k + reach] * kv[Wrap(i + k, m_count)];
+            m_kv[i] = v / total;
+        }
     }
 
     int Count() const { return m_count; }
     float LapTime() const { return static_cast<float>(m_time); }
 
-    float Evaluate(const std::vector<float>& n)
+    // Returns the objective: lap time plus the steering-rate cost.
+    double Evaluate(const std::vector<float>& n)
     {
         m_n = n;
         for (int i = 0; i < m_count; ++i)
             UpdateSegment(i);
         for (int i = 0; i < m_count; ++i)
-            UpdateStation(i);
+            UpdateCurvature(i);
+        for (int i = 0; i < m_count; ++i)
+            UpdateLimit(i);
+        m_penalty = 0.0;
+        for (int i = 0; i < m_count; ++i)
+            m_penalty += m_pen[i] = Penalty(i);
         int start = 0;
         for (int i = 1; i < m_count; ++i)
             if (m_vlat[i] < m_vlat[start])
@@ -115,15 +162,16 @@ public:
             m_time += m_seg[i];
         }
         m_journal.clear();
-        return static_cast<float>(m_time);
+        return m_time + m_penalty;
     }
 
     // Changes n on stations [first, first + length) (cyclic) and re-evaluates
     // what that affects; Commit keeps it, Revert undoes it.
-    float Try(const float* values, int first, int length)
+    double Try(const float* values, int first, int length)
     {
         m_journal.clear();
         m_trialTime = m_time;
+        m_trialPenalty = m_penalty;
         for (int k = 0; k < length; ++k)
         {
             const int i = Wrap(first + k, m_count);
@@ -138,11 +186,24 @@ public:
             UpdateSegment(i);
         }
         for (int k = -1; k <= length; ++k)
-            UpdateStation(Wrap(first + k, m_count));
+            UpdateCurvature(Wrap(first + k, m_count));
+        for (int k = -1 - k_curvatureReach; k <= length + k_curvatureReach; ++k)
+        {
+            const int i = Wrap(first + k, m_count);
+            Save(i);
+            UpdateLimit(i);
+        }
+        for (int k = -2; k <= length + 1; ++k)
+        {
+            const int i = Wrap(first + k, m_count);
+            m_trialPenalty -= m_pen[i];
+            m_pen[i] = Penalty(i);
+            m_trialPenalty += m_pen[i];
+        }
 
-        // Forward pass from before the change until it merges with the old profile.
-        const int changedEnd = length + 1;
-        int k = -1;
+        // Forward pass from the first changed limit until it merges with the old profile.
+        const int changedEnd = length + 1 + k_curvatureReach;
+        int k = -1 - k_curvatureReach;
         for (; k < m_count; ++k)
         {
             const int i = Wrap(first + k, m_count);
@@ -153,14 +214,14 @@ public:
                 break;
         }
         const int forwardEnd = k;
-        k = length;
+        k = length + k_curvatureReach;
         for (; k > -m_count; --k)
         {
             const int i = Wrap(first + k, m_count);
             Save(i);
             const float old = m_bwd[i];
             m_bwd[i] = BackwardStep(i);
-            if (k < -2 && m_bwd[i] == old)
+            if (k < -2 - k_curvatureReach && m_bwd[i] == old)
                 break;
         }
         const int backwardEnd = k;
@@ -172,12 +233,13 @@ public:
             m_seg[i] = SegmentTime(i);
             m_trialTime += m_seg[i];
         }
-        return static_cast<float>(m_trialTime);
+        return m_trialTime + m_trialPenalty;
     }
 
     void Commit()
     {
         m_time = m_trialTime;
+        m_penalty = m_trialPenalty;
         m_journal.clear();
     }
 
@@ -189,43 +251,91 @@ public:
     }
 
     float Speed(int i) const { return (std::min)(m_fwd[i], m_bwd[i]); }
-    // Braking where the backward pass slows the car below the corner's limit
-    // for what follows; rolling while the corner takes most of the lateral grip
-    // or holds the car below most of what the engine gives on a straight (part
-    // throttle); else throttle (also flat out at top speed).
+
+    // Pedal phases with runs shorter than k_minPhaseTime merged away: into the
+    // neighbours when both agree, into braking when it borders braking (trail
+    // braking to the apex, or braking slightly earlier), else into the longer one.
+    std::vector<LinePhase> Phases() const
+    {
+        std::vector<LinePhase> phase(m_count);
+        std::vector<double> dt(m_count);
+        for (int i = 0; i < m_count; ++i)
+        {
+            phase[i] = Phase(i);
+            dt[i] = m_ds[i] / (std::max)(0.5 * (Speed(i) + Speed((i + 1) % m_count)), 0.1);
+        }
+        struct Run { LinePhase phase; int first, count; double time; };
+        std::vector<Run> runs;
+        for (;;)
+        {
+            int start = 0;
+            while (start < m_count && phase[start] == phase[Wrap(start - 1, m_count)])
+                ++start;
+            if (start == m_count)
+                break;
+            runs.clear();
+            for (int k = 0; k < m_count; ++k)
+            {
+                const int i = (start + k) % m_count;
+                if (runs.empty() || runs.back().phase != phase[i])
+                    runs.push_back({ phase[i], i, 0, 0.0 });
+                runs.back().count += 1;
+                runs.back().time += dt[i];
+            }
+            if (runs.size() < 3)
+                break;
+            size_t shortest = 0;
+            for (size_t r = 1; r < runs.size(); ++r)
+                if (runs[r].time < runs[shortest].time)
+                    shortest = r;
+            if (runs[shortest].time >= k_minPhaseTime)
+                break;
+            const Run& prev = runs[(shortest + runs.size() - 1) % runs.size()];
+            const Run& next = runs[(shortest + 1) % runs.size()];
+            LinePhase into = prev.time >= next.time ? prev.phase : next.phase;
+            if (prev.phase == next.phase || prev.phase == LinePhase::Brake)
+                into = prev.phase;
+            else if (next.phase == LinePhase::Brake)
+                into = next.phase;
+            for (int k = 0; k < runs[shortest].count; ++k)
+                phase[(runs[shortest].first + k) % m_count] = into;
+        }
+        return phase;
+    }
+    // What the pedals do over segment i: the acceleration the car must make
+    // itself (slope removed) against what lifting off and full throttle give.
     LinePhase Phase(int i) const
     {
-        const float tolerance = 1.0e-2f * m_vlat[i]; // curvature noise between stations
-        if (m_bwd[i] < m_fwd[i] && m_bwd[i] < m_vlat[i] - tolerance)
-            return LinePhase::Brake;
         const float v0 = Speed(i), v1 = Speed((i + 1) % m_count);
-        if (fabsf(v0 * v0 * m_kl[i] + m_bank[i]) > k_cornerUse * LateralCap(i, v0))
-            return LinePhase::Rolling;
-        const float engine = m_envelope.Accel(v0);
-        if (engine < k_flatOutAccel)
-            return LinePhase::Throttle;
         const float accel = (v1 * v1 - v0 * v0) / (2.0f * m_ds[i]) - m_along[i];
-        return accel >= k_throttleShare * engine ? LinePhase::Throttle : LinePhase::Rolling;
+        const float lifted = -m_envelope.Coast(v0);
+        if (accel < lifted - k_brakeMargin)
+            return LinePhase::Brake;
+        const float full = m_envelope.Accel(v0);
+        if (full <= lifted)
+            return LinePhase::Throttle; // flat out at top speed
+        return (accel - lifted) / (full - lifted) >= k_throttleShare ? LinePhase::Throttle : LinePhase::Rolling;
     }
 
 private:
     struct Entry
     {
         int i;
-        float n, kl, kv, bank, along, upY, ds, vlat, fwd, bwd, seg;
+        float n, kl, kc, bank, along, upY, ds, vlat, fwd, bwd;
+        double seg, pen;
     };
 
     void Save(int i)
     {
-        m_journal.push_back({ i, m_n[i], m_kl[i], m_kv[i], m_bank[i], m_along[i], m_upY[i], m_ds[i], m_vlat[i], m_fwd[i],
-                              m_bwd[i], static_cast<float>(m_seg[i]) });
+        m_journal.push_back({ i, m_n[i], m_kl[i], m_kc[i], m_bank[i], m_along[i], m_upY[i], m_ds[i], m_vlat[i],
+                              m_fwd[i], m_bwd[i], m_seg[i], m_pen[i] });
     }
     void Restore(const Entry& e)
     {
         const int i = e.i;
         m_n[i] = e.n;
         m_kl[i] = e.kl;
-        m_kv[i] = e.kv;
+        m_kc[i] = e.kc;
         m_bank[i] = e.bank;
         m_along[i] = e.along;
         m_upY[i] = e.upY;
@@ -234,6 +344,14 @@ private:
         m_fwd[i] = e.fwd;
         m_bwd[i] = e.bwd;
         m_seg[i] = e.seg;
+        m_pen[i] = e.pen;
+    }
+
+    // Steering-rate cost of segment i (needs the curvature at both ends).
+    double Penalty(int i) const
+    {
+        const double dk = m_kl[(i + 1) % m_count] - m_kl[i];
+        return k_curvatureRateCost * dk * dk / m_ds[i];
     }
 
     V3 Q(int i) const { return m_p[i] + m_r[i] * m_n[i]; }
@@ -241,9 +359,8 @@ private:
     // Segment i -> i+1 length.
     void UpdateSegment(int i) { m_ds[i] = (std::max)(Len(Q((i + 1) % m_count) - Q(i)), 1e-3f); }
 
-    // Curvature, banking, gradient and the cornering speed limit at station i
-    // (needs the lengths of segments i-1 and i).
-    void UpdateStation(int i)
+    // Curvature, banking and gradient at station i (needs the lengths of segments i-1 and i).
+    void UpdateCurvature(int i)
     {
         const int a = Wrap(i - 1, m_count), b = (i + 1) % m_count;
         const V3 qa = Q(a), q = Q(i), qb = Q(b);
@@ -253,16 +370,30 @@ private:
         V3 t = ta + tb;
         t = t * (1.0f / (std::max)(Len(t), 1e-6f));
         m_kl[i] = Dot(k, m_r[i]);
-        m_kv[i] = Dot(k, m_u[i]);
         m_bank[i] = k_g * m_r[i].y;
         m_along[i] = -k_g * t.y;
         m_upY[i] = m_u[i].y;
+    }
+
+    // The curvature the car corners on at station i (averaged over its length)
+    // and the cornering speed limit there (needs the raw curvature of the
+    // stations within k_curvatureReach).
+    void UpdateLimit(int i)
+    {
+        float sum = 0.0f, weights = 0.0f;
+        for (int k = -k_curvatureReach; k <= k_curvatureReach; ++k)
+        {
+            const float w = static_cast<float>(k_curvatureReach + 1 - abs(k));
+            sum += w * m_kl[Wrap(i + k, m_count)];
+            weights += w;
+        }
+        m_kc[i] = sum / weights;
 
         float v = k_maxSpeed;
-        const float kl = fabsf(m_kl[i]);
+        const float kl = fabsf(m_kc[i]);
         if (kl > 1e-6f)
         {
-            const float sign = m_kl[i] > 0.0f ? 1.0f : -1.0f;
+            const float sign = m_kc[i] > 0.0f ? 1.0f : -1.0f;
             for (int it = 0; it < 8; ++it)
             {
                 const float rhs = (LateralCap(i, v) - sign * m_bank[i]) / kl;
@@ -286,7 +417,7 @@ private:
     // Share of the tires left for the longitudinal force after cornering.
     float Ellipse(int i, float v, float cap) const
     {
-        const float ay = v * v * m_kl[i] + m_bank[i];
+        const float ay = v * v * m_kc[i] + m_bank[i];
         const float r = (std::min)(fabsf(ay) / cap, 1.0f);
         return sqrtf(1.0f - r * r);
     }
@@ -323,10 +454,10 @@ private:
     const VehicleEnvelope& m_envelope;
     int m_count = 0;
     std::vector<V3> m_p, m_r, m_u;
-    std::vector<float> m_n, m_kl, m_kv, m_bank, m_along, m_upY, m_ds, m_vlat, m_fwd, m_bwd;
-    std::vector<double> m_seg;
+    std::vector<float> m_n, m_kl, m_kc, m_kv, m_bank, m_along, m_upY, m_ds, m_vlat, m_fwd, m_bwd;
+    std::vector<double> m_seg, m_pen;
     std::vector<Entry> m_journal;
-    double m_time = 0.0, m_trialTime = 0.0;
+    double m_time = 0.0, m_trialTime = 0.0, m_penalty = 0.0, m_trialPenalty = 0.0;
     float m_mechLat = 0.0f, m_mechBrake = 0.0f, m_tractionShare = 0.5f;
 };
 
@@ -764,7 +895,8 @@ float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& later
                           std::vector<float>* speed, std::vector<LinePhase>* phase)
 {
     ProfileEvaluator evaluator(main, envelope);
-    const float time = evaluator.Evaluate(lateral);
+    evaluator.Evaluate(lateral);
+    const float time = evaluator.LapTime();
     if (speed)
     {
         speed->resize(lateral.size());
@@ -772,11 +904,7 @@ float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& later
             (*speed)[i] = evaluator.Speed(i);
     }
     if (phase)
-    {
-        phase->resize(lateral.size());
-        for (int i = 0; i < evaluator.Count(); ++i)
-            (*phase)[i] = evaluator.Phase(i);
-    }
+        *phase = evaluator.Phases();
     return time;
 }
 
@@ -887,15 +1015,15 @@ bool ComputeRacingLines(const TrackPath& main, const SurfaceTable& surfaces, con
     std::vector<float> controls = geometric;
     ProfileEvaluator evaluator(main, envelope);
     std::vector<float> stations = toStations(controls);
-    float best = evaluator.Evaluate(stations);
+    double best = evaluator.Evaluate(stations);
     int evaluations = 1;
     std::vector<float> trial(m), values;
     for (float step : { 0.4f, 0.2f, 0.1f, 0.05f })
     {
         for (int sweep = 0; sweep < 6 && evaluations < options.maxEvaluations; ++sweep)
         {
-            const float sweepStart = best;
-            for (int width : { 4, 2, 0 })
+            const double sweepStart = best;
+            for (int width : { 8, 4, 2, 0 })
                 for (int j = 0; j < m && evaluations < options.maxEvaluations; ++j)
                 {
                     if ((j & 63) == 0 && Cancelled(cancel))
@@ -922,9 +1050,9 @@ bool ComputeRacingLines(const TrackPath& main, const SurfaceTable& surfaces, con
                             const int i = Wrap(first + k, n);
                             values[k] = std::clamp(spline.Value(controls, i), out.lower[i], out.upper[i]);
                         }
-                        const float time = evaluator.Try(values.data(), first, length);
+                        const double time = evaluator.Try(values.data(), first, length);
                         ++evaluations;
-                        if (time < best - 1e-6f)
+                        if (time < best - k_minGain)
                         {
                             evaluator.Commit();
                             best = time;
@@ -1006,7 +1134,8 @@ bool SaveRacingLines(const std::string& path, const RacingLineSet& set)
         kerbs.push_back({ { "surface", SurfaceName(k.surface) }, { "height", k.height }, { "width", k.width },
                           { "stations", k.stations }, { "use", KerbUseName(k.response.use) },
                           { "maxLoadRatio", k.response.maxLoadRatio }, { "loadShake", k.response.loadShake },
-                          { "airborne", k.response.airborne }, { "maxYawRate", k.response.maxYawRate } });
+                          { "airborne", k.response.airborne }, { "maxYawRate", k.response.maxYawRate },
+                          { "gripRatio", k.response.gripRatio } });
     j["kerbs"] = kerbs;
     json lines = json::array();
     for (const RacingLine& line : set.lines)
@@ -1072,6 +1201,7 @@ bool LoadRacingLines(const std::string& path, const std::string& key, size_t sta
         kerb.response.loadShake = k.value("loadShake", 0.0f);
         kerb.response.airborne = k.value("airborne", 0.0f);
         kerb.response.maxYawRate = k.value("maxYawRate", 0.0f);
+        kerb.response.gripRatio = k.value("gripRatio", 1.0f);
         set.kerbs.push_back(kerb);
     }
     for (const json& l : j["lines"])

@@ -131,8 +131,9 @@ void TestSpeedProfileOnCircle()
     Require(fabsf(lap - 2.0f * k_pi * radius / v) < 0.02f * lap, "lap time is the circumference over that speed");
 }
 
-// A painted kerb rides, a ridged rumble strip only gets clipped, a tall
-// sausage kerb is avoided.
+// By grip and upset, not vibration: a painted kerb and a 4 cm ridged rumble
+// strip ride (the tire envelops the ridges), an 8 cm ridged kerb only gets
+// clipped, a tall sausage kerb throws the car and is avoided.
 void TestKerbClassification()
 {
     const SE::VehicleDesc desc = LoadPorsche();
@@ -147,13 +148,14 @@ void TestKerbClassification()
     ridge.bumpWavelength = 0.2f;
     struct Case { const char* name; SE::SurfaceProperties surface; float height; SE::KerbUse expected; };
     const Case cases[] = { { "painted", flat, 0.01f, SE::KerbUse::Ride },
-                           { "ridged", ridge, 0.01f, SE::KerbUse::Touch },
+                           { "ridged", ridge, 0.04f, SE::KerbUse::Ride },
+                           { "tall", ridge, 0.08f, SE::KerbUse::Touch },
                            { "sausage", flat, 0.12f, SE::KerbUse::Avoid } };
     for (const Case& c : cases)
     {
         const SE::KerbResponse r = SE::AssessKerb(desc, c.surface, c.height, 0.8f);
-        std::printf("  %-8s load x%.2f, shake %.0f N, airborne %.3f s, yaw %.3f rad/s -> %s\n", c.name, r.maxLoadRatio,
-                    r.loadShake, r.airborne, r.maxYawRate, SE::KerbUseName(r.use));
+        std::printf("  %-8s load x%.2f, shake %.0f N, airborne %.3f s, yaw %.3f rad/s, grip x%.2f -> %s\n", c.name, r.maxLoadRatio,
+                    r.loadShake, r.airborne, r.maxYawRate, r.gripRatio, SE::KerbUseName(r.use));
         Require(r.use == c.expected, "kerb classified as expected");
     }
 }

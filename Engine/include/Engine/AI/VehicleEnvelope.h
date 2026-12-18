@@ -13,13 +13,14 @@ struct VehicleDesc;
 // driver (M80) only approaches it.
 struct VehicleEnvelope
 {
-    static constexpr int k_version = 1;
+    static constexpr int k_version = 2;
     static constexpr float k_speedStep = 2.5f; // m/s between curve samples
 
     // Per speed sample i (speed i * k_speedStep), flat ground, at 1 g of load:
     std::vector<float> lateral; // m/s^2, peak steady-state cornering acceleration
     std::vector<float> accel;   // m/s^2, full throttle forward acceleration (drag, shifts included)
     std::vector<float> brake;   // m/s^2, full brake deceleration (drag included), positive
+    std::vector<float> coast;   // m/s^2, deceleration lifted off (drag, rolling, engine braking), positive
     float topSpeed = 0.0f;      // m/s on the flat
 
     // Footprint, from the definition (m).
@@ -31,11 +32,20 @@ struct VehicleEnvelope
     float Lateral(float speed) const { return Curve(lateral, speed); }
     float Accel(float speed) const { return Curve(accel, speed); }
     float Brake(float speed) const { return Curve(brake, speed); }
+    float Coast(float speed) const { return Curve(coast, speed); }
     // The part of the limit that does not come from downforce (the lowest
     // measured speed's), which scales with the normal load over crests and dips.
     float MechanicalLateral() const { return lateral.empty() ? 0.0f : lateral.front(); }
     float MechanicalBrake() const { return brake.empty() ? 0.0f : brake.front(); }
-    bool Valid() const { return lateral.size() >= 2 && accel.size() == lateral.size() && brake.size() == lateral.size(); }
+    // Drive acceleration the tires transmit, as a share of the lateral limit:
+    // the best low-speed launch over the lateral limit there (the launch is
+    // traction-limited; higher up the engine is).
+    float TractionShare() const;
+    bool Valid() const
+    {
+        return lateral.size() >= 2 && accel.size() == lateral.size() && brake.size() == lateral.size() &&
+               coast.size() == lateral.size();
+    }
 
     static float Curve(const std::vector<float>& curve, float speed);
 };
@@ -55,6 +65,9 @@ struct KerbResponse
     float loadShake = 0.0f;    // mean step-to-step load change of the wheels on the kerb, N
     float airborne = 0.0f;     // s with a wheel off the ground
     float maxYawRate = 0.0f;   // rad/s
+    // Mean cornering grip of the wheels on the kerb (peak lateral force at
+    // their load x surface grip; 0 off the ground) over the same on the road.
+    float gripRatio = 1.0f;
     KerbUse use = KerbUse::Ride;
 };
 

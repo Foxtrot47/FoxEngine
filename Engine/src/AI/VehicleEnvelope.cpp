@@ -56,6 +56,12 @@ void FlatFloor(PhysicsWorld& world)
     world.AddStaticBox(OBB::FromAABB({ -4000.0f, -1.0f, -4000.0f }, { 4000.0f, 0.0f, 4000.0f }), 1.0f, 0.0f);
 }
 
+// Long enough for the launch to top speed, the coast-down and the run back up (+Z).
+void StraightStrip(PhysicsWorld& world)
+{
+    world.AddStaticBox(OBB::FromAABB({ -100.0f, -1.0f, -500.0f }, { 100.0f, 0.0f, 30000.0f }), 1.0f, 0.0f);
+}
+
 // Body-local yaw rate (+ = turning right) and sideslip angle.
 void YawAndSlip(const PhysicsWorld::BodyState& state, float& yawRate, float& slip)
 {
@@ -73,7 +79,7 @@ float HoldSpeedThrottle(float speed, float target) { return std::clamp((target -
 bool MeasureStraight(const VehicleDesc& desc, VehicleEnvelope& out, std::string* error)
 {
     Rig rig;
-    if (!rig.Init(desc, FlatFloor, 0.0f, 0.0f, nullptr, error))
+    if (!rig.Init(desc, StraightStrip, 0.0f, 0.0f, nullptr, error))
         return false;
     for (int i = 0; i < 60; ++i)
         rig.Step({});
@@ -99,19 +105,29 @@ bool MeasureStraight(const VehicleDesc& desc, VehicleEnvelope& out, std::string*
     }
     out.topSpeed = top;
 
+    // Time the car falls below each grid speed under `input`, from the current speed.
+    const auto slowDown = [&](const VehicleInput& input, float until, float limit) {
+        std::vector<float> times(upTimes.size(), -1.0f);
+        float time = 0.0f;
+        while (rig.Speed() > until && time < limit)
+        {
+            rig.Step(input);
+            time += k_dt;
+            const int k = static_cast<int>(rig.Speed() / step);
+            for (int j = static_cast<int>(times.size()) - 1; j > k; --j)
+                if (times[j] < 0.0f)
+                    times[j] = time;
+        }
+        return times;
+    };
+    // Lifted off from the top speed (drag, rolling resistance, engine braking),
+    // then back up to it for the braking run.
+    const std::vector<float> coastTimes = slowDown(VehicleInput{}, 4.0f * step, 120.0f);
+    for (float time = 0.0f; rig.Speed() < top - 1.0f && time < 90.0f; time += k_dt)
+        rig.Step(full);
     VehicleInput brake;
     brake.brake = 1.0f;
-    std::vector<float> downTimes(upTimes.size(), -1.0f); // time the car falls below k * step
-    t = 0.0f;
-    while (rig.Speed() > 0.5f * step && t < 60.0f)
-    {
-        rig.Step(brake);
-        t += k_dt;
-        const int k = static_cast<int>(rig.Speed() / step);
-        for (int j = static_cast<int>(downTimes.size()) - 1; j > k; --j)
-            if (downTimes[j] < 0.0f)
-                downTimes[j] = t;
-    }
+    const std::vector<float> downTimes = slowDown(brake, 0.5f * step, 60.0f);
 
     const int measured = static_cast<int>(upTimes.size()); // grid speeds reached: 0 .. measured-1
     if (measured < 4)
@@ -119,21 +135,40 @@ bool MeasureStraight(const VehicleDesc& desc, VehicleEnvelope& out, std::string*
     const int count = measured + 2; // a little past the top speed
     out.accel.assign(count, 0.0f);
     out.brake.assign(count, 0.0f);
+    out.coast.assign(count, 0.0f);
+    // Central difference of the falling times around grid speed k; -1 when not measured.
+    const auto decel = [&](const std::vector<float>& times, int k) {
+        const int lo = (std::max)(k - 1, 1), hi = (std::min)(k + 1, measured - 1);
+        if (hi > lo && times[lo] > 0.0f && times[hi] > 0.0f)
+            return (hi - lo) * step / (std::max)(times[lo] - times[hi], 1e-3f);
+        return -1.0f;
+    };
     for (int k = 0; k < measured; ++k)
     {
         const int a = (std::max)(k - 1, 0), b = (std::min)(k + 1, measured - 1);
         out.accel[k] = (b - a) * step / (std::max)(upTimes[b] - upTimes[a], 1e-3f);
-        const int lo = (std::max)(k - 1, 1), hi = (std::min)(k + 1, measured - 1);
-        if (hi > lo && downTimes[lo] > 0.0f && downTimes[hi] > 0.0f)
-            out.brake[k] = (hi - lo) * step / (std::max)(downTimes[lo] - downTimes[hi], 1e-3f);
+        out.brake[k] = (std::max)(decel(downTimes, k), 0.0f);
+        out.coast[k] = decel(coastTimes, k);
     }
     out.brake[0] = out.brake[1];
+    // The coast-down stops above walking pace: hold its slowest measured value below.
+    int firstCoast = 0;
+    while (firstCoast < measured && out.coast[firstCoast] < 0.0f)
+        ++firstCoast;
+    if (firstCoast == measured)
+        return error ? (*error = "the coast-down was not measured", false) : false;
+    for (int k = 0; k < firstCoast; ++k)
+        out.coast[k] = out.coast[firstCoast];
+    for (int k = firstCoast + 1; k < measured; ++k)
+        if (out.coast[k] < 0.0f)
+            out.coast[k] = out.coast[k - 1];
     // Above the measured top speed the car slows itself (drag): extrapolate.
     const float slope = out.accel[measured - 1] - out.accel[measured - 2];
     for (int k = measured; k < count; ++k)
     {
         out.accel[k] = (std::max)(out.accel[k - 1] + (std::min)(slope, -0.2f), -4.0f);
         out.brake[k] = out.brake[measured - 1];
+        out.coast[k] = out.coast[measured - 1];
     }
     return true;
 }
@@ -222,6 +257,15 @@ bool ReadFile(const fs::path& path, std::string& out)
 }
 
 } // namespace
+
+float VehicleEnvelope::TractionShare() const
+{
+    float share = 0.0f;
+    for (size_t k = 0; k < accel.size() && k * k_speedStep < 25.0f; ++k)
+        if (Lateral(k * k_speedStep) > 0.0f)
+            share = (std::max)(share, accel[k] / Lateral(k * k_speedStep));
+    return std::clamp(share, 0.1f, 1.0f);
+}
 
 float VehicleEnvelope::Curve(const std::vector<float>& curve, float speed)
 {
@@ -354,8 +398,8 @@ KerbResponse AssessKerb(const VehicleDesc& desc, const SurfaceProperties& kerbSu
     float previousLoad[VehicleDesc::WheelCount] = {};
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
         staticLoad[w] = (std::max)(rig.car.GetTelemetry().wheels[w].load, 1.0f);
-    double shake = 0.0;
-    int samples = 0;
+    double shake = 0.0, roadGrip = 0.0, kerbGrip = 0.0;
+    int samples = 0, roadSamples = 0, kerbSamples = 0;
     bool upToSpeed = false, passed = false;
     VehicleInput input;
     for (float t = 0.0f; t < 40.0f && !passed; t += k_dt)
@@ -370,9 +414,17 @@ KerbResponse AssessKerb(const VehicleDesc& desc, const SurfaceProperties& kerbSu
         }
         const bool onKerb = x < k_x0 + 1.2f && x > x3 - 1.2f;
         passed = x < x3 - 1.5f;
-        if (!onKerb)
-            continue;
         const auto& tm = rig.car.GetTelemetry();
+        if (!onKerb)
+        {
+            if (x > k_x0 + 1.2f)
+                for (int w : { VehicleDesc::FrontLeft, VehicleDesc::RearLeft })
+                {
+                    roadGrip += tm.wheels[w].availableForce * tm.wheels[w].grip;
+                    ++roadSamples;
+                }
+            continue;
+        }
         const auto state = rig.world.GetBodyState(rig.car.GetBody());
         float yawRate = 0.0f, slip = 0.0f;
         YawAndSlip(state, yawRate, slip);
@@ -390,19 +442,28 @@ KerbResponse AssessKerb(const VehicleDesc& desc, const SurfaceProperties& kerbSu
             if (samples > 0)
                 shake += fabsf(tm.wheels[w].load - previousLoad[w]);
             previousLoad[w] = tm.wheels[w].load;
+            if (tm.wheels[w].load <= 0.0f || tm.wheels[w].surface == kerb)
+            {
+                kerbGrip += tm.wheels[w].load > 0.0f ? tm.wheels[w].availableForce * tm.wheels[w].grip : 0.0f;
+                ++kerbSamples;
+            }
         }
         ++samples;
     }
     result.loadShake = samples > 1 ? static_cast<float>(shake / (2.0 * (samples - 1))) : 0.0f;
+    if (roadSamples > 0 && kerbSamples > 0 && roadGrip > 0.0)
+        result.gripRatio = static_cast<float>((kerbGrip / kerbSamples) / (roadGrip / roadSamples));
     result.use = passed ? ClassifyKerb(result) : KerbUse::Avoid;
     return result;
 }
 
+// By what the kerb costs the line: cornering grip lost, wheels in the air and
+// the yaw it puts into the car. Vibration alone (load shake, peaks) is ridden.
 KerbUse ClassifyKerb(const KerbResponse& r)
 {
-    if (r.airborne > 0.1f || r.maxLoadRatio > 3.5f || r.maxYawRate > 0.3f)
+    if (r.airborne > 0.15f || r.maxYawRate > 0.1f || r.gripRatio < 0.7f)
         return KerbUse::Avoid;
-    if (r.airborne > 0.03f || r.maxLoadRatio > 2.2f || r.loadShake > 200.0f)
+    if (r.airborne > 0.06f || r.maxYawRate > 0.04f || r.gripRatio < 0.9f)
         return KerbUse::Touch;
     return KerbUse::Ride;
 }
@@ -417,6 +478,7 @@ bool SaveVehicleEnvelope(const std::string& path, const VehicleEnvelope& e, cons
     j["lateral"] = e.lateral;
     j["accel"] = e.accel;
     j["brake"] = e.brake;
+    j["coast"] = e.coast;
     j["footprint"] = { { "halfTrack", e.halfTrack }, { "tireHalfWidth", e.tireHalfWidth },
                        { "halfWidth", e.halfWidth }, { "length", e.length } };
     std::error_code ec;
@@ -449,7 +511,8 @@ bool LoadVehicleEnvelope(const std::string& path, const std::string& key, Vehicl
         }
         return true;
     };
-    if (!floats("lateral", e.lateral) || !floats("accel", e.accel) || !floats("brake", e.brake) || !e.Valid() ||
+    if (!floats("lateral", e.lateral) || !floats("accel", e.accel) || !floats("brake", e.brake) ||
+        !floats("coast", e.coast) || !e.Valid() ||
         !j.contains("footprint") || !j["footprint"].is_object())
         return false;
     const json& f = j["footprint"];

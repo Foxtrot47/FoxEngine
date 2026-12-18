@@ -51,6 +51,13 @@ constexpr float k_resistanceFadeSpeed = 1.0f; // m/s below which rolling resista
 // fresh ground climbs back out.
 constexpr float k_sinkPlaneSpeed = 12.0f;  // m/s at which loose-surface sink halves
 constexpr float k_looseBumpScale = 0.35f;  // soft-ground compliance on procedural bumps
+// The tire envelops surface texture shorter than its contact: procedural bumps
+// are averaged over the effective enveloping length, k_envelopeRatio x the
+// patch length 2 sqrt(2 R deflection) (tandem-cam tire models), within limits.
+constexpr float k_envelopeRatio  = 1.5f;
+constexpr float k_minEnvelope    = 0.10f;  // m
+constexpr float k_maxEnvelope    = 0.40f;  // m
+constexpr int   k_patchSamples   = 7;
 constexpr float k_digMaxSpeed    = 4.0f;   // m/s; above this a moving wheel rolls onto fresh gravel instead of digging
 constexpr float k_digSpinStart   = 1.5f;   // m/s excess rim speed before the tire starts digging in
 constexpr float k_digRate        = 0.035f; // m of rut per m of excess tread spin at standstill
@@ -58,6 +65,21 @@ constexpr float k_digClimbRate   = 0.15f;  // m of rut left behind per m rolled 
 constexpr float k_maxDigDepth    = 0.16f;  // m, deep enough to ground the chassis floor on the gravel mesh
 constexpr float k_digResistance  = 0.8f;   // extra rolling resistance per N of load at full dig depth
 constexpr float k_digGripLoss    = 0.5f;   // fraction of surface grip lost in churned gravel at full dig depth
+
+// Mean procedural bump height over a contact patch of `length` along `forward`.
+float PatchBumpHeight(const SE::SurfaceProperties& surface, DirectX::XMFLOAT3 centre, DirectX::XMFLOAT3 forward,
+                      float length)
+{
+    if (surface.bumpAmplitude <= 0.0f)
+        return 0.0f;
+    float sum = 0.0f;
+    for (int i = 0; i < k_patchSamples; ++i)
+    {
+        const float d = length * (static_cast<float>(i) / (k_patchSamples - 1) - 0.5f);
+        sum += SE::SurfaceBumpHeight(surface, centre.x + forward.x * d, centre.z + forward.z * d);
+    }
+    return sum / k_patchSamples;
+}
 
 bool IsDiggable(const SurfaceProperties& surface)
 {
@@ -656,12 +678,18 @@ void Vehicle::IntegrateSuspension(float h, float fraction)
         const float speed = PatchSpeed(w);
         if (ws.contact)
         {
+            const float tireDeflection = (std::max)(ws.load, 0.0f) / axle.tire.verticalStiffness;
+            const float patch = std::clamp(k_envelopeRatio * 2.0f * sqrtf(2.0f * ws.freeRadius * tireDeflection),
+                                           k_minEnvelope, k_maxEnvelope);
+            const XMFLOAT3 forward = Store(c.forward);
             for (int line = 0; line < k_contactLines; ++line)
             {
                 // The highest point under the tire's circle along this line, the
-                // ground interpolated through the step plus the surface's bumps.
+                // ground interpolated through the step, plus the surface's bumps
+                // as the patch there feels them.
                 float ground = -FLT_MAX;
                 SurfaceId surface = k_defaultSurface;
+                XMFLOAT3 contact = {};
                 for (int row = 0; row < k_contactRows; ++row)
                 {
                     const ContactSample& a = c.start[line * k_contactRows + row];
@@ -686,14 +714,18 @@ void Vehicle::IntegrateSuspension(float h, float fraction)
                         g = only->ground;
                         p = only->point;
                     }
-                    const SurfaceProperties& sp = Surface(only->surface);
-                    g += SurfaceBumpHeight(sp, p.x, p.z) * (sp.sink > 0.0f ? k_looseBumpScale : 1.0f) -
-                         EffectiveSink(sp, speed, ws.digDepth);
+                    g -= EffectiveSink(Surface(only->surface), speed, ws.digDepth);
                     if (g > ground)
                     {
                         ground = g;
                         surface = only->surface;
+                        contact = p;
                     }
+                }
+                if (ground > -FLT_MAX)
+                {
+                    const SurfaceProperties& sp = Surface(surface);
+                    ground += PatchBumpHeight(sp, contact, forward, patch) * (sp.sink > 0.0f ? k_looseBumpScale : 1.0f);
                 }
                 const float deflection = ground - ws.compression;
                 if (deflection <= 0.0f)
