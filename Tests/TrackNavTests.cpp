@@ -310,6 +310,14 @@ void TestLoadAndLines()
     expectError(R"({ "format": "FoxTrack", "version": 1, "main": { "points": )" + points +
                 R"( }, "lines": { "x": { "lateral": [1, 2] } } })", "lines.x.lateral");
     expectError(R"({ "format": "FoxTrack", "version": 1, "main": { "points": )" + points + R"( }, "extra": 1 })", "extra");
+
+    // SurfaceTable::Load rejects non-string format without throwing.
+    {
+        SE::SurfaceTable badSurface;
+        std::string message;
+        Require(!badSurface.Load(write("bad_surface.json", R"({ "format": 123, "version": 1, "surfaces": {} })"), &message) &&
+                message.find("format") != std::string::npos, "non-string surface format is rejected");
+    }
     fs::remove_all(dir);
 }
 

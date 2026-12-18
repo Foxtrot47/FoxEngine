@@ -114,7 +114,7 @@ bool SurfaceTable::Load(const std::string& path, std::string* error)
     for (const auto& item : root.items())
         if (item.key() != "format" && item.key() != "version" && item.key() != "surfaces" && item.key() != "_notes")
             return Fail(error, path + ": " + item.key() + ": unknown key");
-    if (root.value("format", std::string()) != "FoxSurfaces")
+    if (!root.contains("format") || root["format"] != "FoxSurfaces")
         return Fail(error, path + ": format: expected \"FoxSurfaces\"");
     if (!root.contains("version") || root["version"] != 1)
         return Fail(error, path + ": version: expected 1");
