@@ -868,6 +868,11 @@ void Vehicle::ApplyWheelForces(PhysicsWorld& world, XMVECTOR up, float dt)
             ws.grip = m_gripLoadSum[w] / loadSum;
             ws.resistance = m_resistanceLoadSum[w] / loadSum;
         }
+        else
+        {
+            ws.grip = 1.0f;
+            ws.resistance = 0.0f;
+        }
         // The chassis feels the tire's load less what accelerated the wheel mass
         // along the suspension (momentum of the chassis + wheel pair).
         const float heave = axle.unsprungMass * (ws.compressionRate - m_rateAtStart[w]) / dt;
