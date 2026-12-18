@@ -8,7 +8,7 @@
     "gras": {
       "type": "grass",
       "grip": 0.45,
-      "rollingResistance": 0.085714,
+      "rollingResistance": 0.077143,
       "bump": [
         0.06,
         2.2
@@ -19,7 +19,7 @@
     "grvl": {
       "type": "gravel",
       "grip": 0.61,
-      "rollingResistance": 1.0,
+      "rollingResistance": 0.222353,
       "bump": [
         0.1,
         4.0

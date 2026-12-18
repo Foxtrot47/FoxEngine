@@ -40,10 +40,37 @@ constexpr float k_smokeHeatFall   = 0.7f;     // s
 // (fraction of the free radius), lines span this fraction of the tire width.
 constexpr float k_rowSpan       = 0.45f;
 constexpr float k_lineSpan      = 0.7f;
-constexpr float k_rayMargin     = 0.15f; // m below the free tire bottom (bumps, sink, droop)
+constexpr float k_rayMargin     = 0.30f; // m below the free tire bottom (bumps, sink, dig, droop)
 constexpr float k_teleportDistance = 0.5f; // m between predicted and actual pose that drops the history
 constexpr float k_maxChassisAccel = 50.0f; // m/s^2, clamp of the chassis heave fed to the wheels
 constexpr float k_resistanceFadeSpeed = 1.0f; // m/s below which rolling resistance fades out
+// Loose surfaces (sink > 0): moving wheels plane higher over loose ground and
+// compress soft bumps rather than bouncing off them as rigid rock. Stationary
+// or very slow wheelspin on granular surfaces (gravel/dirt) excavates a rut
+// (`digDepth`) until the chassis belly grounds out (beaching); rolling onto
+// fresh ground climbs back out.
+constexpr float k_sinkPlaneSpeed = 12.0f;  // m/s at which loose-surface sink halves
+constexpr float k_looseBumpScale = 0.35f;  // soft-ground compliance on procedural bumps
+constexpr float k_digMaxSpeed    = 4.0f;   // m/s; above this a moving wheel rolls onto fresh gravel instead of digging
+constexpr float k_digSpinStart   = 1.5f;   // m/s excess rim speed before the tire starts digging in
+constexpr float k_digRate        = 0.035f; // m of rut per m of excess tread spin at standstill
+constexpr float k_digClimbRate   = 0.15f;  // m of rut left behind per m rolled forward
+constexpr float k_maxDigDepth    = 0.16f;  // m, deep enough to ground the chassis floor on the gravel mesh
+constexpr float k_digResistance  = 0.8f;   // extra rolling resistance per N of load at full dig depth
+constexpr float k_digGripLoss    = 0.5f;   // fraction of surface grip lost in churned gravel at full dig depth
+
+bool IsDiggable(const SurfaceProperties& surface)
+{
+    return surface.sink > 0.0f && (surface.type == SurfaceType::Gravel || surface.type == SurfaceType::Dirt);
+}
+
+float EffectiveSink(const SurfaceProperties& surface, float speed, float digDepth)
+{
+    if (surface.sink <= 0.0f)
+        return 0.0f;
+    const float plane = (std::min)(speed / k_sinkPlaneSpeed, 1.0f);
+    return surface.sink * (1.0f - 0.5f * plane) + (IsDiggable(surface) ? digDepth : 0.0f);
+}
 
 XMVECTOR Load(const XMFLOAT3& v) { return XMLoadFloat3(&v); }
 XMFLOAT3 Store(FXMVECTOR v) { XMFLOAT3 out; XMStoreFloat3(&out, v); return out; }
@@ -482,7 +509,7 @@ bool Vehicle::CastGrid(PhysicsWorld& world, int wheel, XMVECTOR top, XMVECTOR up
             sample.point = hit.point;
             sample.surface = hit.surface;
             // The compression at which the tire's circle touches the hit point.
-            sample.ground = travel + sqrtf(radius * radius - x * x) - hit.t - Surface(hit.surface).sink;
+            sample.ground = travel + sqrtf(radius * radius - x * x) - hit.t;
             const bool isCentre = line == k_contactLines / 2 && row == k_contactRows / 2;
             if (!any || (isCentre && !centre))
                 nearest = hit;
@@ -626,6 +653,7 @@ void Vehicle::IntegrateSuspension(float h, float fraction)
         const WheelContact& c = m_contacts[w];
         const auto& axle = m_desc.AxleOf(w);
         float load = 0.0f, gripLoad = 0.0f, resistanceLoad = 0.0f;
+        const float speed = PatchSpeed(w);
         if (ws.contact)
         {
             for (int line = 0; line < k_contactLines; ++line)
@@ -658,7 +686,9 @@ void Vehicle::IntegrateSuspension(float h, float fraction)
                         g = only->ground;
                         p = only->point;
                     }
-                    g += SurfaceBumpHeight(Surface(only->surface), p.x, p.z);
+                    const SurfaceProperties& sp = Surface(only->surface);
+                    g += SurfaceBumpHeight(sp, p.x, p.z) * (sp.sink > 0.0f ? k_looseBumpScale : 1.0f) -
+                         EffectiveSink(sp, speed, ws.digDepth);
                     if (g > ground)
                     {
                         ground = g;
@@ -671,9 +701,10 @@ void Vehicle::IntegrateSuspension(float h, float fraction)
                 const float force = (std::max)(axle.tire.verticalStiffness * deflection +
                     axle.tire.verticalDamping * (c.lineRate[line] - ws.compressionRate), 0.0f) / k_contactLines;
                 const SurfaceProperties& properties = Surface(surface);
+                const float digFraction = IsDiggable(properties) ? ws.digDepth / k_maxDigDepth : 0.0f;
                 load += force;
-                gripLoad += force * properties.grip;
-                resistanceLoad += force * properties.rollingResistance;
+                gripLoad += force * properties.grip * (1.0f - k_digGripLoss * digFraction);
+                resistanceLoad += force * (properties.rollingResistance + k_digResistance * digFraction);
             }
         }
         ws.load = load;
@@ -880,6 +911,7 @@ void Vehicle::ApplyWheelForces(PhysicsWorld& world, XMVECTOR up, float dt)
         if (!ws.contact)
         {
             ws.fx = ws.fy = 0.0f;
+            ws.digDepth = 0.0f;
             continue;
         }
         ws.fx = m_fxSum[w] / k_subSteps;
@@ -893,6 +925,20 @@ void Vehicle::ApplyWheelForces(PhysicsWorld& world, XMVECTOR up, float dt)
             force = XMVectorSubtract(force, XMVectorScale(XMVectorAdd(XMVectorScale(c.forward, c.vx),
                                                                       XMVectorScale(c.lateral, c.vy)), drag));
         }
+        // Low-speed wheelspin digs into gravel/dirt; rolling forward climbs out.
+        const ContactSample& centre = c.end[(k_contactLines / 2) * k_contactRows + k_contactRows / 2];
+        if (centre.hit && IsDiggable(Surface(centre.surface)))
+        {
+            const float spin = fabsf(ws.omega * m_desc.wheels[w].radius - c.vx);
+            const float slow = 1.0f - (std::min)(speed / k_digMaxSpeed, 1.0f);
+            const float excessSpin = (std::max)(spin - k_digSpinStart, 0.0f);
+            if (excessSpin > 0.0f && slow > 0.0f && (ws.load > 0.0f || ws.digDepth > 0.0f))
+                ws.digDepth = (std::min)(ws.digDepth + k_digRate * excessSpin * slow * dt, k_maxDigDepth);
+            if (speed > 0.25f)
+                ws.digDepth = (std::max)(ws.digDepth - k_digClimbRate * speed * dt, 0.0f);
+        }
+        else
+            ws.digDepth = 0.0f;
         // Acting above the patch at the axle's roll center height stands in
         // for the suspension linkage geometry.
         const XMVECTOR apply = XMVectorAdd(c.point, XMVectorScale(up, axle.suspension.rollCenterHeight));
@@ -1015,6 +1061,7 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
         wt.smokeIntensity = grounded ? Smoothstep(k_smokePowerStart, k_smokePowerFull, heat) : 0.0f;
         wt.tireDeflection    = ws.load / m_desc.AxleOf(w).tire.verticalStiffness;
         wt.grip              = ws.grip;
+        wt.digDepth          = ws.digDepth;
         const ContactSample& centre = m_contacts[w].end[(k_contactLines / 2) * k_contactRows + k_contactRows / 2];
         wt.surface           = centre.hit ? centre.surface : k_defaultSurface;
     }

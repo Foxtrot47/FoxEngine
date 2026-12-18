@@ -42,6 +42,7 @@ struct WheelTelemetry
     float availableForce = 0.0f; // N, peak lateral force the tire can carry at its load (rFactor "available force")
     float tireDeflection    = 0.0f; // m, radial (load / vertical stiffness)
     float grip              = 1.0f; // surface grip under the tread (load-weighted)
+    float digDepth          = 0.0f; // m dug into a loose granular surface (gravel/dirt)
     SurfaceId surface       = k_defaultSurface; // under the tread centre
 };
 
@@ -162,6 +163,7 @@ private:
         float load       = 0.0f; // N, tire normal force (this sub-step; the step mean after it)
         float grip       = 1.0f; // surface grip under the loaded lines
         float resistance = 0.0f; // surface rolling resistance per N of load (load-weighted)
+        float digDepth   = 0.0f; // m dug into loose gravel/dirt by low-speed wheelspin
         bool  contact    = false; // the ground is within reach this step
         float fx = 0.0f, fy = 0.0f;
         float topVelocityUp = 0.0f; // chassis velocity along its up axis at the suspension top, last step

@@ -814,6 +814,112 @@ void TestKerbs()
     Require(sausage.maxRollRate > 3.0f * painted.maxRollRate, "a sausage kerb kicks the car into roll");
 }
 
+// Moving through gravel slows and shakes the car without beaching it; trying
+// to launch at high RPM from a standstill digs the driven wheels in and beaches
+// the car, while a gentle low-RPM pull-away creeps out.
+void TestGravel()
+{
+    const SE::SurfaceId road = SE::InternSurface("test_road");
+    const SE::SurfaceId gravel = SE::InternSurface("test_gravel");
+    auto surfaces = std::make_shared<SE::SurfaceTable>();
+    surfaces->Set("test_road", {});
+    SE::SurfaceProperties gp;
+    gp.type = SE::SurfaceType::Gravel;
+    gp.grip = 0.61f;
+    gp.rollingResistance = 0.222f;
+    gp.bumpAmplitude = 0.1f;
+    gp.bumpWavelength = 4.0f;
+    gp.sink = 0.035f;
+    gp.legal = false;
+    surfaces->Set("test_gravel", gp);
+
+    struct Cross { float entryKmh, exitKmh, z, loadShake, maxDig; };
+    auto crossGravel = [&](float throttle, bool tc) {
+        TestTrack track(StripGround({
+            { -50.0f, 50.0f, 0.0f, 0.0f, -50.0f, 200.0f, road },
+            { -50.0f, 50.0f, 0.0f, 0.0f, 200.0f, 250.0f, gravel },
+            { -50.0f, 50.0f, 0.0f, 0.0f, 250.0f, 600.0f, road } }), 0.0f, surfaces);
+        track.car.SetTractionControl(tc);
+        track.Run(0.5f, {});
+        SE::VehicleInput input;
+        for (float t = 0.0f; track.transform.position.z < 200.0f && t < 15.0f; t += k_dt)
+        {
+            input.throttle = HoldSpeed(track.SpeedKmh(), 100.0f);
+            track.Run(k_dt, input);
+        }
+        const float entryKmh = track.SpeedKmh();
+        if (throttle == 0.0f)
+            track.car.SelectGear(0);
+        double shake = 0.0;
+        float prevLoad[SE::VehicleDesc::WheelCount] = {};
+        float maxDig = 0.0f;
+        int samples = 0;
+        input.throttle = throttle;
+        for (float t = 0.0f; track.transform.position.z < 252.0f && t < 10.0f; t += k_dt)
+        {
+            track.Run(k_dt, input);
+            const auto& tm = track.car.GetTelemetry();
+            for (int w = 0; w < SE::VehicleDesc::WheelCount; ++w)
+            {
+                maxDig = (std::max)(maxDig, tm.wheels[w].digDepth);
+                if (samples > 0)
+                    shake += std::fabs(tm.wheels[w].load - prevLoad[w]);
+                prevLoad[w] = tm.wheels[w].load;
+            }
+            ++samples;
+        }
+        const float loadShake = samples > 1 ? static_cast<float>(shake / (4.0 * (samples - 1))) : 0.0f;
+        return Cross { entryKmh, track.SpeedKmh(), track.transform.position.z, loadShake, maxDig };
+    };
+    const Cross driven = crossGravel(1.0f, false);
+    const Cross coast = crossGravel(0.0f, true);
+    std::printf("  moving 50 m gravel (full, TC off): %.1f -> %.1f km/h, load shake %.0f N/step, max dig %.3f m\n",
+                driven.entryKmh, driven.exitKmh, driven.loadShake, driven.maxDig);
+    std::printf("  moving 50 m gravel (coasting):     %.1f -> %.1f km/h, load shake %.0f N/step, max dig %.3f m\n",
+                coast.entryKmh, coast.exitKmh, coast.loadShake, coast.maxDig);
+    Require(driven.z >= 250.0f && driven.exitKmh > 60.0f, "moving car drives cleanly through gravel");
+    Require(coast.z >= 250.0f && coast.exitKmh < coast.entryKmh - 20.0f, "coasting through gravel scrubs substantial speed");
+    Require(driven.loadShake > 150.0f, "gravel feels very bumpy");
+    Require(driven.maxDig < 0.005f && coast.maxDig < 0.005f, "moving car does not dig into gravel");
+
+    struct Launch { float speedKmh, distance, rearDig, rearLoad, peakRpm; };
+    auto launchFromRest = [&](float throttle, bool tc) {
+        TestTrack track(StripGround({ { -50.0f, 50.0f, 0.0f, 0.0f, -50.0f, 500.0f, gravel } }), 0.0f, surfaces);
+        track.car.SetTractionControl(tc);
+        track.Run(0.5f, {});
+        const XMFLOAT3 start = track.transform.position;
+        SE::VehicleInput input;
+        input.throttle = throttle;
+        float peakRpm = 0.0f;
+        for (float t = 0.0f; t < 4.0f; t += k_dt)
+        {
+            track.Run(k_dt, input);
+            peakRpm = (std::max)(peakRpm, track.car.GetTelemetry().engineRpm);
+        }
+        const auto& tm = track.car.GetTelemetry();
+        return Launch {
+            track.SpeedKmh(),
+            Planar(track.transform.position, start),
+            0.5f * (tm.wheels[2].digDepth + tm.wheels[3].digDepth),
+            0.5f * (tm.wheels[2].load + tm.wheels[3].load),
+            peakRpm
+        };
+    };
+    const Launch gentle  = launchFromRest(0.42f, false);
+    const Launch highRpm = launchFromRest(1.00f, false);
+    const Launch tcFull  = launchFromRest(1.00f, true);
+    std::printf("  stationary gentle (0.42, TC off): %.1f km/h, %.1f m, peak %.0f rpm, dig %.3f m, rear load %.0f N\n",
+                gentle.speedKmh, gentle.distance, gentle.peakRpm, gentle.rearDig, gentle.rearLoad);
+    std::printf("  stationary full   (1.00, TC off): %.1f km/h, %.1f m, peak %.0f rpm, dig %.3f m, rear load %.0f N\n",
+                highRpm.speedKmh, highRpm.distance, highRpm.peakRpm, highRpm.rearDig, highRpm.rearLoad);
+    std::printf("  stationary full   (1.00, TC on ): %.1f km/h, %.1f m, peak %.0f rpm, dig %.3f m, rear load %.0f N\n",
+                tcFull.speedKmh, tcFull.distance, tcFull.peakRpm, tcFull.rearDig, tcFull.rearLoad);
+    Require(gentle.speedKmh > 15.0f && gentle.distance > 10.0f && gentle.rearDig < 0.02f,
+            "gentle low-RPM pull-away climbs out of gravel");
+    Require(highRpm.rearDig > 0.08f && highRpm.speedKmh < 5.0f,
+            "high-RPM stationary launch digs in and beaches the car");
+}
+
 void PrintRealLifeCheck()
 {
     for (auto [radius, start, end] : { std::tuple<float, float, float>{ 40.0f, 60.0f, 130.0f },
@@ -1006,6 +1112,7 @@ int main()
     std::puts("tire smoke:"); TestTireSmokeTelemetry();
     std::puts("surfaces:");   TestSurfaceGripAndResistance();
     std::puts("kerbs:");      TestKerbs();
+    std::puts("gravel:");     TestGravel();
     std::puts("real-life check (printed, not asserted):"); PrintRealLifeCheck();
     std::puts("VehicleTests: all groups passed");
     return 0;

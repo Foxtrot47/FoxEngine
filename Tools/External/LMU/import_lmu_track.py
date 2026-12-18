@@ -88,8 +88,9 @@ Pipeline:
              height from the drivable surface below it.
     .tdf  -> one surface per drivable [FEEDBACK] section, named after its first
              Materials prefix: Dry grip, [BumpAmp, BumpWavelen] (track variables
-             resolved), Sink, Legal, Resistance / RESISTANCE_SCALE as rolling
-             resistance per N of load, type from Sound (rumble = kerb unless
+             resolved), Sink, Legal, Resistance mapped through a saturating curve
+             (RESISTANCE_MAX * r / (r + RESISTANCE_HALF)) as rolling resistance
+             per N of load, type from Sound (rumble = kerb unless
              legal). Surface (CollTarget) materials name the section whose
              Materials prefix matches their LMU name (longest prefix, case-
              insensitive) in extras.fox.surface.
@@ -224,10 +225,11 @@ def classify(instance, coll_target, shadow_caster, shadow_object):
 
 # --------------------------------------------------------------------------- .tdf
 
-# LMU's Resistance has no documented unit; dividing by this maps grass (3000) to
-# a rolling-resistance coefficient of 0.086 and gravel (35000) to 1.0, which
-# stops a car in a gravel trap at about 1 g. (Calibration estimate.)
-RESISTANCE_SCALE = 35000.0
+# LMU's Resistance has no documented unit; a saturating curve maps grass (3000)
+# to ~0.077 and gravel (35000) to ~0.222, slowing a coasting car hard while still
+# letting a moving car power through gravel without immediately beaching.
+RESISTANCE_HALF = 7500.0
+RESISTANCE_MAX = 0.27
 
 
 class TerrainFeedback:
@@ -273,7 +275,7 @@ class TerrainFeedback:
             surface = {"type": kind, "grip": float(section["dry"])}
             resistance = float(section.get("resistance", 0.0))
             if resistance > 0.0:
-                surface["rollingResistance"] = round(resistance / RESISTANCE_SCALE, 6)
+                surface["rollingResistance"] = round(RESISTANCE_MAX * resistance / (resistance + RESISTANCE_HALF), 6)
             amplitude = float(section.get("bumpamp", 0.0))
             if amplitude > 0.0:
                 surface["bump"] = [amplitude, float(section.get("bumpwavelen", 1.0))]
