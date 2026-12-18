@@ -972,11 +972,9 @@ def main():
     args = ap.parse_args()
 
     raw = RawDir(args.raw, args.shared)
-    scn = next((p for p in raw.files.values() if p.suffix.lower() == ".scn"), None)
     aiw = next((p for p in raw.files.values() if p.suffix.lower() == ".aiw"), None)
-    tdf = next((p for p in raw.files.values() if p.suffix.lower() == ".tdf"), None)
-    if scn is None or aiw is None or tdf is None:
-        raise SystemExit(f"{args.raw} needs a .scn, an .AIW and a .tdf")
+    if aiw is None:
+        raise SystemExit(f"{args.raw} needs an .AIW")
     args.out.mkdir(parents=True, exist_ok=True)
     track, main_count, pit_count, line_names = read_aiw_track(aiw, args.name)
     write_track(args.out / "track.json", track)
@@ -988,6 +986,10 @@ def main():
         args.scene.write_text(json.dumps(level, indent=2, allow_nan=False) + "\n", encoding="ascii", newline="\n")
         print(f"Output: {args.out / 'track.json'}  scene: {args.scene}")
         return
+    scn = next((p for p in raw.files.values() if p.suffix.lower() == ".scn"), None)
+    tdf = next((p for p in raw.files.values() if p.suffix.lower() == ".tdf"), None)
+    if scn is None or tdf is None:
+        raise SystemExit(f"{args.raw} needs a .scn and a .tdf")
     feedback = TerrainFeedback(tdf)
 
     for stale in [*args.out.glob("*.gltf"), *args.out.glob("*.bin"), *args.out.glob("*.foxmat"),

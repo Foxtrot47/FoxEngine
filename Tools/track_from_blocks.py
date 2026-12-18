@@ -85,6 +85,8 @@ def main():
                   (i < len(points) - 1 or math.dist(points[i], points[0]) > 0.5)]
     points = [points[i] for i in keep]
     point_widths = [point_widths[i] for i in keep]
+    if len(points) < 4:
+        raise SystemExit(f"{args.scene}: fewer than 4 distinct '{args.prefix}' track points")
 
     track = {
         "format": "FoxTrack",
