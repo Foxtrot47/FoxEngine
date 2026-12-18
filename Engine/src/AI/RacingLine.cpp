@@ -28,10 +28,10 @@ constexpr float k_touchDepth = 0.3f;   // m of an unsettling kerb the outer tire
 constexpr float k_wallClearance = 0.3f;
 constexpr float k_distanceScale = 2.0e-3f; // weight of the distance term against curvature^2
 // Phases by pedal: braking takes more deceleration than lifting off gives (by
-// this margin); throttle takes at least this share of the range from lifted
-// off to full throttle; in between the driver lifts or holds the speed.
+// this margin); full throttle takes at least this share of the range from
+// lifted off to full throttle; anything in between is partial throttle.
 constexpr float k_brakeMargin = 1.0f;    // m/s^2
-constexpr float k_throttleShare = 0.5f;
+constexpr float k_fullThrottleShare = 0.9f;
 // The suspension rides out height changes shorter than this (m, Gaussian
 // sigma): the load from crests and compressions follows the smoothed surface.
 constexpr float k_heaveScale = 10.0f;
@@ -314,7 +314,7 @@ public:
         const float full = m_envelope.Accel(v0);
         if (full <= lifted)
             return LinePhase::Throttle; // flat out at top speed
-        return (accel - lifted) / (full - lifted) >= k_throttleShare ? LinePhase::Throttle : LinePhase::Rolling;
+        return (accel - lifted) / (full - lifted) >= k_fullThrottleShare ? LinePhase::Throttle : LinePhase::Partial;
     }
 
 private:
@@ -885,7 +885,7 @@ const char* LinePhaseName(LinePhase phase)
     switch (phase)
     {
     case LinePhase::Throttle: return "throttle";
-    case LinePhase::Rolling: return "rolling";
+    case LinePhase::Partial: return "partial";
     case LinePhase::Brake: return "brake";
     }
     return "throttle";

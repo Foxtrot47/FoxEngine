@@ -120,7 +120,7 @@ void TestSpeedProfileOnCircle()
     const std::vector<float> centre(nav.Main().Stations().size(), 0.0f);
     const float lap = SE::ComputeSpeedProfile(nav.Main(), centre, e, &speed, &phase);
     for (SE::LinePhase p : phase)
-        Require(p == SE::LinePhase::Rolling, "a circle holds the corner's speed all the way round");
+        Require(p == SE::LinePhase::Partial, "a circle holds the corner's speed on partial throttle all the way round");
     float v = 30.0f;
     for (int i = 0; i < 20; ++i)
         v = sqrtf(e.Lateral(v) * radius);
@@ -221,14 +221,14 @@ void TestStadiumLines()
                 100.0f * (bestS - cornerStart) / cornerLength, optimal->SpeedAt(main, bestS) * 3.6f);
 
     // Driving phases: brake at the end of the straight, hold the corner's
-    // speed mid-corner, accelerate out of it and down the next straight.
+    // speed on partial throttle mid-corner, full throttle down the next straight.
     const auto phaseAt = [&](float s) { return optimal->phase[main.SegmentAt(s)]; };
     std::printf("  phases: straight end %s, mid-corner %s, exit %s, mid-straight %s\n",
                 SE::LinePhaseName(phaseAt(cornerStart - 10.0f)), SE::LinePhaseName(phaseAt(apexS)),
                 SE::LinePhaseName(phaseAt(cornerStart + cornerLength + 20.0f)),
                 SE::LinePhaseName(phaseAt(cornerStart + cornerLength + 75.0f)));
     Require(phaseAt(cornerStart - 10.0f) == SE::LinePhase::Brake, "brakes at the end of the straight");
-    Require(phaseAt(apexS) == SE::LinePhase::Rolling, "holds the corner's speed at the apex");
+    Require(phaseAt(apexS) == SE::LinePhase::Partial, "holds the corner's speed on partial throttle at the apex");
     Require(phaseAt(cornerStart + cornerLength + 20.0f) == SE::LinePhase::Throttle, "accelerates out of the corner");
     Require(phaseAt(cornerStart + cornerLength + 75.0f) == SE::LinePhase::Throttle, "accelerates down the straight");
 

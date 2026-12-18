@@ -47,7 +47,7 @@ local CarSpawn = fox.actor {
         { name = "camera_look_ahead", type = "number", default = 6, min = 0, max = 50,
           tooltip = "How far past the car the camera aims, in m." },
         { name = "line_assist", type = "boolean", default = true,
-          tooltip = "Arrows on the ground along the car's optimal racing line: green throttle, yellow rolling, red brake (toggle in the pause menu)." },
+          tooltip = "Arrows on the ground along the car's optimal racing line: green full throttle, yellow partial throttle, red brake (toggle in the pause menu)." },
         { name = "steering_assist", type = "boolean", default = false,
           tooltip = "Reduce steering lock above 43 km/h, so a thumbstick or keys cannot overload the front tires (toggle in the pause menu)." },
     },

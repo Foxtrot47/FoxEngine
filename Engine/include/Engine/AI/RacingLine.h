@@ -11,10 +11,11 @@ namespace SE {
 class TrackPath;
 struct VehicleDesc;
 
-// What the driver does at a station of a line's speed profile: accelerating
-// (the engine or traction is the limit, or top speed), holding the speed the
-// corner allows (lateral grip is the limit), or braking for what comes next.
-enum class LinePhase : uint8_t { Throttle = 0, Rolling = 1, Brake = 2 };
+// What the driver's pedals do at a station of a line's speed profile: full
+// throttle (the engine is the limit, or top speed), partial throttle (holding
+// the speed a corner allows, feeding in power the tires cannot yet take in
+// full, or a lift short of braking), or braking for what comes next.
+enum class LinePhase : uint8_t { Throttle = 0, Partial = 1, Brake = 2 };
 const char* LinePhaseName(LinePhase phase);
 
 // A line round the main loop: lateral offset of the car's centre and the
@@ -50,7 +51,7 @@ struct KerbClass
 // edge of the ones it only touches, minus `margin`.
 struct RacingLineSet
 {
-    static constexpr int k_version = 7;
+    static constexpr int k_version = 8;
     std::string key;
     std::vector<float> lower, upper; // m, per main station
     std::vector<KerbClass> kerbs;

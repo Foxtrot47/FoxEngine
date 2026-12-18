@@ -31,7 +31,7 @@ constexpr float k_farFade = 0.3f;         // share of the look-ahead fading out
 // Linear albedo and glow per LinePhase.
 constexpr XMFLOAT3 k_colors[3] = {
     { 0.00f, 0.45f, 0.03f }, // throttle
-    { 0.85f, 0.50f, 0.00f }, // rolling
+    { 0.85f, 0.50f, 0.00f }, // partial throttle
     { 0.75f, 0.00f, 0.00f }, // brake
 };
 // Kept moderate: brighter saturates to pastel through the tone map.
