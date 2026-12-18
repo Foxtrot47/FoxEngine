@@ -404,6 +404,9 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
     pending->meshPaths[1 + 2 * VehicleDesc::WheelCount] = visual.steeringWheelMesh;
     const uint32_t id = pending->id;
     m_pendingVehicles.push_back(std::move(pending));
+    // Plan this car's racing lines on the level's track (cached in Cache/AI; a no-op once requested).
+    if (track)
+        RequestRacingLines(vehiclePath);
     return id;
 }
 
