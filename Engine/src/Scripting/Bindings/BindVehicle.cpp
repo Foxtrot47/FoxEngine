@@ -192,6 +192,18 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             [&ctx](const ScriptVehicle& self, bool value) {
                 RequireVehicle(ctx, self, "fox.Vehicle.onboard_sound").onboardListener = value;
             })
+        .Property("line_assist", "boolean",
+            "Driving line assist: arrows on the ground along the car's optimal racing line\n"
+            "ahead of it, green to accelerate, yellow to hold the corner's speed, red to\n"
+            "brake (default false). Needs a level with an AI track; the arrows appear once\n"
+            "its lines are planned (they start when the car spawns) and follow the first\n"
+            "vehicle that has it on.",
+            [&ctx](const ScriptVehicle& self) {
+                return RequireVehicle(ctx, self, "fox.Vehicle.line_assist").lineAssist;
+            },
+            [&ctx](const ScriptVehicle& self, bool value) {
+                RequireVehicle(ctx, self, "fox.Vehicle.line_assist").lineAssist = value;
+            })
         .Property("headlights", "boolean",
             "True while the car's headlights are on: their beams (spot lights) and lamp glow,\n"
             "and the tail lights at idle brightness (defaults to true when the vehicle\n"

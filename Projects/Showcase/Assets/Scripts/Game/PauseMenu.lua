@@ -121,6 +121,10 @@ function PauseMenu:draw_menu()
             if assist_changed then
                 for _, car in ipairs(cars) do car.steering_assist = assist end
             end
+            local line, line_changed = fox.ui.checkbox("Racing line", cars[1].line_assist)
+            if line_changed then
+                for _, car in ipairs(cars) do car.line_assist = line end
+            end
         end
 
         fox.ui.spacing()

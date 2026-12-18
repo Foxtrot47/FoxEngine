@@ -116,8 +116,11 @@ void TestSpeedProfileOnCircle()
     SE::TrackNav nav;
     Require(nav.Build(source), "circle builds");
     std::vector<float> speed;
+    std::vector<SE::LinePhase> phase;
     const std::vector<float> centre(nav.Main().Stations().size(), 0.0f);
-    const float lap = SE::ComputeSpeedProfile(nav.Main(), centre, e, &speed);
+    const float lap = SE::ComputeSpeedProfile(nav.Main(), centre, e, &speed, &phase);
+    for (SE::LinePhase p : phase)
+        Require(p == SE::LinePhase::Rolling, "a circle holds the corner's speed all the way round");
     float v = 30.0f;
     for (int i = 0; i < 20; ++i)
         v = sqrtf(e.Lateral(v) * radius);
@@ -215,12 +218,25 @@ void TestStadiumLines()
     std::printf("  optimal apex at %.0f%% of the corner, min speed %.1f km/h\n",
                 100.0f * (bestS - cornerStart) / cornerLength, optimal->SpeedAt(main, bestS) * 3.6f);
 
+    // Driving phases: brake at the end of the straight, hold the corner's
+    // speed mid-corner, accelerate out of it and down the next straight.
+    const auto phaseAt = [&](float s) { return optimal->phase[main.SegmentAt(s)]; };
+    std::printf("  phases: straight end %s, mid-corner %s, exit %s, mid-straight %s\n",
+                SE::LinePhaseName(phaseAt(cornerStart - 10.0f)), SE::LinePhaseName(phaseAt(apexS)),
+                SE::LinePhaseName(phaseAt(cornerStart + cornerLength + 20.0f)),
+                SE::LinePhaseName(phaseAt(cornerStart + cornerLength + 75.0f)));
+    Require(phaseAt(cornerStart - 10.0f) == SE::LinePhase::Brake, "brakes at the end of the straight");
+    Require(phaseAt(apexS) == SE::LinePhase::Rolling, "holds the corner's speed at the apex");
+    Require(phaseAt(cornerStart + cornerLength + 20.0f) == SE::LinePhase::Throttle, "accelerates out of the corner");
+    Require(phaseAt(cornerStart + cornerLength + 75.0f) == SE::LinePhase::Throttle, "accelerates down the straight");
+
     const std::string path = (std::filesystem::temp_directory_path() / "FoxRacingLineTests" / "lines.json").string();
     set.key = "test-key";
     Require(SE::SaveRacingLines(path, set), "lines save");
     SE::RacingLineSet loaded;
     Require(SE::LoadRacingLines(path, "test-key", main.Stations().size(), loaded), "lines load");
-    Require(loaded.lines.size() == 3 && fabsf(loaded.Find("optimal")->lapTime - optimal->lapTime) < 1e-4f,
+    Require(loaded.lines.size() == 3 && fabsf(loaded.Find("optimal")->lapTime - optimal->lapTime) < 1e-4f &&
+                loaded.Find("optimal")->phase == optimal->phase,
             "lines round-trip");
     Require(!SE::LoadRacingLines(path, "other-key", main.Stations().size(), loaded), "a stale key is rejected");
 }

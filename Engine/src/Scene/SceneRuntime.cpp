@@ -1526,6 +1526,7 @@ void SceneRuntime::Update(float dt, float totalTime)
     UpdateVehicleLamps();
     UpdateVehicleSmoke(ctx, dt);
     UpdateVehicleTireMarks(ctx);
+    UpdateLineAssist(ctx);
     UpdateRuntimeDecals(dt);
     for (auto& ps : particleSystems)
         ps->Update(ctx, dt);
@@ -2295,6 +2296,11 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
     if (tireMarks.GetSegmentCount() > 0)
     {
         tireMarks.Submit(pipeline);
+        pipeline.Flush(ctx);
+    }
+    if (m_lineAssistReady)
+    {
+        lineAssist.Submit(pipeline);
         pipeline.Flush(ctx);
     }
 

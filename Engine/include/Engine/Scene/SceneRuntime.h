@@ -23,6 +23,7 @@
 #include "Engine/Renderer/ContactShadows.h"
 #include "Engine/Renderer/DecalRenderer.h"
 #include "Engine/Renderer/TireMarkSystem.h"
+#include "Engine/Renderer/RacingLineAssist.h"
 #include "Engine/Renderer/EnvironmentLighting.h"
 #include "Engine/Renderer/FSRUpscaler.h"
 #include "Engine/Renderer/FXAA.h"
@@ -342,6 +343,9 @@ public:
         std::unique_ptr<VehicleSound> sound; // null without audio or a sound definition
         std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // vehicle space; "driver", "bumper"
         bool                     onboardListener = false; // the camera rides a mount: inside sound bank
+        std::string              definitionPath;          // vehicle.json, keys its racing lines
+        bool                     lineAssist = false;      // ground arrows along its optimal line
+        int                      trackHint = -1;          // last main-loop segment (TrackPath::Project)
         TransformComponent*      transform = nullptr; // vehicle origin, physics-driven
         std::vector<VehicleMirror> mirrors;
         std::vector<VehicleLightDesc> headlights;
@@ -525,6 +529,7 @@ public:
     ForwardPipeline        pipeline;
     DecalRenderer          decalRenderer;
     TireMarkSystem         tireMarks;
+    RacingLineAssist       lineAssist;
     CascadedShadowMap      shadowMap;
     LocalShadowAtlas       localShadowAtlas;
     SpotLight              spotLightBinder;
@@ -842,12 +847,15 @@ private:
     void UpdateVehicleLamps();
     void UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt);
     void UpdateVehicleTireMarks(ID3D11DeviceContext* ctx);
+    // Lays the line assist arrows ahead of the first vehicle with lineAssist set.
+    void UpdateLineAssist(ID3D11DeviceContext* ctx);
 
     // Body + wheel meshes import on MeshAddOperation workers while the vehicle
     // id is already handed to scripts.
     struct PendingVehicle
     {
         uint32_t          id = 0;
+        std::string       definitionPath;
         VehicleDesc       desc;
         VehicleSoundDesc  sound;
         std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts;
@@ -884,6 +892,7 @@ private:
     // definition find its meshes cached.
     std::deque<std::unique_ptr<PendingVehicle>> m_pendingVehicles;
     std::unordered_map<uint32_t, std::string>  m_failedVehicleSpawns; // id -> reason, until the next scene
+    bool                                       m_lineAssistReady = false;
     std::string                     m_vehicleSpawnError; // last RequestVehicleSpawn rejection
     uint32_t                        m_nextVehicleId = 1;
 };

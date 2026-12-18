@@ -385,6 +385,7 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
         return 0;
     }
     pending->id = m_nextVehicleId++;
+    pending->definitionPath = vehiclePath;
     pending->groundPosition = groundPosition;
     pending->yawDeg = yawDeg;
     pending->cameraMounts = std::move(visual.cameraMounts);
@@ -558,6 +559,7 @@ void SceneRuntime::PumpVehicleSpawn()
 
     Entity* entity = world.GetScene().CreateEntity(pending.desc.name);
     instance->entity = entity->GetID();
+    instance->definitionPath = pending.definitionPath;
     instance->transform = entity->AddComponent<TransformComponent>();
     auto* body3d = entity->AddComponent<RigidBodyComponent>();
     instance->transform->position = pending.groundPosition;
@@ -593,6 +595,8 @@ void SceneRuntime::PumpVehicleSpawn()
         if (tireMarks.GetSegmentCount() == 0 && vehicles.empty())
             tireMarks.Init(m_renderer->GetDevice(),
                            LoadTextureByPath(*m_assets, m_renderer->GetDevice(), k_tireSkidTexture));
+        if (!m_lineAssistReady)
+            m_lineAssistReady = lineAssist.Init(m_renderer->GetDevice(), *m_assets);
     }
     SE_LOG_INFO("Vehicle spawned: %s", pending.desc.name.c_str());
     vehicles.push_back(std::move(instance));
@@ -684,6 +688,30 @@ void SceneRuntime::UpdateVehicleTireMarks(ID3D11DeviceContext* ctx)
             tireMarks.UpdateWheel(instance->tireMarkTrails[w], tm.wheels[w], desc.wheels[w].radius * 0.95f);
     }
     tireMarks.Flush(ctx);
+}
+
+void SceneRuntime::UpdateLineAssist(ID3D11DeviceContext* ctx)
+{
+    if (!m_lineAssistReady)
+        return;
+    lineAssist.Hide();
+    if (track)
+    {
+        for (auto& instance : vehicles)
+        {
+            if (!instance->lineAssist)
+                continue;
+            const std::shared_ptr<const RacingLineSet> set = GetRacingLines(instance->definitionPath);
+            if (!set)
+                break;
+            lineAssist.Build(track->Main(), set, physicsWorld);
+            const TrackProjection p = track->Main().Project(instance->transform->position, instance->trackHint);
+            instance->trackHint = p.segment;
+            lineAssist.Show(p.s, instance->vehicle->GetTelemetry().speed);
+            break;
+        }
+    }
+    lineAssist.Upload(ctx);
 }
 
 void SceneRuntime::UpdateAudio(float frameDt)

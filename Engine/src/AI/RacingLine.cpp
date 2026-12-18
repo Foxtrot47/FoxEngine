@@ -27,6 +27,9 @@ constexpr float k_kerbHeightBucket = 0.02f;
 constexpr float k_touchDepth = 0.3f;   // m of an unsettling kerb the outer tire may clip
 constexpr float k_wallClearance = 0.3f;
 constexpr float k_distanceScale = 2.0e-3f; // weight of the distance term against curvature^2
+constexpr float k_throttleShare = 0.6f;    // of the engine's acceleration: above it a phase is "throttle"
+constexpr float k_flatOutAccel = 0.3f;     // m/s^2: the engine gives less near top speed (flat out)
+constexpr float k_cornerUse = 0.7f;        // of the lateral grip: above it a phase is "rolling"
 
 struct V3
 {
@@ -186,6 +189,24 @@ public:
     }
 
     float Speed(int i) const { return (std::min)(m_fwd[i], m_bwd[i]); }
+    // Braking where the backward pass slows the car below the corner's limit
+    // for what follows; rolling while the corner takes most of the lateral grip
+    // or holds the car below most of what the engine gives on a straight (part
+    // throttle); else throttle (also flat out at top speed).
+    LinePhase Phase(int i) const
+    {
+        const float tolerance = 1.0e-2f * m_vlat[i]; // curvature noise between stations
+        if (m_bwd[i] < m_fwd[i] && m_bwd[i] < m_vlat[i] - tolerance)
+            return LinePhase::Brake;
+        const float v0 = Speed(i), v1 = Speed((i + 1) % m_count);
+        if (fabsf(v0 * v0 * m_kl[i] + m_bank[i]) > k_cornerUse * LateralCap(i, v0))
+            return LinePhase::Rolling;
+        const float engine = m_envelope.Accel(v0);
+        if (engine < k_flatOutAccel)
+            return LinePhase::Throttle;
+        const float accel = (v1 * v1 - v0 * v0) / (2.0f * m_ds[i]) - m_along[i];
+        return accel >= k_throttleShare * engine ? LinePhase::Throttle : LinePhase::Rolling;
+    }
 
 private:
     struct Entry
@@ -728,8 +749,19 @@ const RacingLine* RacingLineSet::Find(const std::string& name) const
     return nullptr;
 }
 
+const char* LinePhaseName(LinePhase phase)
+{
+    switch (phase)
+    {
+    case LinePhase::Throttle: return "throttle";
+    case LinePhase::Rolling: return "rolling";
+    case LinePhase::Brake: return "brake";
+    }
+    return "throttle";
+}
+
 float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& lateral, const VehicleEnvelope& envelope,
-                          std::vector<float>* speed)
+                          std::vector<float>* speed, std::vector<LinePhase>* phase)
 {
     ProfileEvaluator evaluator(main, envelope);
     const float time = evaluator.Evaluate(lateral);
@@ -738,6 +770,12 @@ float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& later
         speed->resize(lateral.size());
         for (int i = 0; i < evaluator.Count(); ++i)
             (*speed)[i] = evaluator.Speed(i);
+    }
+    if (phase)
+    {
+        phase->resize(lateral.size());
+        for (int i = 0; i < evaluator.Count(); ++i)
+            (*phase)[i] = evaluator.Phase(i);
     }
     return time;
 }
@@ -833,7 +871,7 @@ bool ComputeRacingLines(const TrackPath& main, const SurfaceTable& surfaces, con
         RacingLine line;
         line.name = name;
         line.lateral = toStations(controls);
-        line.lapTime = ComputeSpeedProfile(main, line.lateral, envelope, &line.speed);
+        line.lapTime = ComputeSpeedProfile(main, line.lateral, envelope, &line.speed, &line.phase);
         out.lines.push_back(std::move(line));
     };
 
@@ -972,8 +1010,14 @@ bool SaveRacingLines(const std::string& path, const RacingLineSet& set)
     j["kerbs"] = kerbs;
     json lines = json::array();
     for (const RacingLine& line : set.lines)
+    {
+        // One digit per station (LinePhase).
+        std::string phase(line.phase.size(), '0');
+        for (size_t i = 0; i < line.phase.size(); ++i)
+            phase[i] = static_cast<char>('0' + static_cast<int>(line.phase[i]));
         lines.push_back({ { "name", line.name }, { "lapTime", line.lapTime }, { "lateral", rounded(line.lateral, 0.001f) },
-                          { "speed", rounded(line.speed, 0.01f) } });
+                          { "speed", rounded(line.speed, 0.01f) }, { "phase", phase } });
+    }
     j["lines"] = lines;
     std::error_code ec;
     fs::create_directories(fs::path(path).parent_path(), ec);
@@ -1039,6 +1083,16 @@ bool LoadRacingLines(const std::string& path, const std::string& key, size_t sta
         line.lapTime = l.value("lapTime", 0.0f);
         if (line.name.empty() || !floats(l, "lateral", line.lateral) || !floats(l, "speed", line.speed))
             return false;
+        const std::string phase = l.value("phase", std::string());
+        if (phase.size() != stations)
+            return false;
+        line.phase.resize(stations);
+        for (size_t i = 0; i < stations; ++i)
+        {
+            if (phase[i] < '0' || phase[i] > '2')
+                return false;
+            line.phase[i] = static_cast<LinePhase>(phase[i] - '0');
+        }
         set.lines.push_back(std::move(line));
     }
     out = std::move(set);

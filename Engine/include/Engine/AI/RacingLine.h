@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include "Engine/AI/VehicleEnvelope.h"
@@ -10,6 +11,12 @@ namespace SE {
 class TrackPath;
 struct VehicleDesc;
 
+// What the driver does at a station of a line's speed profile: accelerating
+// (the engine or traction is the limit, or top speed), holding the speed the
+// corner allows (lateral grip is the limit), or braking for what comes next.
+enum class LinePhase : uint8_t { Throttle = 0, Rolling = 1, Brake = 2 };
+const char* LinePhaseName(LinePhase phase);
+
 // A line round the main loop: lateral offset of the car's centre and the
 // quasi-steady speed limit per main station.
 struct RacingLine
@@ -17,6 +24,7 @@ struct RacingLine
     std::string name;
     std::vector<float> lateral; // m, along the station's right vector
     std::vector<float> speed;   // m/s the car can carry there (envelope limit)
+    std::vector<LinePhase> phase; // per station
     float lapTime = 0.0f;       // s at that speed profile
 
     float LateralAt(const TrackPath& path, float s) const;
@@ -42,7 +50,7 @@ struct KerbClass
 // edge of the ones it only touches, minus `margin`.
 struct RacingLineSet
 {
-    static constexpr int k_version = 1;
+    static constexpr int k_version = 4;
     std::string key;
     std::vector<float> lower, upper; // m, per main station
     std::vector<KerbClass> kerbs;
@@ -64,7 +72,7 @@ struct RacingLineOptions
 // the envelope, with the line's curvature, banking, crests and gradients;
 // returns the lap time.
 float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& lateral, const VehicleEnvelope& envelope,
-                          std::vector<float>* speed = nullptr);
+                          std::vector<float>* speed = nullptr, std::vector<LinePhase>* phase = nullptr);
 
 // Classifies the probed kerbs for the car, bounds the line and solves the
 // three lines. `cancel`, when set, stops the work early (returns false).

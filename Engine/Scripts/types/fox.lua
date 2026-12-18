@@ -946,6 +946,7 @@ fox.lighting = {}
 ---@field traction_control boolean Traction control (on by default).
 ---@field abs boolean Anti-lock brakes (on by default).
 ---@field onboard_sound boolean True while the camera rides one of the car's camera mounts (driver, bumper): the engine plays its inside sound bank head-locked, as LMU's onboard cameras do. False (default) for every other camera, which hears the outside bank in 3D.
+---@field line_assist boolean Driving line assist: arrows on the ground along the car's optimal racing line ahead of it, green to accelerate, yellow to hold the corner's speed, red to brake (default false). Needs a level with an AI track; the arrows appear once its lines are planned (they start when the car spawns) and follow the first vehicle that has it on.
 ---@field headlights boolean True while the car's headlights are on: their beams (spot lights) and lamp glow, and the tail lights at idle brightness (defaults to true when the vehicle definition has headlights or lamps). Brake lights follow the brake pedal either way.
 ---@field steering_wheel number Visual steering wheel turn in -1..1 (+ = right/clockwise). Updated by set_input, or set directly by the car script.
 fox.Vehicle = {}
