@@ -18,9 +18,7 @@ constexpr uint32_t k_maxQuads = 256;      // per phase: two per chevron
 constexpr float k_arrowWidth = 2.2f;      // m, tail to tail
 constexpr float k_arrowLength = 1.5f;     // m, tails to tip
 constexpr float k_arrowThickness = 1.2f;  // m, of each arm along the line
-// m above the collider hit: rendered road meshes can sit a few cm above their
-// colliders (Road Atlanta's turn 1), which a tire-mark lift does not clear.
-constexpr float k_surfaceOffset = 0.12f;
+constexpr float k_surfaceOffset = 0.04f;  // m above the ground hit
 constexpr float k_probeAbove = 3.0f;      // m: ground ray starts this far above the line
 constexpr float k_opacity = 0.95f;
 constexpr float k_nearStart = 4.0f;       // m ahead of the car: first chevron fades in
@@ -58,25 +56,27 @@ uint32_t PackWhiteAlpha(float alpha)
 
 bool RacingLineAssist::Init(ID3D11Device* device, AssetManager& assets)
 {
+    // A plain transparent mesh 4 cm above the ground, not a mesh decal: through the
+    // decal pass's depth and raster state the chevrons broke into dashes.
     SubMeshInfo info;
     info.alphaMode = AlphaMode::Transparent;
-    info.decal = true;
-    info.decalOrder = 20; // over tire marks
     info.vertexTint = VertexTint::MultiplyAlpha;
+    // Every sampled slot gets a texture: a null one leaves the previous draw's bound.
     const AssetHandle<Texture2D> white = assets.GetDefaultWhite();
+    const AssetHandle<Texture2D> flatNormal = assets.GetDefaultNormal();
     for (int p = 0; p < k_phases; ++p)
     {
         Layer& layer = m_layers[p];
         if (!layer.mesh.CreateDynamicQuadMesh(device, k_maxQuads, info))
             return false;
         ForwardPipeline::SubMat mat;
+        mat.albedo = white;
+        mat.roughness = white;
+        mat.normal = flatNormal;
         mat.tint = k_colors[p];
         mat.roughnessScale = 0.6f;
-        // A shadow-map texel of the road spans more depth than the lift: acne.
-        mat.receiveShadows = false;
+        mat.receiveShadows = false; // a driving aid, not paint: no shadow from the car over it
         mat.alphaMode = AlphaMode::Transparent;
-        mat.decal = true;
-        mat.decalOrder = info.decalOrder;
         mat.vertexTint = VertexTint::MultiplyAlpha;
         mat.emissive = white;
         mat.emissiveColor = k_colors[p];

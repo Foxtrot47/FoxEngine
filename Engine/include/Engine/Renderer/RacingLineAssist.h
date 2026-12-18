@@ -16,9 +16,9 @@ class TrackPath;
 
 // Driving line assist: chevrons painted on the ground along a racing line ahead
 // of the car, green where the plan accelerates, yellow where it holds the speed
-// the corner allows, red where it brakes (RacingLine::phase). Drawn through the
-// mesh decal pass like tire marks (lit, shadowed, alpha-blended) with a glow so
-// they stay readable at night.
+// the corner allows, red where it brakes (RacingLine::phase). Drawn as lit,
+// alpha-blended meshes just above the ground with a glow so they stay readable
+// at night.
 class RacingLineAssist
 {
 public:
