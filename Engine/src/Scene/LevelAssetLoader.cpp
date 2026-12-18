@@ -677,9 +677,9 @@ void ValidateAiTrack(LevelAssetLoadResult& result)
         AddDiagnostic(result, Severity::Error, "/settings/ai/track", "expected a project-relative path below Assets/");
         return;
     }
-    TrackSource source;
+    TrackNav track;
     std::string error;
-    if (!TrackNav::ReadSource(path, source, &error))
+    if (!track.Load(path, &error))
         AddDiagnostic(result, Severity::Error, "/settings/ai/track", error);
 }
 

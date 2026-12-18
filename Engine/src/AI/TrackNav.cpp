@@ -292,10 +292,11 @@ void Resample(const TrackSourcePath& source, bool closed, std::vector<SourcePara
     }
 
     // Signed curvature from the heading change across a window.
+    const int window = closed ? (std::min)(k_curvatureWindow, (count - 1) / 2) : k_curvatureWindow;
     for (int k = 0; k < count; ++k)
     {
-        const int a = closed ? (k + count - k_curvatureWindow) % count : (std::max)(k - k_curvatureWindow, 0);
-        const int b = closed ? (k + k_curvatureWindow) % count : (std::min)(k + k_curvatureWindow, count - 1);
+        const int a = closed ? (k + count - window) % count : (std::max)(k - window, 0);
+        const int b = closed ? (k + window) % count : (std::min)(k + window, count - 1);
         const XMVECTOR up = Load(stations[k].up);
         const auto flat = [&](const XMFLOAT3& f) {
             const XMVECTOR v = Load(f);
@@ -449,8 +450,6 @@ public:
             if (!drivable(sample.ground))
             {
                 result.drivable = Refine(st, side, n, next, reference, drivable);
-                if (phase == Phase::Kerb)
-                    result.kerb.outer = result.drivable;
                 if (sample.ground == Ground::Wall)
                     result.wall = (std::min)(result.wall, result.drivable);
                 break;
@@ -651,7 +650,7 @@ TrackProjection TrackPath::Project(XMFLOAT3 position, int hint) const
     const TrackStation& a = m_stations[best];
     const TrackStation& b = m_stations[(best + 1) % count];
     float segmentLength = b.s - a.s;
-    if (segmentLength <= 0.0f)
+    if (m_closed && segmentLength <= 0.0f)
         segmentLength += m_length;
     const XMVECTOR q = XMVectorLerp(Load(a.position), Load(b.position), bestT);
     const XMVECTOR d = XMVectorSubtract(p, q);
@@ -674,7 +673,7 @@ TrackStation TrackPath::Sample(float s) const
     const TrackStation& a = m_stations[i];
     const TrackStation& b = m_stations[(i + 1) % count];
     float segmentLength = b.s - a.s;
-    if (segmentLength <= 0.0f)
+    if (m_closed && segmentLength <= 0.0f)
         segmentLength += m_length;
     const float t = segmentLength > 0.0f ? std::clamp((s - a.s) / segmentLength, 0.0f, 1.0f) : 0.0f;
     TrackStation out;
@@ -710,7 +709,7 @@ bool TrackNav::ReadSource(const std::string& path, TrackSource& out, std::string
         if (item.key() != "format" && item.key() != "version" && item.key() != "name" && item.key() != "main" &&
             item.key() != "pitLane" && item.key() != "lines" && item.key() != "_notes")
             return Fail(error, path + ": " + item.key() + ": unknown key");
-    if (root.value("format", std::string()) != "FoxTrack")
+    if (!root.contains("format") || root["format"] != "FoxTrack")
         return Fail(error, path + ": format: expected \"FoxTrack\"");
     if (!root.contains("version") || root["version"] != 1)
         return Fail(error, path + ": version: expected 1");
@@ -773,8 +772,29 @@ bool TrackNav::Load(const std::string& path, std::string* error)
 
 bool TrackNav::Build(const TrackSource& source, std::string* error)
 {
-    if (source.main.points.size() < 4)
-        return Fail(error, "main: expected at least 4 points");
+    const auto validatePath = [&](const TrackSourcePath& path, const char* name, size_t minPoints) {
+        if (path.points.size() < minPoints)
+            return Fail(error, std::string(name) + ": expected at least " + std::to_string(minPoints) + " points");
+        const size_t n = path.points.size();
+        if (!path.right.empty() && path.right.size() != n)
+            return Fail(error, std::string(name) + ".right: expected one entry per point");
+        if (!path.up.empty() && path.up.size() != n)
+            return Fail(error, std::string(name) + ".up: expected one entry per point");
+        if (!path.widths.empty() && path.widths.size() != n)
+            return Fail(error, std::string(name) + ".widths: expected one entry per point");
+        return true;
+    };
+    if (!validatePath(source.main, "main", 4))
+        return false;
+    for (const TrackSource::Line& line : source.lines)
+    {
+        if (line.lateral.size() != source.main.points.size())
+            return Fail(error, "lines." + line.name + ".lateral: expected one entry per main point");
+        if (!line.speed.empty() && line.speed.size() != source.main.points.size())
+            return Fail(error, "lines." + line.name + ".speed: expected one entry per main point");
+    }
+    if (source.pitLane && !validatePath(*source.pitLane, "pitLane", 2))
+        return false;
     TrackNav nav;
     nav.m_name = source.name;
     std::vector<SourceParam> params;
@@ -804,6 +824,8 @@ bool TrackNav::Build(const TrackSource& source, std::string* error)
         Resample(*source.pitLane, false, pitParams, nav.m_pitLane.m_stations,
                  nav.m_pitLane.m_length, nav.m_pitLane.m_spacing);
         nav.m_pitLane.m_closed = false;
+        if (nav.m_pitLane.m_length <= 0.0f)
+            return Fail(error, "pitLane: the points have no length");
         nav.m_pitLeave = nav.m_main.Project(nav.m_pitLane.m_stations.front().position).s;
         nav.m_pitJoin = nav.m_main.Project(nav.m_pitLane.m_stations.back().position).s;
     }
@@ -871,6 +893,12 @@ void TrackNav::DetectCorners()
             merged.back().last = r.last;
         else
             merged.push_back(r);
+    }
+    if (merged.size() >= 2 && merged.back().direction == merged.front().direction &&
+        (merged.front().first + count - merged.back().last) * m_main.m_spacing < k_cornerMergeGap)
+    {
+        merged.back().last = merged.front().last + count;
+        merged.erase(merged.begin());
     }
 
     for (const Region& r : merged)

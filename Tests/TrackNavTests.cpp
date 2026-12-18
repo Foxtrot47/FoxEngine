@@ -303,6 +303,7 @@ void TestLoadAndLines()
         std::printf("  %s\n", message.c_str());
         Require(!loaded && message.find(key) != std::string::npos, "invalid track file is rejected with its key");
     };
+    expectError(R"({ "format": 123, "version": 1, "main": { "points": [] } })", "format");
     expectError(R"({ "format": "FoxTrack", "version": 2, "main": { "points": [] } })", "version");
     expectError(R"({ "format": "FoxTrack", "version": 1, "main": { "points": [[0,0,0],[1,0,0],[1,0,1]] } })", "main.points");
     expectError(R"({ "format": "FoxTrack", "version": 1, "main": { "points": )" + points + R"(, "right": [[1,0,0]] } })",
@@ -310,6 +311,8 @@ void TestLoadAndLines()
     expectError(R"({ "format": "FoxTrack", "version": 1, "main": { "points": )" + points +
                 R"( }, "lines": { "x": { "lateral": [1, 2] } } })", "lines.x.lateral");
     expectError(R"({ "format": "FoxTrack", "version": 1, "main": { "points": )" + points + R"( }, "extra": 1 })", "extra");
+    expectError(R"({ "format": "FoxTrack", "version": 1, "main": { "points": )" + points +
+                R"( }, "pitLane": { "points": [[0,0,0],[0,0,0]] } })", "pitLane");
 
     // SurfaceTable::Load rejects non-string format without throwing.
     {
@@ -317,6 +320,47 @@ void TestLoadAndLines()
         std::string message;
         Require(!badSurface.Load(write("bad_surface.json", R"({ "format": 123, "version": 1, "surfaces": {} })"), &message) &&
                 message.find("format") != std::string::npos, "non-string surface format is rejected");
+    }
+
+    // 4-station closed track (shorter than the curvature window).
+    {
+        SE::TrackSource tiny;
+        tiny.main.points = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 0, 1 }, { 0, 0, 1 } };
+        SE::TrackNav tinyNav;
+        Require(tinyNav.Build(tiny, &error) && tinyNav.Main().Stations().size() == 4, "4-station closed track builds");
+    }
+
+    // Build validates array lengths and pit lane directly.
+    {
+        SE::TrackSource bad = circuit;
+        bad.main.right = { { 1, 0, 0 } };
+        Require(!nav.Build(bad, &error) && error.find("main.right") != std::string::npos, "Build rejects mismatched right");
+        bad = circuit;
+        bad.pitLane = SE::TrackSourcePath { { { 0, 0, 0 } } };
+        Require(!nav.Build(bad, &error) && error.find("pitLane") != std::string::npos, "Build rejects 1-point pitLane");
+        bad = circuit;
+        bad.lines.push_back({ "x", { 0.0f }, {} });
+        Require(!nav.Build(bad, &error) && error.find("lines.x.lateral") != std::string::npos, "Build rejects mismatched line");
+    }
+
+    // Same-direction double-apex corner split across origin (s = 0) wrap-merges.
+    {
+        Turtle t;
+        t.Straight(12.0f);
+        t.Arc(90.0f, 30.0f);
+        t.Straight(100.0f);
+        t.Arc(90.0f, 30.0f);
+        t.Straight(24.0f);
+        t.Arc(90.0f, 30.0f);
+        t.Straight(100.0f);
+        t.Arc(90.0f, 30.0f);
+        t.Straight(12.0f);
+        t.Close();
+        SE::TrackSource src;
+        src.main.points = t.points;
+        SE::TrackNav wrapNav;
+        Require(wrapNav.Build(src, &error) && wrapNav.Corners().size() == 2,
+                "same-direction corners separated by a short straight across origin wrap-merge");
     }
     fs::remove_all(dir);
 }

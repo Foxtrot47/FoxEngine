@@ -20,7 +20,7 @@ class PhysicsWorld;
 //   { "format": "FoxTrack", "version": 1, "name": "...",
 //     "main":    { "points": [[x, y, z], ...], "right": [...], "up": [...],
 //                  "widths": [[legalL, legalR, drivableL, drivableR, wallL, wallR], ...] },
-//     "pitLane": { same arrays, "leave": s, "join": s },
+//     "pitLane": { same arrays },
 //     "lines":   { "<name>": { "lateral": [...], "speed": [...] } } }
 // `main` is a closed loop in driving order starting at the start/finish line;
 // `right`, `up`, `widths`, `pitLane` and `lines` are optional (lines hold one
