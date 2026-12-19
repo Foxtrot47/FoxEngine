@@ -48,6 +48,8 @@ local CarSpawn = fox.actor {
           tooltip = "How far past the car the camera aims, in m." },
         { name = "line_assist", type = "boolean", default = true,
           tooltip = "Arrows on the ground along the car's optimal racing line: green full throttle, yellow partial throttle, red brake (toggle in the pause menu)." },
+        { name = "ai_driver", type = "boolean", default = false,
+          tooltip = "An AI driver drives the car round its racing line (on a level with an AI track; toggle in the pause menu). The drive actions are ignored meanwhile." },
         { name = "steering_assist", type = "boolean", default = false,
           tooltip = "Reduce steering lock above 43 km/h, so a thumbstick or keys cannot overload the front tires (toggle in the pause menu)." },
     },
@@ -209,10 +211,26 @@ end
 function CarSpawn:on_update(dt)
     local car = self.car
     if car and car.ready then
-        -- Applied while paused too, so the pause menu toggle shows at once.
+        -- Applied while paused too, so the pause menu toggles show at once.
         car.line_assist = self.line_assist
+        local ai = self.ai_driver and fox.track.available
+        if ai and not car.ai_driving then
+            car:set_ai_driver()
+        elseif not ai and car.ai_driving then
+            car:clear_ai_driver()
+            self.steer = 0
+        end
     end
     if not car or not car.ready or dt <= 0 then
+        return
+    end
+    if car.ai_driving then
+        if not self.lights_manual then
+            car.headlights = fox.lighting.sun_elevation < k_headlights_sun_elevation
+        end
+        if fox.input.action_pressed("drive_camera") then
+            self:cycle_camera(car)
+        end
         return
     end
 
@@ -412,6 +430,31 @@ function CarSpawn:on_gui()
     CarSpawn.draw_dashboard(car, width, height, self.steering_assist)
     fox.ui.draw_text(24, 24, "Camera: " .. k_cameraModes[self.camera_mode].label .. "  (C to switch)",
                      fox.ui.rgba(1, 1, 1, 0.85))
+    local ai = car:ai_state()
+    if ai then
+        fox.ui.draw_text(24, 48, CarSpawn.ai_label(ai), fox.ui.rgba(1, 1, 1, 0.85))
+    end
+end
+
+-- "m:ss.mmm" (lap times).
+function CarSpawn.format_lap(seconds)
+    local minutes = math.floor(seconds / 60)
+    return string.format("%d:%06.3f", minutes, seconds - minutes * 60)
+end
+
+-- One HUD line for an AI driver's state.
+function CarSpawn.ai_label(ai)
+    if ai.status == "waiting" then
+        return "AI driver: waiting for racing lines"
+    elseif ai.status == "stuck" then
+        return "AI driver: out (stuck)"
+    end
+    local text = "AI driver: " .. (ai.lap_time > 0 and ("lap " .. (ai.laps + 1) .. "  " .. CarSpawn.format_lap(ai.lap_time))
+                                                       or "out lap")
+    if ai.last_lap > 0 then
+        text = text .. "   last " .. CarSpawn.format_lap(ai.last_lap) .. "   best " .. CarSpawn.format_lap(ai.best_lap)
+    end
+    return text
 end
 
 function CarSpawn.draw_dashboard(car, width, height, steering_assist)

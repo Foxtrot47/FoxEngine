@@ -67,6 +67,18 @@ struct VehicleTelemetry
     std::array<WheelTelemetry, VehicleDesc::WheelCount> wheels;
 };
 
+class Vehicle;
+
+// Drives a vehicle from inside the physics step (an AI driver): called at the
+// start of each of the vehicle's fixed steps to write its controls, the same
+// VehicleInput a player's input sets, so it gets no physics a player does not.
+class VehicleController
+{
+public:
+    virtual ~VehicleController() = default;
+    virtual void Drive(const Vehicle& vehicle, const PhysicsWorld& world, float dt, VehicleInput& input) = 0;
+};
+
 // Wheeled vehicle simulated on top of a Jolt chassis body. Jolt integrates
 // the chassis and handles its collisions; this class owns everything at the
 // wheels: suspension (spring, dampers, bump stops, anti-roll bars) on an
@@ -111,6 +123,10 @@ public:
     void SetSurfaces(std::shared_ptr<const SurfaceTable> surfaces) { m_surfaces = std::move(surfaces); }
 
     void SetInput(const VehicleInput& input) { m_input = input; m_steeringWheel = input.steer; }
+    // While set, the controller writes the input at the start of every
+    // physics step (SetInput is overridden). Not owned; null hands control back.
+    void SetController(VehicleController* controller) { m_controller = controller; }
+    VehicleController* GetController() const { return m_controller; }
     const VehicleInput& GetInput() const { return m_input; }
     void SetSteeringWheel(float steer) { m_steeringWheel = steer; }
     float GetSteeringWheel() const { return m_steeringWheel; }
@@ -134,6 +150,7 @@ public:
 
     const VehicleTelemetry& GetTelemetry() const { return m_telemetry; }
     const VehicleDesc&      GetDesc() const { return m_desc; }
+    const TireModel&        GetTire(int wheel) const { return m_tires[static_cast<size_t>(wheel)]; }
     BodyHandle              GetBody() const { return m_body; }
 
     // Wheel pose in vehicle space (suspension travel, steering, spin), for
@@ -213,10 +230,13 @@ private:
 
     float EngineTorque(float omega, float throttle) const;
     float GearRatio(int gear) const; // signed, crank-to-axle, includes final drive
-    void  UpdateGearbox(float dt, float drivelineRpm);
+    // drivelineRpm from the driven wheels' spin, roadRpm from the road speed (the
+    // faster of the driven and the free-rolling wheels): downshifts never over-rev
+    // on a locked or airborne driven axle.
+    void  UpdateGearbox(float dt, float drivelineRpm, float roadRpm);
     bool  AdvanceShiftTimer(float dt);
-    void  TryAutomaticShift(float drivelineRpm);
-    bool  CanDownshift(float drivelineRpm) const;
+    void  TryAutomaticShift(float drivelineRpm, float roadRpm);
+    bool  CanDownshift(float roadRpm) const;
     void  ComputeSteering();
     void  ResetState();
 
@@ -278,6 +298,7 @@ private:
     AeroForces m_aeroForces;
 
     VehicleInput     m_input;
+    VehicleController* m_controller = nullptr;
     float            m_steeringWheel = 0.0f; // -1..1, + = right (clockwise)
     VehicleTelemetry m_telemetry;
     bool  m_automatic   = true;

@@ -319,14 +319,14 @@ float Vehicle::EngineTorque(float omega, float throttle) const
     return throttle * drive - (1.0f - throttle) * friction;
 }
 
-void Vehicle::UpdateGearbox(float dt, float drivelineRpm)
+void Vehicle::UpdateGearbox(float dt, float drivelineRpm, float roadRpm)
 {
     if (AdvanceShiftTimer(dt))
         return;
     m_autoShiftHold = (std::max)(m_autoShiftHold - dt, 0.0f);
     if (m_autoShiftHold > 0.0f)
         return;
-    TryAutomaticShift(drivelineRpm);
+    TryAutomaticShift(drivelineRpm, roadRpm);
 }
 
 bool Vehicle::AdvanceShiftTimer(float dt)
@@ -343,7 +343,7 @@ bool Vehicle::AdvanceShiftTimer(float dt)
     return true;
 }
 
-void Vehicle::TryAutomaticShift(float drivelineRpm)
+void Vehicle::TryAutomaticShift(float drivelineRpm, float roadRpm)
 {
     if (!m_automatic || m_gear < 1)
         return;
@@ -355,15 +355,15 @@ void Vehicle::TryAutomaticShift(float drivelineRpm)
             SelectGear(m_gear + 1);
         return;
     }
-    if (CanDownshift(drivelineRpm))
+    if (CanDownshift(roadRpm))
         SelectGear(m_gear - 1);
 }
 
-bool Vehicle::CanDownshift(float drivelineRpm) const
+bool Vehicle::CanDownshift(float roadRpm) const
 {
-    if (m_gear <= 1 || drivelineRpm >= m_desc.gearbox.autoDownshiftRpm)
+    if (m_gear <= 1 || roadRpm >= m_desc.gearbox.autoDownshiftRpm)
         return false;
-    const float lowerRpm = drivelineRpm * GearRatio(m_gear - 1) / GearRatio(m_gear);
+    const float lowerRpm = roadRpm * GearRatio(m_gear - 1) / GearRatio(m_gear);
     return lowerRpm < m_desc.gearbox.autoUpshiftRpm - k_shiftMarginRpm;
 }
 
@@ -398,6 +398,12 @@ void Vehicle::ComputeSteering()
 
 void Vehicle::OnPhysicsStep(PhysicsWorld& world, float dt)
 {
+    if (m_controller)
+    {
+        VehicleInput input = m_input;
+        m_controller->Drive(*this, world, dt, input);
+        SetInput(input);
+    }
     const PhysicsWorld::BodyState state = world.GetBodyState(m_body);
     const XMVECTOR position = Load(state.position);
     const XMVECTOR rotation = XMLoadFloat4(&state.rotation);
@@ -427,7 +433,18 @@ void Vehicle::PrepareDrivetrain(float dt, StepState& out)
     out.drivenRight = out.drivenLeft + 1;
     const float drivelineOmega =
         0.5f * (m_wheels[out.drivenLeft].omega + m_wheels[out.drivenRight].omega);
-    UpdateGearbox(dt, fabsf(drivelineOmega * GearRatio(m_gear)) * k_rpmPerRad);
+    // Road speed as driven-wheel spin: a locked or unloaded driven axle under-reads it,
+    // so the free-rolling axle (when one is not driven) counts too.
+    float roadOmega = fabsf(drivelineOmega);
+    if (m_desc.front.driven != m_desc.rear.driven)
+    {
+        const int rolling = m_desc.front.driven ? VehicleDesc::RearLeft : VehicleDesc::FrontLeft;
+        const float rollingSpeed = 0.5f * fabsf(m_wheels[rolling].omega * m_desc.wheels[rolling].radius +
+                                                m_wheels[rolling + 1].omega * m_desc.wheels[rolling + 1].radius);
+        roadOmega = (std::max)(roadOmega, rollingSpeed / m_desc.wheels[out.drivenLeft].radius);
+    }
+    UpdateGearbox(dt, fabsf(drivelineOmega * GearRatio(m_gear)) * k_rpmPerRad,
+                  roadOmega * fabsf(GearRatio(m_gear)) * k_rpmPerRad);
 
     const float engineRpm = m_engineOmega * k_rpmPerRad;
     float throttle = RevLimitedThrottle(engineRpm);

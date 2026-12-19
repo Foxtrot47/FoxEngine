@@ -58,6 +58,40 @@ double ClampValue(double value, double min, double max, const char* field)
     return std::clamp(value, min, max);
 }
 
+// Reads fox.AIDriverOptions over `profile` (unknown keys and bad values raise).
+void ReadDriverOptions(const sol::object& options, DriverProfile& profile)
+{
+    const char* api = "fox.Vehicle.set_ai_driver";
+    if (options.get_type() == sol::type::lua_nil || options.get_type() == sol::type::none)
+        return;
+    if (options.get_type() != sol::type::table)
+        Raise("%s: options must be a table", api);
+    for (const auto& [key, value] : options.as<sol::table>())
+    {
+        const std::string name = key.get_type() == sol::type::string ? key.as<std::string>() : std::string();
+        const auto number = [&](double low, double high) {
+            if (value.get_type() != sol::type::number)
+                Raise("%s: options.%s must be a number", api, name.c_str());
+            return static_cast<float>(ClampValue(value.as<double>(), low, high, name.c_str()));
+        };
+        if (name == "line")
+        {
+            const std::string line = value.get_type() == sol::type::string ? value.as<std::string>() : std::string();
+            if (line != "optimal" && line != "geometric" && line != "tight")
+                Raise("%s: options.line must be \"optimal\", \"geometric\" or \"tight\"", api);
+            profile.line = line;
+        }
+        else if (name == "grip")
+            profile.grip = number(0.5, 1.05);
+        else if (name == "braking")
+            profile.braking = number(0.5, 1.0);
+        else if (name == "steer_rate")
+            profile.steerRate = number(0.5, 10.0);
+        else
+            Raise("%s: unknown option '%s'", api, name.c_str());
+    }
+}
+
 ScriptVec3 Forward(const TransformComponent& transform)
 {
     XMFLOAT3 forward;
@@ -73,6 +107,26 @@ ScriptVec3 Forward(const TransformComponent& transform)
 
 void BindVehicle(ScriptApi& api, ScriptContext& ctx)
 {
+    ApiDocs::Block& driverOptions = api.DocClass("fox.AIDriverOptions", "Options of fox.Vehicle.set_ai_driver.");
+    driverOptions.fields = {
+        { "line", "string?", "Racing line followed: \"optimal\" (default), \"geometric\" or \"tight\"." },
+        { "grip", "number?", "Share of the car's measured cornering grip used, 0.5..1.05 (default 0.98; the lines are planned at 1)." },
+        { "braking", "number?", "Share of the car's measured braking its braking points are planned with, 0.5..1 (default 0.95)." },
+        { "steer_rate", "number?", "Steering speed in full locks per second, 0.5..10 (default 2.5)." },
+    };
+    ApiDocs::Block& driverState = api.DocClass("fox.AIDriverState", "What an AI driver is doing.");
+    driverState.fields = {
+        { "status", "string", "\"waiting\" (for the car's racing lines, on the brakes), \"driving\" or \"stuck\" (stopped or on its side for too long: out, no recovery)." },
+        { "s", "number", "Metres along the track from the start/finish line." },
+        { "lateral", "number", "Metres right of the centreline." },
+        { "line_error", "number", "Metres right of its racing line." },
+        { "target_speed", "number", "m/s it aims for." },
+        { "laps", "integer", "Timed laps completed (the first crossing of the start line starts timing)." },
+        { "lap_time", "number", "Seconds into the current timed lap (0 before timing starts)." },
+        { "last_lap", "number", "Seconds of the last timed lap (0 before one)." },
+        { "best_lap", "number", "Seconds of the best timed lap (0 before one)." },
+    };
+
     api.Class<ScriptVehicle>("Vehicle",
         "A wheeled vehicle spawned at runtime (meshes load asynchronously; `ready`\n"
         "turns true once it can be driven). Vehicles are not saved with the level\n"
@@ -238,6 +292,60 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 input.handbrake = static_cast<float>(ClampValue(handbrake.value_or(0.0), 0.0, 1.0,
                                                                 "fox.Vehicle.set_input handbrake"));
                 RequireVehicle(ctx, self, "fox.Vehicle.set_input").vehicle->SetInput(input);
+            })
+        .Method("set_ai_driver", "(options?: fox.AIDriverOptions) -> nil",
+            "Hands the car to an AI driver that follows its racing line on the level's\n"
+            "AI track, through the same controls as set_input (which it overrides) and\n"
+            "the same physics. It waits on the brakes until the car's lines are planned.\n"
+            "Calling it again changes the driver's options and keeps its lap times.\n"
+            "Raises when the level has no AI track.",
+            [&ctx](const ScriptVehicle& self, const sol::object& options) {
+                SceneRuntime& scene = RequireRuntime(ctx, "fox.Vehicle.set_ai_driver");
+                SceneRuntime::VehicleInstance& instance = RequireVehicle(ctx, self, "fox.Vehicle.set_ai_driver");
+                if (!scene.track)
+                    Raise("fox.Vehicle.set_ai_driver: the level has no AI track (settings.ai.track)");
+                DriverProfile profile = instance.driver ? instance.driver->Profile() : DriverProfile();
+                ReadDriverOptions(options, profile);
+                if (instance.driver)
+                {
+                    instance.driver->SetProfile(profile);
+                    return;
+                }
+                scene.RequestRacingLines(instance.definitionPath);
+                instance.driver = std::make_unique<AIDriver>(scene.track, profile);
+                instance.vehicle->SetController(instance.driver.get());
+            })
+        .Method("clear_ai_driver", "() -> nil",
+            "Takes the car back from its AI driver: set_input drives it again (the\n"
+            "controls are released).",
+            [&ctx](const ScriptVehicle& self) {
+                SceneRuntime::VehicleInstance& instance = RequireVehicle(ctx, self, "fox.Vehicle.clear_ai_driver");
+                instance.vehicle->SetController(nullptr);
+                instance.vehicle->SetInput({});
+                instance.driver.reset();
+            })
+        .ReadOnly("ai_driving", "boolean", "True while an AI driver drives the car (set_ai_driver).",
+            [&ctx](const ScriptVehicle& self) {
+                return RequireVehicle(ctx, self, "fox.Vehicle.ai_driving").driver != nullptr;
+            })
+        .Method("ai_state", "() -> fox.AIDriverState?", "The AI driver's state, or nil when none drives the car.",
+            [&ctx](const ScriptVehicle& self, sol::this_state s) -> sol::object {
+                const SceneRuntime::VehicleInstance& instance = RequireVehicle(ctx, self, "fox.Vehicle.ai_state");
+                sol::state_view lua(s);
+                if (!instance.driver)
+                    return sol::make_object(lua, sol::lua_nil);
+                const DriverState& state = instance.driver->State();
+                sol::table result = lua.create_table();
+                result["status"] = DriverStatusName(state.status);
+                result["s"] = state.s;
+                result["lateral"] = state.lateral;
+                result["line_error"] = state.lineError;
+                result["target_speed"] = state.targetSpeed;
+                result["laps"] = state.laps;
+                result["lap_time"] = state.lapTime;
+                result["last_lap"] = state.lastLap;
+                result["best_lap"] = state.bestLap;
+                return result;
             })
         .Method("wheel_surface", "(wheel: integer) -> string",
             "Ground surface under a wheel's tread centre (1 front left, 2 front right,\n"

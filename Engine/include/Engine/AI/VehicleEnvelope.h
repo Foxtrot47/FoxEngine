@@ -13,7 +13,7 @@ struct VehicleDesc;
 // driver (M80) only approaches it.
 struct VehicleEnvelope
 {
-    static constexpr int k_version = 2;
+    static constexpr int k_version = 3;
     static constexpr float k_speedStep = 2.5f; // m/s between curve samples
 
     // Per speed sample i (speed i * k_speedStep), flat ground, at 1 g of load:
@@ -22,6 +22,9 @@ struct VehicleEnvelope
     std::vector<float> brake;   // m/s^2, full brake deceleration (drag included), positive
     std::vector<float> coast;   // m/s^2, deceleration lifted off (drag, rolling, engine braking), positive
     float topSpeed = 0.0f;      // m/s on the flat
+    // Mechanical grip at a normal load of f g is MechanicalLateral() x f^loadExponent
+    // (measured on the slowest skidpad with the car pressed down to 1.5 g).
+    float loadExponent = 1.0f;
 
     // Footprint, from the definition (m).
     float halfTrack = 0.8f;     // centreline to a wheel centre

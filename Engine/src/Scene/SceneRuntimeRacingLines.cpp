@@ -75,6 +75,7 @@ void ComputeJob(RacingLineJob& job, const TrackPath& main, const SurfaceTable& s
         set->key = key;
         SaveRacingLines(linesPath, *set);
     }
+    set->envelope = std::move(envelope);
     job.result = std::move(set);
 }
 

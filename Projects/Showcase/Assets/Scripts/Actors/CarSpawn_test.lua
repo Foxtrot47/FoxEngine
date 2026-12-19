@@ -120,3 +120,18 @@ test.case("slope_frame tilts a level view along the slope and keeps up perpendic
     test.expect_near(up:length(), 1, EPS)
     test.expect_near(forward:dot(up), 0, EPS)
 end)
+
+test.case("format_lap carries seconds into minutes", function()
+    test.expect_eq(CarSpawn.format_lap(78.2346), "1:18.235")
+    test.expect_eq(CarSpawn.format_lap(59.9994), "0:59.999")
+    test.expect_eq(CarSpawn.format_lap(125.5), "2:05.500")
+end)
+
+test.case("ai_label shows the lap being timed and the last and best laps", function()
+    test.expect_eq(CarSpawn.ai_label({ status = "waiting", laps = 0, lap_time = 0, last_lap = 0, best_lap = 0 }),
+                   "AI driver: waiting for racing lines")
+    test.expect_eq(CarSpawn.ai_label({ status = "driving", laps = 0, lap_time = 0, last_lap = 0, best_lap = 0 }),
+                   "AI driver: out lap")
+    test.expect_eq(CarSpawn.ai_label({ status = "driving", laps = 2, lap_time = 12.5, last_lap = 79.1, best_lap = 78.6 }),
+                   "AI driver: lap 3  0:12.500   last 1:19.100   best 1:18.600")
+end)

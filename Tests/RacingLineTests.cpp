@@ -1,7 +1,11 @@
+#include "Engine/AI/AIDriver.h"
 #include "Engine/AI/RacingLine.h"
 #include "Engine/AI/TrackNav.h"
 #include "Engine/AI/VehicleEnvelope.h"
+#include "Engine/Physics/PhysicsWorld.h"
+#include "Engine/Physics/Vehicle/Vehicle.h"
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
+#include <memory>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -63,6 +67,72 @@ SE::TrackNav Stadium(float straight, float radius, float halfWidth)
     return nav;
 }
 
+struct Segment
+{
+    float length;  // straight, m (0 for an arc)
+    float radius;  // arc, m
+    float degrees; // arc turn, + = right
+};
+
+// A closed circuit from straights and arcs, driven from (x0, 0, 0) heading +Z.
+SE::TrackNav Circuit(const char* name, const std::vector<Segment>& segments, float x0, float halfWidth)
+{
+    SE::TrackSource source;
+    source.name = name;
+    auto& points = source.main.points;
+    float x = x0, z = 0.0f, heading = 0.0f;
+    const float step = 2.0f;
+    for (const Segment& segment : segments)
+    {
+        const float length = segment.length > 0.0f ? segment.length : segment.radius * fabsf(segment.degrees) * k_pi / 180.0f;
+        const float turn = segment.length > 0.0f ? 0.0f : (segment.degrees > 0.0f ? 1.0f : -1.0f) / segment.radius;
+        for (float d = 0.0f; d < length - 1e-3f;)
+        {
+            points.push_back({ x, 0.0f, z });
+            const float h = (std::min)(step, length - d);
+            const float mid = heading + 0.5f * turn * h;
+            x += sinf(mid) * h;
+            z += cosf(mid) * h;
+            heading += turn * h;
+            d += h;
+        }
+    }
+    Require(fabsf(x - x0) < 0.5f && fabsf(z) < 0.5f, "the circuit closes");
+    source.main.widths.assign(points.size(), { halfWidth, halfWidth, halfWidth + 3.0f, halfWidth + 3.0f, 1.0e4f, 1.0e4f });
+    SE::TrackNav nav;
+    std::string error;
+    Require(nav.Build(source, &error), error.c_str());
+    return nav;
+}
+
+// The 300 x 80 m stadium with an S-bend in its back straight (left 35, right
+// 70, left 35 degrees on R 30: the road steps 11 m sideways and back, more
+// than its width).
+SE::TrackNav ChicaneCircuit(float halfWidth)
+{
+    const float chicane = 4.0f * 30.0f * sinf(35.0f * k_pi / 180.0f); // forward extent of the S
+    return Circuit("chicane",
+                   { { 150.0f, 0.0f, 0.0f }, { 0.0f, 40.0f, 180.0f }, { 60.0f, 0.0f, 0.0f },
+                     { 0.0f, 30.0f, -35.0f }, { 0.0f, 30.0f, 70.0f }, { 0.0f, 30.0f, -35.0f },
+                     { 240.0f - chicane, 0.0f, 0.0f }, { 0.0f, 40.0f, 180.0f }, { 150.0f, 0.0f, 0.0f } },
+                   -40.0f, halfWidth);
+}
+
+// Fast esses on the front straight: two S-bends of 25 degree arcs on R 120
+// (left-right-left, then right-left-right; the road swings 22 m sideways and
+// back) at the cornering limit around 190 km/h, between two R 80 hairpins.
+SE::TrackNav EssesCircuit(float halfWidth)
+{
+    const float s = 4.0f * 120.0f * sinf(25.0f * k_pi / 180.0f); // forward extent of one S
+    const float back = 300.0f + 2.0f * s + 200.0f;
+    return Circuit("esses",
+                   { { 300.0f, 0.0f, 0.0f },
+                     { 0.0f, 120.0f, -25.0f }, { 0.0f, 120.0f, 50.0f }, { 0.0f, 120.0f, -25.0f },
+                     { 0.0f, 120.0f, 25.0f }, { 0.0f, 120.0f, -50.0f }, { 0.0f, 120.0f, 25.0f },
+                     { 200.0f, 0.0f, 0.0f }, { 0.0f, 80.0f, 180.0f }, { back, 0.0f, 0.0f }, { 0.0f, 80.0f, 180.0f } },
+                   -80.0f, halfWidth);
+}
+
 const SE::VehicleEnvelope& Envelope()
 {
     static SE::VehicleEnvelope envelope;
@@ -72,8 +142,9 @@ const SE::VehicleEnvelope& Envelope()
         std::string error;
         const auto start = std::chrono::steady_clock::now();
         Require(SE::MeasureVehicleEnvelope(LoadPorsche(), envelope, &error), error.c_str());
-        std::printf("  measured in %.1f s: top %.1f km/h, half track %.2f, half width %.2f\n", Seconds(start),
-                    envelope.topSpeed * 3.6f, envelope.halfTrack, envelope.halfWidth);
+        std::printf("  measured in %.1f s: top %.1f km/h, half track %.2f, half width %.2f, load exponent %.2f\n",
+                    Seconds(start), envelope.topSpeed * 3.6f, envelope.halfTrack, envelope.halfWidth,
+                    envelope.loadExponent);
         measured = true;
     }
     return envelope;
@@ -243,6 +314,86 @@ void TestStadiumLines()
     Require(!SE::LoadRacingLines(path, "other-key", main.Stations().size(), loaded), "a stale key is rejected");
 }
 
+// The AI driver takes the car round a circuit from a standing start on its
+// own physics: timed laps close to the planned lap time, on the line, inside
+// the track limits.
+struct DriveResult
+{
+    float planned = 0.0f;
+    std::vector<float> laps;
+    float maxLineError = 0.0f;
+    float maxLateral = 0.0f;
+};
+
+DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile)
+{
+    const SE::VehicleEnvelope& e = Envelope();
+    auto nav = std::make_shared<SE::TrackNav>(std::move(circuit));
+    const SE::TrackPath& main = nav->Main();
+    auto set = std::make_shared<SE::RacingLineSet>();
+    std::string error;
+    Require(SE::ComputeRacingLines(main, SE::SurfaceTable(), LoadPorsche(), e, {}, *set, &error), error.c_str());
+    const SE::RacingLine* optimal = set->Optimal();
+    Require(optimal != nullptr, "an optimal line");
+
+    SE::PhysicsWorld world;
+    world.AddStaticBox(SE::OBB::FromAABB({ -1500.0f, -1.0f, -1500.0f }, { 1500.0f, 0.0f, 1500.0f }), 1.0f, 0.0f);
+    SE::TransformComponent transform;
+    SE::RigidBodyComponent body;
+    SE::Vehicle car;
+    const float startS = 5.0f;
+    const SE::TrackStation start = main.Sample(startS);
+    transform.position = main.Point(startS, optimal->LateralAt(main, startS));
+    transform.eulerDeg = { 0.0f, atan2f(start.forward.x, start.forward.z) * 180.0f / k_pi, 0.0f };
+    Require(car.Init(world, LoadPorsche(), &transform, &body, &error), error.c_str());
+    SE::AIDriver driver(nav, profile);
+    driver.SetLines(set);
+    car.SetController(&driver);
+
+    constexpr float k_dt = 1.0f / 120.0f;
+    DriveResult result;
+    result.planned = optimal->lapTime;
+    float time = 0.0f;
+    while (time < 6.0f * optimal->lapTime && result.laps.size() < 3)
+    {
+        world.Step(k_dt);
+        time += k_dt;
+        const SE::DriverState& state = driver.State();
+        Require(state.status == SE::DriverStatus::Driving, "keeps driving");
+        if (state.timing)
+        {
+            result.maxLineError = (std::max)(result.maxLineError, fabsf(state.lineError));
+            result.maxLateral = (std::max)(result.maxLateral, fabsf(state.lateral));
+        }
+        if (state.laps > static_cast<int>(result.laps.size()))
+            result.laps.push_back(state.lastLap);
+    }
+    car.SetController(nullptr);
+    std::printf("  planned %.2f s; laps", result.planned);
+    for (float lap : result.laps)
+        std::printf(" %.2f", lap);
+    std::printf(" s; max off the line %.2f m, max off the centre %.2f m\n", result.maxLineError, result.maxLateral);
+    return result;
+}
+
+void RequireClean(const DriveResult& result, float halfWidth)
+{
+    Require(result.laps.size() == 3, "three timed laps");
+    for (float lap : result.laps)
+        Require(fabsf(lap - result.planned) < 0.03f * result.planned, "laps within 3% of the plan");
+    Require(result.maxLineError < 1.0f, "follows the line within 1 m");
+    Require(result.maxLateral < halfWidth, "stays inside the track limits");
+}
+
+void TestDriver()
+{
+    constexpr float k_halfWidth = 6.0f;
+    std::printf("  chicane circuit:\n");
+    RequireClean(DriveLaps(ChicaneCircuit(k_halfWidth), {}), k_halfWidth);
+    std::printf("  esses circuit:\n");
+    RequireClean(DriveLaps(EssesCircuit(k_halfWidth), {}), k_halfWidth);
+}
+
 } // namespace
 
 int main()
@@ -255,6 +406,8 @@ int main()
     TestKerbClassification();
     std::printf("stadium:\n");
     TestStadiumLines();
+    std::printf("driver:\n");
+    TestDriver();
     std::printf("RacingLineTests: all groups passed\n");
     return 0;
 }

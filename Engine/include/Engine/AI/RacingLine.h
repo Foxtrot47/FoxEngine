@@ -51,12 +51,13 @@ struct KerbClass
 // edge of the ones it only touches, minus `margin`.
 struct RacingLineSet
 {
-    static constexpr int k_version = 8;
+    static constexpr int k_version = 9;
     std::string key;
     std::vector<float> lower, upper; // m, per main station
     std::vector<KerbClass> kerbs;
     std::vector<RacingLine> lines;
     float computeSeconds = 0.0f;
+    VehicleEnvelope envelope; // the car's limits the lines were planned on (not saved with them)
 
     const RacingLine* Find(const std::string& name) const;
     const RacingLine* Optimal() const { return Find("optimal"); }
@@ -69,11 +70,20 @@ struct RacingLineOptions
     int maxEvaluations = 60000; // lap-time evaluations spent on the optimal line
 };
 
+// Share of the envelope a speed profile uses: cornering grip (lateral limit,
+// and the traction it leaves) and braking.
+struct SpeedProfileScale
+{
+    float grip = 1.0f;
+    float braking = 1.0f;
+};
+
 // Speed limit per station along `lateral` (one value per main station) under
 // the envelope, with the line's curvature, banking, crests and gradients;
 // returns the lap time.
 float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& lateral, const VehicleEnvelope& envelope,
-                          std::vector<float>* speed = nullptr, std::vector<LinePhase>* phase = nullptr);
+                          std::vector<float>* speed = nullptr, std::vector<LinePhase>* phase = nullptr,
+                          const SpeedProfileScale& scale = {});
 
 // Classifies the probed kerbs for the car, bounds the line and solves the
 // three lines. `cancel`, when set, stops the work early (returns false).

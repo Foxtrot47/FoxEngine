@@ -31,6 +31,8 @@ struct Rig
     TransformComponent transform;
     RigidBodyComponent body;
     Vehicle            car;
+    float              mass = 0.0f;
+    float              loadFactor = 1.0f; // normal load in g: > 1 presses the car down as a dip would
 
     bool Init(const VehicleDesc& desc, const std::function<void(PhysicsWorld&)>& ground, float x, float yawDeg,
               std::shared_ptr<const SurfaceTable> surfaces, std::string* error)
@@ -41,11 +43,17 @@ struct Rig
         if (!car.Init(world, desc, &transform, &body, error))
             return false;
         car.SetSurfaces(std::move(surfaces));
+        mass = desc.chassis.mass;
         return true;
     }
     void Step(const VehicleInput& input)
     {
         car.SetInput(input);
+        if (loadFactor != 1.0f)
+        {
+            const PhysicsWorld::BodyState state = world.GetBodyState(car.GetBody());
+            world.AddForceAtPoint(car.GetBody(), { 0.0f, -(loadFactor - 1.0f) * mass * k_g, 0.0f }, state.centerOfMass);
+        }
         world.Step(k_dt);
     }
     float Speed() const { return car.GetTelemetry().speed; }
@@ -177,11 +185,12 @@ bool MeasureStraight(const VehicleDesc& desc, VehicleEnvelope& out, std::string*
 // acceleration ramps up while steering tracks the matching yaw rate, until
 // the car can no longer follow. Cornering drag can outrun the engine, so the
 // peak is reported with the speed it was reached at (atSpeed).
-float MeasureLateral(const VehicleDesc& desc, float speed, float& atSpeed, std::string* error)
+float MeasureLateral(const VehicleDesc& desc, float speed, float& atSpeed, std::string* error, float loadFactor = 1.0f)
 {
     Rig rig;
     if (!rig.Init(desc, FlatFloor, 0.0f, 0.0f, nullptr, error))
         return -1.0f;
+    rig.loadFactor = loadFactor;
     for (int i = 0; i < 60; ++i)
         rig.Step({});
     VehicleInput input;
@@ -326,6 +335,23 @@ bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::
     std::sort(samples.begin(), samples.end());
     if (samples.size() < 2)
         return error ? (*error = "too slow to measure cornering", false) : false;
+
+    // How the grip without downforce grows with normal load (a dip, a
+    // compression): the 20 m/s skidpad (slow enough for little downforce, the
+    // circle wide enough that the steering lock does not limit it) again with
+    // the car pressed down to k_loadProbe g. 1 = grip in proportion to load;
+    // tire load sensitivity and the suspension's travel make it less.
+    {
+        constexpr float k_loadProbe = 1.5f, k_probeSpeed = 20.0f;
+        const auto probe = std::min_element(samples.begin(), samples.end(), [&](const auto& a, const auto& b) {
+            return fabsf(a.first - k_probeSpeed) < fabsf(b.first - k_probeSpeed);
+        });
+        float at = probe->first;
+        const float pressed = MeasureLateral(desc, probe->first, at, error, k_loadProbe);
+        if (pressed < 0.0f)
+            return false;
+        out.loadExponent = std::clamp(logf((std::max)(pressed, 0.1f) / probe->second) / logf(k_loadProbe), 0.3f, 1.2f);
+    }
     out.lateral.resize(out.accel.size());
     for (size_t k = 0; k < out.lateral.size(); ++k)
     {
@@ -479,6 +505,7 @@ bool SaveVehicleEnvelope(const std::string& path, const VehicleEnvelope& e, cons
     j["accel"] = e.accel;
     j["brake"] = e.brake;
     j["coast"] = e.coast;
+    j["loadExponent"] = e.loadExponent;
     j["footprint"] = { { "halfTrack", e.halfTrack }, { "tireHalfWidth", e.tireHalfWidth },
                        { "halfWidth", e.halfWidth }, { "length", e.length } };
     std::error_code ec;
@@ -517,6 +544,7 @@ bool LoadVehicleEnvelope(const std::string& path, const std::string& key, Vehicl
         return false;
     const json& f = j["footprint"];
     e.topSpeed = j.value("topSpeed", 0.0f);
+    e.loadExponent = j.value("loadExponent", 1.0f);
     e.halfTrack = f.value("halfTrack", 0.8f);
     e.tireHalfWidth = f.value("tireHalfWidth", 0.15f);
     e.halfWidth = f.value("halfWidth", 1.0f);

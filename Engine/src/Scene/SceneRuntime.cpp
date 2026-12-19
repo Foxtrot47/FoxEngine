@@ -1519,6 +1519,7 @@ void SceneRuntime::Update(float dt, float totalTime)
 
     world.GetScene().Update(dt);
     PollRacingLines();
+    UpdateDrivers();
     UpdateActors();
     if (simulatePhysics)
         physicsWorld.Step(dt);

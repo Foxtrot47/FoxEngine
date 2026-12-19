@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Engine/AI/TrackNav.h"
+#include "Engine/AI/AIDriver.h"
 #include "Engine/AI/RacingLine.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Physics/CharacterController.h"
@@ -339,6 +340,9 @@ public:
     {
         uint32_t                 id        = 0;
         EntityID                 entity    = 0;
+        // AI driver while one drives the car (the vehicle's controller). Declared
+        // before `vehicle` so it outlives it.
+        std::unique_ptr<AIDriver> driver;
         std::unique_ptr<Vehicle> vehicle;
         std::unique_ptr<VehicleSound> sound; // null without audio or a sound definition
         std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // vehicle space; "driver", "bumper"
@@ -849,6 +853,8 @@ private:
     void UpdateVehicleTireMarks(ID3D11DeviceContext* ctx);
     // Lays the line assist arrows ahead of the first vehicle with lineAssist set.
     void UpdateLineAssist(ID3D11DeviceContext* ctx);
+    // Hands AI drivers their car's racing lines once planned.
+    void UpdateDrivers();
 
     // Body + wheel meshes import on MeshAddOperation workers while the vehicle
     // id is already handed to scripts.

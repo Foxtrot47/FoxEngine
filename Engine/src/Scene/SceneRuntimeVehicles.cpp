@@ -690,6 +690,14 @@ void SceneRuntime::UpdateVehicleTireMarks(ID3D11DeviceContext* ctx)
     tireMarks.Flush(ctx);
 }
 
+void SceneRuntime::UpdateDrivers()
+{
+    for (auto& instance : vehicles)
+        if (instance->driver && !instance->driver->HasLines())
+            if (std::shared_ptr<const RacingLineSet> set = GetRacingLines(instance->definitionPath))
+                instance->driver->SetLines(std::move(set));
+}
+
 void SceneRuntime::UpdateLineAssist(ID3D11DeviceContext* ctx)
 {
     if (!m_lineAssistReady)
