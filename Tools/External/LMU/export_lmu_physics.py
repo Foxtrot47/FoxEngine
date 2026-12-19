@@ -2,14 +2,16 @@
 
 Usage:
     python Tools/External/LMU/export_lmu_physics.py <raw_dir> --hdv <file.hdv>
-        --out <vehicle dir>
+        --out <vehicle dir> [--set <section>.<key>=<index> ...]
 
 <raw_dir> holds files extracted from the car's .mas archives: the .hdv (aero
 map, setup defaults, TireBrand and compound indices) and the TireBrand .tbc
 (slip curves, compounds). <out>/layout.json (importer output) gives the axle
 Z positions. Writes <out>/tires.json (FoxTires 1) and <out>/aero.json
 (FoxAero 1); a sanity table (Cl*A, Cd*A, front balance, tire peaks at 200 and
-250 km/h) is printed, never written.
+250 km/h) is printed, never written. --set replaces a setting index the .hdv
+stores (e.g. rearwing.RWSetting=4, rearleft.RideHeightSetting=20) so the export
+follows a garage setup instead of the .hdv defaults; the key must exist.
 
 Choices:
     - Only the Dry compound is exported; mu = DryLatLong * AIGripMult (the
@@ -641,11 +643,21 @@ def main():
     parser.add_argument("--hdv", required=True, help="the car's .hdv file name inside raw_dir")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT,
                         help="vehicle directory holding layout.json")
+    parser.add_argument("--set", action="append", default=[], metavar="SECTION.KEY=INDEX",
+                        help="override one setting index of the .hdv (repeatable)")
     args = parser.parse_args()
 
     hdv_path = args.raw_dir / args.hdv
     out_dir = args.out
     hdv = read_sections(hdv_path)
+    for item in args.set:
+        target, _, value = item.partition("=")
+        section_name, _, key = target.partition(".")
+        sec = section(hdv, section_name.strip().lower())
+        key = key.strip().lower()
+        if not value.strip().lstrip("-").isdigit() or key not in sec.values:
+            raise SystemExit(f"--set {item}: expected an existing [{sec.name}] key set to an integer")
+        sec.values[key] = value.strip()
     layout = json.loads((out_dir / "layout.json").read_text(encoding="utf-8"))
 
     general = section(hdv, "general")
