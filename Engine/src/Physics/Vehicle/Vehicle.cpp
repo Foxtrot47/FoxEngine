@@ -22,11 +22,24 @@ constexpr float k_autoDownshiftHold = 0.16f; // s between rapid braking downshif
 constexpr float k_blipThrottle  = 0.82f; // throttle of the auto-blip that rev-matches a downshift
 constexpr float k_blipSeconds   = 0.055f;
 constexpr float k_shiftMarginRpm = 500.0f;
-// Driver aids (TC/ABS): intervention starts at k_aidSlipStart x the tire's
-// peak slip and reaches full cut k_aidSlipWindow x peak later.
-constexpr float k_aidSlipStart  = 1.2f;
-constexpr float k_aidSlipWindow = 0.8f;
-constexpr float k_aidResponse   = 25.0f; // 1/s
+// Driver aids (combined-slip TC and per-substep ABS): TC trims throttle on
+// wheelspin, combined slip and excess rear lateral slip; ABS releases quickly
+// so unloaded wheels over bumps cannot lock, tapering slip when cornering.
+constexpr float k_tcLongStart       = 0.65f; // x peak longitudinal slip
+constexpr float k_tcLongWindow      = 0.45f;
+constexpr float k_tcCombinedStart   = 0.85f; // combined (nx, ny) utilization
+constexpr float k_tcCombinedWindow  = 0.40f;
+constexpr float k_tcLatStart        = 0.78f; // rear lateral slip utilization on throttle
+constexpr float k_tcLatWindow       = 0.50f;
+constexpr float k_tcCutRate         = 120.0f; // 1/s
+constexpr float k_tcRecoverRate     = 18.0f;  // 1/s
+constexpr float k_absLongStart      = 0.65f; // x peak braking slip
+constexpr float k_absLongWindow     = 0.35f;
+constexpr float k_absCombinedStart  = 0.82f; // combined (nx_brake, ny) utilization
+constexpr float k_absCombinedWindow = 0.35f;
+constexpr float k_absMinSpeed       = 1.5f;  // m/s below which ABS disengages
+constexpr float k_absReleaseRate    = 200.0f; // 1/s
+constexpr float k_absReapplyRate    = 30.0f;  // 1/s
 // Tire smoke: sliding friction power (|F| x slide speed) heats the tread surface,
 // which smokes from k_smokePowerStart and fully at k_smokePowerFull. Below
 // k_smokeSlipStart x the combined peak slip most of the patch still grips.
@@ -130,12 +143,20 @@ XMVECTOR ToWorld(FXMVECTOR position, FXMVECTOR rotation, const XMFLOAT3& local)
     return XMVectorAdd(position, XMVector3Rotate(Load(local), rotation));
 }
 
-// TC/ABS output (1 = no intervention) for a wheel slipping by `slip`, tire force peaking at `peak`.
-float AidTarget(bool enabled, float slip, float peak)
+// Linear ramp from 1 at `start` down to 0 at `start + window`.
+float AidRamp(float value, float start, float window)
 {
-    if (!enabled)
-        return 1.0f;
-    return std::clamp(1.0f - (slip - k_aidSlipStart * peak) / (k_aidSlipWindow * peak), 0.0f, 1.0f);
+    return std::clamp(1.0f - (value - start) / window, 0.0f, 1.0f);
+}
+
+// Two-stage damper force: slow up to knee, fast above (negative fast = linear).
+float DamperForce(float velocity, float slow, float fast, float knee)
+{
+    const float highSlope = fast >= 0.0f ? fast : slow;
+    const float speed = fabsf(velocity);
+    const float force = speed <= knee ? slow * speed
+                                      : slow * knee + highSlope * (speed - knee);
+    return velocity >= 0.0f ? force : -force;
 }
 
 } // namespace
@@ -410,8 +431,7 @@ void Vehicle::PrepareDrivetrain(float dt, StepState& out)
 
     const float engineRpm = m_engineOmega * k_rpmPerRad;
     float throttle = RevLimitedThrottle(engineRpm);
-    throttle *= TractionControlFactor(dt, out.drivenLeft, out.drivenRight);
-    UpdateAbsFactors(dt);
+    throttle *= TractionControlFactor(dt, out.drivenLeft, out.drivenRight, throttle);
     throttle = IdleThrottle(throttle, engineRpm);
 
     out.shifting = m_shiftTimer > 0.0f;
@@ -450,27 +470,47 @@ float Vehicle::RevLimitedThrottle(float engineRpm)
     return m_limiterCut ? 0.0f : std::clamp(m_input.throttle, 0.0f, 1.0f);
 }
 
-float Vehicle::TractionControlFactor(float dt, int drivenLeft, int drivenRight)
+float Vehicle::TractionControlFactor(float dt, int drivenLeft, int drivenRight, float requestedThrottle)
 {
-    // Trims throttle when a driven wheel spins past the tire's peak slip.
     float target = 1.0f;
-    for (int w : { drivenLeft, drivenRight })
+    if (m_tractionControl && requestedThrottle > 0.01f)
     {
-        const float peak = m_tires[w].PeakSlipRatio(m_wheels[w].load, PatchSpeed(w));
-        target = (std::min)(target, AidTarget(m_tractionControl, m_wheels[w].slipRatio, peak));
+        for (int w : { drivenLeft, drivenRight })
+        {
+            const WheelState& ws = m_wheels[w];
+            const float speed = PatchSpeed(w);
+            const float spx = m_tires[w].PeakSlipRatio(ws.load, speed);
+            const float spy = m_tires[w].PeakLateralSlip(ws.load, speed);
+            const float nx = (std::max)(ws.slipRatio, 0.0f) / spx;
+            const float ny = fabsf(sinf(atanf(ws.tanSlip))) / spy;
+            target = (std::min)(target, AidRamp(nx, k_tcLongStart, k_tcLongWindow));
+            if (nx > 0.05f)
+                target = (std::min)(target, AidRamp(hypotf(nx, ny), k_tcCombinedStart, k_tcCombinedWindow));
+            target = (std::min)(target, AidRamp(ny, k_tcLatStart, k_tcLatWindow));
+        }
     }
-    m_tcFactor += (target - m_tcFactor) * (std::min)(1.0f, dt * k_aidResponse);
+    const float rate = target < m_tcFactor ? k_tcCutRate : k_tcRecoverRate;
+    m_tcFactor += (target - m_tcFactor) * (std::min)(1.0f, dt * rate);
     return m_tcFactor;
 }
 
-void Vehicle::UpdateAbsFactors(float dt)
+void Vehicle::UpdateAbsWheel(int wheel, float h, float brake)
 {
-    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    float target = 1.0f;
+    const WheelState& ws = m_wheels[wheel];
+    if (m_abs && brake > 0.0f && fabsf(m_contacts[wheel].vx) >= k_absMinSpeed)
     {
-        const float peak = m_tires[w].PeakSlipRatio(m_wheels[w].load, PatchSpeed(w));
-        const float target = AidTarget(m_abs, -m_wheels[w].slipRatio, peak);
-        m_absFactor[w] += (target - m_absFactor[w]) * (std::min)(1.0f, dt * k_aidResponse);
+        const float speed = PatchSpeed(wheel);
+        const float spx = m_tires[wheel].PeakSlipRatio(ws.load, speed);
+        const float spy = m_tires[wheel].PeakLateralSlip(ws.load, speed);
+        const float nx = (std::max)(-ws.slipRatio, 0.0f) / spx;
+        const float ny = fabsf(sinf(atanf(ws.tanSlip))) / spy;
+        target = AidRamp(nx, k_absLongStart, k_absLongWindow);
+        if (nx > 0.05f)
+            target = (std::min)(target, AidRamp(hypotf(nx, ny), k_absCombinedStart, k_absCombinedWindow));
     }
+    const float rate = target < m_absFactor[wheel] ? k_absReleaseRate : k_absReapplyRate;
+    m_absFactor[wheel] += (target - m_absFactor[wheel]) * (std::min)(1.0f, h * rate);
 }
 
 float Vehicle::PatchSpeed(int wheel) const
@@ -656,8 +696,10 @@ void Vehicle::IntegrateSuspension(float h, float fraction)
         const WheelState& ws = m_wheels[w];
         const auto& sus = m_desc.AxleOf(w).suspension;
         const float travel = sus.bumpTravel + sus.droopTravel;
-        spring[w] = (std::max)(ws.preload + sus.springRate * ws.compression, 0.0f) +
-                    (ws.compressionRate > 0.0f ? sus.bumpDamping : sus.reboundDamping) * ws.compressionRate;
+        const float damper = ws.compressionRate >= 0.0f
+            ? DamperForce(ws.compressionRate, sus.bumpDamping, sus.fastBumpDamping, sus.bumpKnee)
+            : DamperForce(ws.compressionRate, sus.reboundDamping, sus.fastReboundDamping, sus.reboundKnee);
+        spring[w] = (std::max)(ws.preload + sus.springRate * ws.compression, 0.0f) + damper;
         if (ws.compression > travel)
             spring[w] += sus.bumpStopRate * (ws.compression - travel);
     }
@@ -782,7 +824,7 @@ void Vehicle::ComputeLowSpeedDamping()
     }
 }
 
-void Vehicle::ComputeWheelTorques(const StepState& step)
+void Vehicle::ComputeWheelTorques(float h, const StepState& step)
 {
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
@@ -790,36 +832,39 @@ void Vehicle::ComputeWheelTorques(const StepState& step)
         const auto& axle = m_desc.AxleOf(w);
         const float r = m_desc.wheels[w].radius;
         ws.fx = ws.fy = 0.0f;
-        if (ws.contact && ws.load > 0.0f)
+        m_forceSlope[w] = 0.0f;
+        if (ws.contact)
         {
-            // Longitudinal slip is instantaneous: wheel spin is stiff
-            // against it, so it is integrated implicitly below instead of
-            // through a lagging relaxation state (which makes a light wheel
-            // overshoot after clutch/brake transients).
+            // Keep slipRatio live while unloaded over a bump so ABS/TC catch
+            // mid-air lockup or wheelspin.
             const float vd = (std::max)(fabsf(m_contacts[w].vx), k_slipSpeedFloor);
             ws.slipRatio = std::clamp((ws.omega * r - m_contacts[w].vx) / vd, -k_maxSlipRatio, k_maxSlipRatio);
-            const TireModel& tire = m_tires[w];
-            TireInput in;
-            in.slipRatio  = ws.slipRatio;
-            in.slipAngle  = atanf(ws.tanSlip);
-            in.normalLoad = ws.load;
-            in.speed      = PatchSpeed(w);
-            in.camber     = ws.camber;
-            // Surface grip scales the tire's friction (its forces at any slip).
-            const TireForces f = tire.Evaluate(in);
-            in.slipRatio += k_slopeEpsilon;
-            const float slope = ws.grip * (tire.Evaluate(in).longitudinal - f.longitudinal) / k_slopeEpsilon;
-            m_forceSlope[w] = (std::max)(slope, 0.0f) * r / vd;
-            ws.fx = ws.grip * f.longitudinal;
-            // The damper stands in for static friction at walking pace, so it fades out
-            // when the rubber itself is sliding (spinning or skidding) and never pushes
-            // the lateral force past the remaining friction budget.
-            const float slideSpeed = hypotf(ws.omega * r - m_contacts[w].vx, m_contacts[w].vy);
-            const float dampFade = 1.0f - (std::min)(slideSpeed / k_lowSpeed, 1.0f);
-            const float limit = ws.grip * (std::max)(fabsf(f.lateral),
-                                                     tire.PeakLateralForce(ws.load, in.speed) * dampFade);
-            ws.fy = std::clamp(ws.grip * f.lateral - m_latDamping[w] * dampFade * m_contacts[w].vy, -limit, limit);
+            if (ws.load > 0.0f)
+            {
+                const TireModel& tire = m_tires[w];
+                TireInput in;
+                in.slipRatio  = ws.slipRatio;
+                in.slipAngle  = atanf(ws.tanSlip);
+                in.normalLoad = ws.load;
+                in.speed      = PatchSpeed(w);
+                in.camber     = ws.camber;
+                // Surface grip scales the tire's friction (its forces at any slip).
+                const TireForces f = tire.Evaluate(in);
+                in.slipRatio += k_slopeEpsilon;
+                const float slope = ws.grip * (tire.Evaluate(in).longitudinal - f.longitudinal) / k_slopeEpsilon;
+                m_forceSlope[w] = (std::max)(slope, 0.0f) * r / vd;
+                ws.fx = ws.grip * f.longitudinal;
+                // The damper stands in for static friction at walking pace, so it fades out
+                // when the rubber itself is sliding (spinning or skidding) and never pushes
+                // the lateral force past the remaining friction budget.
+                const float slideSpeed = hypotf(ws.omega * r - m_contacts[w].vx, m_contacts[w].vy);
+                const float dampFade = 1.0f - (std::min)(slideSpeed / k_lowSpeed, 1.0f);
+                const float limit = ws.grip * (std::max)(fabsf(f.lateral),
+                                                         tire.PeakLateralForce(ws.load, in.speed) * dampFade);
+                ws.fy = std::clamp(ws.grip * f.lateral - m_latDamping[w] * dampFade * m_contacts[w].vy, -limit, limit);
+            }
         }
+        UpdateAbsWheel(w, h, step.brake);
         m_externalTorque[w] = -ws.fx * r;
         m_brakeTorque[w] = step.brake * axle.maxBrakeTorque * m_absFactor[w] +
                            step.handbrake * axle.handbrakeTorque +
@@ -866,7 +911,7 @@ void Vehicle::DistributeDifferential(float h, const StepState& step, float clutc
 
 float Vehicle::IntegrateSubstep(float h, const StepState& step, float engineOmega)
 {
-    ComputeWheelTorques(step);
+    ComputeWheelTorques(h, step);
     const float engineTorque = EngineTorque(engineOmega, step.throttle);
     const float clutchTorque = ClutchTorqueForSubstep(h, step, engineOmega, engineTorque);
     const float blipFrom = engineOmega;

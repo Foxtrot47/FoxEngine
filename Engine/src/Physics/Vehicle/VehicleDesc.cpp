@@ -32,14 +32,18 @@ void ReadAxle(const json& j, VehicleDesc::Axle& axle)
     {
         const json& s = j.at("suspension");
         auto& o = axle.suspension;
-        o.springRate       = s.value("springRate", o.springRate);
-        o.bumpDamping      = s.value("bumpDamping", o.bumpDamping);
-        o.reboundDamping   = s.value("reboundDamping", o.reboundDamping);
-        o.bumpTravel       = s.value("bumpTravel", o.bumpTravel);
-        o.droopTravel      = s.value("droopTravel", o.droopTravel);
-        o.bumpStopRate     = s.value("bumpStopRate", o.bumpStopRate);
-        o.antiRollRate     = s.value("antiRollRate", o.antiRollRate);
-        o.rollCenterHeight = s.value("rollCenterHeight", o.rollCenterHeight);
+        o.springRate         = s.value("springRate", o.springRate);
+        o.bumpDamping        = s.value("bumpDamping", o.bumpDamping);
+        o.reboundDamping     = s.value("reboundDamping", o.reboundDamping);
+        o.fastBumpDamping    = s.value("fastBumpDamping", o.fastBumpDamping);
+        o.fastReboundDamping = s.value("fastReboundDamping", o.fastReboundDamping);
+        o.bumpKnee           = s.value("bumpKnee", o.bumpKnee);
+        o.reboundKnee        = s.value("reboundKnee", o.reboundKnee);
+        o.bumpTravel         = s.value("bumpTravel", o.bumpTravel);
+        o.droopTravel        = s.value("droopTravel", o.droopTravel);
+        o.bumpStopRate       = s.value("bumpStopRate", o.bumpStopRate);
+        o.antiRollRate       = s.value("antiRollRate", o.antiRollRate);
+        o.rollCenterHeight   = s.value("rollCenterHeight", o.rollCenterHeight);
     }
     axle.relaxationLengthLat = j.value("relaxationLengthLat", axle.relaxationLengthLat);
     axle.camberDeg        = j.value("camberDeg", axle.camberDeg);

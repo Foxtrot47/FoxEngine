@@ -34,8 +34,12 @@ struct VehicleDesc
     struct Suspension
     {
         float springRate      = 60000.0f; // wheel rate, N/m
-        float bumpDamping     = 3000.0f;  // N/(m/s), compression
-        float reboundDamping  = 6000.0f;  // N/(m/s), extension
+        float bumpDamping     = 3000.0f;  // N/(m/s), compression below bumpKnee
+        float reboundDamping  = 6000.0f;  // N/(m/s), extension below reboundKnee
+        float fastBumpDamping    = -1.0f; // N/(m/s) above bumpKnee (< 0 = linear)
+        float fastReboundDamping = -1.0f; // N/(m/s) above reboundKnee (< 0 = linear)
+        float bumpKnee        = 0.06f;    // m/s wheel velocity, slow -> fast bump
+        float reboundKnee     = 0.06f;    // m/s wheel velocity, slow -> fast rebound
         float bumpTravel      = 0.06f;    // m of compression above the design position
         float droopTravel     = 0.08f;    // m of extension below it
         float bumpStopRate    = 400000.0f; // N/m once compression exceeds bumpTravel

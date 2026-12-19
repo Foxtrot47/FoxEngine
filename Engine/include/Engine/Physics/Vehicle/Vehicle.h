@@ -239,13 +239,13 @@ private:
     float PatchSpeed(int wheel) const; // m/s, last sampled contact
 
     float RevLimitedThrottle(float engineRpm);
-    float TractionControlFactor(float dt, int drivenLeft, int drivenRight);
-    void  UpdateAbsFactors(float dt);
+    float TractionControlFactor(float dt, int drivenLeft, int drivenRight, float requestedThrottle);
+    void  UpdateAbsWheel(int wheel, float h, float brake);
     float IdleThrottle(float throttle, float engineRpm) const;
     float LaunchClutch(float engineRpm, float ratio, float throttle, float drivelineOmega) const;
 
     void  ComputeLowSpeedDamping();
-    void  ComputeWheelTorques(const StepState& step);
+    void  ComputeWheelTorques(float h, const StepState& step);
     float IntegrateSubstep(float dt, const StepState& step, float engineOmega);
     float ClutchTorqueForSubstep(float h, const StepState& step, float engineOmega,
                                  float engineTorque) const;
