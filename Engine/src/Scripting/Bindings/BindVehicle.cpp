@@ -85,8 +85,48 @@ void ReadDriverOptions(const sol::object& options, DriverProfile& profile)
             profile.grip = number(0.5, 1.05);
         else if (name == "braking")
             profile.braking = number(0.5, 1.0);
-        else if (name == "steer_rate")
-            profile.steerRate = number(0.5, 10.0);
+        else if (name == "corners")
+        {
+            if (value.get_type() != sol::type::table)
+                Raise("%s: options.corners must be a table", api);
+            for (const auto& [typeKey, share] : value.as<sol::table>())
+            {
+                const std::string type = typeKey.get_type() == sol::type::string ? typeKey.as<std::string>() : std::string();
+                if (share.get_type() != sol::type::number)
+                    Raise("%s: options.corners.%s must be a number", api, type.c_str());
+                const float f = static_cast<float>(ClampValue(share.as<double>(), 0.5, 1.05, type.c_str()));
+                CornerSkill& c = profile.corners;
+                if (type == "hairpin") c.hairpin = f;
+                else if (type == "slow") c.slow = f;
+                else if (type == "medium") c.medium = f;
+                else if (type == "fast") c.fast = f;
+                else if (type == "chicane") c.chicane = f;
+                else
+                    Raise("%s: unknown corner type '%s' (hairpin, slow, medium, fast, chicane)", api, type.c_str());
+            }
+        }
+        else if (name == "smoothness")
+            profile.smoothness = number(0.0, 1.0);
+        else if (name == "consistency")
+            profile.consistency = number(0.0, 1.0);
+        else if (name == "mistake_rate")
+            profile.mistakeRate = number(0.0, 20.0);
+        else if (name == "mistakes")
+        {
+            if (value.get_type() != sol::type::table)
+                Raise("%s: options.mistakes must be a list of mistake names", api);
+            profile.mistakes.fill(false);
+            for (const auto& [index, kind] : value.as<sol::table>())
+            {
+                const std::string kindName = kind.get_type() == sol::type::string ? kind.as<std::string>() : std::string();
+                const DriverMistake mistake = DriverMistakeFromName(kindName);
+                if (mistake == DriverMistake::None)
+                    Raise("%s: unknown mistake '%s' (late_brake, wide, spin)", api, kindName.c_str());
+                profile.mistakes[static_cast<size_t>(mistake)] = true;
+            }
+        }
+        else if (name == "seed")
+            profile.seed = static_cast<uint32_t>(number(0.0, 4294967295.0));
         else
             Raise("%s: unknown option '%s'", api, name.c_str());
     }
@@ -112,11 +152,24 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         { "line", "string?", "Racing line followed: \"optimal\" (default), \"geometric\" or \"tight\"." },
         { "grip", "number?", "Share of the car's measured cornering grip used, 0.5..1.05 (default 1; the lines are planned at 1)." },
         { "braking", "number?", "Share of the car's measured braking its braking points are planned with, 0.5..1 (default 1)." },
-        { "steer_rate", "number?", "Steering speed in full locks per second, 0.5..10 (default 2.5)." },
+        { "corners", "fox.AIDriverCorners?", "Share of the cornering grip used per corner type (weaker corners), 0.5..1.05 each (default 1)." },
+        { "smoothness", "number?", "0 aggressive (snappy steering and pedals) .. 1 smooth (slow, progressive inputs); default 0.5." },
+        { "consistency", "number?", "1 (default) drives every lap the same; lower gives up a random share of grip and braking per corner and lap (about 4% at 0)." },
+        { "mistake_rate", "number?", "Mistakes per lap on average at random corners, 0..20 (default 0)." },
+        { "mistakes", "string[]?", "Kinds made at random: \"late_brake\", \"wide\", \"spin\" (default all)." },
+        { "seed", "integer?", "Random sequence for consistency and mistakes (default: a fresh one per driver)." },
+    };
+    ApiDocs::Block& driverCorners = api.DocClass("fox.AIDriverCorners", "Share of the cornering grip an AI driver uses per corner type (fox.track corner types).");
+    driverCorners.fields = {
+        { "hairpin", "number?", "Over 120 degrees under 40 m radius." },
+        { "slow", "number?", "Under 60 m." },
+        { "medium", "number?", "Under 130 m." },
+        { "fast", "number?", "130 m and over." },
+        { "chicane", "number?", "Corners in a chicane, on top of their type." },
     };
     ApiDocs::Block& driverState = api.DocClass("fox.AIDriverState", "What an AI driver is doing.");
     driverState.fields = {
-        { "status", "string", "\"waiting\" (for the car's racing lines, on the brakes), \"driving\" or \"stuck\" (stopped or on its side for too long: out, no recovery)." },
+        { "status", "string", "\"waiting\" (for the car's racing lines, on the brakes), \"driving\", \"recovering\" (spun or facing the wrong way: stopping, then turning back toward its line) or \"stuck\" (stopped or on its side for too long: out, no recovery)." },
         { "s", "number", "Metres along the track from the start/finish line." },
         { "lateral", "number", "Metres right of the centreline." },
         { "line_error", "number", "Metres right of its racing line." },
@@ -125,6 +178,10 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         { "lap_time", "number", "Seconds into the current timed lap (0 before timing starts)." },
         { "last_lap", "number", "Seconds of the last timed lap (0 before one)." },
         { "best_lap", "number", "Seconds of the best timed lap (0 before one)." },
+        { "mistake", "string?", "Mistake queued or under way (\"late_brake\", \"wide\", \"spin\"), nil without one." },
+        { "mistake_corner", "integer", "Number of the corner it is planned at (0 until one is chosen)." },
+        { "mistakes", "integer", "Mistakes made so far." },
+        { "recovery", "string?", "While recovering: \"stopping\" (both feet in), \"forward\" (turning toward its line) or \"reverse\" (backing up); nil otherwise." },
     };
 
     api.Class<ScriptVehicle>("Vehicle",
@@ -345,7 +402,30 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 result["lap_time"] = state.lapTime;
                 result["last_lap"] = state.lastLap;
                 result["best_lap"] = state.bestLap;
+                if (state.mistake != DriverMistake::None)
+                    result["mistake"] = DriverMistakeName(state.mistake);
+                result["mistake_corner"] = state.mistakeCorner;
+                result["mistakes"] = state.mistakes;
+                if (state.status == DriverStatus::Recovering)
+                    result["recovery"] = DriverRecoveryName(state.recovery);
                 return result;
+            })
+        .Method("ai_mistake", "(kind: string, severity?: number) -> boolean",
+            "Makes the AI driver err at the next corner where it still can: \"late_brake\"\n"
+            "(misses the braking point), \"wide\" (overcooks the corner and runs wide) or\n"
+            "\"spin\" (too much brake and lock mid-corner, the rear is not caught);\n"
+            "severity 0..1 (default 0.5); \"none\" cancels one not yet begun. Physics\n"
+            "decides the outcome. Returns false while a mistake is under way. Raises\n"
+            "when no AI driver drives the car.",
+            [&ctx](const ScriptVehicle& self, const std::string& kind, sol::optional<double> severity) {
+                SceneRuntime::VehicleInstance& instance = RequireVehicle(ctx, self, "fox.Vehicle.ai_mistake");
+                if (!instance.driver)
+                    Raise("fox.Vehicle.ai_mistake: no AI driver drives the car (set_ai_driver)");
+                const DriverMistake mistake = DriverMistakeFromName(kind);
+                if (mistake == DriverMistake::None && kind != "none")
+                    Raise("fox.Vehicle.ai_mistake: unknown mistake '%s' (late_brake, wide, spin, none)", kind.c_str());
+                return instance.driver->QueueMistake(
+                    mistake, static_cast<float>(ClampValue(severity.value_or(0.5), 0.0, 1.0, "severity")));
             })
         .Method("wheel_surface", "(wheel: integer) -> string",
             "Ground surface under a wheel's tread centre (1 front left, 2 front right,\n"

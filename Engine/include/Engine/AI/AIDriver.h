@@ -1,6 +1,8 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 #include "Engine/Physics/Vehicle/Vehicle.h"
@@ -10,23 +12,71 @@ namespace SE {
 class TrackNav;
 struct RacingLine;
 struct RacingLineSet;
+struct TrackCorner;
+struct SpeedProfileScale;
+
+// Mistakes a driver makes at a corner (DriverProfile::mistakeRate, or one
+// asked for with AIDriver::QueueMistake).
+enum class DriverMistake : uint8_t
+{
+    None,
+    LateBrake, // misses the braking point: brakes as if the car stopped far harder, arrives too fast
+    Wide,      // overcooks the corner: carries more speed into it than the car can turn at, runs wide
+    Spin,      // snaps the wheel mid-corner on the brakes (unwinds, then throws more lock on) and does not catch the rear
+    Count,
+};
+const char* DriverMistakeName(DriverMistake mistake);
+DriverMistake DriverMistakeFromName(const std::string& name); // None when unknown
+
+// Share of the car's cornering grip a driver uses per corner type (TrackCorner);
+// below 1 it is weaker there. Chicane applies to corners in a chicane on top of their type.
+struct CornerSkill
+{
+    float hairpin = 1.0f;
+    float slow = 1.0f;
+    float medium = 1.0f;
+    float fast = 1.0f;
+    float chicane = 1.0f;
+    float For(const TrackCorner& corner) const;
+};
 
 // How an AI driver drives.
 struct DriverProfile
 {
     std::string line = "optimal"; // racing line followed (optimal, geometric, tight)
     float grip = 1.0f;            // share of the car's cornering grip used (the line was planned at 1)
-    float braking = 1.0f;         // share of the car's braking its braking points are planned with
-    float steerRate = 2.5f;       // steering speed, full lock per second
+    float braking = 1.0f;         // share of the car's braking its braking points are planned with (< 1: earlier)
+    CornerSkill corners;          // grip share per corner type
+    float smoothness = 0.5f;      // 0 aggressive (snappy steering and pedals) .. 1 smooth (slow, progressive)
+    float consistency = 1.0f;     // 1 the same every lap; below, each corner gives up a random share of grip and braking per lap
+    float mistakeRate = 0.0f;     // mistakes per lap on average, at random corners
+    std::array<bool, static_cast<size_t>(DriverMistake::Count)> mistakes = { false, true, true, true }; // kinds made at random
+    uint32_t seed = 0;            // random sequence (consistency, mistakes); 0 = a fresh one per driver
+
+    // Steering speed (full locks per second) and pedal speeds (full travel per
+    // second), from smoothness.
+    float SteerRate() const;
+    float ThrottleRate() const;
+    float BrakeRate() const;
 };
 
 enum class DriverStatus : uint8_t
 {
-    Waiting, // no racing lines yet: holds the brakes
+    Waiting,    // no racing lines yet: holds the brakes
     Driving,
-    Stuck,   // has not moved for a while or lies on its side: out of the session (no recovery)
+    Recovering, // spun or stopped facing the wrong way: turning back toward its line slowly
+    Stuck,      // has not moved for a while or lies on its side: out of the session (no recovery)
 };
 const char* DriverStatusName(DriverStatus status);
+
+// What a recovering driver is doing.
+enum class DriverRecovery : uint8_t
+{
+    Stopping, // both feet in until the slide has stopped
+    Forward,  // turning toward its line at walking pace
+    Reverse,  // backing up with opposite lock (an edge, a wall or something in the way ahead)
+};
+const char* DriverRecoveryName(DriverRecovery recovery);
 
 struct DriverState
 {
@@ -40,26 +90,41 @@ struct DriverState
     float lastLap = 0.0f;     // s, 0 until a timed lap is completed
     float bestLap = 0.0f;
     bool timing = false;      // past the start line once: the current lap is timed
+    DriverMistake mistake = DriverMistake::None; // queued or under way
+    int mistakeCorner = 0;    // its corner's number (TrackCorner::number), 0 without one
+    int mistakes = 0;         // mistakes made so far
+    DriverRecovery recovery = DriverRecovery::Stopping; // while status is Recovering
 };
 
-// A driver that follows one of the car's racing lines at the limit the line
-// was planned for. It sees the car only as a driver would: the chassis' motion,
-// the steering and the front tires' slip, and drives only through the pedals
-// and the steering (VehicleInput).
+// A driver that follows one of the car's racing lines at the limit its profile
+// allows. It sees the car only as a driver would: the chassis' motion, the
+// steering and the front tires' slip, and drives only through the pedals, the
+// steering (VehicleInput) and the gear lever (reverse when it has to turn round).
 //
 // Steering: pure pursuit of a point on the line ahead (0.45 s, 7..35 m), along
-// the car's velocity rather than its heading, gives the path curvature; a yaw
-// rate loop turns it into a steering angle (feed-forward wheelbase x
-// curvature, proportional and integral on the yaw-rate error, so the car is
-// caught when the rear steps out); the angle is held where the front tires
-// reach their peak slip angle: steering more would lose grip, not gain it.
+// the car's velocity rather than its heading, gives the path curvature. At
+// speed the steering is the front tires' direction of travel plus the slip
+// angle that gives the front axle its share of the cornering force (peak
+// force and slip from the tire model at the measured loads), so understeer
+// and body slip are part of the feed-forward; a yaw-rate loop trims it
+// (catching the rear when it steps out), and the steering never goes past the
+// front tires' peak slip angle: steering more would lose grip, not gain it.
 //
 // Pedals: the driver's own speed profile of its line (the planner's model:
-// curvature, friction ellipse, banking, crests) with `grip` x the car's
-// cornering grip and `braking` x its braking gives the speed to aim for 0.05 s
-// ahead; the pedal mapping is feed-forward from the envelope (full throttle
-// acceleration, coast-down and full braking at the current speed) plus
-// feedback on the speed error.
+// curvature, friction ellipse, banking, crests) with its grip and braking
+// shares, per corner type and varied per lap by its consistency, gives the
+// speed to aim for just ahead; the pedal mapping is feed-forward from the
+// envelope (full-throttle acceleration, coast-down and full braking at the
+// current speed) plus feedback on the speed error. Steering and pedals move
+// no faster than the profile's smoothness lets them.
+//
+// Mistakes happen at a corner: a late braking point (braking planned past the
+// car's braking) or an overcooked corner (its speeds raised) is a speed
+// profile the car then cannot follow (physics decides how far it runs off); a
+// spin is a snap of the wheel on the brakes mid-corner whose pendulum the
+// driver does not catch. A car sliding past 35 degrees brakes to a stop (both
+// feet in), then turns back toward its line, reversing when the track edge or
+// a wall is close, or when it is pushing against something without moving.
 class AIDriver final : public VehicleController
 {
 public:
@@ -68,34 +133,77 @@ public:
     // The car's racing lines on the track (null: waits on the brakes).
     void SetLines(std::shared_ptr<const RacingLineSet> lines);
     bool HasLines() const { return m_lines != nullptr; }
+    // Replans the driver's speeds; lap times and a queued mistake are kept.
     void SetProfile(const DriverProfile& profile);
     const DriverProfile& Profile() const { return m_profile; }
     const DriverState& State() const { return m_state; }
+    // Makes `mistake` (severity 0..1) at the next corner where it still can,
+    // replacing one queued (None cancels it). False while one is under way.
+    bool QueueMistake(DriverMistake mistake, float severity);
 
-    void Drive(const Vehicle& vehicle, const PhysicsWorld& world, float dt, VehicleInput& input) override;
+    void Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, VehicleInput& input) override;
 
 private:
+    struct Mistake
+    {
+        DriverMistake kind = DriverMistake::None;
+        float severity = 0.5f;
+        const TrackCorner* corner = nullptr; // null until a corner is chosen
+        float from = 0.0f;                   // s window where it acts
+        float to = 0.0f;
+        bool reached = false;                // the car has been inside the window
+        bool begun = false;
+        float timer = 0.0f;                  // s into a spin
+        float steer = 0.0f;                  // the lock a spin winds on
+    };
+
     void SelectLine();
+    void PlanLap();                           // new per-corner variation, then the speed profile
+    SpeedProfileScale Scales() const;         // profile, corner skill and this lap's variation
     float StationValue(const std::vector<float>& values, float s) const; // interpolated per-station value
-    float TargetSpeed(float s) const { return StationValue(m_speeds, s); }
+    float TargetSpeed(float s) const;
     float LineCurvature(float s) const { return StationValue(m_curvature, s); }
-    void UpdateLap(float s, float dt);
+    bool UpdateLap(float s, float dt);        // true when a lap starts
+    float Ahead(float from, float to) const;  // m from `from` forward to `to` along the loop
+    bool InWindow(float s) const;
+    // s where the driver's speed profile starts falling toward the corner's
+    // slowest point (`slowest`), and the speed it loses (0 when it does not
+    // brake for it, or still slows past its end: for the next corner).
+    float BrakePoint(const TrackCorner& corner, float* drop, float* slowest) const;
+    void RollMistake(float s);
+    void ArmMistake(float s);
+    void FinishMistake();
+    void Recover(Vehicle& vehicle, float dt, float s, float lateral, float headingError, float bearing,
+                 float forwardSpeed, float maxSteer, VehicleInput& input);
+    void SetPedals(float throttle, float brake, float dt, VehicleInput& input);
 
     std::shared_ptr<const TrackNav> m_track;
     std::shared_ptr<const RacingLineSet> m_lines;
     const RacingLine* m_line = nullptr;
     DriverProfile m_profile;
     DriverState m_state;
+    std::mt19937 m_random;
 
     int m_hint = -1;
     float m_steer = 0.0f;       // input -1..1
+    float m_throttle = 0.0f;
+    float m_brake = 0.0f;
     float m_yawIntegral = 0.0f; // rad/s * s
     float m_speedIntegral = 0.0f;
-    float m_stillTime = 0.0f;
+    float m_stillTime = 0.0f;            // s since the car was last k_stuckDistance from m_stillFrom
+    DirectX::XMFLOAT3 m_stillFrom = {};
     float m_upsetTime = 0.0f;
     bool m_located = false;
-    std::vector<float> m_speeds;    // the driver's speed profile of its line, per main station
-    std::vector<float> m_curvature; // the line's curvature (1/m, + = right), per main station
+    float m_recoveryTime = 0.0f; // s in the current recovery phase
+    float m_recoveryThrottle = 0.15f;
+    float m_blockedTime = 0.0f;  // s pushing without moving
+    int m_rolledCorner = 0;      // number of the last corner a random mistake was rolled for
+    Mistake m_mistake;
+    std::vector<float> m_cornerGrip;    // this lap's variation per corner
+    std::vector<float> m_cornerBraking;
+    std::vector<float> m_speeds;        // the driver's speed profile of its line, per main station
+    std::vector<float> m_mistakeSpeeds; // the profile the queued mistake drives in its window
+    std::vector<float> m_curvature;     // the line's curvature (1/m, + = right), per main station
 };
 
 } // namespace SE

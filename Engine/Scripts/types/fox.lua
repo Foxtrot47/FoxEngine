@@ -927,11 +927,24 @@ fox.lighting = {}
 ---@field line string? Racing line followed: "optimal" (default), "geometric" or "tight".
 ---@field grip number? Share of the car's measured cornering grip used, 0.5..1.05 (default 1; the lines are planned at 1).
 ---@field braking number? Share of the car's measured braking its braking points are planned with, 0.5..1 (default 1).
----@field steer_rate number? Steering speed in full locks per second, 0.5..10 (default 2.5).
+---@field corners fox.AIDriverCorners? Share of the cornering grip used per corner type (weaker corners), 0.5..1.05 each (default 1).
+---@field smoothness number? 0 aggressive (snappy steering and pedals) .. 1 smooth (slow, progressive inputs); default 0.5.
+---@field consistency number? 1 (default) drives every lap the same; lower gives up a random share of grip and braking per corner and lap (about 4% at 0).
+---@field mistake_rate number? Mistakes per lap on average at random corners, 0..20 (default 0).
+---@field mistakes string[]? Kinds made at random: "late_brake", "wide", "spin" (default all).
+---@field seed integer? Random sequence for consistency and mistakes (default: a fresh one per driver).
+
+---Share of the cornering grip an AI driver uses per corner type (fox.track corner types).
+---@class fox.AIDriverCorners
+---@field hairpin number? Over 120 degrees under 40 m radius.
+---@field slow number? Under 60 m.
+---@field medium number? Under 130 m.
+---@field fast number? 130 m and over.
+---@field chicane number? Corners in a chicane, on top of their type.
 
 ---What an AI driver is doing.
 ---@class fox.AIDriverState
----@field status string "waiting" (for the car's racing lines, on the brakes), "driving" or "stuck" (stopped or on its side for too long: out, no recovery).
+---@field status string "waiting" (for the car's racing lines, on the brakes), "driving", "recovering" (spun or facing the wrong way: stopping, then turning back toward its line) or "stuck" (stopped or on its side for too long: out, no recovery).
 ---@field s number Metres along the track from the start/finish line.
 ---@field lateral number Metres right of the centreline.
 ---@field line_error number Metres right of its racing line.
@@ -940,6 +953,10 @@ fox.lighting = {}
 ---@field lap_time number Seconds into the current timed lap (0 before timing starts).
 ---@field last_lap number Seconds of the last timed lap (0 before one).
 ---@field best_lap number Seconds of the best timed lap (0 before one).
+---@field mistake string? Mistake queued or under way ("late_brake", "wide", "spin"), nil without one.
+---@field mistake_corner integer Number of the corner it is planned at (0 until one is chosen).
+---@field mistakes integer Mistakes made so far.
+---@field recovery string? While recovering: "stopping" (both feet in), "forward" (turning toward its line) or "reverse" (backing up); nil otherwise.
 
 ---A wheeled vehicle spawned at runtime (meshes load asynchronously; `ready`
 ---turns true once it can be driven). Vehicles are not saved with the level
@@ -997,6 +1014,17 @@ function fox.Vehicle:clear_ai_driver() end
 ---The AI driver's state, or nil when none drives the car.
 ---@return fox.AIDriverState?
 function fox.Vehicle:ai_state() end
+
+---Makes the AI driver err at the next corner where it still can: "late_brake"
+---(misses the braking point), "wide" (overcooks the corner and runs wide) or
+---"spin" (too much brake and lock mid-corner, the rear is not caught);
+---severity 0..1 (default 0.5); "none" cancels one not yet begun. Physics
+---decides the outcome. Returns false while a mistake is under way. Raises
+---when no AI driver drives the car.
+---@param kind string
+---@param severity? number
+---@return boolean
+function fox.Vehicle:ai_mistake(kind, severity) end
 
 ---Ground surface under a wheel's tread centre (1 front left, 2 front right,
 ---3 rear left, 4 rear right): its name in the level's surface table, ""

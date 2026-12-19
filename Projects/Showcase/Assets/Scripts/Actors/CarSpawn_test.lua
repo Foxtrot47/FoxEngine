@@ -135,3 +135,12 @@ test.case("ai_label shows the lap being timed and the last and best laps", funct
     test.expect_eq(CarSpawn.ai_label({ status = "driving", laps = 2, lap_time = 12.5, last_lap = 79.1, best_lap = 78.6 }),
                    "AI driver: lap 3  0:12.500   last 1:19.100   best 1:18.600")
 end)
+
+test.case("ai_label shows a planned mistake and a recovery", function()
+    test.expect_eq(CarSpawn.ai_label({ status = "driving", laps = 0, lap_time = 4, last_lap = 0, best_lap = 0,
+                                       mistake = "spin", mistake_corner = 3 }),
+                   "AI driver: lap 1  0:04.000   spin at T3")
+    test.expect_eq(CarSpawn.ai_label({ status = "recovering", laps = 0, lap_time = 4, last_lap = 0, best_lap = 0,
+                                       mistake_corner = 0 }),
+                   "AI driver: lap 1  0:04.000   recovering")
+end)

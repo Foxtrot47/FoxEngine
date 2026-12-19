@@ -321,11 +321,16 @@ struct DriveResult
 {
     float planned = 0.0f;
     std::vector<float> laps;
+    std::vector<float> lineErrors; // max off the line per timed lap
     float maxLineError = 0.0f;
     float maxLateral = 0.0f;
+    bool recovered = false;        // was recovering at some point (and drove on)
+    int mistakes = 0;
 };
 
-DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile)
+// `mistake` is queued as the first timed lap starts.
+DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile,
+                      SE::DriverMistake mistake = SE::DriverMistake::None, float severity = 0.0f)
 {
     const SE::VehicleEnvelope& e = Envelope();
     auto nav = std::make_shared<SE::TrackNav>(std::move(circuit));
@@ -353,26 +358,41 @@ DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile)
     constexpr float k_dt = 1.0f / 120.0f;
     DriveResult result;
     result.planned = optimal->lapTime;
-    float time = 0.0f;
-    while (time < 6.0f * optimal->lapTime && result.laps.size() < 3)
+    float time = 0.0f, lapLineError = 0.0f;
+    bool queued = false;
+    while (time < 8.0f * optimal->lapTime && result.laps.size() < 3)
     {
         world.Step(k_dt);
         time += k_dt;
         const SE::DriverState& state = driver.State();
-        Require(state.status == SE::DriverStatus::Driving, "keeps driving");
+        Require(state.status == SE::DriverStatus::Driving || state.status == SE::DriverStatus::Recovering,
+                "keeps driving");
+        result.recovered = result.recovered || state.status == SE::DriverStatus::Recovering;
         if (state.timing)
         {
-            result.maxLineError = (std::max)(result.maxLineError, fabsf(state.lineError));
+            if (!queued && mistake != SE::DriverMistake::None)
+                Require(driver.QueueMistake(mistake, severity), "the mistake is queued");
+            queued = true;
+            lapLineError = (std::max)(lapLineError, fabsf(state.lineError));
             result.maxLateral = (std::max)(result.maxLateral, fabsf(state.lateral));
         }
         if (state.laps > static_cast<int>(result.laps.size()))
+        {
             result.laps.push_back(state.lastLap);
+            result.lineErrors.push_back(lapLineError);
+            result.maxLineError = (std::max)(result.maxLineError, lapLineError);
+            lapLineError = 0.0f;
+        }
     }
+    result.mistakes = driver.State().mistakes;
     car.SetController(nullptr);
-    std::printf("  planned %.2f s; laps", result.planned);
+    std::printf("    planned %.2f s; laps", result.planned);
     for (float lap : result.laps)
         std::printf(" %.2f", lap);
-    std::printf(" s; max off the line %.2f m, max off the centre %.2f m\n", result.maxLineError, result.maxLateral);
+    std::printf(" s; max off the line");
+    for (float lineError : result.lineErrors)
+        std::printf(" %.2f", lineError);
+    std::printf(" m; max off the centre %.2f m%s\n", result.maxLateral, result.recovered ? "; recovered" : "");
     return result;
 }
 
@@ -383,6 +403,7 @@ void RequireClean(const DriveResult& result, float halfWidth)
         Require(fabsf(lap - result.planned) < 0.03f * result.planned, "laps within 3% of the plan");
     Require(result.maxLineError < 1.0f, "follows the line within 1 m");
     Require(result.maxLateral < halfWidth, "stays inside the track limits");
+    Require(!result.recovered, "never needs to recover");
 }
 
 void TestDriver()
@@ -392,6 +413,63 @@ void TestDriver()
     RequireClean(DriveLaps(ChicaneCircuit(k_halfWidth), {}), k_halfWidth);
     std::printf("  esses circuit:\n");
     RequireClean(DriveLaps(EssesCircuit(k_halfWidth), {}), k_halfWidth);
+}
+
+// Personality: a driver weak in slow corners loses time there and only there;
+// smooth and aggressive inputs both stay clean.
+void TestPersonality()
+{
+    constexpr float k_halfWidth = 6.0f;
+    std::printf("  default:\n");
+    const DriveResult base = DriveLaps(ChicaneCircuit(k_halfWidth), {});
+    std::printf("  weak in slow corners:\n");
+    SE::DriverProfile weak;
+    weak.corners.slow = 0.85f;
+    const DriveResult slow = DriveLaps(ChicaneCircuit(k_halfWidth), weak);
+    Require(slow.laps.size() == 3 && !slow.recovered && slow.maxLineError < 1.0f, "a weaker driver stays clean");
+    Require(slow.laps.back() > base.laps.back() * 1.01f, "weak in slow corners: slower");
+    std::printf("  aggressive:\n");
+    SE::DriverProfile aggressive;
+    aggressive.smoothness = 0.0f;
+    const DriveResult quick = DriveLaps(ChicaneCircuit(k_halfWidth), aggressive);
+    RequireClean(quick, k_halfWidth);
+    std::printf("  smooth:\n");
+    SE::DriverProfile smooth;
+    smooth.smoothness = 1.0f;
+    const DriveResult calm = DriveLaps(ChicaneCircuit(k_halfWidth), smooth);
+    RequireClean(calm, k_halfWidth);
+    std::printf("  inconsistent:\n");
+    SE::DriverProfile varied;
+    varied.consistency = 0.0f;
+    varied.seed = 7;
+    const DriveResult laps = DriveLaps(ChicaneCircuit(k_halfWidth), varied);
+    Require(laps.laps.size() == 3 && !laps.recovered, "an inconsistent driver drives on");
+    Require(fabsf(laps.laps[1] - laps.laps[2]) > 0.01f, "lap times vary");
+}
+
+// Mistakes: each takes the car well off its line in the lap it is made (the
+// physics decides how far), the driver recovers without help and the laps
+// after it are clean again.
+void TestMistakes()
+{
+    constexpr float k_halfWidth = 6.0f;
+    const struct { SE::DriverMistake kind; float severity; float offLine; } cases[] = {
+        { SE::DriverMistake::LateBrake, 0.5f, 3.0f },
+        { SE::DriverMistake::Wide, 0.5f, 2.0f },
+        { SE::DriverMistake::Spin, 0.5f, 3.0f },
+    };
+    for (const auto& c : cases)
+    {
+        std::printf("  %s:\n", SE::DriverMistakeName(c.kind));
+        const DriveResult result = DriveLaps(ChicaneCircuit(k_halfWidth), {}, c.kind, c.severity);
+        Require(result.laps.size() == 3, "drives on after the mistake");
+        Require(result.mistakes == 1, "the mistake is made once");
+        Require(result.lineErrors[0] > c.offLine, "the mistake takes the car off its line");
+        Require(result.laps[0] > result.laps[2], "the mistake costs time");
+        Require(result.lineErrors[2] < 1.0f, "clean again afterwards");
+        if (c.kind == SE::DriverMistake::Spin)
+            Require(result.recovered, "a spin needs recovering");
+    }
 }
 
 } // namespace
@@ -408,6 +486,10 @@ int main()
     TestStadiumLines();
     std::printf("driver:\n");
     TestDriver();
+    std::printf("personality:\n");
+    TestPersonality();
+    std::printf("mistakes:\n");
+    TestMistakes();
     std::printf("RacingLineTests: all groups passed\n");
     return 0;
 }

@@ -454,6 +454,11 @@ function CarSpawn.ai_label(ai)
     if ai.last_lap > 0 then
         text = text .. "   last " .. CarSpawn.format_lap(ai.last_lap) .. "   best " .. CarSpawn.format_lap(ai.best_lap)
     end
+    if ai.status == "recovering" then
+        text = text .. "   recovering"
+    elseif ai.mistake then
+        text = text .. "   " .. ai.mistake .. (ai.mistake_corner > 0 and (" at T" .. ai.mistake_corner) or "")
+    end
     return text
 end
 

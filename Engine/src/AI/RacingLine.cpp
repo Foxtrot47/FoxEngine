@@ -70,7 +70,6 @@ class ProfileEvaluator
 public:
     ProfileEvaluator(const TrackPath& path, const VehicleEnvelope& e, const SpeedProfileScale& scale = {})
         : m_envelope(e)
-        , m_scale(scale)
     {
         const auto& st = path.Stations();
         m_count = static_cast<int>(st.size());
@@ -78,12 +77,18 @@ public:
         m_r.resize(m_count);
         m_u.resize(m_count);
         m_grip.resize(m_count);
+        m_lateralGrip.resize(m_count);
+        m_brakeShare.resize(m_count);
         for (int i = 0; i < m_count; ++i)
         {
             m_p[i] = FromXM(st[i].position);
             m_r[i] = FromXM(st[i].right);
             m_u[i] = FromXM(st[i].up);
             m_grip[i] = std::clamp(st[i].grip, 0.1f, 2.0f);
+            const float stationGrip = scale.stationGrip.empty() ? 1.0f : scale.stationGrip[i];
+            const float stationBraking = scale.stationBraking.empty() ? 1.0f : scale.stationBraking[i];
+            m_lateralGrip[i] = scale.grip * stationGrip * m_grip[i];
+            m_brakeShare[i] = scale.braking * stationBraking;
         }
         m_n.assign(m_count, 0.0f);
         m_kl.assign(m_count, 0.0f);
@@ -417,7 +422,7 @@ private:
     float LoadFactor(int i, float v) const { return std::clamp(m_upY[i] + v * v * m_kv[i] / k_g, 0.1f, 3.0f); }
     float LateralCap(int i, float v) const
     {
-        return (std::max)(m_scale.grip * m_grip[i] *
+        return (std::max)(m_lateralGrip[i] *
                           (m_mechLat * powf(LoadFactor(i, v), m_envelope.loadExponent) +
                            (m_envelope.Lateral(v) - m_mechLat)), 0.5f);
     }
@@ -463,7 +468,7 @@ private:
         const float mechTire = (std::max)(m_mechBrake - m_coast0, 0.0f);
         const float downforceTire = (std::max)(m_envelope.Brake(v1) - aeroDrag - m_mechBrake, 0.0f);
         const float tireBrake = m_grip[b] * (mechTire * powf(f, m_envelope.loadExponent) + downforceTire);
-        const float brakeCap = (std::max)(m_scale.braking * (tireBrake + aeroDrag + m_coast0), 0.5f);
+        const float brakeCap = (std::max)(m_brakeShare[b] * (tireBrake + aeroDrag + m_coast0), 0.5f);
         const float decel = (std::max)(brakeCap * Ellipse(b, v1, cap) + CornerDrag(b, v1, cap) - m_along[b], 0.1f);
         const float v0 = sqrtf(v1 * v1 + 2.0f * m_ds[i] * decel);
         return (std::min)(v0, m_vlat[i]);
@@ -476,10 +481,9 @@ private:
     }
 
     const VehicleEnvelope& m_envelope;
-    SpeedProfileScale m_scale;
     int m_count = 0;
     std::vector<V3> m_p, m_r, m_u;
-    std::vector<float> m_grip, m_n, m_kl, m_kc, m_kv, m_bank, m_along, m_upY, m_ds, m_vlat, m_fwd, m_bwd;
+    std::vector<float> m_grip, m_lateralGrip, m_brakeShare, m_n, m_kl, m_kc, m_kv, m_bank, m_along, m_upY, m_ds, m_vlat, m_fwd, m_bwd;
     std::vector<double> m_seg, m_pen;
     std::vector<Entry> m_journal;
     double m_time = 0.0, m_trialTime = 0.0, m_penalty = 0.0, m_trialPenalty = 0.0;

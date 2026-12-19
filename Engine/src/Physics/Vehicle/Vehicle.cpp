@@ -32,6 +32,7 @@ constexpr float k_tcCombinedStart   = 0.85f; // combined (nx, ny) utilization
 constexpr float k_tcCombinedWindow  = 0.40f;
 constexpr float k_tcLatStart        = 0.78f; // rear lateral slip utilization on throttle
 constexpr float k_tcLatWindow       = 0.50f;
+constexpr float k_tcLatMinSpeed     = 3.0f;  // m/s: below, the relaxed slip angle (frozen at a standstill) is no guide
 constexpr float k_tcCutRate         = 120.0f; // 1/s
 constexpr float k_tcRecoverRate     = 18.0f;  // 1/s
 constexpr float k_absLongStart      = 0.65f; // x peak braking slip
@@ -508,7 +509,7 @@ float Vehicle::TractionControlFactor(float dt, int drivenLeft, int drivenRight, 
             const float spx = m_tires[w].PeakSlipRatio(ws.load, speed);
             const float spy = m_tires[w].PeakLateralSlip(ws.load, speed);
             const float nx = (std::max)(ws.slipRatio, 0.0f) / spx;
-            const float ny = fabsf(sinf(atanf(ws.tanSlip))) / spy;
+            const float ny = speed >= k_tcLatMinSpeed ? fabsf(sinf(atanf(ws.tanSlip))) / spy : 0.0f;
             target = (std::min)(target, AidRamp(nx, k_tcLongStart, k_tcLongWindow));
             if (nx > 0.05f)
                 target = (std::min)(target, AidRamp(hypotf(nx, ny), k_tcCombinedStart, k_tcCombinedWindow));

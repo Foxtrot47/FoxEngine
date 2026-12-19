@@ -72,11 +72,12 @@ class Vehicle;
 // Drives a vehicle from inside the physics step (an AI driver): called at the
 // start of each of the vehicle's fixed steps to write its controls, the same
 // VehicleInput a player's input sets, so it gets no physics a player does not.
+// It may select gears (SelectGear) as a driver's lever would.
 class VehicleController
 {
 public:
     virtual ~VehicleController() = default;
-    virtual void Drive(const Vehicle& vehicle, const PhysicsWorld& world, float dt, VehicleInput& input) = 0;
+    virtual void Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, VehicleInput& input) = 0;
 };
 
 // Wheeled vehicle simulated on top of a Jolt chassis body. Jolt integrates

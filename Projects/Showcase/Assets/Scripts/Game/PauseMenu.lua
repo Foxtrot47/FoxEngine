@@ -125,6 +125,9 @@ function PauseMenu:draw_menu()
             if ai_changed then
                 for _, car in ipairs(cars) do car.ai_driver = ai end
             end
+            if ai then
+                self:draw_ai_mistakes(cars)
+            end
             local line, line_changed = fox.ui.checkbox("Racing line", cars[1].line_assist)
             if line_changed then
                 for _, car in ipairs(cars) do car.line_assist = line end
@@ -143,6 +146,20 @@ function PauseMenu:draw_menu()
         end
     end
     fox.ui.end_window()
+end
+
+-- Buttons that make every AI-driven car err at its next corner.
+function PauseMenu:draw_ai_mistakes(cars)
+    fox.ui.text("Mistake at the next corner:")
+    for i, mistake in ipairs({ { "late_brake", "Late brake" }, { "wide", "Run wide" }, { "spin", "Spin" } }) do
+        if i > 1 then fox.ui.same_line() end
+        if fox.ui.button(mistake[2]) then
+            for _, actor in ipairs(cars) do
+                local car = actor.car
+                if car and car.ai_driving then car:ai_mistake(mistake[1], 1) end
+            end
+        end
+    end
 end
 
 function PauseMenu:draw_graphics_settings()

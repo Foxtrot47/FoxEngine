@@ -71,11 +71,13 @@ struct RacingLineOptions
 };
 
 // Share of the envelope a speed profile uses: cornering grip (lateral limit,
-// and the traction it leaves) and braking.
+// and the traction it leaves) and braking, overall and per main station.
 struct SpeedProfileScale
 {
     float grip = 1.0f;
     float braking = 1.0f;
+    std::vector<float> stationGrip;    // empty, or a multiplier per main station
+    std::vector<float> stationBraking; // empty, or a multiplier per main station
 };
 
 // Speed limit per station along `lateral` (one value per main station) under
