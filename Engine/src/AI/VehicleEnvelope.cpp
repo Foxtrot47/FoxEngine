@@ -181,11 +181,42 @@ bool MeasureStraight(const VehicleDesc& desc, VehicleEnvelope& out, std::string*
     return true;
 }
 
+// Tire-induced cornering drag along the velocity vector: each tire's lateral
+// force acts perpendicular to the tire heading, not the velocity, so its
+// projection against velocity retards the car by sum(|Fy| sin|alpha|) / m.
+float InducedCorneringDrag(const Vehicle& car, const PhysicsWorld::BodyState& state)
+{
+    const XMVECTOR vel = XMLoadFloat3(&state.linearVelocity);
+    const float vMag = XMVectorGetX(XMVector3Length(vel));
+    if (vMag < 1.0f)
+        return 0.0f;
+    const XMVECTOR vHat = XMVectorScale(vel, 1.0f / vMag);
+    const XMVECTOR rot = XMLoadFloat4(&state.rotation);
+    const XMVECTOR fwd = XMVector3Rotate(XMVectorSet(0, 0, 1, 0), rot);
+    const XMVECTOR right = XMVector3Rotate(XMVectorSet(1, 0, 0, 0), rot);
+    const VehicleTelemetry& tm = car.GetTelemetry();
+    float dragForce = 0.0f;
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    {
+        const WheelTelemetry& wt = tm.wheels[w];
+        if (!wt.contact || wt.load <= 0.0f)
+            continue;
+        const float cs = cosf(wt.steerAngle), sn = sinf(wt.steerAngle);
+        const XMVECTOR wLat = XMVectorSubtract(XMVectorScale(right, cs), XMVectorScale(fwd, sn));
+        const XMVECTOR n = XMLoadFloat3(&wt.contactNormal);
+        const XMVECTOR wl = XMVector3Normalize(XMVectorSubtract(wLat, XMVectorScale(n, XMVectorGetX(XMVector3Dot(wLat, n)))));
+        dragForce -= XMVectorGetX(XMVector3Dot(wl, vHat)) * wt.lateralForce;
+    }
+    return (std::max)(dragForce / car.GetDesc().chassis.mass, 0.0f);
+}
+
 // Peak steady cornering acceleration at a speed: the target lateral
 // acceleration ramps up while steering tracks the matching yaw rate, until
 // the car can no longer follow. Cornering drag can outrun the engine, so the
-// peak is reported with the speed it was reached at (atSpeed).
-float MeasureLateral(const VehicleDesc& desc, float speed, float& atSpeed, std::string* error, float loadFactor = 1.0f)
+// peak is reported with the speed it was reached at (atSpeed), along with the
+// tire-induced cornering drag measured at that peak.
+float MeasureLateral(const VehicleDesc& desc, float speed, float& atSpeed, std::string* error, float loadFactor = 1.0f,
+                     float* cornerDragOut = nullptr)
 {
     Rig rig;
     if (!rig.Init(desc, FlatFloor, 0.0f, 0.0f, nullptr, error))
@@ -210,7 +241,7 @@ float MeasureLateral(const VehicleDesc& desc, float speed, float& atSpeed, std::
     constexpr float k_filter = 0.4f;   // s
     float target = 0.6f * k_g;
     atSpeed = speed;
-    float integral = 0.0f, filtered = 0.0f, best = 0.0f, sinceGain = 0.0f;
+    float integral = 0.0f, filtered = 0.0f, filteredDrag = 0.0f, best = 0.0f, dragAtBest = 0.0f, sinceGain = 0.0f;
     for (float t = 0.0f; t < 30.0f && target < 4.0f * k_g; t += k_dt)
     {
         const float v = (std::max)(rig.Speed(), 1.0f);
@@ -230,9 +261,12 @@ float MeasureLateral(const VehicleDesc& desc, float speed, float& atSpeed, std::
         // The response lags the ramp; the car has reached its limit once its
         // lateral acceleration stops growing for a second.
         filtered += (rig.car.GetTelemetry().acceleration.x - filtered) * (k_dt / k_filter);
+        filteredDrag += (InducedCorneringDrag(rig.car, rig.world.GetBodyState(rig.car.GetBody())) - filteredDrag) *
+                        (k_dt / k_filter);
         if (fabsf(slip) < 0.15f && filtered > best + 0.05f)
         {
             best = filtered;
+            dragAtBest = filteredDrag;
             atSpeed = rig.Speed();
             sinceGain = 0.0f;
         }
@@ -241,6 +275,8 @@ float MeasureLateral(const VehicleDesc& desc, float speed, float& atSpeed, std::
         if (sinceGain > 1.0f || fabsf(slip) > 0.2f)
             break;
     }
+    if (cornerDragOut)
+        *cornerDragOut = best > 1.0f ? dragAtBest / best : 0.0f;
     return best;
 }
 
@@ -322,16 +358,24 @@ bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::
 
     // Lateral limit at a set of speeds, then on the grid.
     std::vector<std::pair<float, float>> samples;
+    float dragSum = 0.0f;
+    int dragCount = 0;
     for (float v : { 10.0f, 15.0f, 20.0f, 25.0f, 30.0f, 37.5f, 45.0f, 55.0f, 65.0f, 75.0f, 85.0f })
     {
         if (v > out.topSpeed - 3.0f)
             break;
-        float at = v;
-        const float a = MeasureLateral(desc, v, at, error);
+        float at = v, dragRatio = 0.0f;
+        const float a = MeasureLateral(desc, v, at, error, 1.0f, &dragRatio);
         if (a < 0.0f)
             return false;
         samples.push_back({ at, a });
+        if (at >= 20.0f && dragRatio > 0.0f)
+        {
+            dragSum += dragRatio;
+            ++dragCount;
+        }
     }
+    out.cornerDrag = dragCount > 0 ? std::clamp(dragSum / static_cast<float>(dragCount), 0.0f, 0.25f) : 0.0f;
     std::sort(samples.begin(), samples.end());
     if (samples.size() < 2)
         return error ? (*error = "too slow to measure cornering", false) : false;
@@ -506,6 +550,7 @@ bool SaveVehicleEnvelope(const std::string& path, const VehicleEnvelope& e, cons
     j["brake"] = e.brake;
     j["coast"] = e.coast;
     j["loadExponent"] = e.loadExponent;
+    j["cornerDrag"] = e.cornerDrag;
     j["footprint"] = { { "halfTrack", e.halfTrack }, { "tireHalfWidth", e.tireHalfWidth },
                        { "halfWidth", e.halfWidth }, { "length", e.length } };
     std::error_code ec;
@@ -545,6 +590,7 @@ bool LoadVehicleEnvelope(const std::string& path, const std::string& key, Vehicl
     const json& f = j["footprint"];
     e.topSpeed = j.value("topSpeed", 0.0f);
     e.loadExponent = j.value("loadExponent", 1.0f);
+    e.cornerDrag = j.value("cornerDrag", 0.0f);
     e.halfTrack = f.value("halfTrack", 0.8f);
     e.tireHalfWidth = f.value("tireHalfWidth", 0.15f);
     e.halfWidth = f.value("halfWidth", 1.0f);

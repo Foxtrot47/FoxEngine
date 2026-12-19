@@ -13,7 +13,7 @@ struct VehicleDesc;
 // driver (M80) only approaches it.
 struct VehicleEnvelope
 {
-    static constexpr int k_version = 3;
+    static constexpr int k_version = 4;
     static constexpr float k_speedStep = 2.5f; // m/s between curve samples
 
     // Per speed sample i (speed i * k_speedStep), flat ground, at 1 g of load:
@@ -25,6 +25,10 @@ struct VehicleEnvelope
     // Mechanical grip at a normal load of f g is MechanicalLateral() x f^loadExponent
     // (measured on the slowest skidpad with the car pressed down to 1.5 g).
     float loadExponent = 1.0f;
+    // Induced cornering drag per unit lateral acceleration at peak cornering
+    // (sum |Fy_i| sin|alpha_i| / (m ay), measured on the skidpads): at lateral
+    // utilization r = |ay|/cap, cornering drag is |ay| x r x cornerDrag.
+    float cornerDrag = 0.0f;
 
     // Footprint, from the definition (m).
     float halfTrack = 0.8f;     // centreline to a wheel centre

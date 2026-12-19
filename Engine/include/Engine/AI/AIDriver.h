@@ -15,8 +15,8 @@ struct RacingLineSet;
 struct DriverProfile
 {
     std::string line = "optimal"; // racing line followed (optimal, geometric, tight)
-    float grip = 0.98f;           // share of the car's cornering grip used (the line was planned at 1)
-    float braking = 0.95f;        // share of the car's braking its braking points are planned with
+    float grip = 1.0f;            // share of the car's cornering grip used (the line was planned at 1)
+    float braking = 1.0f;         // share of the car's braking its braking points are planned with
     float steerRate = 2.5f;       // steering speed, full lock per second
 };
 

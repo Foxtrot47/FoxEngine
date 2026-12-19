@@ -61,6 +61,7 @@ struct TrackStation
     DirectX::XMFLOAT3 up = { 0.0f, 1.0f, 0.0f };
     float s = 0.0f;
     float curvature = 0.0f; // 1/m of the centreline, > 0 turns right
+    float grip = 1.0f;      // road surface grip (probed across the legal band; 1 when unprobed)
     std::array<TrackSide, 2> sides; // TrackSideIndex
     const TrackSide& Side(TrackSideIndex i) const { return sides[static_cast<int>(i)]; }
 };

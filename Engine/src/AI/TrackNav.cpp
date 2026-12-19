@@ -437,11 +437,16 @@ public:
     }
 
     // Measures one side; false when there is no ground under the centreline.
-    bool ProbeSide(const TrackStation& st, float side, TrackSide& out) const
+    bool ProbeSide(const TrackStation& st, float side, TrackSide& out, float& gripSum, int& gripCount) const
     {
         const GroundSample centre = Sample(st, side, 0.0f, 0.0f);
         if (centre.ground == Ground::Void || centre.ground == Ground::Wall)
             return false;
+        if (centre.ground == Ground::Legal)
+        {
+            gripSum += m_surfaces.Get(centre.surface).grip;
+            ++gripCount;
+        }
         const float wallRay = WallDistance(st, side, centre.height);
         const float range = (std::min)(k_probeRange, wallRay);
         const auto drivable = [](Ground g) { return g == Ground::Legal || g == Ground::Kerb || g == Ground::Off; };
@@ -472,6 +477,11 @@ public:
                 break;
             }
             const GroundSample sample = Sample(st, side, next, reference);
+            if (phase == Phase::Legal && sample.ground == Ground::Legal)
+            {
+                gripSum += m_surfaces.Get(sample.surface).grip;
+                ++gripCount;
+            }
             if (phase == Phase::Legal && sample.ground != Ground::Legal)
             {
                 result.legal = Refine(st, side, n, next, reference, [](Ground g) { return g == Ground::Legal; });
@@ -546,10 +556,14 @@ int ProbePath(std::vector<TrackStation>& stations, bool closed, float spacing, c
     {
         TrackStation& st = stations[i];
         TrackSide left, right;
-        if (prober.ProbeSide(st, -1.0f, left) && prober.ProbeSide(st, 1.0f, right))
+        float gripSum = 0.0f;
+        int gripCount = 0;
+        if (prober.ProbeSide(st, -1.0f, left, gripSum, gripCount) &&
+            prober.ProbeSide(st, 1.0f, right, gripSum, gripCount))
         {
             st.sides[static_cast<int>(TrackSideIndex::Left)] = left;
             st.sides[static_cast<int>(TrackSideIndex::Right)] = right;
+            st.grip = gripCount > 0 ? gripSum / static_cast<float>(gripCount) : 1.0f;
             probed[i] = true;
         }
         else
@@ -726,6 +740,7 @@ TrackStation TrackPath::Sample(float s) const
     out.up = Store(XMVector3Normalize(XMVectorLerp(Load(a.up), Load(b.up), t)));
     out.s = s;
     out.curvature = Lerp(a.curvature, b.curvature, t);
+    out.grip = Lerp(a.grip, b.grip, t);
     for (int side = 0; side < 2; ++side)
         out.sides[side] = LerpSide(a.sides[side], b.sides[side], t);
     return out;

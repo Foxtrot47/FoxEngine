@@ -110,8 +110,8 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
     ApiDocs::Block& driverOptions = api.DocClass("fox.AIDriverOptions", "Options of fox.Vehicle.set_ai_driver.");
     driverOptions.fields = {
         { "line", "string?", "Racing line followed: \"optimal\" (default), \"geometric\" or \"tight\"." },
-        { "grip", "number?", "Share of the car's measured cornering grip used, 0.5..1.05 (default 0.98; the lines are planned at 1)." },
-        { "braking", "number?", "Share of the car's measured braking its braking points are planned with, 0.5..1 (default 0.95)." },
+        { "grip", "number?", "Share of the car's measured cornering grip used, 0.5..1.05 (default 1; the lines are planned at 1)." },
+        { "braking", "number?", "Share of the car's measured braking its braking points are planned with, 0.5..1 (default 1)." },
         { "steer_rate", "number?", "Steering speed in full locks per second, 0.5..10 (default 2.5)." },
     };
     ApiDocs::Block& driverState = api.DocClass("fox.AIDriverState", "What an AI driver is doing.");

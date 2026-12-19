@@ -22,6 +22,7 @@ constexpr float k_autoDownshiftHold = 0.16f; // s between rapid braking downshif
 constexpr float k_blipThrottle  = 0.82f; // throttle of the auto-blip that rev-matches a downshift
 constexpr float k_blipSeconds   = 0.055f;
 constexpr float k_shiftMarginRpm = 500.0f;
+constexpr float k_kickdownMarginRpm = 1000.0f; // rev margin below upshift for downshifts under braking or full throttle
 // Driver aids (combined-slip TC and per-substep ABS): TC trims throttle on
 // wheelspin, combined slip and excess rear lateral slip; ABS releases quickly
 // so unloaded wheels over bumps cannot lock, tapering slip when cornering.
@@ -361,10 +362,18 @@ void Vehicle::TryAutomaticShift(float drivelineRpm, float roadRpm)
 
 bool Vehicle::CanDownshift(float roadRpm) const
 {
-    if (m_gear <= 1 || roadRpm >= m_desc.gearbox.autoDownshiftRpm)
+    if (m_gear <= 1)
         return false;
+    const auto& gb = m_desc.gearbox;
     const float lowerRpm = roadRpm * GearRatio(m_gear - 1) / GearRatio(m_gear);
-    return lowerRpm < m_desc.gearbox.autoUpshiftRpm - k_shiftMarginRpm;
+    // Coasting and light throttle follow autoDownshiftRpm; under braking or
+    // full throttle (kickdown), drop a gear whenever the lower gear still
+    // leaves a clean margin below the upshift point so the car does not lug
+    // out of corners one gear too high.
+    if (roadRpm < gb.autoDownshiftRpm)
+        return lowerRpm < gb.autoUpshiftRpm - k_shiftMarginRpm;
+    const bool demanding = m_input.brake > 0.3f || m_input.throttle > 0.8f;
+    return demanding && lowerRpm < gb.autoUpshiftRpm - k_kickdownMarginRpm;
 }
 
 void Vehicle::ComputeSteering()

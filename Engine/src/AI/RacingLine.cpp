@@ -77,11 +77,13 @@ public:
         m_p.resize(m_count);
         m_r.resize(m_count);
         m_u.resize(m_count);
+        m_grip.resize(m_count);
         for (int i = 0; i < m_count; ++i)
         {
             m_p[i] = FromXM(st[i].position);
             m_r[i] = FromXM(st[i].right);
             m_u[i] = FromXM(st[i].up);
+            m_grip[i] = std::clamp(st[i].grip, 0.1f, 2.0f);
         }
         m_n.assign(m_count, 0.0f);
         m_kl.assign(m_count, 0.0f);
@@ -99,6 +101,7 @@ public:
         m_mechLat = e.MechanicalLateral();
         m_mechBrake = e.MechanicalBrake();
         m_tractionShare = e.TractionShare();
+        m_coast0 = e.Coast(0.0f);
 
         // Vertical curvature of the surface along the track, smoothed to the
         // suspension's scale (independent of the line: a lateral move on a
@@ -414,8 +417,9 @@ private:
     float LoadFactor(int i, float v) const { return std::clamp(m_upY[i] + v * v * m_kv[i] / k_g, 0.1f, 3.0f); }
     float LateralCap(int i, float v) const
     {
-        return (std::max)(m_scale.grip * (m_mechLat * powf(LoadFactor(i, v), m_envelope.loadExponent) +
-                                          (m_envelope.Lateral(v) - m_mechLat)), 0.5f);
+        return (std::max)(m_scale.grip * m_grip[i] *
+                          (m_mechLat * powf(LoadFactor(i, v), m_envelope.loadExponent) +
+                           (m_envelope.Lateral(v) - m_mechLat)), 0.5f);
     }
     // Share of the tires left for the longitudinal force after cornering.
     float Ellipse(int i, float v, float cap) const
@@ -424,14 +428,27 @@ private:
         const float r = (std::min)(fabsf(ay) / cap, 1.0f);
         return sqrtf(1.0f - r * r);
     }
+    // Induced cornering drag from tire slip angles along the direction of motion.
+    float CornerDrag(int i, float v, float cap) const
+    {
+        const float ay = fabsf(v * v * m_kc[i] + m_bank[i]);
+        const float r = (std::min)(ay / cap, 1.0f);
+        return ay * r * m_envelope.cornerDrag;
+    }
 
     float ForwardStep(int i) const
     {
         const int a = Wrap(i - 1, m_count);
         const float v0 = m_fwd[a];
         const float cap = LateralCap(a, v0);
-        const float tire = cap * Ellipse(a, v0, cap) * m_tractionShare;
-        const float accel = (std::min)(m_envelope.Accel(v0), tire) + m_along[a];
+        const float cornerDrag = CornerDrag(a, v0, cap);
+        const float aeroDrag = (std::max)(m_envelope.Coast(v0) - m_coast0, 0.0f);
+        // Lateral(v) was measured holding steady speed on the skidpad, so at
+        // r = 1 the car can still hold speed (tire net accel >= 0) unless the
+        // engine itself cannot overcome aero + cornering drag.
+        const float tire = (std::max)(cap * Ellipse(a, v0, cap) * m_tractionShare - aeroDrag - cornerDrag, 0.0f);
+        const float engine = m_envelope.Accel(v0) - cornerDrag;
+        const float accel = (std::min)(engine, tire) + m_along[a];
         const float v1 = sqrtf((std::max)(v0 * v0 + 2.0f * m_ds[a] * accel, k_minSpeed * k_minSpeed));
         return (std::min)(v1, m_vlat[i]);
     }
@@ -442,9 +459,12 @@ private:
         const float v1 = m_bwd[b];
         const float cap = LateralCap(b, v1);
         const float f = LoadFactor(b, v1);
-        const float brakeCap = (std::max)(m_scale.braking * (m_mechBrake * powf(f, m_envelope.loadExponent) +
-                                                             (m_envelope.Brake(v1) - m_mechBrake)), 0.5f);
-        const float decel = (std::max)(brakeCap * Ellipse(b, v1, cap) - m_along[b], 0.1f);
+        const float aeroDrag = (std::max)(m_envelope.Coast(v1) - m_coast0, 0.0f);
+        const float mechTire = (std::max)(m_mechBrake - m_coast0, 0.0f);
+        const float downforceTire = (std::max)(m_envelope.Brake(v1) - aeroDrag - m_mechBrake, 0.0f);
+        const float tireBrake = m_grip[b] * (mechTire * powf(f, m_envelope.loadExponent) + downforceTire);
+        const float brakeCap = (std::max)(m_scale.braking * (tireBrake + aeroDrag + m_coast0), 0.5f);
+        const float decel = (std::max)(brakeCap * Ellipse(b, v1, cap) + CornerDrag(b, v1, cap) - m_along[b], 0.1f);
         const float v0 = sqrtf(v1 * v1 + 2.0f * m_ds[i] * decel);
         return (std::min)(v0, m_vlat[i]);
     }
@@ -459,11 +479,11 @@ private:
     SpeedProfileScale m_scale;
     int m_count = 0;
     std::vector<V3> m_p, m_r, m_u;
-    std::vector<float> m_n, m_kl, m_kc, m_kv, m_bank, m_along, m_upY, m_ds, m_vlat, m_fwd, m_bwd;
+    std::vector<float> m_grip, m_n, m_kl, m_kc, m_kv, m_bank, m_along, m_upY, m_ds, m_vlat, m_fwd, m_bwd;
     std::vector<double> m_seg, m_pen;
     std::vector<Entry> m_journal;
     double m_time = 0.0, m_trialTime = 0.0, m_penalty = 0.0, m_trialPenalty = 0.0;
-    float m_mechLat = 0.0f, m_mechBrake = 0.0f, m_tractionShare = 0.5f;
+    float m_mechLat = 0.0f, m_mechBrake = 0.0f, m_tractionShare = 0.5f, m_coast0 = 0.0f;
 };
 
 // --- Line shape: cubic B-spline over control offsets --------------------------
@@ -1097,6 +1117,7 @@ std::string RacingLineKey(const TrackPath& main, const SurfaceTable& surfaces, c
         hash = FnvValue(s.position, hash);
         hash = FnvValue(s.right, hash);
         hash = FnvValue(s.up, hash);
+        hash = FnvValue(s.grip, hash);
         for (const TrackSide& side : s.sides)
         {
             hash = FnvValue(side.legal, hash);

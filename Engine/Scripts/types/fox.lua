@@ -925,8 +925,8 @@ fox.lighting = {}
 ---Options of fox.Vehicle.set_ai_driver.
 ---@class fox.AIDriverOptions
 ---@field line string? Racing line followed: "optimal" (default), "geometric" or "tight".
----@field grip number? Share of the car's measured cornering grip used, 0.5..1.05 (default 0.98; the lines are planned at 1).
----@field braking number? Share of the car's measured braking its braking points are planned with, 0.5..1 (default 0.95).
+---@field grip number? Share of the car's measured cornering grip used, 0.5..1.05 (default 1; the lines are planned at 1).
+---@field braking number? Share of the car's measured braking its braking points are planned with, 0.5..1 (default 1).
 ---@field steer_rate number? Steering speed in full locks per second, 0.5..10 (default 2.5).
 
 ---What an AI driver is doing.
