@@ -406,6 +406,62 @@ void TestContactBeginsOncePerPair()
     Require(recorder.contacts.size() == 2, "separating and landing again reports a new contact");
     world.RemoveStepListener(&recorder);
 }
+
+// Disconnected quads sharing edge positions (UV/normal splits on kerbs) must
+// weld so a fast convex hull sliding across the seams takes no ghost impulse.
+void TestConvexSlideOverUnweldedSeams()
+{
+    std::vector<XMFLOAT3> vertices;
+    std::vector<uint32_t> indices;
+    constexpr int k_strips = 60;
+    constexpr float k_step = 0.66f;
+    for (int i = 0; i < k_strips; ++i)
+    {
+        const float z0 = i * k_step;
+        const float z1 = (i + 1) * k_step;
+        const uint32_t base = static_cast<uint32_t>(vertices.size());
+        vertices.push_back({ -2.0f, 0.0f, z0 });
+        vertices.push_back({  2.0f, 0.0f, z0 });
+        vertices.push_back({  2.0f, 0.0f, z1 });
+        vertices.push_back({ -2.0f, 0.0f, z1 });
+        indices.insert(indices.end(), { base, base + 3, base + 2, base, base + 2, base + 1 });
+    }
+    auto collider = SE::PhysicsWorld::BuildStaticMeshCollider(vertices, indices);
+    Require(collider != nullptr, "unwelded strip collider builds");
+
+    SE::PhysicsWorld world;
+    world.AddStaticMesh(collider, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, 0.0f);
+
+    SE::TransformComponent t;
+    SE::RigidBodyComponent rb;
+    rb.mass = 1000.0f;
+    rb.friction = 0.0f;
+    rb.restitution = 0.0f;
+    t.position = { 0.0f, 0.0f, 2.0f };
+    rb.velocity = { 0.0f, 0.0f, 0.0f };
+    SE::PhysicsWorld::ConvexBodyDesc hull;
+    hull.hullPoints = {
+        { -0.5f, 0.0f, -1.0f }, { 0.5f, 0.0f, -1.0f }, { 0.5f, 0.0f, 1.0f }, { -0.5f, 0.0f, 1.0f },
+        { -0.5f, 0.4f, -1.0f }, { 0.5f, 0.4f, -1.0f }, { 0.5f, 0.4f, 1.0f }, { -0.5f, 0.4f, 1.0f },
+    };
+    hull.centerOfMass = { 0.0f, 0.2f, 0.0f };
+    hull.inertia = { 400.0f, 400.0f, 200.0f };
+    hull.linearDamping = 0.0f;
+    hull.angularDamping = 0.0f;
+    Require(world.AddConvexBody(&t, &rb, hull) != SE::k_invalidBody, "convex sled added");
+
+    Simulate(world, 0.25f);
+    rb.velocity = { 0.0f, 0.0f, 45.0f };
+    float maxAbsVy = 0.0f;
+    for (int step = 0; step < 72; ++step)
+    {
+        world.Step(1.0f / 120.0f);
+        maxAbsVy = (std::max)(maxAbsVy, std::fabs(rb.velocity.y));
+    }
+    Require(t.position.z > 25.0f, "sled crossed ~40 unwelded seams");
+    Require(rb.velocity.z > 44.0f, "no ghost-edge braking impulse across seams");
+    Require(maxAbsVy < 0.2f, "no ghost-edge vertical jolt across seams");
+}
 }
 
 int main()
@@ -422,6 +478,7 @@ int main()
     TestKinematicTeleport();
     TestKinematicPlatformCarriesSphere();
     TestContactBeginsOncePerPair();
-    std::puts("PhysicsWorldTests: all twelve groups passed");
+    TestConvexSlideOverUnweldedSeams();
+    std::puts("PhysicsWorldTests: all thirteen groups passed");
     return 0;
 }

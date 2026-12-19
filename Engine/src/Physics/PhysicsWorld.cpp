@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace SE {
@@ -562,6 +563,7 @@ BodyHandle PhysicsWorld::AddConvexBody(TransformComponent* t, RigidBodyComponent
     JPH::BodyCreationSettings bcs(shape.Get(), ToJolt(t->position), EulerDegToQuat(t->eulerDeg),
                                   JPH::EMotionType::Dynamic, Layers::Dynamic);
     bcs.mMotionQuality  = JPH::EMotionQuality::LinearCast;
+    bcs.mEnhancedInternalEdgeRemoval = true;
     bcs.mAllowSleeping  = desc.allowSleeping;
     bcs.mLinearDamping  = desc.linearDamping;
     bcs.mAngularDamping = desc.angularDamping;
@@ -584,14 +586,45 @@ std::shared_ptr<const StaticMeshCollider> PhysicsWorld::BuildStaticMeshCollider(
         return nullptr;
     }
     auto collider = std::make_shared<StaticMeshCollider>(); // registers Jolt first
+    // Weld coincident vertices (0.1 mm grid) so UV/normal splits and submesh
+    // seams share indices and Jolt's active-edge pass does not flag internal
+    // triangle seams as boundary edges.
+    struct WeldKey
+    {
+        int64_t x, y, z;
+        bool operator==(const WeldKey& o) const { return x == o.x && y == o.y && z == o.z; }
+    };
+    struct WeldHash
+    {
+        size_t operator()(const WeldKey& k) const noexcept
+        {
+            size_t h = static_cast<size_t>(k.x) * 73856093u;
+            h ^= static_cast<size_t>(k.y) * 19349663u;
+            h ^= static_cast<size_t>(k.z) * 83492791u;
+            return h;
+        }
+    };
     JPH::VertexList joltVertices;
     joltVertices.reserve(vertices.size());
-    for (const XMFLOAT3& v : vertices)
-        joltVertices.push_back(JPH::Float3(v.x, v.y, v.z));
+    std::vector<uint32_t> remap(vertices.size());
+    std::unordered_map<WeldKey, uint32_t, WeldHash> welded;
+    welded.reserve(vertices.size());
+    constexpr float k_weldScale = 10000.0f; // 0.1 mm
+    for (size_t i = 0; i < vertices.size(); ++i)
+    {
+        const XMFLOAT3& v = vertices[i];
+        const WeldKey key { static_cast<int64_t>(std::llround(v.x * k_weldScale)),
+                            static_cast<int64_t>(std::llround(v.y * k_weldScale)),
+                            static_cast<int64_t>(std::llround(v.z * k_weldScale)) };
+        const auto [it, inserted] = welded.emplace(key, static_cast<uint32_t>(joltVertices.size()));
+        if (inserted)
+            joltVertices.push_back(JPH::Float3(v.x, v.y, v.z));
+        remap[i] = it->second;
+    }
     JPH::IndexedTriangleList triangles;
     triangles.reserve(indices.size() / 3);
     for (size_t i = 0; i + 2 < indices.size(); i += 3)
-        triangles.push_back(JPH::IndexedTriangle(indices[i], indices[i + 1], indices[i + 2], 0,
+        triangles.push_back(JPH::IndexedTriangle(remap[indices[i]], remap[indices[i + 1]], remap[indices[i + 2]], 0,
                                                  triangleSurfaces.empty() ? 0u : triangleSurfaces[i / 3]));
     if (triangles.empty())
     {
