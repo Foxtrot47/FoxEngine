@@ -1,11 +1,11 @@
 {
   "format": "FoxAero",
   "version": 1,
-  "source": "992GT3R-24.hdv; RWSetting 5 (11.3), FWSetting 0 (0), WaterRadiator 0 (Open), OilRadiator 0 (Open), BrakeDuct 0 (Open), BrakeDuctRear 0 (Open)",
+  "source": "992GT3R-24.hdv; RWSetting 4 (10.3), FWSetting 0 (0), WaterRadiator 0 (Open), OilRadiator 0 (Open), BrakeDuct 0 (Open), BrakeDuctRear 0 (Open)",
   "airDensity": 1.225,
   "staticRideHeight": [
     0.05,
-    0.066
+    0.07
   ],
   "frontAxleZ": 1.25888,
   "rearAxleZ": -1.25888,
@@ -170,11 +170,11 @@
   "rearWing": {
     "center": [
       0.0,
-      1.133,
+      1.137,
       -2.18888
     ],
-    "drag": 0.311978994,
-    "lift": -1.16122445,
+    "drag": 0.293642834,
+    "lift": -1.11007645,
     "rakeDrag": {
       "noseDown": [
         0.0,
@@ -235,7 +235,7 @@
   "body": {
     "center": [
       0.0,
-      0.496,
+      0.5,
       -0.05888
     ],
     "drag": 0.9378,
@@ -298,7 +298,7 @@
   "diffuser": {
     "center": [
       0.0,
-      0.066,
+      0.07,
       -1.25888
     ],
     "lift": -0.024,
