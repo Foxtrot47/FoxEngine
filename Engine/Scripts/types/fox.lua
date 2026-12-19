@@ -922,6 +922,25 @@ fox.graphics = {}
 ---@field sky_turbidity number Atmospheric haze multiplier for procedural sky (0.2..5.0).
 fox.lighting = {}
 
+---Options of fox.Vehicle.set_ai_driver.
+---@class fox.AIDriverOptions
+---@field line string? Racing line followed: "optimal" (default), "geometric" or "tight".
+---@field grip number? Share of the car's measured cornering grip used, 0.5..1.05 (default 0.98; the lines are planned at 1).
+---@field braking number? Share of the car's measured braking its braking points are planned with, 0.5..1 (default 0.95).
+---@field steer_rate number? Steering speed in full locks per second, 0.5..10 (default 2.5).
+
+---What an AI driver is doing.
+---@class fox.AIDriverState
+---@field status string "waiting" (for the car's racing lines, on the brakes), "driving" or "stuck" (stopped or on its side for too long: out, no recovery).
+---@field s number Metres along the track from the start/finish line.
+---@field lateral number Metres right of the centreline.
+---@field line_error number Metres right of its racing line.
+---@field target_speed number m/s it aims for.
+---@field laps integer Timed laps completed (the first crossing of the start line starts timing).
+---@field lap_time number Seconds into the current timed lap (0 before timing starts).
+---@field last_lap number Seconds of the last timed lap (0 before one).
+---@field best_lap number Seconds of the best timed lap (0 before one).
+
 ---A wheeled vehicle spawned at runtime (meshes load asynchronously; `ready`
 ---turns true once it can be driven). Vehicles are not saved with the level
 ---and are removed by the next scene load.
@@ -949,6 +968,7 @@ fox.lighting = {}
 ---@field line_assist boolean Driving line assist: arrows on the ground along the car's optimal racing line ahead of it, green to accelerate, yellow to hold the corner's speed, red to brake (default false). Needs a level with an AI track; the arrows appear once its lines are planned (they start when the car spawns) and follow the first vehicle that has it on.
 ---@field headlights boolean True while the car's headlights are on: their beams (spot lights) and lamp glow, and the tail lights at idle brightness (defaults to true when the vehicle definition has headlights or lamps). Brake lights follow the brake pedal either way.
 ---@field steering_wheel number Visual steering wheel turn in -1..1 (+ = right/clockwise). Updated by set_input, or set directly by the car script.
+---@field ai_driving boolean True while an AI driver drives the car (set_ai_driver).
 fox.Vehicle = {}
 
 ---Driver controls for the next physics step: pedals 0..1, steer -1..1
@@ -959,6 +979,24 @@ fox.Vehicle = {}
 ---@param handbrake? number
 ---@return nil
 function fox.Vehicle:set_input(throttle, brake, steer, handbrake) end
+
+---Hands the car to an AI driver that follows its racing line on the level's
+---AI track, through the same controls as set_input (which it overrides) and
+---the same physics. It waits on the brakes until the car's lines are planned.
+---Calling it again changes the driver's options and keeps its lap times.
+---Raises when the level has no AI track.
+---@param options? fox.AIDriverOptions
+---@return nil
+function fox.Vehicle:set_ai_driver(options) end
+
+---Takes the car back from its AI driver: set_input drives it again (the
+---controls are released).
+---@return nil
+function fox.Vehicle:clear_ai_driver() end
+
+---The AI driver's state, or nil when none drives the car.
+---@return fox.AIDriverState?
+function fox.Vehicle:ai_state() end
 
 ---Ground surface under a wheel's tread centre (1 front left, 2 front right,
 ---3 rear left, 4 rear right): its name in the level's surface table, ""
