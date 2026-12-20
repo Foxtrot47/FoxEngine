@@ -50,6 +50,8 @@ local CarSpawn = fox.actor {
           tooltip = "Arrows on the ground along the car's optimal racing line: green full throttle, yellow partial throttle, red brake (toggle in the pause menu)." },
         { name = "ai_driver", type = "boolean", default = false,
           tooltip = "An AI driver drives the car round its racing line (on a level with an AI track; toggle in the pause menu). The drive actions are ignored meanwhile." },
+        { name = "own_camera", type = "boolean", default = true,
+          tooltip = "Whether this car owns the game camera and HUD (disable on extra AI grid cars; press Tab in Play mode to cycle cars)." },
         { name = "steering_assist", type = "boolean", default = false,
           tooltip = "Reduce steering lock above 43 km/h, so a thumbstick or keys cannot overload the front tires (toggle in the pause menu)." },
     },
@@ -213,7 +215,7 @@ function CarSpawn:on_update(dt)
     local car = self.car
     if car and car.ready then
         -- Applied while paused too, so the pause menu toggles show at once.
-        car.line_assist = self.line_assist
+        car.line_assist = self.own_camera and self.line_assist
         local ai = self.ai_driver and fox.track.available
         if ai and not car.ai_driving then
             car:set_ai_driver()
@@ -224,6 +226,35 @@ function CarSpawn:on_update(dt)
     end
     if not car or not car.ready or dt <= 0 then
         return
+    end
+    if not self.own_camera then
+        car.onboard_sound = false
+        if not self.lights_manual then
+            car.headlights = fox.lighting.sun_elevation < k_headlights_sun_elevation
+        end
+        return
+    end
+    if self._camera_switched_this_frame then
+        self._camera_switched_this_frame = false
+    elseif fox.input.key_pressed("Tab") then
+        local spawns = fox.world.actors("Assets/Scripts/Actors/CarSpawn.lua")
+        if #spawns > 1 then
+            for i, actor in ipairs(spawns) do
+                if actor == self then
+                    local next_actor = spawns[i % #spawns + 1]
+                    self.own_camera = false
+                    car.onboard_sound = false
+                    next_actor.own_camera = true
+                    next_actor._camera_switched_this_frame = true
+                    next_actor.camera_dir = nil
+                    next_actor.camera_up = nil
+                    next_actor.camera_pitch = nil
+                    next_actor.camera_spot = nil
+                    break
+                end
+            end
+            return
+        end
     end
     if car.ai_driving then
         if not self.lights_manual then
@@ -331,7 +362,7 @@ end
 -- that this frame renders (on_update runs before the scene steps physics).
 function CarSpawn:on_late_update(dt)
     local car = self.car
-    if not car or not car.ready or dt <= 0 then
+    if not self.own_camera or not car or not car.ready or dt <= 0 then
         return
     end
     self:update_camera(dt, car)
@@ -422,6 +453,9 @@ function CarSpawn:update_chase_camera(dt, car)
 end
 
 function CarSpawn:on_gui()
+    if not self.own_camera then
+        return
+    end
     local car = self.car
     local width, height = fox.ui.screen_size()
     if not car or not car.ready then
@@ -429,8 +463,12 @@ function CarSpawn:on_gui()
         return
     end
     CarSpawn.draw_dashboard(car, width, height, self.steering_assist)
-    fox.ui.draw_text(24, 24, "Camera: " .. k_cameraModes[self.camera_mode].label .. "  (C to switch)",
-                     fox.ui.rgba(1, 1, 1, 0.85))
+    local multi = #fox.world.actors("Assets/Scripts/Actors/CarSpawn.lua") > 1
+    local cam_text = "Camera: " .. k_cameraModes[self.camera_mode].label .. "  (C to switch)"
+    if multi then
+        cam_text = cam_text .. "   |   " .. (self.entity and self.entity.name or tostring(car)) .. "  (Tab to switch car)"
+    end
+    fox.ui.draw_text(24, 24, cam_text, fox.ui.rgba(1, 1, 1, 0.85))
     local ai = car:ai_state()
     if ai then
         fox.ui.draw_text(24, 48, CarSpawn.ai_label(ai), fox.ui.rgba(1, 1, 1, 0.85))
@@ -456,9 +494,14 @@ function CarSpawn.ai_label(ai)
         text = text .. "   last " .. CarSpawn.format_lap(ai.last_lap) .. "   best " .. CarSpawn.format_lap(ai.best_lap)
     end
     if ai.status == "recovering" then
-        text = text .. "   recovering"
+        text = text .. "   recovering" .. (ai.traffic == "yielding" and ", waiting for traffic" or "")
     elseif ai.mistake then
         text = text .. "   " .. ai.mistake .. (ai.mistake_corner > 0 and (" at T" .. ai.mistake_corner) or "")
+    end
+    if ai.traffic == "following" and ai.gap then
+        text = text .. string.format("   following %.0f m", ai.gap)
+    elseif ai.traffic == "passing" or ai.traffic == "alongside" then
+        text = text .. "   " .. ai.traffic
     end
     return text
 end

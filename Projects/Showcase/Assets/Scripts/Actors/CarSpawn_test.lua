@@ -146,3 +146,12 @@ test.case("ai_label shows a planned mistake and a recovery", function()
                                        mistake_corner = 0 }),
                    "AI driver: lap 1  0:04.000   recovering")
 end)
+
+test.case("ai_label shows what traffic makes the driver do", function()
+    test.expect_eq(CarSpawn.ai_label({ status = "driving", laps = 0, lap_time = 4, last_lap = 0, best_lap = 0,
+                                       mistake_corner = 0, traffic = "following", gap = 12.4 }),
+                   "AI driver: lap 1  0:04.000   following 12 m")
+    test.expect_eq(CarSpawn.ai_label({ status = "recovering", laps = 0, lap_time = 4, last_lap = 0, best_lap = 0,
+                                       mistake_corner = 0, traffic = "yielding" }),
+                   "AI driver: lap 1  0:04.000   recovering, waiting for traffic")
+end)

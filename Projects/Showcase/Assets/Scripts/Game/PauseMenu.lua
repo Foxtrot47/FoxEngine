@@ -115,33 +115,44 @@ function PauseMenu:draw_menu()
 
         local cars = fox.world.actors("Assets/Scripts/Actors/CarSpawn.lua")
         if #cars > 0 then
-            fox.ui.spacing()
-            fox.ui.separator_text("Driving")
-            local assist, assist_changed = fox.ui.checkbox("Steering assist", cars[1].steering_assist)
-            if assist_changed then
-                for _, car in ipairs(cars) do car.steering_assist = assist end
-            end
-            local first_car = cars[1].car
-            if first_car and first_car.ready then
-                local tc, tc_changed = fox.ui.slider_int("Traction control", first_car.traction_control_level, 0, 10)
-                if tc_changed then
-                    for _, actor in ipairs(cars) do
-                        if actor.car and actor.car.ready then
-                            actor.car.traction_control_level = tc
-                        end
-                    end
+            local active = cars[1]
+            for _, actor in ipairs(cars) do
+                if actor.own_camera then
+                    active = actor
+                    break
                 end
             end
-            local ai, ai_changed = fox.ui.checkbox("AI driver", cars[1].ai_driver)
-            if ai_changed then
-                for _, car in ipairs(cars) do car.ai_driver = ai end
+
+            fox.ui.spacing()
+            fox.ui.separator_text("Driving")
+            local assist, assist_changed = fox.ui.checkbox("Steering assist", active.steering_assist)
+            if assist_changed then
+                active.steering_assist = assist
             end
-            if ai then
+            local active_car = active.car
+            if active_car and active_car.ready then
+                local tc, tc_changed = fox.ui.slider_int("Traction control", active_car.traction_control_level, 0, 10)
+                if tc_changed then
+                    active_car.traction_control_level = tc
+                end
+            end
+            local ai, ai_changed = fox.ui.checkbox("AI driver", active.ai_driver)
+            if ai_changed then
+                active.ai_driver = ai
+            end
+            local any_ai = false
+            for _, actor in ipairs(cars) do
+                if actor.ai_driver then
+                    any_ai = true
+                    break
+                end
+            end
+            if any_ai then
                 self:draw_ai_mistakes(cars)
             end
-            local line, line_changed = fox.ui.checkbox("Racing line", cars[1].line_assist)
+            local line, line_changed = fox.ui.checkbox("Racing line", active.line_assist)
             if line_changed then
-                for _, car in ipairs(cars) do car.line_assist = line end
+                active.line_assist = line
             end
         end
 
