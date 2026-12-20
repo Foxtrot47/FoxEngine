@@ -121,10 +121,13 @@ void ReadDriverOptions(const sol::object& options, DriverProfile& profile)
                 const std::string kindName = kind.get_type() == sol::type::string ? kind.as<std::string>() : std::string();
                 const DriverMistake mistake = DriverMistakeFromName(kindName);
                 if (mistake == DriverMistake::None)
-                    Raise("%s: unknown mistake '%s' (late_brake, wide, spin)", api, kindName.c_str());
+                    Raise("%s: unknown mistake '%s' (early_brake, missed_apex, hesitant_exit, late_brake, wide, over_trail_brake, lift_off, power_oversteer, off_line)",
+                          api, kindName.c_str());
                 profile.mistakes[static_cast<size_t>(mistake)] = true;
             }
         }
+        else if (name == "traction_control")
+            profile.tractionControl = static_cast<int>(std::lround(number(0.0, static_cast<double>(Vehicle::k_maxTcLevel))));
         else if (name == "seed")
             profile.seed = static_cast<uint32_t>(number(0.0, 4294967295.0));
         else
@@ -156,7 +159,8 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         { "smoothness", "number?", "0 aggressive (snappy steering and pedals) .. 1 smooth (slow, progressive inputs); default 0.5." },
         { "consistency", "number?", "1 (default) drives every lap the same; lower gives up a random share of grip and braking per corner and lap (about 4% at 0)." },
         { "mistake_rate", "number?", "Mistakes per lap on average at random corners, 0..20 (default 0)." },
-        { "mistakes", "string[]?", "Kinds made at random: \"late_brake\", \"wide\", \"spin\" (default all)." },
+        { "mistakes", "string[]?", "Kinds made at random when mistake_rate > 0: \"early_brake\", \"missed_apex\", \"hesitant_exit\", \"late_brake\", \"wide\", \"over_trail_brake\", \"lift_off\", \"power_oversteer\", \"off_line\" (default all)." },
+        { "traction_control", "integer?", "GT3 traction control level applied to the car, 0..10 (0 off, higher = safer/slower exits; omit to keep the car's level)." },
         { "seed", "integer?", "Random sequence for consistency and mistakes (default: a fresh one per driver)." },
     };
     ApiDocs::Block& driverCorners = api.DocClass("fox.AIDriverCorners", "Share of the cornering grip an AI driver uses per corner type (fox.track corner types).");
@@ -178,7 +182,7 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         { "lap_time", "number", "Seconds into the current timed lap (0 before timing starts)." },
         { "last_lap", "number", "Seconds of the last timed lap (0 before one)." },
         { "best_lap", "number", "Seconds of the best timed lap (0 before one)." },
-        { "mistake", "string?", "Mistake queued or under way (\"late_brake\", \"wide\", \"spin\"), nil without one." },
+        { "mistake", "string?", "Mistake queued or under way (\"early_brake\", \"missed_apex\", \"hesitant_exit\", \"late_brake\", \"wide\", \"over_trail_brake\", \"lift_off\", \"power_oversteer\", \"off_line\"), nil without one." },
         { "mistake_corner", "integer", "Number of the corner it is planned at (0 until one is chosen)." },
         { "mistakes", "integer", "Mistakes made so far." },
         { "recovery", "string?", "While recovering: \"stopping\" (both feet in), \"forward\" (turning toward its line) or \"reverse\" (backing up); nil otherwise." },
@@ -277,13 +281,25 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             [&ctx](const ScriptVehicle& self, bool value) {
                 RequireVehicle(ctx, self, "fox.Vehicle.automatic").vehicle->SetAutomatic(value);
             })
-        .Property("traction_control", "boolean", "Traction control (on by default).",
+        .Property("traction_control", "boolean", "Traction control on/off (on by default; true restores the last non-zero level).",
             [&ctx](const ScriptVehicle& self) {
                 return RequireVehicle(ctx, self, "fox.Vehicle.traction_control")
                     .vehicle->IsTractionControlEnabled();
             },
             [&ctx](const ScriptVehicle& self, bool value) {
                 RequireVehicle(ctx, self, "fox.Vehicle.traction_control").vehicle->SetTractionControl(value);
+            })
+        .Property("traction_control_level", "integer",
+            "GT3 traction control level, 0..10 (0 off, 1 minimal race slip control,\n"
+            "5 default balanced, 10 maximum wet/beginner intervention at the cost of exit speed).",
+            [&ctx](const ScriptVehicle& self) {
+                return static_cast<lua_Integer>(RequireVehicle(ctx, self, "fox.Vehicle.traction_control_level")
+                                                    .vehicle->GetTractionControlLevel());
+            },
+            [&ctx](const ScriptVehicle& self, lua_Integer value) {
+                RequireVehicle(ctx, self, "fox.Vehicle.traction_control_level")
+                    .vehicle->SetTractionControlLevel(static_cast<int>(
+                        std::clamp<lua_Integer>(value, 0, Vehicle::k_maxTcLevel)));
             })
         .Property("abs", "boolean", "Anti-lock brakes (on by default).",
             [&ctx](const ScriptVehicle& self) {
@@ -410,22 +426,27 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                     result["recovery"] = DriverRecoveryName(state.recovery);
                 return result;
             })
-        .Method("ai_mistake", "(kind: string, severity?: number) -> boolean",
-            "Makes the AI driver err at the next corner where it still can: \"late_brake\"\n"
-            "(misses the braking point), \"wide\" (overcooks the corner and runs wide) or\n"
-            "\"spin\" (too much brake and lock mid-corner, the rear is not caught);\n"
+        .Method("ai_mistake", "(kind: string, severity?: number, corner?: integer) -> boolean",
+            "Queues a driver mistake from script at `corner` (1-based fox.track corner\n"
+            "number) or at the very next upcoming corner when omitted/0:\n"
+            "Time-loss (clean): \"early_brake\", \"missed_apex\", \"hesitant_exit\";\n"
+            "Limit-handling: \"late_brake\", \"wide\", \"over_trail_brake\", \"lift_off\",\n"
+            "\"power_oversteer\" (gated by TC), \"off_line\" (kerb/verge);\n"
             "severity 0..1 (default 0.5); \"none\" cancels one not yet begun. Physics\n"
             "decides the outcome. Returns false while a mistake is under way. Raises\n"
             "when no AI driver drives the car.",
-            [&ctx](const ScriptVehicle& self, const std::string& kind, sol::optional<double> severity) {
+            [&ctx](const ScriptVehicle& self, const std::string& kind, sol::optional<double> severity,
+                   sol::optional<lua_Integer> corner) {
                 SceneRuntime::VehicleInstance& instance = RequireVehicle(ctx, self, "fox.Vehicle.ai_mistake");
                 if (!instance.driver)
                     Raise("fox.Vehicle.ai_mistake: no AI driver drives the car (set_ai_driver)");
                 const DriverMistake mistake = DriverMistakeFromName(kind);
                 if (mistake == DriverMistake::None && kind != "none")
-                    Raise("fox.Vehicle.ai_mistake: unknown mistake '%s' (late_brake, wide, spin, none)", kind.c_str());
+                    Raise("fox.Vehicle.ai_mistake: unknown mistake '%s' (early_brake, missed_apex, hesitant_exit, late_brake, wide, over_trail_brake, lift_off, power_oversteer, off_line, none)",
+                          kind.c_str());
+                const int targetCorner = static_cast<int>(std::clamp<lua_Integer>(corner.value_or(0), 0, 999));
                 return instance.driver->QueueMistake(
-                    mistake, static_cast<float>(ClampValue(severity.value_or(0.5), 0.0, 1.0, "severity")));
+                    mistake, static_cast<float>(ClampValue(severity.value_or(0.5), 0.0, 1.0, "severity")), targetCorner);
             })
         .Method("wheel_surface", "(wheel: integer) -> string",
             "Ground surface under a wheel's tread centre (1 front left, 2 front right,\n"

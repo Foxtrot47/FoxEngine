@@ -1127,6 +1127,64 @@ void TestCornerExitTcPreventsSpin()
     Require(betaOff > 20.0f, "TC off spins the rear under full corner-exit throttle");
 }
 
+// GT3 traction control levels 0..10 trade safety against exit speed: higher
+// levels keep sideslip tighter but hold back corner-exit acceleration.
+void TestTractionControlLevels()
+{
+    struct ExitMetric { float maxBetaDeg; float endKmh; };
+    auto runExit = [](int tcLevel, float steer, float settleSeconds, float unwindSeconds) {
+        TestTrack track;
+        track.car.SetTractionControlLevel(tcLevel);
+        Require(track.car.GetTractionControlLevel() == tcLevel, "TC level stored");
+        Require(track.car.IsTractionControlEnabled() == (tcLevel > 0), "TC enabled matches level > 0");
+        track.Run(1.0f, {});
+        SE::VehicleInput input;
+        input.throttle = 1.0f;
+        track.car.SetInput(input);
+        for (float t = 0.0f; track.SpeedKmh() < 80.0f && t < 15.0f; t += k_dt)
+            track.world.Step(k_dt);
+        for (float t = 0.0f; t < settleSeconds; t += k_dt)
+        {
+            input.steer = steer * (std::min)(t / 0.5f, 1.0f);
+            input.throttle = HoldSpeed(track.SpeedKmh(), 80.0f);
+            track.Run(k_dt, input);
+        }
+        float maxBetaDeg = 0.0f;
+        input.throttle = 1.0f;
+        for (float t = 0.0f; t < 2.5f; t += k_dt)
+        {
+            input.steer = steer * (std::max)(1.0f - t / unwindSeconds, 0.0f);
+            track.Run(k_dt, input);
+            const auto state = track.world.GetBodyState(track.car.GetBody());
+            const XMVECTOR v = XMVector3InverseRotate(XMLoadFloat3(&state.linearVelocity),
+                                                      XMLoadFloat4(&state.rotation));
+            const float beta = std::fabs(atan2f(XMVectorGetX(v), (std::max)(std::fabs(XMVectorGetZ(v)), 0.5f))) * 57.2958f;
+            maxBetaDeg = (std::max)(maxBetaDeg, beta);
+        }
+        return ExitMetric { maxBetaDeg, track.SpeedKmh() };
+    };
+
+    const ExitMetric tc0  = runExit(0, 0.25f, 2.0f, 2.2f);
+    const ExitMetric tc2  = runExit(2, 0.25f, 2.0f, 2.2f);
+    const ExitMetric tc5  = runExit(5, 0.25f, 2.0f, 2.2f);
+    const ExitMetric tc10 = runExit(10, 0.25f, 2.0f, 2.2f);
+    std::printf("  abusive exit (steer 0.25): TC0 beta %.1f deg -> %.1f km/h | TC2 %.1f deg -> %.1f km/h | "
+                "TC5 %.1f deg -> %.1f km/h | TC10 %.1f deg -> %.1f km/h\n",
+                tc0.maxBetaDeg, tc0.endKmh, tc2.maxBetaDeg, tc2.endKmh,
+                tc5.maxBetaDeg, tc5.endKmh, tc10.maxBetaDeg, tc10.endKmh);
+    Require(tc0.maxBetaDeg > tc2.maxBetaDeg && tc2.maxBetaDeg > tc5.maxBetaDeg,
+            "lower TC allows progressively larger corner-exit slip angle");
+    Require(tc5.endKmh > tc10.endKmh + 5.0f, "max TC handholding noticeably slows corner exit vs balanced TC");
+
+    const float cleanTc2  = runExit(2, 0.14f, 1.5f, 1.8f).endKmh;
+    const float cleanTc5  = runExit(5, 0.14f, 1.5f, 1.8f).endKmh;
+    const float cleanTc10 = runExit(10, 0.14f, 1.5f, 1.8f).endKmh;
+    std::printf("  clean exit (steer 0.14): TC2 %.1f km/h | TC5 %.1f km/h | TC10 %.1f km/h\n",
+                cleanTc2, cleanTc5, cleanTc10);
+    Require(cleanTc2 > cleanTc10 + 3.0f && cleanTc5 > cleanTc10 + 3.0f,
+            "higher TC handholding slows clean corner-exit acceleration");
+}
+
 // Braking over wavy bumps with ABS on avoids wheel lockup and keeps tires grounded.
 void TestBumpAbsPreventsLockup()
 {
@@ -1214,6 +1272,7 @@ int main()
     std::puts("kerbs:");      TestKerbs();
     std::puts("gravel:");     TestGravel();
     std::puts("corner exit TC:"); TestCornerExitTcPreventsSpin();
+    std::puts("TC levels:");    TestTractionControlLevels();
     std::puts("bump ABS:");   TestBumpAbsPreventsLockup();
     std::puts("real-life check (printed, not asserted):"); PrintRealLifeCheck();
     std::puts("VehicleTests: all groups passed");

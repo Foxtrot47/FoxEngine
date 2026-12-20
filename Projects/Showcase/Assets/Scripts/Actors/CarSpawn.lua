@@ -84,7 +84,8 @@ function CarSpawn.aids_label(car, steering_assist)
         aids = aids .. " SA"
     end
     if car.traction_control then
-        aids = aids .. (car.traction_control_active and " [TC]" or " TC")
+        local tag = car.traction_control_level and ("TC" .. tostring(car.traction_control_level)) or "TC"
+        aids = aids .. (car.traction_control_active and (" [" .. tag .. "]") or (" " .. tag))
     end
     if car.abs then
         aids = aids .. (car.abs_active and " [ABS]" or " ABS")

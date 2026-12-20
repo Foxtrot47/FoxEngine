@@ -23,18 +23,25 @@ constexpr float k_blipThrottle  = 0.82f; // throttle of the auto-blip that rev-m
 constexpr float k_blipSeconds   = 0.055f;
 constexpr float k_shiftMarginRpm = 500.0f;
 constexpr float k_kickdownMarginRpm = 1000.0f; // rev margin below upshift for downshifts under braking or full throttle
-// Driver aids (combined-slip TC and per-substep ABS): TC trims throttle on
-// wheelspin, combined slip and excess rear lateral slip; ABS releases quickly
-// so unloaded wheels over bumps cannot lock, tapering slip when cornering.
-constexpr float k_tcLongStart       = 0.65f; // x peak longitudinal slip
-constexpr float k_tcLongWindow      = 0.45f;
-constexpr float k_tcCombinedStart   = 0.85f; // combined (nx, ny) utilization
-constexpr float k_tcCombinedWindow  = 0.40f;
-constexpr float k_tcLatStart        = 0.78f; // rear lateral slip utilization on throttle
-constexpr float k_tcLatWindow       = 0.50f;
-constexpr float k_tcLatMinSpeed     = 3.0f;  // m/s: below, the relaxed slip angle (frozen at a standstill) is no guide
-constexpr float k_tcCutRate         = 120.0f; // 1/s
-constexpr float k_tcRecoverRate     = 18.0f;  // 1/s
+// Driver aids (multi-level GT3 TC and per-substep ABS): TC compares driven
+// wheel speeds against yaw-compensated free-rolling reference speed using
+// aim-slip thresholds tightened by lateral G and rear slip angle across
+// levels 1..10 (lower = faster exits, higher = tighter intervention).
+constexpr float k_tcRefSpeedFloor   = 1.5f;   // m/s floor in ECU slip-ratio denominator
+constexpr float k_tcLatAccelRef     = 12.0f;  // m/s^2 (~1.22 g) full lateral-G tightening
+constexpr float k_tcBaseSlipLo      = 0.16f;  // level 1 straight-line slip threshold
+constexpr float k_tcBaseSlipHi      = 0.020f; // level 10 straight-line slip threshold
+constexpr float k_tcSlipWindowLo    = 0.070f; // level 1 ramp width
+constexpr float k_tcSlipWindowHi    = 0.025f; // level 10 ramp width
+constexpr float k_tcLatAngleLo      = 0.28f;  // rad (~16 deg) level 1 rear slip angle trim
+constexpr float k_tcLatAngleHi      = 0.061f; // rad (~3.5 deg) level 10 rear slip angle trim
+constexpr float k_tcLatWindowLo     = 0.16f;  // rad level 1 ramp width
+constexpr float k_tcLatWindowHi     = 0.06f;  // rad level 10 ramp width
+constexpr float k_tcLatMinSpeed     = 3.0f;   // m/s: below, relaxed slip angle is no guide
+constexpr float k_tcCutRateLo       = 45.0f;  // 1/s level 1 (smooth retard)
+constexpr float k_tcCutRateHi       = 140.0f; // 1/s level 10 (aggressive cut)
+constexpr float k_tcRecoverRateLo   = 28.0f;  // 1/s level 1 (snappy exit recovery)
+constexpr float k_tcRecoverRateHi   = 10.0f;  // 1/s level 10 (conservative recovery)
 constexpr float k_absLongStart      = 0.65f; // x peak braking slip
 constexpr float k_absLongWindow     = 0.35f;
 constexpr float k_absCombinedStart  = 0.82f; // combined (nx_brake, ny) utilization
@@ -267,6 +274,21 @@ void Vehicle::ResetState()
     m_telemetry = VehicleTelemetry{};
 }
 
+void Vehicle::SetTractionControlLevel(int level)
+{
+    m_tcLevel = std::clamp(level, 0, k_maxTcLevel);
+    if (m_tcLevel > 0)
+        m_lastTcLevel = m_tcLevel;
+}
+
+void Vehicle::SetTractionControl(bool enabled)
+{
+    if (enabled)
+        m_tcLevel = m_lastTcLevel > 0 ? m_lastTcLevel : k_defaultTcLevel;
+    else
+        m_tcLevel = 0;
+}
+
 void Vehicle::Reset(XMFLOAT3 groundPosition, float yawDeg)
 {
     if (!m_world)
@@ -421,9 +443,10 @@ void Vehicle::OnPhysicsStep(PhysicsWorld& world, float dt)
     const XMVECTOR up    = XMVector3Rotate(XMVectorSet(0, 1, 0, 0), rotation);
     const XMVECTOR fwd   = XMVector3Rotate(XMVectorSet(0, 0, 1, 0), rotation);
     m_gravityUp = Dot(Load(world.GetSettings().gravity), up);
+    const float yawRate = XMVectorGetY(XMVector3InverseRotate(Load(state.angularVelocity), rotation)); // + = right
 
     StepState step;
-    PrepareDrivetrain(dt, step);
+    PrepareDrivetrain(dt, yawRate, step);
     SampleContacts(world, dt, position, rotation, right, up, fwd);
     SolveWheelDynamics(dt, step);
     ApplyWheelForces(world, up, dt);
@@ -437,7 +460,7 @@ const SurfaceProperties& Vehicle::Surface(SurfaceId id) const
     return m_surfaces ? m_surfaces->Get(id) : k_default;
 }
 
-void Vehicle::PrepareDrivetrain(float dt, StepState& out)
+void Vehicle::PrepareDrivetrain(float dt, float yawRate, StepState& out)
 {
     out.drivenLeft  = m_desc.front.driven ? VehicleDesc::FrontLeft : VehicleDesc::RearLeft;
     out.drivenRight = out.drivenLeft + 1;
@@ -458,7 +481,7 @@ void Vehicle::PrepareDrivetrain(float dt, StepState& out)
 
     const float engineRpm = m_engineOmega * k_rpmPerRad;
     float throttle = RevLimitedThrottle(engineRpm);
-    throttle *= TractionControlFactor(dt, out.drivenLeft, out.drivenRight, throttle);
+    throttle *= TractionControlFactor(dt, out.drivenLeft, out.drivenRight, yawRate, throttle);
     throttle = IdleThrottle(throttle, engineRpm);
 
     out.shifting = m_shiftTimer > 0.0f;
@@ -497,26 +520,68 @@ float Vehicle::RevLimitedThrottle(float engineRpm)
     return m_limiterCut ? 0.0f : std::clamp(m_input.throttle, 0.0f, 1.0f);
 }
 
-float Vehicle::TractionControlFactor(float dt, int drivenLeft, int drivenRight, float requestedThrottle)
+float Vehicle::TractionControlFactor(float dt, int drivenLeft, int drivenRight, float yawRate, float requestedThrottle)
 {
-    float target = 1.0f;
-    if (m_tractionControl && requestedThrottle > 0.01f)
+    if (m_tcLevel <= 0)
     {
+        m_tcFactor = 1.0f;
+        return 1.0f;
+    }
+
+    const float u = static_cast<float>(m_tcLevel - 1) / static_cast<float>(k_maxTcLevel - 1);
+    float target = 1.0f;
+    if (requestedThrottle > 0.01f)
+    {
+        // Cornering-compensated reference speed from the free-rolling axle
+        // (left outer wheel moves faster by +halfTrack * yawRate when turning right).
+        const int rollingLeft  = drivenLeft == VehicleDesc::RearLeft ? VehicleDesc::FrontLeft : VehicleDesc::RearLeft;
+        const int rollingRight = rollingLeft + 1;
+        float refCenter = 0.0f;
+        int rollingCount = 0;
+        for (int rw : { rollingLeft, rollingRight })
+        {
+            if (m_wheels[rw].contact && m_wheels[rw].load > 0.0f)
+            {
+                refCenter += m_wheels[rw].omega * m_desc.wheels[rw].radius;
+                ++rollingCount;
+            }
+        }
+        if (rollingCount > 0)
+            refCenter /= static_cast<float>(rollingCount);
+        else
+            refCenter = 0.5f * (m_contacts[drivenLeft].vx + m_contacts[drivenRight].vx);
+
+        const float halfTrack = 0.5f * fabsf(m_desc.wheels[drivenRight].center.x - m_desc.wheels[drivenLeft].center.x);
+        const float latG = std::clamp(fabsf(m_telemetry.acceleration.x) / k_tcLatAccelRef, 0.0f, 1.0f);
+
+        // Aim-slip tightens with TC level and lateral acceleration.
+        const float baseSlip = k_tcBaseSlipLo + (k_tcBaseSlipHi - k_tcBaseSlipLo) * u;
+        const float slipStart = baseSlip * (std::max)(0.25f, 1.0f - (0.35f + 0.45f * u) * latG);
+        const float slipWindow = k_tcSlipWindowLo + (k_tcSlipWindowHi - k_tcSlipWindowLo) * u;
+        const float latAngleStart = k_tcLatAngleLo + (k_tcLatAngleHi - k_tcLatAngleLo) * u;
+        const float latAngleWindow = k_tcLatWindowLo + (k_tcLatWindowHi - k_tcLatWindowLo) * u;
+
         for (int w : { drivenLeft, drivenRight })
         {
             const WheelState& ws = m_wheels[w];
+            const float sign = (w == drivenLeft) ? 1.0f : -1.0f;
+            const float vRef = refCenter + sign * halfTrack * yawRate;
+            const float vWheel = ws.omega * m_desc.wheels[w].radius;
+            const float ecuSlip = (std::max)(vWheel - vRef, 0.0f) / (std::max)(fabsf(vRef), k_tcRefSpeedFloor);
+            target = (std::min)(target, AidRamp(ecuSlip, slipStart, slipWindow));
+
             const float speed = PatchSpeed(w);
-            const float spx = m_tires[w].PeakSlipRatio(ws.load, speed);
-            const float spy = m_tires[w].PeakLateralSlip(ws.load, speed);
-            const float nx = (std::max)(ws.slipRatio, 0.0f) / spx;
-            const float ny = speed >= k_tcLatMinSpeed ? fabsf(sinf(atanf(ws.tanSlip))) / spy : 0.0f;
-            target = (std::min)(target, AidRamp(nx, k_tcLongStart, k_tcLongWindow));
-            if (nx > 0.05f)
-                target = (std::min)(target, AidRamp(hypotf(nx, ny), k_tcCombinedStart, k_tcCombinedWindow));
-            target = (std::min)(target, AidRamp(ny, k_tcLatStart, k_tcLatWindow));
+            if (speed >= k_tcLatMinSpeed)
+            {
+                const float slipAngle = fabsf(atanf(ws.tanSlip));
+                target = (std::min)(target, AidRamp(slipAngle, latAngleStart, latAngleWindow));
+            }
         }
     }
-    const float rate = target < m_tcFactor ? k_tcCutRate : k_tcRecoverRate;
+
+    const float cutRate = k_tcCutRateLo + (k_tcCutRateHi - k_tcCutRateLo) * u;
+    const float recoverRate = k_tcRecoverRateLo + (k_tcRecoverRateHi - k_tcRecoverRateLo) * u;
+    const float rate = target < m_tcFactor ? cutRate : recoverRate;
     m_tcFactor += (target - m_tcFactor) * (std::min)(1.0f, dt * rate);
     return m_tcFactor;
 }

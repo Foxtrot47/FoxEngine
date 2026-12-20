@@ -15,14 +15,21 @@ struct RacingLineSet;
 struct TrackCorner;
 struct SpeedProfileScale;
 
-// Mistakes a driver makes at a corner (DriverProfile::mistakeRate, or one
-// asked for with AIDriver::QueueMistake).
+// Mistakes a driver makes at a corner (DriverProfile::mistakeRate, or queued
+// with AIDriver::QueueMistake). Each acts through pedal, steering or line
+// errors plus human reaction delay — physics decides the outcome.
 enum class DriverMistake : uint8_t
 {
     None,
-    LateBrake, // misses the braking point: brakes as if the car stopped far harder, arrives too fast
-    Wide,      // overcooks the corner: carries more speed into it than the car can turn at, runs wide
-    Spin,      // snaps the wheel mid-corner on the brakes (unwinds, then throws more lock on) and does not catch the rear
+    EarlyBrake,     // brakes too early / over-slows entry (clean time loss)
+    MissedApex,     // drifts slightly wide of the apex (clean time loss, compromised exit)
+    HesitantExit,   // coasts / delays full throttle on corner exit (clean time loss)
+    LateBrake,      // misses the braking point: arrives hot, runs wide
+    Wide,           // carries too much speed in without lifting, runs wide
+    OverTrailBrake, // carries too much brake past turn-in -> rear wiggle / wide entry
+    LiftOff,        // startled throttle lift under lateral load -> mid-corner speed loss / wiggle
+    PowerOversteer, // stamps throttle early before unwinding lock -> exit slide/spin (gated by TC)
+    OffLine,        // clips an inside kerb or dips outer wheels onto the exit verge/grass
     Count,
 };
 const char* DriverMistakeName(DriverMistake mistake);
@@ -50,7 +57,10 @@ struct DriverProfile
     float smoothness = 0.5f;      // 0 aggressive (snappy steering and pedals) .. 1 smooth (slow, progressive)
     float consistency = 1.0f;     // 1 the same every lap; below, each corner gives up a random share of grip and braking per lap
     float mistakeRate = 0.0f;     // mistakes per lap on average, at random corners
-    std::array<bool, static_cast<size_t>(DriverMistake::Count)> mistakes = { false, true, true, true }; // kinds made at random
+    std::array<bool, static_cast<size_t>(DriverMistake::Count)> mistakes = {
+        false, true, true, true, true, true, true, true, true, true
+    }; // kinds made at random
+    int tractionControl = -1;     // -1 leaves the car's TC alone; 0..10 sets the car's TC level
     uint32_t seed = 0;            // random sequence (consistency, mistakes); 0 = a fresh one per driver
 
     // Steering speed (full locks per second) and pedal speeds (full travel per
@@ -118,11 +128,15 @@ struct DriverState
 // current speed) plus feedback on the speed error. Steering and pedals move
 // no faster than the profile's smoothness lets them.
 //
-// Mistakes happen at a corner: a late braking point (braking planned past the
-// car's braking) or an overcooked corner (its speeds raised) is a speed
-// profile the car then cannot follow (physics decides how far it runs off); a
-// spin is a snap of the wheel on the brakes mid-corner whose pendulum the
-// driver does not catch. A car sliding past 35 degrees brakes to a stop (both
+// Mistakes happen at a corner through realistic human input, line or
+// perception errors: late braking or overcooking raises the speed profile and
+// over-turns past front peak slip; over-trail-braking drags heavy brakes past
+// turn-in; lift-off abruptly drops throttle under high lateral load; power
+// oversteer stamps throttle before unwinding lock (gated naturally by TC); and
+// off-line errors clip harsh inside kerbs or dip outer wheels onto grass/verge.
+// During a rear-instability mistake the driver's yaw-rate catch has realistic
+// human reaction lag, so physics decides whether the result is a bobble, a
+// caught slide or a spin. A car sliding past 35 degrees brakes to a stop (both
 // feet in), then turns back toward its line, reversing when the track edge or
 // a wall is close, or when it is pushing against something without moving.
 class AIDriver final : public VehicleController
@@ -137,9 +151,10 @@ public:
     void SetProfile(const DriverProfile& profile);
     const DriverProfile& Profile() const { return m_profile; }
     const DriverState& State() const { return m_state; }
-    // Makes `mistake` (severity 0..1) at the next corner where it still can,
-    // replacing one queued (None cancels it). False while one is under way.
-    bool QueueMistake(DriverMistake mistake, float severity);
+    // Makes `mistake` (severity 0..1) at `corner` (1-based TrackCorner::number),
+    // or at the very next upcoming corner when `corner == 0`, replacing one
+    // queued (None cancels it). False while one is under way.
+    bool QueueMistake(DriverMistake mistake, float severity, int corner = 0);
 
     void Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, VehicleInput& input) override;
 
@@ -148,13 +163,17 @@ private:
     {
         DriverMistake kind = DriverMistake::None;
         float severity = 0.5f;
-        const TrackCorner* corner = nullptr; // null until a corner is chosen
+        int requestedCorner = 0;             // 0 = very next upcoming corner, > 0 = specific corner number
+        const TrackCorner* corner = nullptr; // null until armed on a corner
         float from = 0.0f;                   // s window where it acts
         float to = 0.0f;
         bool reached = false;                // the car has been inside the window
         bool begun = false;
-        float timer = 0.0f;                  // s into a spin
-        float steer = 0.0f;                  // the lock a spin winds on
+        float timer = 0.0f;                  // s since the mistake triggered
+        float slideTimer = 0.0f;             // s since rear slip exceeded perception threshold
+        float holdSteer = 0.0f;              // chassis-relative lock held through human reaction lag
+        float lateralBias = 0.0f;            // m offset from line for MissedApex / OffLine
+        bool offLineExit = false;            // true = exit verge/grass dip, false = apex kerb/pinch
     };
 
     void SelectLine();

@@ -34,9 +34,11 @@ test.case("aids_label shows the gearbox and active aids", function()
     local car = { automatic = true, traction_control = true, traction_control_active = false,
                   abs = true, abs_active = false }
     test.expect_eq(CarSpawn.aids_label(car), "AUTO TC ABS")
+    car.traction_control_level = 4
+    test.expect_eq(CarSpawn.aids_label(car), "AUTO TC4 ABS")
     car.traction_control_active = true
     car.abs_active = true
-    test.expect_eq(CarSpawn.aids_label(car), "AUTO [TC] [ABS]")
+    test.expect_eq(CarSpawn.aids_label(car), "AUTO [TC4] [ABS]")
     car.automatic = false
     car.traction_control = false
     car.abs = false

@@ -121,6 +121,17 @@ function PauseMenu:draw_menu()
             if assist_changed then
                 for _, car in ipairs(cars) do car.steering_assist = assist end
             end
+            local first_car = cars[1].car
+            if first_car and first_car.ready then
+                local tc, tc_changed = fox.ui.slider_int("Traction control", first_car.traction_control_level, 0, 10)
+                if tc_changed then
+                    for _, actor in ipairs(cars) do
+                        if actor.car and actor.car.ready then
+                            actor.car.traction_control_level = tc
+                        end
+                    end
+                end
+            end
             local ai, ai_changed = fox.ui.checkbox("AI driver", cars[1].ai_driver)
             if ai_changed then
                 for _, car in ipairs(cars) do car.ai_driver = ai end
@@ -150,13 +161,23 @@ end
 
 -- Buttons that make every AI-driven car err at its next corner.
 function PauseMenu:draw_ai_mistakes(cars)
+    self.mistake_severity = self.mistake_severity or 0.5
+    local sev, changed = fox.ui.slider_float("Mistake severity", self.mistake_severity, 0.1, 1.0, "%.2f")
+    if changed then self.mistake_severity = sev end
     fox.ui.text("Mistake at the next corner:")
-    for i, mistake in ipairs({ { "late_brake", "Late brake" }, { "wide", "Run wide" }, { "spin", "Spin" } }) do
-        if i > 1 then fox.ui.same_line() end
-        if fox.ui.button(mistake[2]) then
-            for _, actor in ipairs(cars) do
-                local car = actor.car
-                if car and car.ai_driving then car:ai_mistake(mistake[1], 1) end
+    local rows = {
+        { { "early_brake", "Early brake" }, { "missed_apex", "Missed apex" }, { "hesitant_exit", "Hesitant exit" } },
+        { { "late_brake", "Late brake" }, { "wide", "Run wide" }, { "over_trail_brake", "Trail brake" } },
+        { { "lift_off", "Lift off" }, { "power_oversteer", "Power exit" }, { "off_line", "Kerb / grass" } },
+    }
+    for _, row in ipairs(rows) do
+        for i, mistake in ipairs(row) do
+            if i > 1 then fox.ui.same_line() end
+            if fox.ui.button(mistake[2]) then
+                for _, actor in ipairs(cars) do
+                    local car = actor.car
+                    if car and car.ai_driving then car:ai_mistake(mistake[1], self.mistake_severity) end
+                end
             end
         end
     end

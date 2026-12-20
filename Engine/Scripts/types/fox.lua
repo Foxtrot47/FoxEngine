@@ -931,7 +931,8 @@ fox.lighting = {}
 ---@field smoothness number? 0 aggressive (snappy steering and pedals) .. 1 smooth (slow, progressive inputs); default 0.5.
 ---@field consistency number? 1 (default) drives every lap the same; lower gives up a random share of grip and braking per corner and lap (about 4% at 0).
 ---@field mistake_rate number? Mistakes per lap on average at random corners, 0..20 (default 0).
----@field mistakes string[]? Kinds made at random: "late_brake", "wide", "spin" (default all).
+---@field mistakes string[]? Kinds made at random when mistake_rate > 0: "early_brake", "missed_apex", "hesitant_exit", "late_brake", "wide", "over_trail_brake", "lift_off", "power_oversteer", "off_line" (default all).
+---@field traction_control integer? GT3 traction control level applied to the car, 0..10 (0 off, higher = safer/slower exits; omit to keep the car's level).
 ---@field seed integer? Random sequence for consistency and mistakes (default: a fresh one per driver).
 
 ---Share of the cornering grip an AI driver uses per corner type (fox.track corner types).
@@ -953,7 +954,7 @@ fox.lighting = {}
 ---@field lap_time number Seconds into the current timed lap (0 before timing starts).
 ---@field last_lap number Seconds of the last timed lap (0 before one).
 ---@field best_lap number Seconds of the best timed lap (0 before one).
----@field mistake string? Mistake queued or under way ("late_brake", "wide", "spin"), nil without one.
+---@field mistake string? Mistake queued or under way ("early_brake", "missed_apex", "hesitant_exit", "late_brake", "wide", "over_trail_brake", "lift_off", "power_oversteer", "off_line"), nil without one.
 ---@field mistake_corner integer Number of the corner it is planned at (0 until one is chosen).
 ---@field mistakes integer Mistakes made so far.
 ---@field recovery string? While recovering: "stopping" (both feet in), "forward" (turning toward its line) or "reverse" (backing up); nil otherwise.
@@ -979,7 +980,8 @@ fox.lighting = {}
 ---@field abs_active boolean ABS is releasing brake pressure.
 ---@field acceleration fox.Vec3 Chassis-space acceleration in m/s^2 (x right, y up, z forward).
 ---@field automatic boolean Automatic gearbox (on by default).
----@field traction_control boolean Traction control (on by default).
+---@field traction_control boolean Traction control on/off (on by default; true restores the last non-zero level).
+---@field traction_control_level integer GT3 traction control level, 0..10 (0 off, 1 minimal race slip control, 5 default balanced, 10 maximum wet/beginner intervention at the cost of exit speed).
 ---@field abs boolean Anti-lock brakes (on by default).
 ---@field onboard_sound boolean True while the camera rides one of the car's camera mounts (driver, bumper): the engine plays its inside sound bank head-locked, as LMU's onboard cameras do. False (default) for every other camera, which hears the outside bank in 3D.
 ---@field line_assist boolean Driving line assist: arrows on the ground along the car's optimal racing line ahead of it, green to accelerate, yellow to hold the corner's speed, red to brake (default false). Needs a level with an AI track; the arrows appear once its lines are planned (they start when the car spawns) and follow the first vehicle that has it on.
@@ -1015,16 +1017,19 @@ function fox.Vehicle:clear_ai_driver() end
 ---@return fox.AIDriverState?
 function fox.Vehicle:ai_state() end
 
----Makes the AI driver err at the next corner where it still can: "late_brake"
----(misses the braking point), "wide" (overcooks the corner and runs wide) or
----"spin" (too much brake and lock mid-corner, the rear is not caught);
+---Queues a driver mistake from script at `corner` (1-based fox.track corner
+---number) or at the very next upcoming corner when omitted/0:
+---Time-loss (clean): "early_brake", "missed_apex", "hesitant_exit";
+---Limit-handling: "late_brake", "wide", "over_trail_brake", "lift_off",
+---"power_oversteer" (gated by TC), "off_line" (kerb/verge);
 ---severity 0..1 (default 0.5); "none" cancels one not yet begun. Physics
 ---decides the outcome. Returns false while a mistake is under way. Raises
 ---when no AI driver drives the car.
 ---@param kind string
 ---@param severity? number
+---@param corner? integer
 ---@return boolean
-function fox.Vehicle:ai_mistake(kind, severity) end
+function fox.Vehicle:ai_mistake(kind, severity, corner) end
 
 ---Ground surface under a wheel's tread centre (1 front left, 2 front right,
 ---3 rear left, 4 rear right): its name in the level's surface table, ""

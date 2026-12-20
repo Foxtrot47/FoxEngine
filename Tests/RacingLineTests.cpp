@@ -324,13 +324,15 @@ struct DriveResult
     std::vector<float> lineErrors; // max off the line per timed lap
     float maxLineError = 0.0f;
     float maxLateral = 0.0f;
+    float maxBetaDeg = 0.0f;
     bool recovered = false;        // was recovering at some point (and drove on)
     int mistakes = 0;
 };
 
-// `mistake` is queued as the first timed lap starts.
+// `mistake` is queued as the first timed lap starts (optional explicit `corner` number).
 DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile,
-                      SE::DriverMistake mistake = SE::DriverMistake::None, float severity = 0.0f)
+                      SE::DriverMistake mistake = SE::DriverMistake::None, float severity = 0.0f,
+                      int corner = 0, int* armedCornerOut = nullptr)
 {
     const SE::VehicleEnvelope& e = Envelope();
     auto nav = std::make_shared<SE::TrackNav>(std::move(circuit));
@@ -371,10 +373,17 @@ DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile,
         if (state.timing)
         {
             if (!queued && mistake != SE::DriverMistake::None)
-                Require(driver.QueueMistake(mistake, severity), "the mistake is queued");
+                Require(driver.QueueMistake(mistake, severity, corner), "the mistake is queued");
             queued = true;
+            if (armedCornerOut && *armedCornerOut == 0 && state.mistakeCorner > 0)
+                *armedCornerOut = state.mistakeCorner;
             lapLineError = (std::max)(lapLineError, fabsf(state.lineError));
             result.maxLateral = (std::max)(result.maxLateral, fabsf(state.lateral));
+            const auto bs = world.GetBodyState(car.GetBody());
+            const XMVECTOR lv = XMVector3InverseRotate(XMLoadFloat3(&bs.linearVelocity), XMLoadFloat4(&bs.rotation));
+            const float vFwd = XMVectorGetZ(lv), vLat = XMVectorGetX(lv);
+            if (hypotf(vFwd, vLat) > 5.0f)
+                result.maxBetaDeg = (std::max)(result.maxBetaDeg, fabsf(atan2f(vLat, (std::max)(fabsf(vFwd), 0.5f))) * 180.0f / k_pi);
         }
         if (state.laps > static_cast<int>(result.laps.size()))
         {
@@ -392,7 +401,8 @@ DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile,
     std::printf(" s; max off the line");
     for (float lineError : result.lineErrors)
         std::printf(" %.2f", lineError);
-    std::printf(" m; max off the centre %.2f m%s\n", result.maxLateral, result.recovered ? "; recovered" : "");
+    std::printf(" m; max off the centre %.2f m; max |beta| %.1f deg%s\n",
+                result.maxLateral, result.maxBetaDeg, result.recovered ? "; recovered" : "");
     return result;
 }
 
@@ -444,32 +454,89 @@ void TestPersonality()
     varied.seed = 7;
     const DriveResult laps = DriveLaps(ChicaneCircuit(k_halfWidth), varied);
     Require(laps.laps.size() == 3 && !laps.recovered, "an inconsistent driver drives on");
-    Require(fabsf(laps.laps[1] - laps.laps[2]) > 0.01f, "lap times vary");
+    const float minLap = (std::min)({ laps.laps[0], laps.laps[1], laps.laps[2] });
+    const float maxLap = (std::max)({ laps.laps[0], laps.laps[1], laps.laps[2] });
+    Require(maxLap - minLap > 0.05f, "lap times vary");
 }
 
-// Mistakes: each takes the car well off its line in the lap it is made (the
-// physics decides how far), the driver recovers without help and the laps
-// after it are clean again.
+// Mistakes: subtle time-loss mistakes cost lap time while staying cleanly on
+// track; moderate limit-handling mistakes err realistically without flying into
+// barriers; explicit corner targeting picks the requested corner.
 void TestMistakes()
 {
     constexpr float k_halfWidth = 6.0f;
-    const struct { SE::DriverMistake kind; float severity; float offLine; } cases[] = {
-        { SE::DriverMistake::LateBrake, 0.5f, 3.0f },
-        { SE::DriverMistake::Wide, 0.5f, 2.0f },
-        { SE::DriverMistake::Spin, 0.5f, 3.0f },
+
+    // 1. Everyday time-loss mistakes: cost lap time cleanly, never crash or leave track.
+    const struct { SE::DriverMistake kind; int corner; } subtle[] = {
+        { SE::DriverMistake::EarlyBrake,   0 }, // picks T1 automatically
+        { SE::DriverMistake::MissedApex,   0 }, // picks T1 automatically
+        { SE::DriverMistake::HesitantExit, 2 }, // exit of chicane onto straight
     };
+    for (const auto& s : subtle)
+    {
+        int armed = 0;
+        std::printf("  %s (sev 0.50, req T%d, clean time loss):\n", SE::DriverMistakeName(s.kind), s.corner);
+        const DriveResult result = DriveLaps(ChicaneCircuit(k_halfWidth), {}, s.kind, 0.50f, s.corner, &armed);
+        Require(result.laps.size() == 3, "drives on after subtle mistake");
+        Require(result.mistakes == 1, "subtle mistake made once");
+        Require(armed == (s.corner > 0 ? s.corner : 1), "arms on expected corner");
+        Require(result.laps[0] > result.laps[2] + 0.05f, "subtle mistake costs lap time");
+        Require(!result.recovered, "subtle mistake never causes a spin");
+        Require(result.maxLateral < k_halfWidth + 0.5f, "subtle mistake stays on track");
+        Require(result.lineErrors[2] < 1.0f, "clean again afterwards");
+    }
+
+    // 2. Limit-handling mistakes: moderate severity stays recoverable, high severity + low/no TC spins.
+    struct MistakeCase
+    {
+        SE::DriverMistake kind;
+        float severity;
+        float minOffLine;
+        float maxOffLine;
+        int tcLevel;
+        int corner;
+        float minBetaDeg;
+        bool expectRecover;
+    };
+    const MistakeCase cases[] = {
+        { SE::DriverMistake::LateBrake,      0.50f, 1.0f,  7.0f, -1, 0,  0.0f, false },
+        { SE::DriverMistake::Wide,           0.50f, 1.0f,  7.0f, -1, 0,  0.0f, false },
+        { SE::DriverMistake::OverTrailBrake, 0.50f, 0.0f,  7.0f, -1, 0,  0.0f, false },
+        { SE::DriverMistake::LiftOff,        0.50f, 0.6f,  8.5f, -1, 0,  3.0f, false },
+        { SE::DriverMistake::PowerOversteer, 0.60f, 1.0f,  8.0f,  1, 0,  6.0f, false },
+        { SE::DriverMistake::PowerOversteer, 0.95f, 2.0f, 20.0f,  0, 0, 35.0f, true  },
+        { SE::DriverMistake::OffLine,        0.50f, 0.8f,  6.0f, -1, 0,  0.0f, false },
+        { SE::DriverMistake::LateBrake,      0.50f, 1.0f,  7.0f, -1, 5,  0.0f, false },
+    };
+    float tc1CleanLap = 0.0f;
     for (const auto& c : cases)
     {
-        std::printf("  %s:\n", SE::DriverMistakeName(c.kind));
-        const DriveResult result = DriveLaps(ChicaneCircuit(k_halfWidth), {}, c.kind, c.severity);
-        Require(result.laps.size() == 3, "drives on after the mistake");
-        Require(result.mistakes == 1, "the mistake is made once");
-        Require(result.lineErrors[0] > c.offLine, "the mistake takes the car off its line");
-        Require(result.laps[0] > result.laps[2], "the mistake costs time");
+        int armed = 0;
+        std::printf("  %s (sev %.2f, tc %d, req T%d):\n", SE::DriverMistakeName(c.kind), c.severity, c.tcLevel, c.corner);
+        SE::DriverProfile profile;
+        profile.tractionControl = c.tcLevel;
+        const DriveResult result = DriveLaps(ChicaneCircuit(k_halfWidth), profile, c.kind, c.severity, c.corner, &armed);
+        Require(result.laps.size() == 3, "drives on after mistake");
+        Require(result.mistakes == 1, "mistake made once");
+        Require(armed == (c.corner > 0 ? c.corner : 1), "arms on expected corner");
+        Require(result.lineErrors[0] > c.minOffLine && result.lineErrors[0] < c.maxOffLine, "mistake error in bounds");
+        Require(result.laps[0] > result.laps[2], "mistake costs lap time");
         Require(result.lineErrors[2] < 1.0f, "clean again afterwards");
-        if (c.kind == SE::DriverMistake::Spin)
-            Require(result.recovered, "a spin needs recovering");
+        Require(result.maxBetaDeg >= c.minBetaDeg, "slip angle reaches expected floor");
+        Require(!c.expectRecover || result.recovered, "high-severity spin needs recovering");
+        if (c.kind == SE::DriverMistake::PowerOversteer && c.tcLevel == 1)
+            tc1CleanLap = result.laps[2];
     }
+
+    // 3. Difficulty trade-off: high TC prevents power-on slide at the cost of clean-lap pace.
+    std::printf("  power_oversteer with max TC (10):\n");
+    SE::DriverProfile safeProfile;
+    safeProfile.tractionControl = 10;
+    const DriveResult safe = DriveLaps(ChicaneCircuit(k_halfWidth), safeProfile, SE::DriverMistake::PowerOversteer, 0.85f);
+    Require(safe.laps.size() == 3, "high-TC driver finishes all laps");
+    Require(!safe.recovered && safe.maxBetaDeg < 5.0f && safe.lineErrors[0] < 1.5f,
+            "high TC prevents a power-on exit spin");
+    Require(safe.laps[2] > tc1CleanLap + 1.0f, "high TC handholding costs clean-lap pace vs low TC");
 }
 
 } // namespace

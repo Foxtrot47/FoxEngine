@@ -44,10 +44,11 @@ constexpr float k_recoveredHeading = 0.35f; // rad: back on its way
 constexpr float k_recoverySpeed = 6.0f;    // m/s turning round
 constexpr float k_reverseSpeed = 3.0f;     // m/s backing up
 constexpr float k_reverseTime = 6.0f;      // s at most per reverse
-constexpr float k_snapTime = 0.3f;         // s a spin's snap unwinds the lock for (at full severity)
-constexpr float k_lateBrakeDrop = 12.0f;   // m/s a corner's braking zone must shed for a late braking mistake
-constexpr float k_wideRamp = 40.0f;        // m an overcooked corner's extra speed fades in and out over
-constexpr float k_wideDrop = 8.0f;         // m/s a corner's braking zone must shed for an overcooking mistake
+constexpr float k_wideRamp = 30.0f;        // m an overcooked corner's extra speed fades in and out over
+constexpr float k_reactionMin = 0.12f;     // s human perception delay before catching a surprise slide (low severity)
+constexpr float k_reactionMax = 0.34f;     // s human perception delay at full severity
+constexpr float k_slideDetectSlip = 0.06f; // rad body slip where a driver starts perceiving a slide
+constexpr float k_wallClearance = 1.6f;    // m margin kept from walls for line-bias mistakes (MissedApex / OffLine)
 constexpr float k_blockedTime = 2.0f;      // s pushing against something without moving before backing off
 constexpr float k_halfLength = 2.4f;       // m from the car's centre to its nose or tail (with a margin)
 constexpr float k_recoveryAim = 15.0f;     // m ahead along the track the car turns toward
@@ -116,9 +117,15 @@ const char* DriverMistakeName(DriverMistake mistake)
 {
     switch (mistake)
     {
-    case DriverMistake::LateBrake: return "late_brake";
-    case DriverMistake::Wide: return "wide";
-    case DriverMistake::Spin: return "spin";
+    case DriverMistake::EarlyBrake:     return "early_brake";
+    case DriverMistake::MissedApex:     return "missed_apex";
+    case DriverMistake::HesitantExit:   return "hesitant_exit";
+    case DriverMistake::LateBrake:      return "late_brake";
+    case DriverMistake::Wide:           return "wide";
+    case DriverMistake::OverTrailBrake: return "over_trail_brake";
+    case DriverMistake::LiftOff:        return "lift_off";
+    case DriverMistake::PowerOversteer: return "power_oversteer";
+    case DriverMistake::OffLine:        return "off_line";
     default: return "none";
     }
 }
@@ -169,13 +176,14 @@ void AIDriver::SetProfile(const DriverProfile& profile)
     SelectLine();
 }
 
-bool AIDriver::QueueMistake(DriverMistake mistake, float severity)
+bool AIDriver::QueueMistake(DriverMistake mistake, float severity, int corner)
 {
     if (m_mistake.begun)
         return false; // the one under way finishes first
     m_mistake = {};
     m_mistake.kind = mistake;
     m_mistake.severity = std::clamp(severity, 0.0f, 1.0f);
+    m_mistake.requestedCorner = corner > 0 ? corner : 0;
     m_mistakeSpeeds.clear();
     m_state.mistake = mistake;
     m_state.mistakeCorner = 0;
@@ -329,32 +337,28 @@ float AIDriver::BrakePoint(const TrackCorner& corner, float* drop, float* slowes
     const auto& st = main.Stations();
     const int count = static_cast<int>(st.size());
     const float span = Ahead(corner.start, corner.end);
-    int slowest = (main.SegmentAt(main.Wrap(corner.start)) + 1) % count; // the first station inside
+    int slowest = (main.SegmentAt(main.Wrap(corner.start)) + 1) % count; // first station inside
     for (int n = 0, i = slowest; n < count && Ahead(corner.start, st[i].s) <= span; ++n, i = (i + 1) % count)
         if (m_speeds[i] < m_speeds[slowest])
             slowest = i;
-    // Still slowing past the corner's end: its braking zone belongs to the next corner.
-    if (m_speeds[(slowest + 1) % count] < m_speeds[slowest] - 0.01f)
-    {
-        *drop = 0.0f;
-        *slowestS = st[slowest].s;
-        return st[slowest].s;
-    }
-    // Back across the corner's flat minimum, then up the braking zone to its top.
-    int i = slowest;
-    bool climbing = false;
-    for (int n = 0; n < count / 2; ++n)
+    // Walk back up to k_brakingReach metres for the highest approach speed
+    // before `slowest`, allowing small flat spots over crests/hills without
+    // aborting early (stops once speed drops meaningfully below the peak seen).
+    int peak = slowest;
+    float walked = 0.0f;
+    for (int n = 0, i = slowest; n < count / 2 && walked < k_brakingReach; ++n)
     {
         const int j = (i + count - 1) % count;
-        if (m_speeds[j] > m_speeds[i] + 0.01f)
-            climbing = true;
-        else if (climbing || m_speeds[j] < m_speeds[i] - 0.01f)
+        walked += Ahead(st[j].s, st[i].s);
+        if (m_speeds[j] > m_speeds[peak] + 0.05f)
+            peak = j;
+        else if (peak != slowest && m_speeds[j] < m_speeds[peak] - 1.5f)
             break;
         i = j;
     }
-    *drop = m_speeds[i] - m_speeds[slowest];
+    *drop = m_speeds[peak] - m_speeds[slowest];
     *slowestS = st[slowest].s;
-    return st[i].s;
+    return *drop > 1.0f ? st[peak].s : main.Wrap(corner.start - 40.0f);
 }
 
 void AIDriver::RollMistake(float s)
@@ -383,75 +387,192 @@ void AIDriver::ArmMistake(float s)
 {
     const TrackPath& main = m_track->Main();
     const auto& corners = m_track->Corners();
-    const bool speeds = m_mistake.kind != DriverMistake::Spin;
-    if (corners.empty() || (speeds && !m_lines->envelope.Valid()))
+    const bool needsEnvelope = m_mistake.kind == DriverMistake::EarlyBrake ||
+                               m_mistake.kind == DriverMistake::LateBrake ||
+                               m_mistake.kind == DriverMistake::Wide ||
+                               m_mistake.kind == DriverMistake::OverTrailBrake ||
+                               m_mistake.kind == DriverMistake::LiftOff;
+    if (corners.empty() || (needsEnvelope && !m_lines->envelope.Valid()))
     {
-        FinishMistake(); // nowhere to make it
+        FinishMistake();
         return;
     }
-    // The nearest corner whose whole window is still ahead.
+
+    // Arm on the requested corner number, or the next upcoming corner whose
+    // action point is still ahead.
     const TrackCorner* corner = nullptr;
-    float from = 0.0f, to = 0.0f, brakePoint = 0.0f, slowest = 0.0f, nearest = main.Length();
-    for (const TrackCorner& c : corners)
+    if (m_mistake.requestedCorner > 0)
     {
-        float cornerFrom = c.start - 5.0f, cornerTo = c.apex + 10.0f, cornerBrake = c.start, cornerSlowest = c.apex;
-        if (m_mistake.kind != DriverMistake::Spin)
+        for (const TrackCorner& c : corners)
+            if (c.number == m_mistake.requestedCorner)
+            {
+                corner = &c;
+                break;
+            }
+    }
+    else
+    {
+        const bool exitMistake = m_mistake.kind == DriverMistake::PowerOversteer ||
+                                 m_mistake.kind == DriverMistake::HesitantExit;
+        float nearest = main.Length();
+        for (const TrackCorner& c : corners)
         {
-            // Only where the car brakes for the corner: elsewhere its speed is
-            // the engine's, and neither mistake would change it.
-            float drop = 0.0f;
-            cornerBrake = BrakePoint(c, &drop, &cornerSlowest);
-            if (drop < (m_mistake.kind == DriverMistake::LateBrake ? k_lateBrakeDrop : k_wideDrop))
+            const float anchor = exitMistake ? c.apex : c.start;
+            const float ahead = Ahead(s, anchor);
+            if (ahead < 12.0f || ahead >= nearest)
                 continue;
-            const bool late = m_mistake.kind == DriverMistake::LateBrake;
-            cornerFrom = cornerBrake - (late ? 30.0f : k_wideRamp + 10.0f);
-            cornerTo = late ? cornerSlowest /* until the speeds meet again (below) */ : c.end + k_wideRamp;
+            corner = &c;
+            nearest = ahead;
         }
-        const float ahead = Ahead(s, cornerFrom);
-        if (ahead < 5.0f || ahead > Ahead(s, cornerTo) || ahead >= nearest)
-            continue;
-        corner = &c;
-        from = cornerFrom;
-        to = cornerTo;
-        brakePoint = cornerBrake;
-        slowest = cornerSlowest;
-        nearest = ahead;
+        if (!corner)
+            corner = &corners.front();
     }
     if (!corner)
     {
-        FinishMistake(); // no corner on the track suits it
+        FinishMistake();
         return;
     }
 
     const TrackCorner& c = *corner;
     const float severity = m_mistake.severity;
-    if (m_mistake.kind == DriverMistake::LateBrake)
+    float drop = 0.0f, slowest = c.apex;
+    const float brakePoint = BrakePoint(c, &drop, &slowest);
+
+    float from = c.start - 15.0f;
+    float to = c.end + 15.0f;
+
+    if (m_mistake.kind == DriverMistake::EarlyBrake)
     {
-        // Braking points planned for far more braking than the car has: it
-        // brakes late, then as hard as it can, and arrives too fast.
+        // Brakes earlier and carries slightly less minimum speed — clean time loss.
         SpeedProfileScale scale = Scales();
         if (scale.stationBraking.empty())
         {
             scale.stationGrip.assign(main.Stations().size(), 1.0f);
             scale.stationBraking.assign(main.Stations().size(), 1.0f);
         }
-        ApplyOver(main, scale.stationBraking, brakePoint - 10.0f, slowest, 10.0f, 1.2f + 0.8f * severity);
+        const float brakeShare = 0.86f - 0.28f * severity; // 0.86 .. 0.58
+        const float apexShare = 0.96f - 0.08f * severity;  // 0.96 .. 0.88
+        ApplyOver(main, scale.stationBraking, brakePoint - 50.0f, slowest, 15.0f, brakeShare);
+        ApplyOver(main, scale.stationGrip, c.start, c.end, 20.0f, apexShare);
         ComputeSpeedProfile(main, m_line->lateral, m_lines->envelope, &m_mistakeSpeeds, nullptr, scale);
-        // The window closes where these speeds meet the driver's own again.
-        const auto& st = main.Stations();
-        const int count = static_cast<int>(st.size());
-        int i = main.SegmentAt(main.Wrap(slowest));
-        for (int n = 0; n < 200 && fabsf(m_mistakeSpeeds[i] - m_speeds[i]) > 0.3f; ++n)
-            i = (i + 1) % count;
-        to = st[i].s;
+        from = brakePoint - 65.0f;
+        to = c.end + 25.0f;
+    }
+    else if (m_mistake.kind == DriverMistake::MissedApex)
+    {
+        // Drifts outward away from the inside apex by 0.8..2.8 m, clamped safely
+        // inside the track/wall so it costs time without putting the car in a barrier.
+        const TrackStation apexSt = main.Sample(c.apex);
+        const float outSign = c.direction > 0 ? -1.0f : 1.0f;
+        const TrackSide& outside = apexSt.Side(outSign > 0.0f ? TrackSideIndex::Right : TrackSideIndex::Left);
+        const float lineLat = m_line->LateralAt(main, c.apex);
+        const float safeEdge = (std::min)(outside.legal - 0.4f, outside.wall - k_wallClearance);
+        const float maxOut = (std::max)(safeEdge - outSign * lineLat, 0.5f);
+        const float wantedOut = (std::min)(0.8f + 2.0f * severity, maxOut);
+        m_mistake.lateralBias = outSign * wantedOut;
+        from = c.start - 20.0f;
+        to = c.end + 20.0f;
+    }
+    else if (m_mistake.kind == DriverMistake::HesitantExit)
+    {
+        // Brief coasting gap + cautious throttle ramp as the driver gets back on power.
+        from = c.apex - 12.0f;
+        to = c.end + 60.0f;
+    }
+    else if (m_mistake.kind == DriverMistake::LateBrake)
+    {
+        // Arrives hot: on braking corners plans braking too aggressively
+        // (1.28..1.80x); on flowing corners raises entry speed.
+        if (drop >= 5.0f)
+        {
+            SpeedProfileScale scale = Scales();
+            if (scale.stationBraking.empty())
+            {
+                scale.stationGrip.assign(main.Stations().size(), 1.0f);
+                scale.stationBraking.assign(main.Stations().size(), 1.0f);
+            }
+            ApplyOver(main, scale.stationBraking, brakePoint - 10.0f, slowest, 10.0f, 1.28f + 0.52f * severity);
+            ComputeSpeedProfile(main, m_line->lateral, m_lines->envelope, &m_mistakeSpeeds, nullptr, scale);
+            const auto& st = main.Stations();
+            const int count = static_cast<int>(st.size());
+            int i = main.SegmentAt(main.Wrap(slowest));
+            for (int n = 0; n < 200 && fabsf(m_mistakeSpeeds[i] - m_speeds[i]) > 0.3f; ++n)
+                i = (i + 1) % count;
+            from = brakePoint - 25.0f;
+            to = st[i].s;
+        }
+        else
+        {
+            m_mistakeSpeeds = m_speeds;
+            ApplyOver(main, m_mistakeSpeeds, c.start - 35.0f, c.apex + 10.0f, 20.0f, 1.025f + 0.055f * severity);
+            from = c.start - 55.0f;
+            to = c.end + 15.0f;
+        }
     }
     else if (m_mistake.kind == DriverMistake::Wide)
     {
-        // Carries too much speed in: the speeds raised from its braking point
-        // through the corner, fading out after its exit.
+        // Carries too much speed through the corner without lifting.
         m_mistakeSpeeds = m_speeds;
-        ApplyOver(main, m_mistakeSpeeds, brakePoint, c.end, k_wideRamp, 1.06f + 0.12f * severity);
+        ApplyOver(main, m_mistakeSpeeds, drop >= 4.0f ? brakePoint : c.start - 25.0f, c.end,
+                  k_wideRamp, 1.025f + 0.060f * severity);
+        from = (drop >= 4.0f ? brakePoint : c.start - 25.0f) - (k_wideRamp + 5.0f);
+        to = c.end + k_wideRamp;
     }
+    else if (m_mistake.kind == DriverMistake::OverTrailBrake)
+    {
+        // Enters normally, then drags brake too deep into the apex.
+        from = c.start - 15.0f;
+        to = c.apex + 30.0f;
+    }
+    else if (m_mistake.kind == DriverMistake::LiftOff)
+    {
+        // Slight hot entry so tires are loaded when the startled throttle lift hits.
+        m_mistakeSpeeds = m_speeds;
+        ApplyOver(main, m_mistakeSpeeds, c.start - 15.0f, c.end, 20.0f, 1.015f + 0.045f * severity);
+        from = c.start - 25.0f;
+        to = c.end + 15.0f;
+    }
+    else if (m_mistake.kind == DriverMistake::PowerOversteer)
+    {
+        from = c.apex - 15.0f;
+        to = c.end + 25.0f;
+    }
+    else if (m_mistake.kind == DriverMistake::OffLine)
+    {
+        // Clips the inside kerb at apex OR dips outside wheels onto the exit
+        // grass/verge, always keeping k_wallClearance from any barrier.
+        const TrackStation apexSt = main.Sample(c.apex);
+        const TrackStation endSt = main.Sample(c.end);
+        const float insideSign = c.direction > 0 ? 1.0f : -1.0f;
+        const TrackSide& inside = apexSt.Side(insideSign > 0.0f ? TrackSideIndex::Right : TrackSideIndex::Left);
+        const TrackSide& outside = endSt.Side(insideSign > 0.0f ? TrackSideIndex::Left : TrackSideIndex::Right);
+        if (inside.kerb.Present())
+        {
+            const float lineLat = m_line->LateralAt(main, c.apex);
+            const float targetEdge = (std::min)(inside.legal + 0.35f + 0.55f * severity, inside.wall - k_wallClearance);
+            const float delta = (std::max)(targetEdge - insideSign * lineLat, 0.4f);
+            m_mistake.offLineExit = false;
+            m_mistake.lateralBias = insideSign * delta;
+        }
+        else if (outside.drivable > outside.legal + 0.4f)
+        {
+            const float lineLat = m_line->LateralAt(main, c.end);
+            const float outSign = -insideSign;
+            const float targetEdge = (std::min)(outside.legal + 0.35f + 0.65f * severity, outside.wall - k_wallClearance);
+            const float delta = (std::max)(targetEdge - outSign * lineLat, 0.5f);
+            m_mistake.offLineExit = true;
+            m_mistake.lateralBias = outSign * delta;
+        }
+        else
+        {
+            // Bare track without kerbs/verges: modest early-apex pinch.
+            m_mistake.offLineExit = false;
+            m_mistake.lateralBias = insideSign * (0.6f + 0.7f * severity);
+        }
+        from = c.start - 20.0f;
+        to = c.end + 25.0f;
+    }
+
     m_mistake.corner = &c;
     m_mistake.from = main.Wrap(from);
     m_mistake.to = main.Wrap(to);
@@ -596,6 +717,9 @@ void AIDriver::Recover(Vehicle& vehicle, float dt, float s, float lateral, float
 
 void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, VehicleInput& input)
 {
+    if (m_profile.tractionControl >= 0 && vehicle.GetTractionControlLevel() != m_profile.tractionControl)
+        vehicle.SetTractionControlLevel(m_profile.tractionControl);
+
     const TrackPath& main = m_track->Main();
     const PhysicsWorld::BodyState body = world.GetBodyState(vehicle.GetBody());
     const XMVECTOR rotation = XMLoadFloat4(&body.rotation);
@@ -698,7 +822,17 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
     RollMistake(p.s);
     if (m_mistake.kind != DriverMistake::None && !m_mistake.corner)
         ArmMistake(p.s);
-    bool spinning = false, committed = false;
+
+    bool overTrailActive = false;
+    bool liftOffActive = false;
+    bool powerOversteerActive = false;
+    bool hesitantExitActive = false;
+    bool lineBiasActive = false;
+    bool bypassFrontSlipClamp = false;
+    bool suppressAutoLift = false;
+    bool rearMistake = false;
+    float mistakeLineOffset = 0.0f;
+
     const VehicleEnvelope& envelope = m_lines->envelope;
     const VehicleTelemetry& telemetry = vehicle.GetTelemetry();
     if (m_mistake.corner)
@@ -707,38 +841,196 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
         const bool inside = InWindow(p.s);
         const bool left = m_mistake.reached && !inside;
         m_mistake.reached = m_mistake.reached || inside;
-        if (m_mistake.kind == DriverMistake::Spin)
+        const float severity = m_mistake.severity;
+        const float lateralLimit = envelope.Valid() ? envelope.Lateral((std::max)(forwardSpeed, 0.0f)) : 10.0f;
+        const float latRatio = fabsf(telemetry.acceleration.x) / (std::max)(lateralLimit, 1.0f);
+        const float cornerSpan = (std::max)(Ahead(corner.start, corner.apex), 1.0f);
+        const float intoCorner = Ahead(corner.start, p.s);
+
+        switch (m_mistake.kind)
         {
-            // How long the driver leaves the slide uncaught: a moment at 0, a spin from about 0.5.
-            const float duration = k_snapTime + 0.6f + 0.6f * m_mistake.severity;
+        case DriverMistake::EarlyBrake:
             if (inside && !m_mistake.begun)
             {
-                // Mid-corner: loaded up, or halfway to the apex.
-                const float lateralLimit = envelope.Valid() ? envelope.Lateral((std::max)(forwardSpeed, 0.0f)) : 10.0f;
-                if (fabsf(telemetry.acceleration.x) > 0.5f * lateralLimit ||
-                    Ahead(corner.start, p.s) > 0.5f * Ahead(corner.start, corner.apex))
+                m_mistake.begun = true;
+                ++m_state.mistakes;
+            }
+            else if (left)
+                FinishMistake();
+            break;
+
+        case DriverMistake::MissedApex:
+            if (inside && !m_mistake.begun)
+            {
+                m_mistake.begun = true;
+                ++m_state.mistakes;
+            }
+            else if (left)
+                FinishMistake();
+            if (m_mistake.begun)
+            {
+                lineBiasActive = true;
+                const float totalSpan = (std::max)(Ahead(corner.start, corner.end), 1.0f);
+                const float frac = std::clamp(intoCorner / totalSpan, 0.0f, 1.0f);
+                // Smooth bell peaking right at the apex so the car washes wide cleanly.
+                const float w = sinf(frac * k_pi);
+                mistakeLineOffset = m_mistake.lateralBias * w;
+            }
+            break;
+
+        case DriverMistake::HesitantExit:
+        {
+            const float duration = 0.85f + 1.15f * severity;
+            if (inside && !m_mistake.begun)
+            {
+                // Trigger as the car rolls onto exit acceleration past the apex.
+                const bool onExit = Ahead(corner.apex - 6.0f, p.s) < Ahead(corner.apex - 6.0f, corner.end + 55.0f) &&
+                                    (m_throttle > 0.25f || Ahead(corner.apex, p.s) < Ahead(corner.apex, corner.end + 25.0f));
+                if (onExit)
                 {
                     m_mistake.begun = true;
-                    m_mistake.steer = std::clamp(m_steer + (corner.direction > 0 ? 0.5f : -0.5f), -1.0f, 1.0f);
                     ++m_state.mistakes;
                 }
             }
             if (m_mistake.begun)
             {
                 m_mistake.timer += dt;
-                spinning = m_mistake.timer < duration;
+                hesitantExitActive = m_mistake.timer < duration;
             }
-            if ((m_mistake.begun && !spinning) || (left && !m_mistake.begun))
-                FinishMistake(); // done, or went through without the chance
+            if ((m_mistake.begun && !hesitantExitActive) || (left && !m_mistake.begun))
+                FinishMistake();
+            break;
         }
-        else if (inside && !m_mistake.begun)
+
+        case DriverMistake::LateBrake:
+        case DriverMistake::Wide:
+            if (inside && !m_mistake.begun)
+            {
+                m_mistake.begun = true;
+                ++m_state.mistakes;
+            }
+            else if (left)
+                FinishMistake();
+            if (m_mistake.begun)
+            {
+                bypassFrontSlipClamp = severity > 0.6f; // only over-turns past peak at higher severity
+                suppressAutoLift = (m_mistake.kind == DriverMistake::Wide);
+            }
+            break;
+
+        case DriverMistake::OverTrailBrake:
         {
-            m_mistake.begun = true;
-            ++m_state.mistakes;
+            // Carries trailing brake too deep into the apex (over-slows Vmin and unloads rear).
+            const float duration = 0.65f + 0.45f * severity;
+            if (inside && !m_mistake.begun)
+            {
+                const bool midEntry = intoCorner < Ahead(corner.start, corner.end) &&
+                                      (latRatio > 0.55f || intoCorner > 0.40f * cornerSpan);
+                if (midEntry)
+                {
+                    m_mistake.begun = true;
+                    m_mistake.holdSteer = m_steer;
+                    ++m_state.mistakes;
+                }
+            }
+            if (m_mistake.begun)
+            {
+                m_mistake.timer += dt;
+                // A driver at moderate severity instinctively gets off the brake
+                // once the tail steps out, while high severity freezes on it longer.
+                const float releaseSlip = 0.14f + 0.22f * severity;
+                overTrailActive = m_mistake.timer < duration && fabsf(bodySlip) < releaseSlip;
+                rearMistake = overTrailActive;
+                suppressAutoLift = overTrailActive;
+            }
+            if ((m_mistake.begun && !overTrailActive) || (left && !m_mistake.begun))
+                FinishMistake();
+            break;
         }
-        else if (left)
+
+        case DriverMistake::LiftOff:
+        {
+            // Startled throttle lift (plus light brake dab at high severity) mid-corner.
+            const float duration = 0.30f + 0.45f * severity;
+            if (inside && !m_mistake.begun)
+            {
+                const bool loaded = intoCorner < Ahead(corner.start, corner.end) &&
+                                    (latRatio > 0.55f || intoCorner > 0.35f * cornerSpan);
+                if (loaded)
+                {
+                    m_mistake.begun = true;
+                    m_mistake.holdSteer = m_steer;
+                    ++m_state.mistakes;
+                }
+            }
+            if (m_mistake.begun)
+            {
+                m_mistake.timer += dt;
+                liftOffActive = m_mistake.timer < duration;
+                rearMistake = liftOffActive;
+                suppressAutoLift = liftOffActive;
+            }
+            if ((m_mistake.begun && !liftOffActive) || (left && !m_mistake.begun))
+                FinishMistake();
+            break;
+        }
+
+        case DriverMistake::PowerOversteer:
+        {
+            // Stamps throttle too early near the apex while steering lock is still on.
+            const float duration = 0.35f + 0.55f * severity;
+            if (inside && !m_mistake.begun)
+            {
+                const bool atApexExit = Ahead(corner.apex - 12.0f, p.s) < Ahead(corner.apex - 12.0f, corner.end + 10.0f);
+                if (atApexExit)
+                {
+                    m_mistake.begun = true;
+                    m_mistake.holdSteer = m_steer;
+                    ++m_state.mistakes;
+                }
+            }
+            if (m_mistake.begun)
+            {
+                m_mistake.timer += dt;
+                powerOversteerActive = m_mistake.timer < duration;
+                rearMistake = powerOversteerActive;
+                suppressAutoLift = powerOversteerActive;
+            }
+            if ((m_mistake.begun && !powerOversteerActive) || (left && !m_mistake.begun))
+                FinishMistake();
+            break;
+        }
+
+        case DriverMistake::OffLine:
+        {
+            if (inside && !m_mistake.begun)
+            {
+                m_mistake.begun = true;
+                ++m_state.mistakes;
+            }
+            else if (left)
+                FinishMistake();
+            if (m_mistake.begun)
+            {
+                lineBiasActive = true;
+                rearMistake = fabsf(bodySlip) > k_slideDetectSlip;
+                suppressAutoLift = m_mistake.offLineExit;
+                const float biasStart = m_mistake.offLineExit ? corner.apex : corner.start;
+                const float biasEnd = m_mistake.offLineExit ? corner.end + 25.0f : corner.apex + 15.0f;
+                const float frac = std::clamp(Ahead(biasStart, p.s) / (std::max)(Ahead(biasStart, biasEnd), 1.0f),
+                                              0.0f, 1.0f);
+                mistakeLineOffset = m_mistake.lateralBias * sinf(frac * k_pi);
+            }
+            break;
+        }
+
+        default:
             FinishMistake();
-        committed = m_mistake.kind == DriverMistake::Wide && m_mistake.begun;
+            break;
+        }
+
+        if (rearMistake && fabsf(bodySlip) > k_slideDetectSlip)
+            m_mistake.slideTimer += dt;
     }
 
     // --- Steering --------------------------------------------------------------
@@ -746,8 +1038,8 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
                                   0.5f * (desc.wheels[VehicleDesc::RearLeft].center.z + desc.wheels[VehicleDesc::RearRight].center.z));
     const float lookahead = std::clamp(k_lookaheadTime * forwardSpeed, k_minLookahead, k_maxLookahead);
     const float aimS = p.s + lookahead;
-    float aimLateral = m_line->LateralAt(main, aimS);
-    if (fabsf(m_state.lineError) > k_rejoinError)
+    float aimLateral = m_line->LateralAt(main, aimS) + mistakeLineOffset;
+    if (fabsf(m_state.lineError) > k_rejoinError && !lineBiasActive)
     {
         const float step = k_rejoinSlope * lookahead;
         aimLateral = p.lateral + std::clamp(aimLateral - p.lateral, -step, step);
@@ -773,8 +1065,12 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
     // axle's share of the cornering force (moment balance about the centre of
     // mass) gives the curvature with the car's own understeer and body slip
     // included. Slow, the geometric (Ackermann) angle.
+    // During a rear-instability mistake's reaction window, steer chassis-
+    // relatively instead of instantaneously counter-steering along `travel`.
+    const float reactTime = k_reactionMin + (k_reactionMax - k_reactionMin) * m_mistake.severity;
+    const bool inReactionLag = rearMistake && m_mistake.slideTimer < reactTime;
     float steerFeedForward = atanf(wheelbase * curvature);
-    if (slipControl)
+    if (slipControl && !inReactionLag)
     {
         const float frontZ = 0.5f * (desc.wheels[VehicleDesc::FrontLeft].center.z + desc.wheels[VehicleDesc::FrontRight].center.z);
         const float rearZ = 0.5f * (desc.wheels[VehicleDesc::RearLeft].center.z + desc.wheels[VehicleDesc::RearRight].center.z);
@@ -788,11 +1084,20 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
         const float travel = current + 0.5f * (fl.slipAngle + fr.slipAngle);
         steerFeedForward = travel + (use >= 0.0f ? slip : -slip);
     }
-    const float wanted = steerFeedForward + wheelbase / speed * (k_yawGain * yawError + m_yawIntegral);
+    // During a rear-instability mistake, hold off counter-steering yaw error
+    // until human reaction lag elapses, then weaken the catch by severity.
+    float yawLoop = k_yawGain * yawError + m_yawIntegral;
+    if (rearMistake && m_mistake.corner)
+    {
+        const float into = m_mistake.corner->direction > 0 ? 1.0f : -1.0f;
+        if (yawError * into < 0.0f)
+            yawLoop = inReactionLag ? 0.0f : yawLoop * (1.0f - 0.85f * m_mistake.severity);
+    }
+    const float wanted = steerFeedForward + wheelbase / speed * yawLoop;
 
-    // Never past the front tires' peak slip angle.
+    // Never past the front tires' peak slip angle (unless over-turning during a mistake).
     float low = -maxSteer, high = maxSteer;
-    if (slipControl)
+    if (slipControl && !bypassFrontSlipClamp)
     {
         // Per front tire, the steering that puts it at its peak slip angle
         // (the steering may change by the slip left before the peak); the
@@ -811,43 +1116,80 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
             low = high = std::clamp(current, -maxSteer, maxSteer);
     }
     float steerTarget = std::clamp(wanted, low, high) / maxSteer;
+
+    // In-corner steering errors (into the turn): hold turn-in lock through
+    // reaction lag on trail-brake/lift-off, or fail to unwind on power exit.
+    if (m_mistake.corner)
+    {
+        const float into = m_mistake.corner->direction > 0 ? 1.0f : -1.0f;
+        const float peakSteer = (into > 0.0f ? high : low) / maxSteer;
+        if ((overTrailActive || liftOffActive) && inReactionLag)
+        {
+            if (m_mistake.holdSteer * into > 0.0f)
+                steerTarget = m_mistake.holdSteer;
+        }
+        else if (powerOversteerActive)
+        {
+            const float minLock = (std::max)(fabsf(m_mistake.holdSteer), 0.24f);
+            float target = into * minLock;
+            if (peakSteer * into > 0.18f && fabsf(peakSteer) < fabsf(target))
+                target = peakSteer;
+            if (steerTarget * into < fabsf(target))
+                steerTarget = target;
+        }
+    }
+
     // Understeer: the front tires are at their peak, the car still needs more
     // curvature and it runs wide of the line. Lift toward the speed at which its
     // present cornering follows the line's curve, fully once 1 m wide (not when
-    // overcooking a corner on purpose: that driver keeps committed).
+    // a mistake commits the driver to stay on the gas).
     float understeerSpeed = 1.0e4f, understeer = 0.0f;
     const float lineCurvature = LineCurvature(p.s);
-    if (!committed && ((wanted > high && curvature > 0.0f) || (wanted < low && curvature < 0.0f)) &&
+    if (!suppressAutoLift && ((wanted > high && curvature > 0.0f) || (wanted < low && curvature < 0.0f)) &&
         lineCurvature * curvature > 0.0f)
     {
         const float wide = curvature > 0.0f ? -m_state.lineError : m_state.lineError;
         understeer = std::clamp((wide - k_wideStart) / (k_wideFull - k_wideStart), 0.0f, 1.0f);
         understeerSpeed = sqrtf(fabsf(yawRate * forwardSpeed) / (std::max)(fabsf(lineCurvature), 1e-4f));
     }
-    float steerRate = m_profile.SteerRate();
-    if (spinning)
-    {
-        // A snap of the wheel: unwinds the lock past straight, then throws more
-        // lock than before back on. The pendulum swings the rear out and the
-        // driver does not catch it.
-        const float into = m_mistake.corner->direction > 0 ? 1.0f : -1.0f;
-        steerTarget = m_mistake.timer < k_snapTime ? -0.2f * into : m_mistake.steer;
-        steerRate *= 4.0f;
-    }
-    // Integrate the yaw error unless the clamp is holding the steering against it.
-    else if (!(wanted > high && yawError > 0.0f) && !(wanted < low && yawError < 0.0f))
+    const float steerRate = m_profile.SteerRate();
+    // Integrate the yaw error unless the clamp or a rear-instability mistake holds it off.
+    if (!rearMistake && !(wanted > high && yawError > 0.0f) && !(wanted < low && yawError < 0.0f))
         m_yawIntegral = std::clamp(m_yawIntegral + k_yawIntegralGain * yawError * dt, -k_yawIntegralLimit,
                                    k_yawIntegralLimit);
+    else if (rearMistake)
+        m_yawIntegral *= (std::max)(0.0f, 1.0f - 4.0f * dt);
     const float maxChange = steerRate * dt;
     m_steer = std::clamp(m_steer + std::clamp(steerTarget - m_steer, -maxChange, maxChange), -1.0f, 1.0f);
     input.steer = m_steer;
 
     // --- Pedals ----------------------------------------------------------------
-    if (spinning)
+    if (overTrailActive)
     {
-        // Off the throttle and on the brake through it: the rear goes light.
-        SetPedals(0.0f, 0.5f, dt, input);
+        // Carries trailing brake too deep past turn-in: forward weight transfer
+        // unloads the rear axle and over-slows the apex without auto-spinning
+        // on fast sweepers at moderate severity.
+        const float brake = 0.28f + 0.44f * m_mistake.severity;
+        SetPedals(0.0f, brake, dt, input);
         m_state.targetSpeed = 0.0f;
+        return;
+    }
+    if (liftOffActive)
+    {
+        // Startled throttle lift under lateral load (only a light brake dab at
+        // high severity): forward pitch + coast LSD wiggle/speed loss.
+        const float brake = m_mistake.severity > 0.55f ? 0.10f + 0.25f * (m_mistake.severity - 0.55f) / 0.45f : 0.0f;
+        m_throttle = (std::max)(0.0f, m_throttle - 2.0f * m_profile.ThrottleRate() * dt);
+        SetPedals(0.0f, brake, dt, input);
+        m_state.targetSpeed = 0.0f;
+        return;
+    }
+    if (powerOversteerActive)
+    {
+        // Premature heavy throttle on exit before steering unwinds (gated by TC).
+        const float throttle = 0.72f + 0.28f * m_mistake.severity;
+        SetPedals(throttle, 0.0f, 1.8f * dt, input);
+        m_state.targetSpeed = (std::max)(forwardSpeed + 8.0f, TargetSpeed(p.s));
         return;
     }
     // Act ahead by half the time the brake pedal takes to go down.
@@ -873,6 +1215,13 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
         throttle = std::clamp((accel + coast) / (std::max)(full + coast, 0.5f), 0.0f, 1.0f);
     else
         brake = std::clamp((-accel - coast) / (std::max)(braking - coast, 1.0f), 0.0f, 1.0f);
+    if (hesitantExitActive)
+    {
+        // Brief coasting gap at the apex followed by capped throttle pickup.
+        const float coastGap = 0.18f + 0.30f * m_mistake.severity;
+        const float cap = m_mistake.timer < coastGap ? 0.0f : 0.60f - 0.35f * m_mistake.severity;
+        throttle = (std::min)(throttle, cap);
+    }
     if ((throttle > 0.0f && throttle < 1.0f) || (brake > 0.0f && brake < 1.0f))
         m_speedIntegral = std::clamp(m_speedIntegral + k_speedIntegralGain * error * dt, -k_speedIntegralLimit,
                                      k_speedIntegralLimit);

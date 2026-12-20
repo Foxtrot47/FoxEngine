@@ -139,10 +139,16 @@ public:
     void SetAutomatic(bool automatic) { m_automatic = automatic; }
     bool IsAutomatic() const { return m_automatic; }
 
-    // Driver aids, both on by default as on the road car.
-    void SetTractionControl(bool enabled) { m_tractionControl = enabled; }
+    // Driver aids. Traction control runs on a 0..k_maxTcLevel GT3 scale
+    // (0 = off, 1 = minimal race slip control, k_defaultTcLevel = balanced,
+    // k_maxTcLevel = maximum wet/beginner intervention at the cost of exit speed).
+    static constexpr int k_maxTcLevel     = 10;
+    static constexpr int k_defaultTcLevel = 5;
+    void SetTractionControl(bool enabled);
+    void SetTractionControlLevel(int level);
     void SetAbs(bool enabled) { m_abs = enabled; }
-    bool IsTractionControlEnabled() const { return m_tractionControl; }
+    bool IsTractionControlEnabled() const { return m_tcLevel > 0; }
+    int  GetTractionControlLevel() const { return m_tcLevel; }
     bool IsAbsEnabled() const { return m_abs; }
 
     // Teleports upright to the given ground position/heading and clears all
@@ -241,7 +247,7 @@ private:
     void  ComputeSteering();
     void  ResetState();
 
-    void PrepareDrivetrain(float dt, StepState& out);
+    void PrepareDrivetrain(float dt, float yawRate, StepState& out);
     // Casts one contact grid below `top` (the suspension top); returns whether
     // anything was hit, `nearest` holding the centre ray's hit or else the first.
     bool CastGrid(PhysicsWorld& world, int wheel, DirectX::XMVECTOR top, DirectX::XMVECTOR up,
@@ -260,7 +266,7 @@ private:
     float PatchSpeed(int wheel) const; // m/s, last sampled contact
 
     float RevLimitedThrottle(float engineRpm);
-    float TractionControlFactor(float dt, int drivenLeft, int drivenRight, float requestedThrottle);
+    float TractionControlFactor(float dt, int drivenLeft, int drivenRight, float yawRate, float requestedThrottle);
     void  UpdateAbsWheel(int wheel, float h, float brake);
     float IdleThrottle(float throttle, float engineRpm) const;
     float LaunchClutch(float engineRpm, float ratio, float throttle, float drivelineOmega) const;
@@ -311,7 +317,8 @@ private:
     float m_engineOmega = 0.0f;
     float m_clutchTorque = 0.0f; // N·m at the crank, mean over the last step's sub-steps
     bool  m_limiterCut  = false;
-    bool  m_tractionControl = true;
+    int   m_tcLevel     = k_defaultTcLevel; // 0 = off, 1..k_maxTcLevel
+    int   m_lastTcLevel = k_defaultTcLevel; // restored by SetTractionControl(true)
     bool  m_abs         = true;
     float m_tcFactor    = 1.0f;
     std::array<float, VehicleDesc::WheelCount> m_absFactor = { 1.0f, 1.0f, 1.0f, 1.0f };
