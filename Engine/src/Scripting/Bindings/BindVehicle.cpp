@@ -186,6 +186,8 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         { "mistake_corner", "integer", "Number of the corner it is planned at (0 until one is chosen)." },
         { "mistakes", "integer", "Mistakes made so far." },
         { "recovery", "string?", "While recovering: \"stopping\" (both feet in), \"forward\" (turning toward its line) or \"reverse\" (backing up); nil otherwise." },
+        { "traffic", "string", "What other cars make it do: \"clear\", \"following\" (speed held behind a car in its path), \"passing\" (going round a much slower or stopped car), \"alongside\" (keeping to its side of a car beside it) or \"yielding\" (off the track, waiting for cars to go by)." },
+        { "gap", "number?", "Metres of clear road to the car ahead in its path, nil without one." },
     };
 
     api.Class<ScriptVehicle>("Vehicle",
@@ -386,6 +388,7 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 }
                 scene.RequestRacingLines(instance.definitionPath);
                 instance.driver = std::make_unique<AIDriver>(scene.track, profile);
+                instance.driver->SetTraffic(scene.GetTraffic());
                 instance.vehicle->SetController(instance.driver.get());
             })
         .Method("clear_ai_driver", "() -> nil",
@@ -424,6 +427,9 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 result["mistakes"] = state.mistakes;
                 if (state.status == DriverStatus::Recovering)
                     result["recovery"] = DriverRecoveryName(state.recovery);
+                result["traffic"] = DriverTrafficName(state.traffic);
+                if (state.gap >= 0.0f)
+                    result["gap"] = state.gap;
                 return result;
             })
         .Method("ai_mistake", "(kind: string, severity?: number, corner?: integer) -> boolean",

@@ -1042,6 +1042,7 @@ void PhysicsWorld::Step(float dt)
             d.previousPosition = d.currentPosition;
             d.previousRotation = d.currentRotation;
         }
+        ++m_stepCount;
         for (size_t l = 0; l < im.listeners.size(); ++l)
             im.listeners[l]->OnPhysicsStep(*this, fixed);
         const JPH::EPhysicsUpdateError error =

@@ -71,6 +71,7 @@ class InputManager;
 // Tunable state is public in the style of the individual effect classes
 // (ToneMap, Bloom, ...) so tooling UI can edit it directly.
 struct RacingLineJob; // SceneRuntimeRacingLines.cpp
+class Traffic;
 
 class SceneRuntime
 {
@@ -594,6 +595,9 @@ public:
     // AI track corridor (settings.ai.track), probed against the level's colliders
     // at load; null when the level names none.
     std::shared_ptr<const TrackNav> track;
+    // Every car on the track as the AI drivers see it; made on first use
+    // (null without a track), dropped with the vehicles.
+    std::shared_ptr<Traffic> GetTraffic();
 
     // Racing lines of a vehicle definition on this level's track: loaded from
     // Cache/AI or computed on a worker thread (the car's envelope, its kerb
@@ -855,6 +859,8 @@ private:
     void UpdateLineAssist(ID3D11DeviceContext* ctx);
     // Hands AI drivers their car's racing lines once planned.
     void UpdateDrivers();
+    void SyncTraffic(); // the traffic's cars from `vehicles`
+    std::shared_ptr<Traffic> m_traffic;
 
     // Body + wheel meshes import on MeshAddOperation workers while the vehicle
     // id is already handed to scripts.

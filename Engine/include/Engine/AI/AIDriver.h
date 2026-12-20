@@ -10,6 +10,8 @@
 namespace SE {
 
 class TrackNav;
+class Traffic;
+struct TrafficCar;
 struct RacingLine;
 struct RacingLineSet;
 struct TrackCorner;
@@ -88,6 +90,17 @@ enum class DriverRecovery : uint8_t
 };
 const char* DriverRecoveryName(DriverRecovery recovery);
 
+// What other cars make the driver do.
+enum class DriverTraffic : uint8_t
+{
+    Clear,     // nobody in the way
+    Following, // a car ahead in its path: speed held to a safe gap
+    Passing,   // going round a much slower or stopped car
+    Alongside, // a car beside it: keeps to its side
+    Yielding,  // recovering off the track: waits for approaching cars to go by
+};
+const char* DriverTrafficName(DriverTraffic traffic);
+
 struct DriverState
 {
     DriverStatus status = DriverStatus::Waiting;
@@ -104,6 +117,8 @@ struct DriverState
     int mistakeCorner = 0;    // its corner's number (TrackCorner::number), 0 without one
     int mistakes = 0;         // mistakes made so far
     DriverRecovery recovery = DriverRecovery::Stopping; // while status is Recovering
+    DriverTraffic traffic = DriverTraffic::Clear;
+    float gap = -1.0f;        // m of clear road to the car ahead in its path, -1 without one
 };
 
 // A driver that follows one of the car's racing lines at the limit its profile
@@ -139,6 +154,15 @@ struct DriverState
 // caught slide or a spin. A car sliding past 35 degrees brakes to a stop (both
 // feet in), then turns back toward its line, reversing when the track edge or
 // a wall is close, or when it is pushing against something without moving.
+//
+// Traffic (SetTraffic): every other car, the player's too, as a footprint in
+// (s, n). A car ahead in its path holds its speed to what it can still brake
+// to that car's speed from (with a reaction and a minimum gap); a much slower,
+// stopped or sideways car is passed on the side nearer its line where there
+// is room within the line's bounds; a car overlapping it bounds its lateral to
+// its own side of where that car will be. A car behind does not move it off
+// its line. Recovering off the track, it waits for cars arriving within 4 s,
+// and treats other cars across its path like walls.
 class AIDriver final : public VehicleController
 {
 public:
@@ -146,6 +170,8 @@ public:
 
     // The car's racing lines on the track (null: waits on the brakes).
     void SetLines(std::shared_ptr<const RacingLineSet> lines);
+    // The other cars on the track (null: drives as if alone).
+    void SetTraffic(std::shared_ptr<Traffic> traffic) { m_traffic = std::move(traffic); }
     bool HasLines() const { return m_lines != nullptr; }
     // Replans the driver's speeds; lap times and a queued mistake are kept.
     void SetProfile(const DriverProfile& profile);
@@ -196,8 +222,27 @@ private:
                  float forwardSpeed, float maxSteer, VehicleInput& input);
     void SetPedals(float throttle, float brake, float dt, VehicleInput& input);
 
+    // Where other cars let the driver go: the lateral to aim for at the aim
+    // point and the speed cap behind a car in its path.
+    struct TrafficPlan
+    {
+        float lateral = 0.0f;
+        bool steered = false;      // the lateral differs from the desired one
+        float speedCap = 1.0e4f;   // m/s
+        float capAccel = 0.0f;     // m/s^2 the capped speed changes at (the car ahead's)
+    };
+    TrafficPlan PlanTraffic(const TrafficCar& self, float aimS, float desiredLateral, float lookahead,
+                            float forwardSpeed);
+    // A car closing from behind reaches this one within `seconds`.
+    bool TrafficApproaching(const TrafficCar& self, float seconds) const;
+
     std::shared_ptr<const TrackNav> m_track;
     std::shared_ptr<const RacingLineSet> m_lines;
+    std::shared_ptr<Traffic> m_traffic;
+    const TrafficCar* m_self = nullptr;  // this car in this step's traffic snapshot
+    const Vehicle* m_passing = nullptr; // the car being passed, and on which side (-1 left, +1 right)
+    int m_passSide = 0;
+    bool m_yielding = false;
     const RacingLine* m_line = nullptr;
     DriverProfile m_profile;
     DriverState m_state;

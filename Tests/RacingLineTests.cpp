@@ -1,10 +1,12 @@
 #include "Engine/AI/AIDriver.h"
 #include "Engine/AI/RacingLine.h"
 #include "Engine/AI/TrackNav.h"
+#include "Engine/AI/Traffic.h"
 #include "Engine/AI/VehicleEnvelope.h"
 #include "Engine/Physics/PhysicsWorld.h"
 #include "Engine/Physics/Vehicle/Vehicle.h"
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
+#include <algorithm>
 #include <memory>
 #include <chrono>
 #include <cmath>
@@ -539,6 +541,182 @@ void TestMistakes()
     Require(safe.laps[2] > tc1CleanLap + 1.0f, "high TC handholding costs clean-lap pace vs low TC");
 }
 
+// Traffic: several cars on one circuit, each an AI driver or parked with the
+// brakes on, sharing one Traffic. Car-to-car contacts are counted.
+struct TrafficCarSetup
+{
+    float startS = 5.0f;
+    bool parked = false;
+    float lateral = 0.0f;           // parked: m right of the centreline
+    SE::DriverProfile profile;
+};
+
+struct TrafficCarResult
+{
+    std::vector<float> laps;
+    float minGap = 1.0e9f;          // m of clear road to the car ahead in its path, while it had one
+    bool followed = false, passed = false;
+};
+
+class Parked final : public SE::VehicleController
+{
+public:
+    void Drive(SE::Vehicle&, const SE::PhysicsWorld&, float, SE::VehicleInput& input) override
+    {
+        input = { 0.0f, 1.0f, 0.0f, 1.0f };
+    }
+};
+
+class CarContacts final : public SE::PhysicsStepListener
+{
+public:
+    std::vector<SE::BodyHandle> bodies;
+    int count = 0;
+    void OnPhysicsStep(SE::PhysicsWorld&, float) override {}
+    void OnPhysicsContact(SE::PhysicsWorld&, const SE::PhysicsContact& contact) override
+    {
+        const auto isCar = [this](SE::BodyHandle b) { return std::find(bodies.begin(), bodies.end(), b) != bodies.end(); };
+        if (isCar(contact.bodyA) && isCar(contact.bodyB))
+            ++count;
+    }
+};
+
+// Runs until car 0 has driven `laps` timed laps (or 6 planned laps of time).
+std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vector<TrafficCarSetup>& setups,
+                                           int laps, int* contactsOut)
+{
+    const SE::VehicleEnvelope& e = Envelope();
+    auto nav = std::make_shared<SE::TrackNav>(std::move(circuit));
+    const SE::TrackPath& main = nav->Main();
+    auto set = std::make_shared<SE::RacingLineSet>();
+    std::string error;
+    Require(SE::ComputeRacingLines(main, SE::SurfaceTable(), LoadPorsche(), e, {}, *set, &error), error.c_str());
+    const SE::RacingLine* optimal = set->Optimal();
+    Require(optimal != nullptr, "an optimal line");
+
+    SE::PhysicsWorld world;
+    world.AddStaticBox(SE::OBB::FromAABB({ -1500.0f, -1.0f, -1500.0f }, { 1500.0f, 0.0f, 1500.0f }), 1.0f, 0.0f);
+    auto traffic = std::make_shared<SE::Traffic>(nav);
+    const size_t n = setups.size();
+    std::vector<SE::TransformComponent> transforms(n);
+    std::vector<SE::RigidBodyComponent> bodies(n);
+    std::vector<std::unique_ptr<SE::Vehicle>> cars;
+    std::vector<std::unique_ptr<SE::AIDriver>> drivers;
+    Parked parked;
+    CarContacts contacts;
+    std::vector<const SE::Vehicle*> trafficCars;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const TrafficCarSetup& setup = setups[i];
+        const SE::TrackStation start = main.Sample(setup.startS);
+        transforms[i].position = main.Point(setup.startS, setup.parked ? setup.lateral : optimal->LateralAt(main, setup.startS));
+        transforms[i].eulerDeg = { 0.0f, atan2f(start.forward.x, start.forward.z) * 180.0f / k_pi, 0.0f };
+        cars.push_back(std::make_unique<SE::Vehicle>());
+        Require(cars.back()->Init(world, LoadPorsche(), &transforms[i], &bodies[i], &error), error.c_str());
+        contacts.bodies.push_back(cars.back()->GetBody());
+        trafficCars.push_back(cars.back().get());
+        if (setup.parked)
+        {
+            drivers.push_back(nullptr);
+            cars.back()->SetController(&parked);
+            continue;
+        }
+        drivers.push_back(std::make_unique<SE::AIDriver>(nav, setup.profile));
+        drivers.back()->SetLines(set);
+        drivers.back()->SetTraffic(traffic);
+        cars.back()->SetController(drivers.back().get());
+    }
+    traffic->SetVehicles(trafficCars);
+    world.AddStepListener(&contacts);
+
+    constexpr float k_dt = 1.0f / 120.0f;
+    std::vector<TrafficCarResult> results(n);
+    float time = 0.0f;
+    while (time < 6.0f * optimal->lapTime && static_cast<int>(results[0].laps.size()) < laps)
+    {
+        world.Step(k_dt);
+        time += k_dt;
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (!drivers[i])
+                continue;
+            const SE::DriverState& state = drivers[i]->State();
+            Require(state.status == SE::DriverStatus::Driving || state.status == SE::DriverStatus::Recovering,
+                    "keeps driving in traffic");
+            if (state.gap >= 0.0f)
+                results[i].minGap = (std::min)(results[i].minGap, state.gap);
+            results[i].followed = results[i].followed || state.traffic == SE::DriverTraffic::Following;
+            results[i].passed = results[i].passed || state.traffic == SE::DriverTraffic::Passing;
+            if (state.laps > static_cast<int>(results[i].laps.size()))
+                results[i].laps.push_back(state.lastLap);
+        }
+    }
+    world.RemoveStepListener(&contacts);
+    for (auto& car : cars)
+        car->SetController(nullptr);
+    *contactsOut = contacts.count;
+    std::printf("    planned %.2f s; %d car contacts\n", optimal->lapTime, contacts.count);
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (!drivers[i])
+            continue;
+        std::printf("    car %zu: laps", i);
+        for (float lap : results[i].laps)
+            std::printf(" %.2f", lap);
+        std::printf(" s; min gap %.2f m%s%s\n", results[i].minGap < 1.0e8f ? results[i].minGap : -1.0f,
+                    results[i].followed ? "; followed" : "", results[i].passed ? "; passed" : "");
+    }
+    return results;
+}
+
+void TestTraffic()
+{
+    constexpr float k_halfWidth = 6.0f;
+    int contacts = 0;
+
+    // A full-grip car starts 40 m behind a slower one: it catches it and
+    // follows without touching (overtaking comes with racecraft).
+    std::printf("  following a slower car:\n");
+    SE::DriverProfile slow;
+    slow.grip = 0.85f;
+    slow.braking = 0.85f;
+    std::vector<TrafficCarSetup> follow(2);
+    follow[0].startS = 5.0f;
+    follow[1].startS = 45.0f;
+    follow[1].profile = slow;
+    const auto followed = DriveTraffic(ChicaneCircuit(k_halfWidth), follow, 3, &contacts);
+    Require(contacts == 0, "the cars never touch");
+    Require(followed[0].laps.size() == 3, "the follower drives its laps");
+    Require(followed[0].followed, "the follower closes up and follows");
+    Require(followed[0].minGap > 0.5f, "the follower keeps clear road to the car ahead");
+    Require(!followed[1].laps.empty() && fabsf(followed[0].laps.back() - followed[1].laps.back()) < 0.5f,
+            "stuck behind it, the follower laps at the slower car's pace");
+
+    // A car stopped on the line on the straight after the chicane (and one at
+    // the centre of the first straight): the driver goes round both, every lap.
+    std::printf("  passing stopped cars:\n");
+    std::vector<TrafficCarSetup> stopped(3);
+    stopped[0].startS = 5.0f;
+    stopped[1].startS = 480.0f;
+    stopped[1].parked = true;
+    stopped[2].startS = 90.0f;
+    stopped[2].parked = true;
+    {
+        // Put the parked cars where the line runs, so they are in the way.
+        SE::TrackNav probe = ChicaneCircuit(k_halfWidth);
+        auto set = std::make_shared<SE::RacingLineSet>();
+        std::string error;
+        Require(SE::ComputeRacingLines(probe.Main(), SE::SurfaceTable(), LoadPorsche(), Envelope(), {}, *set, &error),
+                error.c_str());
+        stopped[1].lateral = set->Optimal()->LateralAt(probe.Main(), stopped[1].startS);
+        stopped[2].lateral = set->Optimal()->LateralAt(probe.Main(), stopped[2].startS);
+    }
+    const auto passed = DriveTraffic(ChicaneCircuit(k_halfWidth), stopped, 3, &contacts);
+    Require(contacts == 0, "the driver never touches the stopped cars");
+    Require(passed[0].laps.size() == 3, "the driver laps past the stopped cars");
+    Require(passed[0].passed, "the driver passes them");
+}
+
 } // namespace
 
 int main()
@@ -557,6 +735,8 @@ int main()
     TestPersonality();
     std::printf("mistakes:\n");
     TestMistakes();
+    std::printf("traffic:\n");
+    TestTraffic();
     std::printf("RacingLineTests: all groups passed\n");
     return 0;
 }

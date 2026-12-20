@@ -958,6 +958,8 @@ fox.lighting = {}
 ---@field mistake_corner integer Number of the corner it is planned at (0 until one is chosen).
 ---@field mistakes integer Mistakes made so far.
 ---@field recovery string? While recovering: "stopping" (both feet in), "forward" (turning toward its line) or "reverse" (backing up); nil otherwise.
+---@field traffic string What other cars make it do: "clear", "following" (speed held behind a car in its path), "passing" (going round a much slower or stopped car), "alongside" (keeping to its side of a car beside it) or "yielding" (off the track, waiting for cars to go by).
+---@field gap number? Metres of clear road to the car ahead in its path, nil without one.
 
 ---A wheeled vehicle spawned at runtime (meshes load asynchronously; `ready`
 ---turns true once it can be driven). Vehicles are not saved with the level

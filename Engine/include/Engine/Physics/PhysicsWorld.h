@@ -190,12 +190,15 @@ public:
 
     // Advances the simulation by dt seconds of frame time (0 pauses).
     void Step(float dt);
+    // Fixed steps begun so far (incremented before the step listeners run).
+    uint64_t StepCount() const { return m_stepCount; }
 
 private:
     struct Impl;
     Impl& GetImpl();
 
     Settings              m_settings;
+    uint64_t              m_stepCount = 0;
     std::unique_ptr<Impl> m_impl;
 };
 

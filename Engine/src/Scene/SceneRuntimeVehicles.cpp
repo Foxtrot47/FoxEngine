@@ -1,4 +1,5 @@
 #include "Engine/Scene/SceneRuntime.h"
+#include "Engine/AI/Traffic.h"
 
 #include <algorithm>
 #include <cmath>
@@ -469,6 +470,7 @@ void SceneRuntime::RemoveVehicles()
         world.GetScene().DestroyEntity(instance->entity);
     }
     vehicles.clear();
+    m_traffic.reset();
     tireMarks.Clear();
     m_pendingVehicles.clear();
     m_failedVehicleSpawns.clear();
@@ -601,6 +603,28 @@ void SceneRuntime::PumpVehicleSpawn()
     SE_LOG_INFO("Vehicle spawned: %s", pending.desc.name.c_str());
     vehicles.push_back(std::move(instance));
     m_pendingVehicles.pop_front();
+    SyncTraffic();
+}
+
+std::shared_ptr<Traffic> SceneRuntime::GetTraffic()
+{
+    if (!m_traffic && track)
+    {
+        m_traffic = std::make_shared<Traffic>(track);
+        SyncTraffic();
+    }
+    return m_traffic;
+}
+
+void SceneRuntime::SyncTraffic()
+{
+    if (!m_traffic)
+        return;
+    std::vector<const Vehicle*> cars;
+    cars.reserve(vehicles.size());
+    for (const auto& instance : vehicles)
+        cars.push_back(instance->vehicle.get());
+    m_traffic->SetVehicles(cars);
 }
 
 void SceneRuntime::UpdateVehicleLamps()
