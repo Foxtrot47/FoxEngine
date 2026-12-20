@@ -356,12 +356,20 @@ bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::
     if (!MeasureStraight(desc, out, error))
         return false;
 
-    // Lateral limit at a set of speeds, then on the grid.
+    // Lateral limit at a set of speeds, then on the grid. Skip speeds where
+    // full steering lock cannot even turn tightly enough to saturate the tires
+    // (a steering-lock-limited sample would under-report MechanicalLateral()).
+    const float wheelbase = fabsf(0.5f * (desc.wheels[VehicleDesc::FrontLeft].center.z + desc.wheels[VehicleDesc::FrontRight].center.z) -
+                                  0.5f * (desc.wheels[VehicleDesc::RearLeft].center.z + desc.wheels[VehicleDesc::RearRight].center.z));
+    const float maxSteer = XMConvertToRadians((std::max)(desc.front.maxSteerAngleDeg, 1.0f));
+    const float minGripSpeed = sqrtf(2.5f * k_g * wheelbase / (std::max)(tanf(maxSteer), 0.1f));
     std::vector<std::pair<float, float>> samples;
     float dragSum = 0.0f;
     int dragCount = 0;
     for (float v : { 10.0f, 15.0f, 20.0f, 25.0f, 30.0f, 37.5f, 45.0f, 55.0f, 65.0f, 75.0f, 85.0f })
     {
+        if (v < minGripSpeed)
+            continue;
         if (v > out.topSpeed - 3.0f)
             break;
         float at = v, dragRatio = 0.0f;
