@@ -206,14 +206,17 @@ class Gmt:
         n = len(d)
         base = max(0, n - 400000)
         fallback = None
+        fallback_tail = 0x1001
         for m in re.finditer(rb"[\x01-\x40]\x00\x00\x00[A-Za-z0-9_?]", d[base:]):
             records, end = read_material_records(d, base + m.start())
             if records is None:
                 continue
             if end == n:
                 return records
-            if 0 <= n - end <= 0x200 and fallback is None:
+            tail = n - end
+            if 0 <= tail <= 0x1000 and tail < fallback_tail and all(r[0].isascii() for r in records):
                 fallback = records
+                fallback_tail = tail
         if fallback is None:
             raise ValueError("material block not found")
         return fallback

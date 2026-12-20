@@ -221,10 +221,13 @@ def read_curve(sections, name):
     raise SystemExit(f"slip curve {name} not found")
 
 
-def axle_tire(compound, pressure_kpa):
+def axle_tire(compound, pressure_kpa, grip_mult_override=None):
     # AIGripMult scales LMU's simplified AI tire (.tbc) to the TGM tire players
-    # drive; without it the grip lands 12-20% low.
-    grip_mult = scalar(compound["aigripmult"])
+    # drive; without it the grip lands 12-20% low. On spec LMGT3 tires, per-car
+    # AIGripMult can diverge by 8-10% between front and rear even though all
+    # cars share byte-identical .tgm files; grip_mult_override restores the
+    # calibrated spec TGM scale when requested.
+    grip_mult = grip_mult_override if grip_mult_override is not None else scalar(compound["aigripmult"])
     dry_lat, dry_long = pair(compound["drylatlong"])
     return {
         "lateral": {
@@ -337,7 +340,13 @@ def build_aero(sections, layout, hdv_name):
             continue
         require_zero(fender, "fenderdragparams", f"[{name}]")
         require_zero(fender, "fenderliftparams", f"[{name}]")
-    require_zero(diff, "diffuseroffsetz", "[DIFFUSER]")
+    diff_offset_z = 0.0
+    if "diffuseroffsetz" in diff.values:
+        oz = numbers(diff.value("diffuseroffsetz"))
+        if len(oz) >= 2:
+            diff_offset_z = oz[0] + oz[1] * setting_value(rearleft.value("rideheightrange"), rearleft.value("rideheightsetting"))
+        elif len(oz) == 1:
+            diff_offset_z = oz[0]
 
     front_rh = setting_value(frontleft.value("rideheightrange"), frontleft.value("rideheightsetting"))
     rear_rh = setting_value(rearleft.value("rideheightrange"), rearleft.value("rideheightsetting"))
@@ -382,6 +391,8 @@ def build_aero(sections, layout, hdv_name):
     diffuser_base = numbers(diff.value("diffuserbaseplus"))
     front_height = numbers(diff.value("diffuserfrontheightplus"))
     diffuser_rake = triple(diff.value("diffuserrake"))
+    diff_center = r2_center(diff.value("diffusercenter"), rear_axle_z, rear_rh)
+    diff_center[2] -= diff_offset_z
     aero = {
         "format": "FoxAero",
         "version": 1,
@@ -442,7 +453,7 @@ def build_aero(sections, layout, hdv_name):
             "maxHeight": scalar(body.value("bodymaxheight")),
         },
         "diffuser": {
-            "center": r2_center(diff.value("diffusercenter"), rear_axle_z, rear_rh),
+            "center": diff_center,
             "lift": coeff(diffuser_base[0]),
             "yaw": yaw_block(diff, "diffusersideways", "diffuserpeakyaw"),
             "rearHeight": coeffs(diffuser_base[1:4]),
@@ -645,6 +656,8 @@ def main():
                         help="vehicle directory holding layout.json")
     parser.add_argument("--set", action="append", default=[], metavar="SECTION.KEY=INDEX",
                         help="override one setting index of the .hdv (repeatable)")
+    parser.add_argument("--grip-mult", metavar="FRONT,REAR",
+                        help="override per-axle .tbc AIGripMult (e.g. 1.158,1.1175 for the spec LMGT3 Goodyear TGM tires)")
     args = parser.parse_args()
 
     hdv_path = args.raw_dir / args.hdv
@@ -677,8 +690,14 @@ def main():
     front_pressure = setting_value(frontleft.value("pressurerange"), frontleft.value("pressuresetting"))
     rear_pressure = setting_value(rearleft.value("pressurerange"), rearleft.value("pressuresetting"))
 
-    front_tire = axle_tire(front_compound.sub("front"), front_pressure)
-    rear_tire = axle_tire(rear_compound.sub("rear"), rear_pressure)
+    gm_front = gm_rear = None
+    if args.grip_mult:
+        gm_parts = [float(x) for x in args.grip_mult.split(",")]
+        gm_front = gm_parts[0]
+        gm_rear = gm_parts[1] if len(gm_parts) > 1 else gm_parts[0]
+
+    front_tire = axle_tire(front_compound.sub("front", required=False) or front_compound.sub("all"), front_pressure, gm_front)
+    rear_tire = axle_tire(rear_compound.sub("rear", required=False) or rear_compound.sub("all"), rear_pressure, gm_rear)
 
     curve_names = []
     for tire in (front_tire, rear_tire):

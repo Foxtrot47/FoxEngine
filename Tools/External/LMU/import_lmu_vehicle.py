@@ -123,6 +123,10 @@ SKIP_MATERIALS = {
     "F488GTE_LIGHTGLOW", "F488GTE_EXTLED", "F488GTE_OVERLAY", "F488GTE_DISPLAYBG",
     "F488GTE_RTECH06",
 }
+SKIP_MATERIAL_RE = re.compile(
+    r"(DISCGLOW|LIGHTGLOW|HLGLO|BLGLO|DISPLAYBG|DISPLAYPANEL|MIRROROVERLAY|MIRROR_DIRT|FLAGBG|EXTLED|_HUD\b|_HUDDATA\b)",
+    re.I,
+)
 
 # Constant materials: shared textures that are not in the car archives
 # (CommonMaps), or shaders with no texture worth keeping.
@@ -326,11 +330,24 @@ class LampMaterials:
         if kind not in self.cache:
             if gmt_textures:
                 self.stem = Path(gmt_textures[0]).stem
+            if not self.stem:
+                return None
             frame, reference = LAMP_FRAMES.get(self.stem.upper(), {}).get(kind, ("", None))
             name = self.stem + frame
             source = self.raw.texture(name)
             if source is None:
-                raise FileNotFoundError(f"lamp texture {name} not found")
+                base = re.sub(r"\d\d$", "", self.stem)
+                suffixes = {"head": ("01", "00", ""), "tail": ("00", "01", ""), "brake": ("02", "01", "00", "")}[kind]
+                for suf in suffixes:
+                    source = self.raw.texture(base + suf)
+                    if source is not None:
+                        if reference is None and kind == "tail":
+                            ref_src = self.raw.texture(base + "02")
+                            if ref_src is not None:
+                                reference = max(float(load_rgba(ref_src)[..., 3].max()), 1e-6)
+                        break
+            if source is None:
+                return None
             self.cache[kind] = self._build(kind, source, reference)
         return self.cache[kind]
 
@@ -389,11 +406,44 @@ def classify(instance):
     return ("wheel" if m.group(2) == "TIRE" else "spindle", WHEEL_PREFIX[m.group(1)])
 
 
+def read_hdv_ground_alignment(path):
+    """(graphical_offset_y, front_rh, rear_rh) from an LMU .hdv file, so body
+    and wheel geometry can be placed in engine ground-at-Y=0 space."""
+    section = ""
+    go_y = 0.0
+    vals = {}
+    for raw in path.read_text(encoding="latin-1").splitlines():
+        line = strip_comment(raw).strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        if "=" not in line:
+            continue
+        k, v = (p.strip() for p in line.split("=", 1))
+        kl = k.lower()
+        if section == "general" and kl == "graphicaloffset":
+            nums = [float(x) for x in re.findall(r"[+-]?[\d.eE+-]+", v)]
+            if len(nums) >= 2:
+                go_y = nums[1]
+        elif section in ("frontleft", "rearleft") and kl in ("rideheightrange", "rideheightsetting"):
+            vals[(section, kl)] = v
+
+    def rh(sec):
+        rng = [float(x) for x in re.findall(r"[+-]?[\d.eE+-]+", vals[(sec, "rideheightrange")])]
+        idx = int(float(vals[(sec, "rideheightsetting")]))
+        return rng[0] + rng[1] * idx
+
+    return go_y, rh("frontleft"), rh("rearleft")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("raw", type=Path, help="directory of files extracted from the car's .mas archives")
     ap.add_argument("veh", help="livery .veh file name inside <raw>")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    ap.add_argument("--hdv", help="optional .hdv file inside <raw>; aligns body to ground Y=0 using GraphicalOffset and static ride heights")
     ap.add_argument("--view-distance", type=float, default=3.0)
     ap.add_argument("--max-texture-size", type=int, default=2048)
     args = ap.parse_args()
@@ -405,6 +455,7 @@ def main():
     veh = read_veh(veh_path)
     gen = raw.find(veh["graphics"])
     parts = read_gen(gen, veh.get("genstring", ""), args.view_distance)
+    ground_align = read_hdv_ground_alignment(raw.find(args.hdv)) if args.hdv else None
 
     args.out.mkdir(parents=True, exist_ok=True)
     textures = TextureWriter(args.out, args.max_texture_size)
@@ -414,17 +465,19 @@ def main():
     meshes = load_meshes(raw, parts)
     wheel_centers = symmetric_wheel_centers(meshes)
     z_mid = 0.5 * (wheel_centers["fl"][2] + wheel_centers["rl"][2])
-    groups, tire_extent = build_primitives(meshes, wheel_centers, z_mid, builder, lamp_materials)
+    groups, tire_extent = build_primitives(meshes, wheel_centers, z_mid, builder, lamp_materials, ground_align)
 
     out_files = {}
     for group, prims in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        if not prims:
+            continue
         stem = "body" if group == "body" else f"lamps_{group[1]}" if group[0] == "lamp" \
             else f"{group[0]}_{group[1]}"
         verts, tris = write_gltf(args.out / f"{stem}.gltf", stem, list(prims.values()),
                                  "FoxEngine Tools/import_lmu_vehicle.py")
         out_files[stem] = (verts, tris, len(prims))
 
-    layout = build_layout(groups, tire_extent, wheel_centers, z_mid)
+    layout = build_layout(groups, tire_extent, wheel_centers, z_mid, ground_align)
     (args.out / "layout.json").write_text(json.dumps(layout, indent=2), encoding="ascii")
     textures.cleanup()
     print_summary(args.out, veh_path, veh, builder, textures, out_files, layout)
@@ -446,8 +499,12 @@ def load_meshes(raw, parts):
 
 
 def symmetric_wheel_centers(meshes):
-    """Wheel -> GMT-space wheel center, taken from the first wheel part's pivot."""
+    """Wheel -> GMT-space wheel center, taken from the TIRE mesh's pivot (rims
+    and brake calipers can carry unrelated authoring pivots)."""
     wheel_centers = {}
+    for group, gmt in meshes:
+        if group != "body" and group[0] == "wheel" and "TIRE" in gmt.name.upper():
+            wheel_centers.setdefault(group[1], gmt.pivot)
     for group, gmt in meshes:
         if group != "body" and group[0] != "lamp":
             wheel_centers.setdefault(group[1], gmt.pivot)
@@ -465,14 +522,29 @@ def symmetric_wheel_centers(meshes):
     return wheel_centers
 
 
-def build_primitives(meshes, wheel_centers, z_mid, builder, lamp_materials):
+def build_primitives(meshes, wheel_centers, z_mid, builder, lamp_materials, ground_align=None):
     """({group: {material name: Primitive}}, {wheel: tire positions}) in glTF space:
     body and lamps around the axle midpoint, wheel parts around their wheel center."""
     groups, tire_extent = {}, {}
+    fz_gmt = wheel_centers["fl"][2]  # negative in GMT (+Z is rear)
+    rz_gmt = wheel_centers["rl"][2]  # positive in GMT
     for group, gmt in meshes:
         car_space = group == "body" or group[0] == "lamp"  # positions relative to the axle midpoint
-        center = [0.0, 0.0, z_mid] if car_space else wheel_centers[group[1]]
-        pos = (gmt.pos + (gmt.pivot - center)) * GMT_TO_GLTF
+        if car_space:
+            pos = (gmt.pos + (gmt.pivot - [0.0, 0.0, z_mid])) * GMT_TO_GLTF
+            if ground_align is not None:
+                go_y, frh, rrh = ground_align
+                # Interpolate static ride height between front and rear axles (GMT Z -> glTF Z).
+                zf = fz_gmt - z_mid
+                zr = rz_gmt - z_mid
+                t = np.clip((pos[:, 2] - zr) / (zf - zr), 0.0, 1.0)
+                pos = pos.copy()
+                pos[:, 1] += go_y + rrh + (frh - rrh) * t
+        else:
+            # Moveable wheel/spindle instances in rF2 are authored directly in
+            # wheel-local coordinates; sub-mesh pivots (e.g. BMW rims) are not
+            # relative offsets from the tire center.
+            pos = gmt.pos * GMT_TO_GLTF
         route = None
         if group != "body" and group[0] == "lamp":
             names = gmt.material_block_names
@@ -494,13 +566,23 @@ def build_primitives(meshes, wheel_centers, z_mid, builder, lamp_materials):
 
             def route(name, mat):
                 if name != "" and not shared_texture(name):
+                    if group[1] == TAIL_SOURCE_KIND:
+                        tail_mat = lamp_materials.get("tail")
+                        if tail_mat is not None and tail_mat is not mat:
+                            return [(groups.setdefault(("lamp", "tail"), {}), tail_mat),
+                                    (groups.setdefault(group, {}), mat)]
                     return [(groups.setdefault(group, {}), mat)]
                 # The bar (or the Ferrari's ring) glows in the tail state and, brighter, under braking.
-                return [(groups.setdefault(("lamp", "tail"), {}), mat),
-                        (groups.setdefault(group, {}), lamp_materials.get(group[1]))]
+                out = [(groups.setdefault(("lamp", "tail"), {}), mat)]
+                brake_mat = lamp_materials.get(group[1])
+                if brake_mat is not None:
+                    out.append((groups.setdefault(group, {}), brake_mat))
+                return out
         else:
             def resolve(name, gmt_textures):
-                return None if name in SKIP_MATERIALS else builder.get(name, gmt_textures)
+                if name in SKIP_MATERIALS or SKIP_MATERIAL_RE.search(name):
+                    return None
+                return builder.get(name, gmt_textures)
         add_mesh_primitives(groups.setdefault(group, {}), gmt, pos, resolve, route)
         if not car_space and "TIRE" in gmt.name.upper():
             tire_extent[group[1]] = pos
@@ -527,15 +609,19 @@ def add_mesh_primitives(prims, gmt, pos, resolve, route=None):
             prim.add(pos, nrm, gmt.uv, gmt.uv_b, gmt.uv_c, tan, btan, gmt.tris[select])
 
 
-def build_layout(groups, tire_extent, wheel_centers, z_mid):
+def build_layout(groups, tire_extent, wheel_centers, z_mid, ground_align=None):
     """layout.json in engine space (glTF space with Z negated)."""
     to_engine = np.array([1.0, 1.0, -1.0])
     wheels = {}
     for w in WHEELS:
         tire = tire_extent[w]
+        radius = float(np.hypot(tire[:, 1], tire[:, 2]).max())
         center = (wheel_centers[w] - [0.0, 0.0, z_mid]) * GMT_TO_GLTF * to_engine
+        if ground_align is not None:
+            # Ground plane sits at Y=0, so each wheel hub sits at its loaded radius.
+            center[1] = radius
         wheels[w] = {"center": rounded(center),
-                     "radius": round(float(np.hypot(tire[:, 1], tire[:, 2]).max()), 5),
+                     "radius": round(radius, 5),
                      "width": round(float(np.ptp(tire[:, 0])), 5)}
     body_pts = np.concatenate([np.concatenate(p.pos) for p in groups["body"].values()]) * to_engine
     return {
@@ -550,7 +636,7 @@ def print_lamps(groups, lights, z_mid):
     to_engine = np.array([1.0, 1.0, -1.0])
     print("Lamp groups (engine space):")
     for group, prims in sorted(groups.items(), key=lambda kv: str(kv[0])):
-        if group != "body" and group[0] == "lamp":
+        if group != "body" and group[0] == "lamp" and prims:
             pts = np.concatenate([np.concatenate(p.pos) for p in prims.values()]) * to_engine
             print(f"  lamps_{group[1]}: min {rounded(pts.min(axis=0), 3)} max {rounded(pts.max(axis=0), 3)}")
     print("Lights for vehicle.json (engine space: +X right, +Y up, +Z forward; LMU values as comments):")

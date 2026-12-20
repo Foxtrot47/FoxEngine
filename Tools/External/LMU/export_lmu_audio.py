@@ -233,13 +233,12 @@ def flatten(node, node_type, path, state, bank, output, expected):
         cone = node["cone"]
 
     if node_type == "random":
-        if group is not None:
-            raise SystemExit(f"{path}: nested random events are not supported")
         if expected == "loop":
             raise SystemExit(f"{path}: random events are not supported among loops")
-        group = path
+        if group is None:
+            group = path
         for child in node.get("events", []):
-            if next(iter(child), None) not in ("burst", "template"):
+            if next(iter(child), None) not in ("burst", "template", "random"):
                 raise SystemExit(f"{path}: random event options must be bursts, got {sorted(child)}")
 
     if node_type == "template":
