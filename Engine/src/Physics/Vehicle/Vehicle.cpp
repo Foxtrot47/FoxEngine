@@ -199,6 +199,32 @@ bool Vehicle::Init(PhysicsWorld& world, const VehicleDesc& desc, TransformCompon
 
     PhysicsWorld::ConvexBodyDesc chassis;
     chassis.hullPoints   = desc.chassis.hullPoints;
+    // Visual body meshes include splitters and diffuser strakes at ~5-6 cm off the
+    // ground; as a rigid Jolt hull with friction 0.5 they snag on kerbs and
+    // road compressions and vault the car. Raise the hull's underside clear of
+    // suspension bump travel and overhang pitch while keeping it below gravel
+    // beaching depth (k_maxDigDepth), leaving desc.chassis.hullPoints untouched
+    // for footprint queries.
+    {
+        const float zFront = 0.5f * (desc.wheels[VehicleDesc::FrontLeft].center.z +
+                                     desc.wheels[VehicleDesc::FrontRight].center.z);
+        const float zRear  = 0.5f * (desc.wheels[VehicleDesc::RearLeft].center.z +
+                                     desc.wheels[VehicleDesc::RearRight].center.z);
+        const float groundFront = 0.5f * ((desc.wheels[VehicleDesc::FrontLeft].center.y - desc.wheels[VehicleDesc::FrontLeft].radius) +
+                                          (desc.wheels[VehicleDesc::FrontRight].center.y - desc.wheels[VehicleDesc::FrontRight].radius));
+        const float groundRear  = 0.5f * ((desc.wheels[VehicleDesc::RearLeft].center.y - desc.wheels[VehicleDesc::RearLeft].radius) +
+                                          (desc.wheels[VehicleDesc::RearRight].center.y - desc.wheels[VehicleDesc::RearRight].radius));
+        const float wheelbase = (std::max)(zFront - zRear, 0.5f);
+        for (XMFLOAT3& p : chassis.hullPoints)
+        {
+            const float t = std::clamp((p.z - zRear) / wheelbase, 0.0f, 1.0f);
+            const float groundY = groundRear + (groundFront - groundRear) * t;
+            const float overhang = (std::max)(0.0f, (std::max)(p.z - zFront, zRear - p.z));
+            const float minY = groundY + 0.095f + 0.055f * overhang;
+            if (p.y < minY)
+                p.y = minY;
+        }
+    }
     chassis.centerOfMass = desc.chassis.centerOfMass;
     chassis.inertia      = desc.chassis.inertia;
     // Forces are applied every step, and resistance is modelled explicitly
