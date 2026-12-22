@@ -270,7 +270,7 @@ bool DrawTemporalAACategory(Graphics::AntiAliasing& aa, SE::SceneRuntime* scene,
             changed |= PG::Slider("Sharpness", fsr.sharpness, df.sharpness, 0.0f, 1.0f, "%.2f");
             ImGui::EndDisabled();
             changed |= PG::Slider("Velocity Factor", fsr.velocityFactor, df.velocityFactor, 0.0f, 1.0f,
-                                  "%.2f", 0, "0 keeps thin features stable.");
+                                  "%.2f", 0, "Below 1 steadies thin features but ghosts moving objects.");
             if (scene)
                 PG::TextF("Resolution", "%ux%u -> %ux%u", scene->fsr.RenderWidth(),
                           scene->fsr.RenderHeight(), outWidth, outHeight);

@@ -556,7 +556,7 @@ public:
     int                    fsrQuality        = 3; // 0=Quality 1=Balanced 2=Performance 3=Native AA
     bool                   fsrSharpen        = true;
     float                  fsrSharpness      = 0.4f;
-    float                  fsrVelocityFactor = 0.0f; // 0 = stable thin features
+    float                  fsrVelocityFactor = 1.0f;
 
     // Global material overrides (scale texture-driven values)
     float matTint[3]     = { 1.0f, 1.0f, 1.0f };

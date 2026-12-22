@@ -98,7 +98,8 @@ struct GraphicsSettings
             Quality quality        = Quality::Native;
             bool    sharpen        = true;
             float   sharpness      = 0.4f;
-            float   velocityFactor = 0.0f;
+            // Below 1, moving pixels keep more history and leave ghost trails.
+            float   velocityFactor = 1.0f;
         };
         FSR fsr;
 
