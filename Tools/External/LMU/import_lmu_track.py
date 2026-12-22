@@ -11,7 +11,8 @@ directories searched after it: the game's shared Core/Locations/Commonmaps.mas
 decrypt, dumped from the running game by lmu-gamerip tools/dump_mas_entries.py.
 
 Outputs (default Projects/Showcase/Assets/Tracks/RoadAtlanta/ and
-Projects/Showcase/Assets/Scenes/roadatlanta.json):
+Projects/Showcase/Assets/Scenes/roadatlanta.json; --out/--scene/--name select
+another track, e.g. Sebring):
     <kind>_<x>_<z>.gltf/.bin   rendered geometry, binned by triangle centroid
                                into --cell-size grid cells so each file is
                                frustum culled on its own:
@@ -29,8 +30,10 @@ Projects/Showcase/Assets/Scenes/roadatlanta.json):
                                track limits per surface), named by the level's
                                settings.physics.surfaces
     textures/*.dds             BC-compressed, full mip chains
+    track.json                 FoxTrack corridor from the .AIW (see read_aiw_track)
     <scene>                    FoxLevel with one mesh entity per file, a
-                               CarSpawn on pole position and a camera behind it
+                               CarSpawn and a RaceControl on pole position and
+                               a camera behind it
 
 Pipeline:
     .scn  -> instances. Skipped: Render=False helpers other than collision
@@ -915,6 +918,8 @@ def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, flo
         {"id": "", "name": "Sun", "components": {"directionalLight": {
             "elevation": 42.0, "azimuth": -35.0, "intensity": 2.6, "color": [1.0, 0.93, 0.82]}}},
         {"id": "", "name": "Car Spawn", "actor": "Assets/Scripts/Actors/CarSpawn.lua", "components": {
+            "transform": {"position": rounded(pole, 3), "rotationDegrees": [0, round(yaw, 3), 0]}}},
+        {"id": "", "name": "Race Control", "actor": "Assets/Scripts/Actors/RaceControl.lua", "components": {
             "transform": {"position": rounded(pole, 3), "rotationDegrees": [0, round(yaw, 3), 0]}}},
     ]
     for mesh_path, kind in mesh_entries:

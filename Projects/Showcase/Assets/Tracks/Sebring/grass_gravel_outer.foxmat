@@ -1,0 +1,46 @@
+{
+  "format": "FoxMaterial",
+  "version": 1,
+  "type": "terrain",
+  "layers": [
+    {
+      "albedo": "textures/terrain_grassa_m6_albr.dds",
+      "normal": "textures/terrain_main_nm.dds",
+      "worldScale": 300.0
+    },
+    {
+      "albedo": "textures/terrain_grassb_m6_albr.dds",
+      "normal": "textures/terrain_main_nm.dds",
+      "worldScale": 200.0
+    },
+    {
+      "albedo": "textures/terrain_grasscfresh_albr.dds",
+      "normal": "textures/terrain_alt_nm.dds",
+      "worldScale": 160.0
+    },
+    {
+      "albedo": "textures/terrain_grassa_m6_albr.dds",
+      "normal": "textures/terrain_alt_nm.dds",
+      "worldScale": 300.0
+    }
+  ],
+  "albedoAlphaIsRoughness": true,
+  "splat": {
+    "texture": "textures/terrain_main_outer_spl.dds",
+    "uvSet": 1,
+    "uvScale": [
+      1.0,
+      1.0
+    ]
+  },
+  "overlay": {
+    "texture": "textures/terrain_mainspl_ova.dds",
+    "uvSet": 2,
+    "uvScale": [
+      1.0,
+      1.0
+    ],
+    "strength": 0.0
+  },
+  "roughnessScale": 1.0
+}

@@ -135,7 +135,7 @@ class Gmt:
         self.material_block_names = {m.decode() for m in re.findall(rb"[A-Za-z][A-Za-z0-9_]{5,}", d[-0x1000:])}
         if with_materials:
             self.materials = self._materials(d)
-            self.face_mat = self._face_materials(faces["mat"])
+            self.face_mat = self._face_materials(faces["mat"], d, 0x378 + skip, mcount)
         else:
             self.materials = [("", [])]
             self.face_mat = np.zeros(fcount, dtype=np.int64)
@@ -187,15 +187,24 @@ class Gmt:
                 best = (err, stride, raw, pos)
         return best
 
-    def _face_materials(self, face_mat):
+    def _face_materials(self, face_mat, d, records_start, mesh_records):
         # Some single-material meshes (e.g. 488 GTE belt, rims) keep per-group
         # material ids on their faces that all resolve to the one material.
         if len(self.materials) == 1:
             return np.zeros_like(face_mat, dtype=np.int64)
         face_mat = face_mat.astype(np.int64)
         if len(face_mat) and face_mat.max() >= len(self.materials):
-            raise ValueError(f"{self.name}: face material {face_mat.max()} "
-                             f"outside the {len(self.materials)}-entry material block")
+            # Meshes with more mesh records than materials (marshals, corner
+            # signs): the face id is the record's index and the record's u32
+            # at +36 names its material (identity when records and materials
+            # correspond one to one).
+            if face_mat.max() < mesh_records:
+                record_material = np.array([struct.unpack_from("<I", d, records_start + k * 156 + 36)[0]
+                                            for k in range(mesh_records)], dtype=np.int64)
+                face_mat = record_material[face_mat]
+            if face_mat.max() >= len(self.materials):
+                raise ValueError(f"{self.name}: face material {face_mat.max()} "
+                                 f"outside the {len(self.materials)}-entry material block")
         return face_mat
 
     @staticmethod

@@ -10,6 +10,7 @@
     "Assets/Scenes/shooting_range.json",
     "Assets/Scenes/monza.json",
     "Assets/Scenes/roadatlanta.json",
+    "Assets/Scenes/sebring.json",
     "Assets/Scenes/daytona.json"
   ],
   "autoload": [
