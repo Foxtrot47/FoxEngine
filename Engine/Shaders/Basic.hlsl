@@ -618,6 +618,17 @@ float SampleCascadeVogelPCF(int cascade, float3 worldPos, float3 gN, float NdotL
     return sum * 0.125f;
 }
 
+// Billboards: the shadow passes turn each card toward the light (ShadowDepth.hlsl), the lit pass
+// toward the camera. The two cards cross on the card's vertical axis, so half of the camera-facing
+// card lies behind its own caster and would shadow itself. Shadow lookups use the same (side, up)
+// point of the card as the light sees it, normal-offset along that card's facing.
+void BillboardShadowReceiver(float3 base, float2 offset, float3 toward, out float3 pos, out float3 n)
+{
+    const BillboardFrame frame = BillboardFacing(toward);
+    pos = BillboardExpand(base, frame.right, offset);
+    n   = frame.f;
+}
+
 // Selects D3D11 TextureCube face index (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z) for direction v.
 int PointShadowFaceIndex(float3 v)
 {
@@ -977,6 +988,17 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     float shadow = 1.0f;
     float3 gN    = normalize(input.N) * faceSign;
     float NdotLg = dot(gN, L);
+    // Billboard card base point: the lit pass expanded it along input.T (the camera-facing right).
+    const bool   isBillboard   = ExtraParams.x > 0.5f;
+    const float3 billboardBase = input.WorldPos - input.T * input.TexCoord2.x
+                               - float3(0.0f, input.TexCoord2.y, 0.0f);
+    float3 sunShadowPos = input.WorldPos;
+    float3 sunShadowN   = gN;
+    if (isBillboard)
+    {
+        BillboardShadowReceiver(billboardBase, input.TexCoord2, L, sunShadowPos, sunShadowN);
+        NdotLg = dot(sunShadowN, L);
+    }
     if (ReceiveShadows > 0.5f && DebugLightMode <= 0.5f)
     {
         if (NdotLg <= 0.0f && ExtraParams.x <= 0.5f)
@@ -1030,18 +1052,18 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
                 {
                     // Under TAA/FSR, IGN-dithered cascade switch gives zero extra shadow taps.
                     int pick = (ign < blendT) ? (cascade + 1) : cascade;
-                    shadow = SampleCascadeVogelPCF(pick, input.WorldPos, gN, NdotLgSat, rotAngle);
+                    shadow = SampleCascadeVogelPCF(pick, sunShadowPos, sunShadowN, NdotLgSat, rotAngle);
                 }
                 else
                 {
-                    float s0 = SampleCascadeVogelPCF(cascade,     input.WorldPos, gN, NdotLgSat, rotAngle);
-                    float s1 = SampleCascadeVogelPCF(cascade + 1, input.WorldPos, gN, NdotLgSat, rotAngle);
+                    float s0 = SampleCascadeVogelPCF(cascade,     sunShadowPos, sunShadowN, NdotLgSat, rotAngle);
+                    float s1 = SampleCascadeVogelPCF(cascade + 1, sunShadowPos, sunShadowN, NdotLgSat, rotAngle);
                     shadow = lerp(s0, s1, blendT);
                 }
             }
             else
             {
-                shadow = SampleCascadeVogelPCF(cascade, input.WorldPos, gN, NdotLgSat, rotAngle);
+                shadow = SampleCascadeVogelPCF(cascade, sunShadowPos, sunShadowN, NdotLgSat, rotAngle);
             }
 
             // Smooth far fade-out over the last 12% of the shadow range.
@@ -1107,6 +1129,15 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
                             PointLights[i].ShadowTiles0.z >= 0 || PointLights[i].ShadowTiles0.w >= 0 ||
                             PointLights[i].ShadowTiles1.x >= 0 || PointLights[i].ShadowTiles1.y >= 0) ? 0.0f : 1.0f;
             }
+            else if (isBillboard)
+            {
+                float3 pos, n;
+                BillboardShadowReceiver(billboardBase, input.TexCoord2,
+                                        PointLights[i].Position - billboardBase, pos, n);
+                const float3 toS = PointLights[i].Position - pos;
+                const float  dS  = max(length(toS), 1e-5f);
+                ptShadow = SamplePointShadowVogelPCF(PointLights[i], pos, n, toS / dS, dS, localRotAngle);
+            }
             else
             {
                 ptShadow = SamplePointShadowVogelPCF(
@@ -1146,6 +1177,16 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
                 {
                     if (dot(gN, SL) <= 0.0f && ExtraParams.x <= 0.5f)
                         spotShadow = 0.0f;
+                    else if (isBillboard)
+                    {
+                        float3 pos, n;
+                        BillboardShadowReceiver(billboardBase, input.TexCoord2,
+                                                sl.Position - billboardBase, pos, n);
+                        const float3 toS = sl.Position - pos;
+                        const float  dS  = max(length(toS), 1e-5f);
+                        spotShadow = SampleLocalShadowVogelPCF(
+                            sl.ShadowTile, pos, n, toS / dS, dS, localRotAngle);
+                    }
                     else
                         spotShadow = SampleLocalShadowVogelPCF(
                             sl.ShadowTile, input.WorldPos, gN, SL, dist, localRotAngle);
