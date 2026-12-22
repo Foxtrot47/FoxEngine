@@ -107,7 +107,7 @@
         "quality": "native",
         "sharpen": true,
         "sharpness": 0.4,
-        "velocityFactor": 0.0
+        "velocityFactor": 1.0
       },
       "taa": {
         "blendFactor": 0.93,
