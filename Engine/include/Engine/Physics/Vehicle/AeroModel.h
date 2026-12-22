@@ -77,6 +77,7 @@ struct AeroInput
     float rollSlope       = 0.0f; // d(ride height)/dX, m per m
     // Element velocity through still air, vehicle space.
     std::array<DirectX::XMFLOAT3, AeroElementCount> elementVelocity = {};
+    float wake = 0.0f; // 0 clean air .. 1 directly on a fast car's tail
 };
 
 struct AeroElementForce
@@ -96,6 +97,7 @@ struct AeroForces
 DirectX::XMFLOAT3 AeroElementCenter(const AeroParams& params, int element);
 
 // Pure function of the state; no world access.
+float WakeStrength(DirectX::XMFLOAT3 toLeader, DirectX::XMFLOAT3 leaderVelocity, DirectX::XMFLOAT3 followerVelocity);
 AeroForces EvaluateAero(const AeroParams& params, const AeroInput& input);
 
 } // namespace SE

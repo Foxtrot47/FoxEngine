@@ -43,9 +43,10 @@ std::string Slug(const std::string& text, const char* fallback)
 
 // Runs on the worker: envelope (cached per definition), then the lines
 // (cached per definition and track).
-void ComputeJob(RacingLineJob& job, const TrackPath& main, const SurfaceTable& surfaces,
+void ComputeJob(RacingLineJob& job, const TrackNav& track, const SurfaceTable& surfaces,
                 const std::string& vehiclePath, const std::string& trackSlug)
 {
+    const TrackPath& main = track.Main();
     VehicleDesc desc;
     if (!LoadVehicleDesc(vehiclePath, desc, &job.error))
         return;
@@ -70,7 +71,7 @@ void ComputeJob(RacingLineJob& job, const TrackPath& main, const SurfaceTable& s
     job.linesCached = LoadRacingLines(linesPath, key, main.Stations().size(), *set);
     if (!job.linesCached)
     {
-        if (!ComputeRacingLines(main, surfaces, desc, envelope, options, *set, &job.error, &job.cancel))
+        if (!ComputeRacingLines(track, surfaces, desc, envelope, options, *set, &job.error, &job.cancel))
             return;
         set->key = key;
         SaveRacingLines(linesPath, *set);
@@ -96,7 +97,7 @@ SceneRuntime::RacingLineState SceneRuntime::RequestRacingLines(const std::string
     RacingLineJob* raw = job.get();
     const std::string trackSlug = Slug(track->Name(), "Track");
     job->thread = std::thread([raw, track = track, surfaces = surfaces, vehiclePath, trackSlug] {
-        ComputeJob(*raw, track->Main(), *surfaces, vehiclePath, trackSlug);
+        ComputeJob(*raw, *track, *surfaces, vehiclePath, trackSlug);
         raw->done = true;
     });
     entry.job = std::move(job);

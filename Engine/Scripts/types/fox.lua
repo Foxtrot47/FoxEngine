@@ -930,6 +930,12 @@ fox.lighting = {}
 ---@field corners fox.AIDriverCorners? Share of the cornering grip used per corner type (weaker corners), 0.5..1.05 each (default 1).
 ---@field smoothness number? 0 aggressive (snappy steering and pedals) .. 1 smooth (slow, progressive inputs); default 0.5.
 ---@field consistency number? 1 (default) drives every lap the same; lower gives up a random share of grip and braking per corner and lap (about 4% at 0).
+---@field aggression number? 0 keeps following without racing, 1 takes small openings (default 0.55).
+---@field adherence number? 0..1 respect for one defensive move, no moving under braking and room alongside (default 1). Unsporting moves require high aggression and low adherence.
+---@field defence number? 0 concedes, 1 covers the inside against more distant challengers (default 0.5).
+---@field divebomb number? Willingness to dive down the inside from far back, 0..1 (default 1, gated by aggression and adherence).
+---@field late_block number? Willingness to block late, even under braking, 0..1 (default 1, gated by aggression and adherence).
+---@field squeeze number? Willingness to squeeze a rival off track, 0..1 (default 1, gated by aggression and adherence).
 ---@field mistake_rate number? Mistakes per lap on average at random corners, 0..20 (default 0).
 ---@field mistakes string[]? Kinds made at random when mistake_rate > 0: "early_brake", "missed_apex", "hesitant_exit", "late_brake", "wide", "over_trail_brake", "lift_off", "power_oversteer", "off_line" (default all).
 ---@field traction_control integer? GT3 traction control level applied to the car, 0..10 (0 off, higher = safer/slower exits; omit to keep the car's level).
@@ -960,6 +966,16 @@ fox.lighting = {}
 ---@field recovery string? While recovering: "stopping" (both feet in), "forward" (turning toward its line) or "reverse" (backing up); nil otherwise.
 ---@field traffic string What other cars make it do: "clear", "following" (speed held behind a car in its path), "passing" (going round a much slower or stopped car), "alongside" (keeping to its side of a car beside it) or "yielding" (off the track, waiting for cars to go by).
 ---@field gap number? Metres of clear road to the car ahead in its path, nil without one.
+---@field move string Tactic: none, follow, attack, inside, outside, cutback, divebomb, cover, late_block or concede.
+---@field move_corner integer Corner being contested, 0 without one.
+---@field chance number Current overtaking opportunity 0..1, not a random roll.
+---@field lane number? Requested lateral at the steering aim point, before traffic avoidance, metres right of centre.
+---@field brake_offset number Tactical braking shift in metres, positive later.
+---@field squeezing boolean Trying to deny an overlapping car racing room.
+---@field line string Racing line followed: its own ("optimal", ...), a side-by-side lane ("lane2_1": lane 1 of 2, 0 = leftmost) or a corner's cover ("cover3").
+---@field side_by_side integer Cars running side by side with it, itself included (2 or 3), 0 when none.
+---@field lane_index integer? Its lane among them (0 = leftmost), nil when not side by side.
+---@field pass_lead number Metres it is predicted to lead the car it attacks by at the corner's exit (+ ahead), 0 when not attacking.
 
 ---A wheeled vehicle spawned at runtime (meshes load asynchronously; `ready`
 ---turns true once it can be driven). Vehicles are not saved with the level
@@ -971,6 +987,7 @@ fox.lighting = {}
 ---@field yaw number Heading in degrees (yaw turns +Z toward +X).
 ---@field pitch number Chassis pitch in degrees, positive nose up (the slope under the car, plus suspension dive and squat).
 ---@field speed number Signed speed along the chassis forward axis, m/s.
+---@field wake number Slipstream strength, 0 clean air to 1 maximum drag and downforce reduction.
 ---@field rpm number Engine speed.
 ---@field limiter_rpm number Rev limiter engine speed from the definition.
 ---@field gear integer -1 reverse, 0 neutral, 1..gear_count forward.
@@ -1092,6 +1109,13 @@ function fox.vehicle.remove_all() end
 ---Vehicles that finished loading.
 ---@return integer
 function fox.vehicle.count() end
+
+---Vehicle definitions installed in the project: every <directory>/<Car>/vehicle.json
+---(default directory "Assets/Vehicles"), sorted by path. Publish ships every
+---definition in Assets/Vehicles when a script calls this.
+---@param directory? string
+---@return string[]
+function fox.vehicle.definitions(directory) end
 
 ---A world position in track coordinates.
 ---@class fox.TrackPosition

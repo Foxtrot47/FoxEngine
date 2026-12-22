@@ -348,6 +348,25 @@ void TestAeroSpeedSquared()
             std::fabs(fast.drag / slow.drag / 4.0f - 1.0f) < 0.01f, "aero forces scale with v^2");
 }
 
+void TestDrafting()
+{
+    const SE::AeroParams& p = PorscheDesc().aero;
+    SE::AeroInput in = StraightAero(p, 60.0f);
+    const auto clean = SE::EvaluateAero(p, in);
+    const XMFLOAT3 velocity{ 0.0f, 0.0f, 60.0f };
+    in.wake = SE::WakeStrength({ 0, 0, 10 }, velocity, velocity);
+    const auto tow = SE::EvaluateAero(p, in);
+    Require(tow.drag < 0.85f * clean.drag && tow.downforceFront < clean.downforceFront &&
+            tow.downforceRear < clean.downforceRear, "a tow trades downforce for drag");
+    const float distant = SE::WakeStrength({ 0, 0, 35 }, velocity, velocity);
+    Require(distant > 0.0f && distant < in.wake, "the wake decays downstream");
+    Require(SE::WakeStrength({ 0, 0, -10 }, velocity, velocity) == 0.0f &&
+            SE::WakeStrength({ 3, 0, 10 }, velocity, velocity) == 0.0f &&
+            SE::WakeStrength({ 0, 0, 10 }, {}, velocity) == 0.0f &&
+            SE::WakeStrength({ 0, 0, 10 }, velocity, { 0, 0, -60 }) == 0.0f,
+            "no wake ahead, out of line, behind a parked car or in oncoming traffic");
+}
+
 void TestAeroDiffuserStall()
 {
     const SE::AeroParams& p = PorscheDesc().aero;
@@ -1253,6 +1272,7 @@ int main()
     std::puts("tire camber:");          TestTireCamber();
     std::puts("tire combined slip:");   TestTireCombinedSlip();
     std::puts("aero v^2:");             TestAeroSpeedSquared();
+    std::puts("drafting:");             TestDrafting();
     std::puts("aero diffuser stall:");  TestAeroDiffuserStall();
     std::puts("aero front wing height:"); TestAeroFrontWingHeight();
     std::puts("aero yaw:");             TestAeroYaw();

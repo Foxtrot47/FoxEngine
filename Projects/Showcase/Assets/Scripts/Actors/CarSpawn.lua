@@ -52,6 +52,15 @@ local CarSpawn = fox.actor {
           tooltip = "Arrows on the ground along the car's optimal racing line: green full throttle, yellow partial throttle, red brake (toggle in the pause menu)." },
         { name = "ai_driver", type = "boolean", default = false,
           tooltip = "An AI driver drives the car round its racing line (on a level with an AI track; toggle in the pause menu). The drive actions are ignored meanwhile." },
+        { name = "aggression", type = "number", default = 0.55, min = 0, max = 1,
+          tooltip = "0 follows without challenging; 1 tries small openings." },
+        { name = "adherence", type = "number", default = 1, min = 0, max = 1,
+          tooltip = "Respect for racing rules. Low values and high aggression allow dirty moves." },
+        { name = "defence", type = "number", default = 0.5, min = 0, max = 1,
+          tooltip = "0 concedes; 1 protects the inside against more distant cars." },
+        { name = "divebomb", type = "number", default = 1, min = 0, max = 1 },
+        { name = "late_block", type = "number", default = 1, min = 0, max = 1 },
+        { name = "squeeze", type = "number", default = 1, min = 0, max = 1 },
         { name = "own_camera", type = "boolean", default = true,
           tooltip = "Whether this car owns the game camera and HUD (disable on extra AI grid cars; press Tab in Play mode to cycle cars)." },
         { name = "steering_assist", type = "boolean", default = false,
@@ -135,6 +144,17 @@ function CarSpawn:ensure_camera()
     return self.camera
 end
 
+-- set_ai_driver options: the racecraft properties, overlaid by self.ai_profile
+-- (a fox.AIDriverOptions table a race director such as Game/RaceControl sets).
+function CarSpawn:ai_options()
+    local options = { aggression = self.aggression, adherence = self.adherence, defence = self.defence,
+                      divebomb = self.divebomb, late_block = self.late_block, squeeze = self.squeeze }
+    for key, value in pairs(self.ai_profile or {}) do
+        options[key] = value
+    end
+    return options
+end
+
 function CarSpawn:on_start()
     local transform = self.transform
     self.spawn_position = transform.world_position
@@ -151,9 +171,9 @@ function CarSpawn:on_update(dt)
     if car and car.ready then
         -- Applied while paused too, so the pause menu toggles show at once.
         car.line_assist = self.own_camera and self.line_assist
-        local ai = self.ai_driver and fox.track.available
+        local ai = self.ai_driver and fox.track.available and not self.held
         if ai and not car.ai_driving then
-            car:set_ai_driver()
+            car:set_ai_driver(self:ai_options())
         elseif not ai and car.ai_driving then
             car:clear_ai_driver()
             self.steer = 0
@@ -166,6 +186,9 @@ function CarSpawn:on_update(dt)
         car.onboard_sound = false
         if not self.lights_manual then
             car.headlights = fox.lighting.sun_elevation < k_headlights_sun_elevation
+        end
+        if self.held then
+            car:set_input(0, 1, 0, 0)
         end
         return
     end
@@ -192,6 +215,15 @@ function CarSpawn:on_update(dt)
         if not self.lights_manual then
             car.headlights = fox.lighting.sun_elevation < k_headlights_sun_elevation
         end
+        if fox.input.action_pressed("drive_camera") then
+            self:ensure_camera():cycle(car)
+        end
+        return
+    end
+    if self.held then
+        self.steer = 0
+        car:set_input(0, 1, 0, 0)
+        car.steering_wheel = 0
         if fox.input.action_pressed("drive_camera") then
             self:ensure_camera():cycle(car)
         end
@@ -304,6 +336,9 @@ function CarSpawn:on_gui()
     if ai then
         fox.ui.draw_text(24, 48, CarSpawn.ai_label(ai), fox.ui.rgba(1, 1, 1, 0.85))
     end
+    if car.wake > 0.01 then
+        fox.ui.draw_text(24, 72, string.format("Tow %.0f%%", car.wake * 100), fox.ui.rgba(0.6, 0.9, 1, 0.9))
+    end
 end
 
 -- "m:ss.mmm" (lap times).
@@ -334,6 +369,13 @@ function CarSpawn.ai_label(ai)
     elseif ai.traffic == "passing" or ai.traffic == "alongside" then
         text = text .. "   " .. ai.traffic
     end
+    if ai.move and ai.move ~= "none" and ai.move ~= "follow" then
+        text = text .. string.format("   %s T%d", ai.move, ai.move_corner)
+        if math.abs(ai.brake_offset) >= 0.5 then
+            text = text .. string.format(" (%+.0f m)", ai.brake_offset)
+        end
+    end
+    if ai.squeezing then text = text .. "   squeezing" end
     return text
 end
 

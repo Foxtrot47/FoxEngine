@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <string>
+#include <vector>
 #include <tuple>
 #include <DirectXMath.h>
 #include "Engine/Scene/SceneRuntime.h"
@@ -109,6 +111,18 @@ void ReadDriverOptions(const sol::object& options, DriverProfile& profile)
             profile.smoothness = number(0.0, 1.0);
         else if (name == "consistency")
             profile.consistency = number(0.0, 1.0);
+        else if (name == "aggression")
+            profile.aggression = number(0.0, 1.0);
+        else if (name == "adherence")
+            profile.adherence = number(0.0, 1.0);
+        else if (name == "defence")
+            profile.defence = number(0.0, 1.0);
+        else if (name == "divebomb")
+            profile.divebomb = number(0.0, 1.0);
+        else if (name == "late_block")
+            profile.lateBlock = number(0.0, 1.0);
+        else if (name == "squeeze")
+            profile.squeeze = number(0.0, 1.0);
         else if (name == "mistake_rate")
             profile.mistakeRate = number(0.0, 20.0);
         else if (name == "mistakes")
@@ -158,6 +172,12 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         { "corners", "fox.AIDriverCorners?", "Share of the cornering grip used per corner type (weaker corners), 0.5..1.05 each (default 1)." },
         { "smoothness", "number?", "0 aggressive (snappy steering and pedals) .. 1 smooth (slow, progressive inputs); default 0.5." },
         { "consistency", "number?", "1 (default) drives every lap the same; lower gives up a random share of grip and braking per corner and lap (about 4% at 0)." },
+        { "aggression", "number?", "0 keeps following without racing, 1 takes small openings (default 0.55)." },
+        { "adherence", "number?", "0..1 respect for one defensive move, no moving under braking and room alongside (default 1). Unsporting moves require high aggression and low adherence." },
+        { "defence", "number?", "0 concedes, 1 covers the inside against more distant challengers (default 0.5)." },
+        { "divebomb", "number?", "Willingness to dive down the inside from far back, 0..1 (default 1, gated by aggression and adherence)." },
+        { "late_block", "number?", "Willingness to block late, even under braking, 0..1 (default 1, gated by aggression and adherence)." },
+        { "squeeze", "number?", "Willingness to squeeze a rival off track, 0..1 (default 1, gated by aggression and adherence)." },
         { "mistake_rate", "number?", "Mistakes per lap on average at random corners, 0..20 (default 0)." },
         { "mistakes", "string[]?", "Kinds made at random when mistake_rate > 0: \"early_brake\", \"missed_apex\", \"hesitant_exit\", \"late_brake\", \"wide\", \"over_trail_brake\", \"lift_off\", \"power_oversteer\", \"off_line\" (default all)." },
         { "traction_control", "integer?", "GT3 traction control level applied to the car, 0..10 (0 off, higher = safer/slower exits; omit to keep the car's level)." },
@@ -188,6 +208,16 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         { "recovery", "string?", "While recovering: \"stopping\" (both feet in), \"forward\" (turning toward its line) or \"reverse\" (backing up); nil otherwise." },
         { "traffic", "string", "What other cars make it do: \"clear\", \"following\" (speed held behind a car in its path), \"passing\" (going round a much slower or stopped car), \"alongside\" (keeping to its side of a car beside it) or \"yielding\" (off the track, waiting for cars to go by)." },
         { "gap", "number?", "Metres of clear road to the car ahead in its path, nil without one." },
+        { "move", "string", "Tactic: none, follow, attack, inside, outside, cutback, divebomb, cover, late_block or concede." },
+        { "move_corner", "integer", "Corner being contested, 0 without one." },
+        { "chance", "number", "Current overtaking opportunity 0..1, not a random roll." },
+        { "lane", "number?", "Requested lateral at the steering aim point, before traffic avoidance, metres right of centre." },
+        { "brake_offset", "number", "Tactical braking shift in metres, positive later." },
+        { "squeezing", "boolean", "Trying to deny an overlapping car racing room." },
+        { "line", "string", "Racing line followed: its own (\"optimal\", ...), a side-by-side lane (\"lane2_1\": lane 1 of 2, 0 = leftmost) or a corner's cover (\"cover3\")." },
+        { "side_by_side", "integer", "Cars running side by side with it, itself included (2 or 3), 0 when none." },
+        { "lane_index", "integer?", "Its lane among them (0 = leftmost), nil when not side by side." },
+        { "pass_lead", "number", "Metres it is predicted to lead the car it attacks by at the corner's exit (+ ahead), 0 when not attacking." },
     };
 
     api.Class<ScriptVehicle>("Vehicle",
@@ -226,6 +256,10 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             [&ctx](const ScriptVehicle& self) {
                 return static_cast<double>(RequireVehicle(ctx, self, "fox.Vehicle.speed")
                                                .vehicle->GetTelemetry().speed);
+            })
+        .ReadOnly("wake", "number", "Slipstream strength, 0 clean air to 1 maximum drag and downforce reduction.",
+            [&ctx](const ScriptVehicle& self) {
+                return RequireVehicle(ctx, self, "fox.Vehicle.wake").vehicle->GetTelemetry().wake;
             })
         .ReadOnly("rpm", "number", "Engine speed.",
             [&ctx](const ScriptVehicle& self) {
@@ -428,6 +462,18 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 if (state.status == DriverStatus::Recovering)
                     result["recovery"] = DriverRecoveryName(state.recovery);
                 result["traffic"] = DriverTrafficName(state.traffic);
+                result["move"] = RaceMoveName(state.race.move);
+                result["move_corner"] = state.race.corner;
+                result["chance"] = state.race.chance;
+                if (state.race.move != RaceMove::None || state.race.squeezing)
+                    result["lane"] = state.race.lateral;
+                result["brake_offset"] = state.race.brakeOffset;
+                result["squeezing"] = state.race.squeezing;
+                result["line"] = state.race.line;
+                result["side_by_side"] = state.race.sideBySide;
+                if (state.race.laneIndex >= 0)
+                    result["lane_index"] = state.race.laneIndex;
+                result["pass_lead"] = state.race.passLead;
                 if (state.gap >= 0.0f)
                     result["gap"] = state.gap;
                 return result;
@@ -544,7 +590,32 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         .Function("remove_all", "() -> nil", "Removes every spawned vehicle.",
             [&ctx] { RequireRuntime(ctx, "fox.vehicle.remove_all").RemoveVehicles(); })
         .Function("count", "() -> integer", "Vehicles that finished loading.",
-            [&ctx] { return static_cast<int>(RequireRuntime(ctx, "fox.vehicle.count").vehicles.size()); });
+            [&ctx] { return static_cast<int>(RequireRuntime(ctx, "fox.vehicle.count").vehicles.size()); })
+        .Function("definitions", "(directory?: string) -> string[]",
+            "Vehicle definitions installed in the project: every <directory>/<Car>/vehicle.json\n"
+            "(default directory \"Assets/Vehicles\"), sorted by path. Publish ships every\n"
+            "definition in Assets/Vehicles when a script calls this.",
+            [](sol::optional<std::string> directory, sol::this_state s) {
+                namespace fs = std::filesystem;
+                const std::string root = directory.value_or("Assets/Vehicles");
+                const fs::path rootPath(root);
+                if (rootPath.is_absolute() || root.find("..") != std::string::npos)
+                    Raise("fox.vehicle.definitions: '%s' must be a project-relative directory", root.c_str());
+                std::vector<std::string> paths;
+                std::error_code ec;
+                for (fs::directory_iterator it(rootPath, ec), end; !ec && it != end; it.increment(ec))
+                {
+                    std::error_code fileEc;
+                    if (it->is_directory(fileEc) && fs::is_regular_file(it->path() / "vehicle.json", fileEc))
+                        paths.push_back((it->path() / "vehicle.json").generic_string());
+                }
+                std::sort(paths.begin(), paths.end());
+                sol::state_view lua(s);
+                sol::table result = lua.create_table(static_cast<int>(paths.size()), 0);
+                for (size_t i = 0; i < paths.size(); ++i)
+                    result[i + 1] = paths[i];
+                return result;
+            });
 }
 
 } // namespace SE::Scripting

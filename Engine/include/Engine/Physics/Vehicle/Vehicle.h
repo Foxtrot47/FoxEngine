@@ -62,6 +62,7 @@ struct VehicleTelemetry
     float downforceFront  = 0.0f; // N, aero -Y force at the front axle (lever rule)
     float downforceRear   = 0.0f; // N
     float drag            = 0.0f; // N, aero force against chassis forward
+    float wake            = 0.0f; // strongest slipstream, 0..1
     float rideHeightFront = 0.0f; // m, aero reference plane above ground at the axle
     float rideHeightRear  = 0.0f; // m
     std::array<WheelTelemetry, VehicleDesc::WheelCount> wheels;

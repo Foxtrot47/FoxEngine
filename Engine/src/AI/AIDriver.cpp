@@ -1,4 +1,5 @@
 #include "Engine/AI/AIDriver.h"
+#include "Engine/Core/Logger.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,7 +12,6 @@
 using namespace DirectX;
 
 namespace SE {
-
 namespace {
 
 constexpr float k_pi = 3.14159265f;
@@ -57,17 +57,29 @@ constexpr float k_halfLength = 2.4f;       // m from the car's centre to its nos
 constexpr float k_recoveryAim = 15.0f;     // m ahead along the track the car turns toward
 
 constexpr float k_trafficMargin = 0.5f;    // m kept sideways from another car's footprint
+constexpr float k_sideMargin = 0.15f;      // ... from a car running side by side with it (rubbing is racing)
+constexpr float k_sidePrediction = 0.3f;   // s ahead a side-by-side car's lateral is extrapolated (it keeps its lane)
 constexpr float k_trafficTime = 3.0f;      // s ahead (at the closing speed) a car ahead is planned around
 constexpr float k_trafficReach = 30.0f;    // m ahead looked at, at least (else speed x k_trafficTime)
 constexpr float k_obstacleShare = 0.7f;    // a car slower than this share of the driver's planned and actual speed is passed
 constexpr float k_obstacleStopped = 3.0f;  // m/s: a car slower than this is passed whatever the driver's own speed
 constexpr float k_obstacleHeading = 0.5f;  // rad off the track's direction: a car turned this far is passed
+constexpr float k_straightClosing = 0.5f;  // m/s: closing on a racing car this fast on a straight, it goes round it
+constexpr float k_swerveShare = 0.5f;      // share of the spare lateral grip a swerve round a car may use
+constexpr float k_passSideHold = 2.0f;     // s before going round on the other side
+constexpr float k_closeMinGap = 0.5f;      // m kept to the car ahead by a racing driver, standing
+constexpr float k_closeTimeGap = 0.08f;    // s kept on top (its reaction to that car's braking)
 constexpr float k_minGap = 2.0f;           // m of clear road kept to the car ahead, standing
 constexpr float k_timeGap = 0.3f;          // s of clear road kept to the car ahead, on top
 constexpr float k_followBraking = 0.7f;    // share of the car's braking a following driver plans with
+constexpr float k_farStraightTime = 1.5f;  // s of speed to the braking point beyond which a straight is "far" from it
+constexpr float k_farStraightSpeed = 20.0f; // m/s: slower than this it is leaving a corner or the grid, not on a straight
 constexpr float k_followReaction = 0.3f;   // s before the driver answers the car ahead's braking
 constexpr float k_insideGapRate = 2.0f;    // 1/s the speed cap drops below the car ahead's per m inside the gap
 constexpr float k_squeezeLift = 0.97f;     // share of its speed a squeezed driver lifts to
+constexpr float k_closeGap = 3.0f;         // m of clear road under which a car beside-to-be is treated as alongside
+constexpr float k_closeLateral = 1.8f;     // m of lateral offset needed for that (else it is simply ahead or behind)
+constexpr float k_laneCapOffset = 1.0f;    // m off its line a held lane's own corner speeds apply
 constexpr float k_yieldTime = 4.0f;        // s: an off-track recovering car waits for cars arriving within it
 constexpr float k_recoveryCarWidth = 1.3f; // m: half width a recovering car keeps clear of other cars across its path
 
@@ -195,16 +207,42 @@ AIDriver::AIDriver(std::shared_ptr<const TrackNav> track, const DriverProfile& p
 
 void AIDriver::SetLines(std::shared_ptr<const RacingLineSet> lines)
 {
+    m_duel = {};
+    m_lastCutback = nullptr;
+    m_defended = nullptr;
+    m_abandoned = nullptr;
+    m_follow = m_followFrom = nullptr;
+    m_passLane = nullptr;
+    m_passLaneUntil = nullptr;
+    m_followBlend = 0.0f;
+    m_sideCount = 1;
+    m_sideUntil = nullptr;
+    m_yieldUntil = nullptr;
+    m_group.clear();
+    m_paces.clear();
     m_lines = std::move(lines);
     SelectLine();
 }
 
 void AIDriver::SetProfile(const DriverProfile& profile)
 {
+    const CornerSkill& a = profile.corners;
+    const CornerSkill& b = m_profile.corners;
+    const bool replan = profile.line != m_profile.line || profile.grip != m_profile.grip ||
+        profile.braking != m_profile.braking || profile.consistency != m_profile.consistency ||
+        profile.seed != m_profile.seed || a.hairpin != b.hairpin || a.slow != b.slow ||
+        a.medium != b.medium || a.fast != b.fast || a.chicane != b.chicane;
     if (profile.seed != 0 && profile.seed != m_profile.seed)
         m_random.seed(profile.seed);
     m_profile = profile;
-    SelectLine();
+    if (profile.aggression <= 0.0f)
+        m_duel = {};
+    else if (m_duel.move == RaceMove::Divebomb && RuleRisk() * profile.divebomb <= 0.35f)
+        m_duel.move = RaceMove::Inside;
+    else if (m_duel.move == RaceMove::LateBlock && RuleRisk() * profile.lateBlock <= 0.35f)
+        m_duel.move = RaceMove::Cover;
+    if (replan)
+        SelectLine();
 }
 
 bool AIDriver::QueueMistake(DriverMistake mistake, float severity, int corner)
@@ -240,36 +278,58 @@ void AIDriver::SelectLine()
         m_line = m_lines->Optimal();
     if (!m_line)
         m_line = &m_lines->lines.front();
+    // Lines of an older set (or a track without corners) fall back to the driver's own.
+    for (int k = 2; k <= 3; ++k)
+        for (int i = 0; i < 3; ++i)
+        {
+            const RacingLine* lane = i < k ? m_lines->Lane(k, i) : nullptr;
+            m_lanes[k - 2][i] = lane && lane->speed.size() == m_line->speed.size() ? lane : nullptr;
+        }
+    m_covers.assign(m_track->Corners().size(), nullptr);
+    for (const TrackCorner& c : m_track->Corners())
+        m_covers[c.number - 1] = m_lines->Cover(c.number);
+    m_follow = m_followFrom = nullptr;
+    m_passLane = nullptr;
+    m_passLaneUntil = nullptr;
+    m_followBlend = 0.0f;
+    PlanLimits();
 
-    // The line's curvature in the road plane (+ = right), over the car's length (+-2 stations).
+    // Each line's curvature in the road plane (+ = right), over the car's length (+-2 stations).
     const TrackPath& main = m_track->Main();
     const auto& st = main.Stations();
     const int count = static_cast<int>(st.size());
-    const auto point = [&](int i) {
-        const int k = ((i % count) + count) % count;
-        return XMLoadFloat3(&st[k].position) + XMLoadFloat3(&st[k].right) * m_line->lateral[k];
-    };
-    std::vector<float> raw(st.size());
-    for (int i = 0; i < count; ++i)
-    {
-        const XMVECTOR a = point(i - 1), b = point(i), c = point(i + 1);
-        const float la = (std::max)(XMVectorGetX(XMVector3Length(b - a)), 1e-3f);
-        const float lb = (std::max)(XMVectorGetX(XMVector3Length(c - b)), 1e-3f);
-        const XMVECTOR k = ((c - b) / lb - (b - a) / la) * (2.0f / (la + lb));
-        raw[i] = Dot(k, XMLoadFloat3(&st[i].right));
-    }
-    m_curvature.assign(st.size(), 0.0f);
-    for (int i = 0; i < count; ++i)
-    {
-        float sum = 0.0f, weights = 0.0f;
-        for (int k = -2; k <= 2; ++k)
+    const auto computeCurvature = [&](const RacingLine& line) {
+        std::vector<float> raw(st.size()), smooth(st.size(), 0.0f);
+        const auto point = [&](int i) {
+            const int k = ((i % count) + count) % count;
+            return XMLoadFloat3(&st[k].position) + XMLoadFloat3(&st[k].right) * line.lateral[k];
+        };
+        for (int i = 0; i < count; ++i)
         {
-            const float w = static_cast<float>(3 - abs(k));
-            sum += w * raw[((i + k) % count + count) % count];
-            weights += w;
+            const XMVECTOR a = point(i - 1), b = point(i), c = point(i + 1);
+            const float la = (std::max)(XMVectorGetX(XMVector3Length(b - a)), 1e-3f);
+            const float lb = (std::max)(XMVectorGetX(XMVector3Length(c - b)), 1e-3f);
+            const XMVECTOR k = ((c - b) / lb - (b - a) / la) * (2.0f / (la + lb));
+            raw[i] = Dot(k, XMLoadFloat3(&st[i].right));
         }
-        m_curvature[i] = sum / weights;
-    }
+        for (int i = 0; i < count; ++i)
+        {
+            float sum = 0.0f, weights = 0.0f;
+            for (int k = -2; k <= 2; ++k)
+            {
+                const float w = static_cast<float>(3 - abs(k));
+                sum += w * raw[((i + k) % count + count) % count];
+                weights += w;
+            }
+            smooth[i] = sum / weights;
+        }
+        return smooth;
+    };
+    m_lineCurvatures.clear();
+    m_lineCurvatures.reserve(m_lines->lines.size());
+    for (const RacingLine& line : m_lines->lines)
+        m_lineCurvatures.emplace_back(&line, computeCurvature(line));
+    m_curvature = computeCurvature(*m_line);
     PlanLap();
 }
 
@@ -294,6 +354,13 @@ void AIDriver::PlanLap()
         ComputeSpeedProfile(m_track->Main(), m_line->lateral, m_lines->envelope, &m_speeds, nullptr, Scales());
     else
         m_speeds = m_line->speed;
+    // The driver's shares carried onto the other lines of the set.
+    m_paceRatio.resize(m_speeds.size());
+    for (size_t i = 0; i < m_speeds.size(); ++i)
+        m_paceRatio[i] = m_speeds[i] / (std::max)(m_line->speed[i], 1.0f);
+    PlanSelfLimits();
+    m_cornerTime.resize(m_track->Corners().size(), 0.0f);
+    PlanOpportunities();
     // A mistake waiting for its corner is planned on these speeds.
     if (!m_mistake.begun && m_mistake.corner)
     {
@@ -364,32 +431,7 @@ bool AIDriver::InWindow(float s) const
 
 float AIDriver::BrakePoint(const TrackCorner& corner, float* drop, float* slowestS) const
 {
-    const TrackPath& main = m_track->Main();
-    const auto& st = main.Stations();
-    const int count = static_cast<int>(st.size());
-    const float span = Ahead(corner.start, corner.end);
-    int slowest = (main.SegmentAt(main.Wrap(corner.start)) + 1) % count; // first station inside
-    for (int n = 0, i = slowest; n < count && Ahead(corner.start, st[i].s) <= span; ++n, i = (i + 1) % count)
-        if (m_speeds[i] < m_speeds[slowest])
-            slowest = i;
-    // Walk back up to k_brakingReach metres for the highest approach speed
-    // before `slowest`, allowing small flat spots over crests/hills without
-    // aborting early (stops once speed drops meaningfully below the peak seen).
-    int peak = slowest;
-    float walked = 0.0f;
-    for (int n = 0, i = slowest; n < count / 2 && walked < k_brakingReach; ++n)
-    {
-        const int j = (i + count - 1) % count;
-        walked += Ahead(st[j].s, st[i].s);
-        if (m_speeds[j] > m_speeds[peak] + 0.05f)
-            peak = j;
-        else if (peak != slowest && m_speeds[j] < m_speeds[peak] - 1.5f)
-            break;
-        i = j;
-    }
-    *drop = m_speeds[peak] - m_speeds[slowest];
-    *slowestS = st[slowest].s;
-    return *drop > 1.0f ? st[peak].s : main.Wrap(corner.start - 40.0f);
+    return CornerBrakePoint(m_track->Main(), corner, m_speeds, drop, slowestS);
 }
 
 void AIDriver::RollMistake(float s)
@@ -794,7 +836,7 @@ bool AIDriver::TrafficApproaching(const TrafficCar& self, float seconds) const
 }
 
 AIDriver::TrafficPlan AIDriver::PlanTraffic(const TrafficCar& self, float aimS, float desiredLateral,
-                                            float lookahead, float forwardSpeed)
+                                            float lookahead, float forwardSpeed, float dt)
 {
     TrafficPlan plan;
     plan.lateral = desiredLateral;
@@ -803,22 +845,31 @@ AIDriver::TrafficPlan AIDriver::PlanTraffic(const TrafficCar& self, float aimS, 
     const TrackPath& main = m_track->Main();
     const float v = (std::max)(self.speed, 0.0f);
     const float reach = (std::max)(k_trafficReach, v * k_trafficTime);
+    m_passTime += dt;
 
     // The lateral range the car's centre may use at the aim point, narrowed by
     // the cars overlapping it (each keeps to its own side) and the car being
     // passed (the chosen side).
     float lo = StationValue(m_lines->lower, aimS);
     float hi = StationValue(m_lines->upper, aimS);
+    PlanRace(self, aimS, desiredLateral, dt);
+    const RaceMove move = m_state.race.move;
+    const bool attacking = move == RaceMove::Attack || move == RaceMove::Inside ||
+                           move == RaceMove::Outside || move == RaceMove::Divebomb;
+    // A racing driver behind another closes up like an attacker (in the tow,
+    // ready for a move); the cap still allows for the other car's braking.
+    const bool closingUp = attacking || (move == RaceMove::Follow && m_profile.aggression > 0.0f);
+    const float pressure = RuleRisk() * m_profile.squeeze;
+    float requested = m_state.race.lateral;
     lo = (std::min)(lo, desiredLateral);
     hi = (std::max)(hi, desiredLateral);
-    struct Ahead
-    {
-        const TrafficCar* car;
-        float gap, below, above; // clear road; the lateral band the car's centre must stay out of
-    };
-    Ahead ahead[16];
-    int aheadCount = 0;
+    const auto bindHi = [&](float value) { hi = (std::min)(hi, value); };
+    const auto bindLo = [&](float value) { lo = (std::max)(lo, value); };
+    m_ahead.clear();
     bool passingSeen = false;
+    // The room left by the cars overlapping it now (no extrapolation): only
+    // these can push it off the track.
+    float loNow = lo, hiNow = hi;
     for (const TrafficCar& other : m_traffic->Cars())
     {
         if (other.vehicle == self.vehicle)
@@ -829,60 +880,154 @@ AIDriver::TrafficPlan AIDriver::PlanTraffic(const TrafficCar& self, float aimS, 
         if (gap > reach || behind > reach)
             continue;
         const bool alongside = gap < 0.0f && behind < 0.0f;
+        const bool offset = fabsf(self.lateral - other.lateral) > k_closeLateral;
+        // Side by side, each keeps its lane: little margin, short prediction.
+        const bool partner = std::find(m_group.begin(), m_group.end(), other.vehicle) != m_group.end();
+        const float margin = partner ? k_sideMargin : k_trafficMargin;
+        // Its nose at our tail, on another lane: don't close the door on it,
+        // but the car behind keeps clear; it never pushes this one aside.
+        if (!alongside && behind >= 0.0f && behind < k_closeGap && offset)
+        {
+            if (self.lateral <= other.lateral)
+                bindHi((std::max)(other.lateral - other.left - self.right - k_trafficMargin, self.lateral));
+            else
+                bindLo((std::min)(other.lateral + other.right + self.left + k_trafficMargin, self.lateral));
+            continue;
+        }
         if (!alongside && gap < 0.0f)
             continue; // behind: the car behind keeps clear, this one holds its line
+        // Our nose at its tail, on another lane: keep to our side as if alongside.
+        const bool close = !alongside && gap < k_closeGap && offset;
         // s until it reaches the car ahead; alongside, until it reaches the aim
         // point (where it would be by then, if it keeps closing sideways)
         float t = lookahead / (std::max)(v, 5.0f);
-        if (!alongside)
+        if (!alongside && !close)
         {
             const float closing = self.speed - other.speed;
             t = closing > 0.1f ? gap / closing : 1.0e4f;
         }
-        const float otherLateral = other.lateral + other.lateralSpeed * (std::min)(t, 1.0f);
-        const float below = otherLateral - other.left - self.right - k_trafficMargin;
-        const float above = otherLateral + other.right + self.left + k_trafficMargin;
+        const float prediction = (std::min)(t, partner ? k_sidePrediction : 1.0f);
+        const float otherLateral = other.lateral + other.lateralSpeed * prediction;
+        const float below = otherLateral - other.left - self.right - margin;
+        const float above = otherLateral + other.right + self.left + margin;
 
-        if (alongside)
+        if (alongside || close)
         {
-            // Beside it: stay on this side of it.
-            const bool narrows = self.lateral <= otherLateral ? below < hi : above > lo;
-            if (self.lateral <= otherLateral)
-                hi = (std::min)(hi, below);
+            const bool left = self.lateral <= other.lateral;
+            const float overlap = -(std::max)(gap, behind);
+            // A quarter-car overlap earns a whole lane to the edge, even
+            // if the other car is already on the verge.
+            const bool owed = overlap >= 0.25f * (other.front + other.rear);
+            const float room = left ? self.right + other.left + margin : self.left + other.right + margin;
+            const float edge = left ? StationValue(m_lines->upper, aimS) : StationValue(m_lines->lower, aimS);
+            const float sign = left ? 1.0f : -1.0f;
+            const float limit = left ? below : above;
+            float bound = sign * limit;
+            if (owed)
+                bound = (std::min)(bound, sign * edge - room);
+            if (owed && pressure > 0.25f && d <= 0.0f && m_brake < 0.05f && v > 9.0f &&
+                other.speed > 6.0f && fabsf(other.heading) < k_obstacleHeading && !m_mistake.begun)
+            {
+                requested = edge;
+                m_state.race.lateral = edge;
+                bound = (std::min)(sign * edge, sign * limit + pressure * (k_trafficMargin + 0.3f));
+                m_state.race.squeezing = true;
+            }
+            if (left)
+                bindHi(bound);
             else
-                lo = (std::max)(lo, above);
-            if (narrows)
-                m_state.traffic = DriverTraffic::Alongside;
-            continue;
+                bindLo(-bound);
+            if (alongside)
+            {
+                if (left)
+                    hiNow = (std::min)(hiNow, other.lateral - other.left - self.right);
+                else
+                    loNow = (std::max)(loNow, other.lateral + other.right + self.left);
+            }
+            m_state.traffic = DriverTraffic::Alongside;
+            // Still going round it: hold that lane until clear of it.
+            if (other.vehicle == m_passing && (m_passSide < 0) == left)
+                passingSeen = true;
+            if (gap < 0.0f)
+                continue;
         }
 
-        // Much slower, stopped or turned: go round it on the side nearer the
-        // line that has room within the bounds where it is.
-        // (Slower than the driver itself too: at a start the car ahead is slow
-        // but so is the one behind it, which follows.)
-        const bool obstacle = fabsf(other.heading) > k_obstacleHeading || other.speed < k_obstacleStopped ||
-                              other.speed < k_obstacleShare * (std::min)(TargetSpeed(other.s), v);
+        // Stopped, sideways or genuinely slow cars (< 70% pace) are obstacles
+        // that PlanTraffic steers round; normal racing rivals are handled
+        // exclusively by PlanDuel so they obey full prediction and gating.
+        const float closingSpeed = self.speed - other.speed;
+        const bool blocker = fabsf(other.heading) > k_obstacleHeading || other.speed < k_obstacleStopped ||
+                             other.speed < k_obstacleShare * (std::min)(TargetSpeed(other.s), v);
+        // On a straight far from the braking zone no speed cap holds a car
+        // behind a racing rival: closing on it, it goes round on the side with room.
+        const bool obstacle = blocker || (m_farStraight && closingSpeed > k_straightClosing);
         if (obstacle && t < k_trafficTime)
         {
-            const float lineThere = m_line->LateralAt(main, other.s);
+            const float lineThere = FollowedLateral(other.s, m_line->LateralAt(main, other.s));
             const bool inPath = lineThere > below && lineThere < above;
             if (inPath || m_passing == other.vehicle)
             {
-                const bool leftRoom = below >= StationValue(m_lines->lower, other.s);
-                const bool rightRoom = above <= StationValue(m_lines->upper, other.s);
+                // Distance it covers before its nose reaches the other car's tail.
+                const float travel = (std::max)(gap, 0.0f) * v / (std::max)(closingSpeed, 0.5f);
+                // Grip the line leaves spare at its tightest before the car is reached.
+                float bend = 0.0f;
+                for (float along = 0.0f; along <= gap + other.front + other.rear; along += 2.0f * main.Spacing())
+                    bend = (std::max)(bend, fabsf(LineCurvature(self.s + along)));
+                const float spare = (m_lines->envelope.Valid() ? m_lines->envelope.Lateral(v) * m_profile.grip : 12.0f) -
+                                    v * v * bend;
+                const auto canSwerve = [&](float lateral) {
+                    const float dn = fabsf(lateral - self.lateral);
+                    const float x = (std::max)(travel, 1.0f);
+                    return dn < 0.3f || 6.0f * dn * v * v / (x * x) < k_swerveShare * (std::max)(spare, 0.0f);
+                };
+                // The two-wide lane on a side already clears the car: following it is the swerve.
+                const auto laneClears = [&](int index, float edge) {
+                    const RacingLine* lane = m_lanes[0][index];
+                    if (!lane)
+                        return false;
+                    const float at = lane->LateralAt(main, other.s);
+                    return index == 0 ? at <= edge : at >= edge;
+                };
+                const bool committed = m_passing == other.vehicle;
+                const bool leftFits = below >= StationValue(m_lines->lower, other.s);
+                const bool rightFits = above <= StationValue(m_lines->upper, other.s);
+                // The inside of the corner ahead fits it: a car running wide
+                // gets one sent up the inside (at the inside lane's speeds),
+                // whatever grip a swerve on the straight would leave.
+                const int insideSide = m_duel.corner ? m_duel.corner->direction : 0;
+                const bool leftRoom = leftFits && (committed || insideSide < 0 || canSwerve(below) || laneClears(0, below));
+                const bool rightRoom = rightFits && (committed || insideSide > 0 || canSwerve(above) || laneClears(1, above));
+                // A duel's chosen side first, then the side it is going round,
+                // then the inside of the corner it is racing for, then the side
+                // whose lane clears the car, then the nearer one.
+                const int duelSide = m_duel.rival == other.vehicle ? m_duel.side : 0;
+                const int cornerSide = insideSide;
+                const auto room = [&](int s) { return (s < 0 && leftRoom) || (s > 0 && rightRoom); };
                 int side = 0;
-                if (m_passing == other.vehicle && ((m_passSide < 0 && leftRoom) || (m_passSide > 0 && rightRoom)))
+                if (duelSide != 0 && room(duelSide))
+                    side = duelSide;
+                else if (committed && room(m_passSide))
                     side = m_passSide;
+                else if (cornerSide != 0 && room(cornerSide))
+                    side = cornerSide;
+                else if (leftRoom && rightRoom && laneClears(0, below) != laneClears(1, above))
+                    side = laneClears(0, below) ? -1 : 1;
                 else if (leftRoom && rightRoom)
                     side = fabsf(desiredLateral - below) <= fabsf(above - desiredLateral) ? -1 : 1;
                 else
                     side = leftRoom ? -1 : (rightRoom ? 1 : 0);
+                // Never swap sides mid-move: a sideways jump across the other
+                // car under braking costs more than staying behind it.
+                if (side != 0 && m_passSide != 0 && side != m_passSide && m_passTime < k_passSideHold)
+                    side = 0;
+                if (side != 0)
+                    m_passTime = 0.0f;
                 if (side != 0)
                 {
                     if (side < 0)
-                        hi = (std::min)(hi, below);
+                        bindHi(below);
                     else
-                        lo = (std::max)(lo, above);
+                        bindLo(above);
                     m_passing = other.vehicle;
                     m_passSide = side;
                     passingSeen = true;
@@ -891,8 +1036,10 @@ AIDriver::TrafficPlan AIDriver::PlanTraffic(const TrafficCar& self, float aimS, 
                 }
             }
         }
-        if (aheadCount < static_cast<int>(std::size(ahead)))
-            ahead[aheadCount++] = { &other, gap, below, above };
+        // A close car moving across us still occupies its present lane
+        // before reaching the extrapolated one.
+        const float sweep = std::clamp(1.0f - gap / 10.0f, 0.0f, 1.0f) * (otherLateral - other.lateral);
+        m_ahead.push_back({ &other, gap, below - (std::max)(0.0f, sweep), above - (std::min)(0.0f, sweep), blocker });
     }
     if (!passingSeen)
         m_passing = nullptr;
@@ -900,32 +1047,81 @@ AIDriver::TrafficPlan AIDriver::PlanTraffic(const TrafficCar& self, float aimS, 
     bool squeezed = false;
     if (lo > hi)
     {
-        // No room between the cars around it: hold its lateral (on the track)
-        // and drop back.
-        plan.lateral = std::clamp(self.lateral, StationValue(m_lines->lower, aimS), StationValue(m_lines->upper, aimS));
-        squeezed = true;
+        const float lower = StationValue(m_lines->lower, aimS), upper = StationValue(m_lines->upper, aimS);
+        if (loNow > hiNow)
+        {
+            // Trapped against the edge by a car overlapping it now: take just
+            // enough runoff to avoid contact, never a wall or drop.
+            const TrackStation aim = main.Sample(aimS);
+            const auto escape = [&](TrackSideIndex side) {
+                const TrackSide& edge = aim.Side(side);
+                return (std::min)(edge.drivable, edge.wall) - m_lines->envelope.halfWidth - 0.3f;
+            };
+            plan.lateral = std::clamp(self.lateral, lower, upper);
+            if (hi == upper)
+                plan.lateral = (std::max)(upper, (std::min)(lo, escape(TrackSideIndex::Right)));
+            else if (lo == lower)
+                plan.lateral = (std::min)(lower, (std::max)(hi, -escape(TrackSideIndex::Left)));
+        }
+        else
+        {
+            // Only boxed in where the cars are heading: hold its lateral on
+            // the track (clear of the cars beside it now); drop back unless
+            // it is side by side in a lane of its own.
+            const float a = (std::max)(lower, loNow), b = (std::min)(upper, hiNow);
+            plan.lateral = a <= b ? std::clamp(self.lateral, a, b) : std::clamp(self.lateral, loNow, hiNow);
+        }
+        // Lifts only when a car overlapping it now leaves no room; boxed in
+        // only where the cars are heading, the car ahead's speed cap decides.
+        squeezed = loNow > hiNow;
     }
     else
-        plan.lateral = std::clamp(desiredLateral, lo, hi);
+        plan.lateral = std::clamp(requested, lo, hi);
     plan.steered = plan.lateral != desiredLateral;
 
     // Speed: behind each car ahead the path still meets (the lateral it will
     // have moved to by then, at the pursuit's pace), no faster than it can
     // brake to that car's speed in the clear road left, keeping a gap.
     const float braking = k_followBraking * (m_lines->envelope.Valid() ? m_lines->envelope.Brake(v) : 9.0f);
-    for (int i = 0; i < aheadCount; ++i)
+    for (const CarAhead& a : m_ahead)
     {
-        const Ahead& a = ahead[i];
-        const float share = std::clamp(a.gap / (std::max)(lookahead, 1.0f), 0.0f, 1.0f);
-        const float there = self.lateral + (plan.lateral - self.lateral) * share;
+        const TrafficCar& other = *a.car;
+        const bool duel = other.vehicle == m_duel.rival && attacking;
+        const float closure = (std::max)(v - other.speed, 1.0f);
+        const float share = std::clamp(a.gap / (duel ? closure * k_lookaheadTime : lookahead), 0.0f, 1.0f);
+        float there = self.lateral + (plan.lateral - self.lateral) * share;
+        // Beyond the aim point, unless traffic steers it, it is where its line
+        // takes it there (a line crossing the track later meets cars the aim
+        // point does not).
+        if (!duel && !plan.steered && a.gap > lookahead)
+            there = FollowedLateral(other.s, m_line->LateralAt(main, other.s));
         // The bands carry the sideways margin; the path is only blocked where the footprints overlap.
         if (there <= a.below + k_trafficMargin || there >= a.above - k_trafficMargin)
             continue;
-        const TrafficCar& other = *a.car;
+        // No traffic cap on a straight far from the braking zone, except for
+        // a car that is stopped, sideways or much slower.
+        if (m_farStraight && !a.blocker)
+        {
+            if (m_state.gap < 0.0f || a.gap < m_state.gap)
+                m_state.gap = a.gap;
+            if (m_state.traffic == DriverTraffic::Clear)
+                m_state.traffic = DriverTraffic::Following;
+            continue;
+        }
         const float otherSpeed = (std::max)(other.speed + (std::min)(other.acceleration, 0.0f) * k_followReaction, 0.0f);
-        const float usable = a.gap - k_minGap - k_timeGap * v;
-        const float cap = (std::max)(otherSpeed + (usable > 0.0f ? sqrtf(2.0f * braking * usable) : k_insideGapRate * usable),
-                                     0.0f);
+        const bool tow = closingUp && other.acceleration > -2.0f;
+        // A racing driver closes right up to the car's gearbox: only its
+        // reaction to the car's braking is kept, the rest is going round it.
+        const float timeGap = tow ? (std::min)(AttackTimeGap(v), k_closeTimeGap) : (closingUp ? k_closeTimeGap : k_timeGap);
+        const float usable = a.gap - (closingUp ? k_closeMinGap : k_minGap) - timeGap * v;
+        float cap = (std::max)(otherSpeed + (usable > 0.0f ? sqrtf(2.0f * braking * usable) : k_insideGapRate * usable),
+                               0.0f);
+        // Going round it: the sideways move is what opens the gap, so it holds
+        // the car's speed instead of braking for the room it is leaving.
+        const bool goingRound = duel && (move == RaceMove::Inside || move == RaceMove::Outside || move == RaceMove::Divebomb) &&
+                                a.gap > 1.0f && other.acceleration > -2.0f;
+        if (goingRound && usable <= 0.0f)
+            cap = (std::max)(cap, otherSpeed);
         if (cap < plan.speedCap)
         {
             plan.speedCap = cap;
@@ -938,8 +1134,8 @@ AIDriver::TrafficPlan AIDriver::PlanTraffic(const TrafficCar& self, float aimS, 
         if (m_state.traffic == DriverTraffic::Clear)
             m_state.traffic = DriverTraffic::Following;
     }
-    if (squeezed)
-        plan.speedCap = (std::min)(plan.speedCap, k_squeezeLift * (std::max)(forwardSpeed, 0.0f));
+    if (squeezed && forwardSpeed > k_obstacleStopped)
+        plan.speedCap = (std::min)(plan.speedCap, k_squeezeLift * forwardSpeed);
     return plan;
 }
 
@@ -961,9 +1157,24 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
 
     const TrackProjection p = main.Project(body.position, m_hint);
     m_hint = p.segment;
-    if (UpdateLap(p.s, dt) && m_profile.consistency < 1.0f)
+    const bool newLap = UpdateLap(p.s, dt);
+    if (newLap && m_profile.consistency < 1.0f)
         PlanLap();
     m_state.s = p.s;
+    m_farStraight = false;
+    if (m_line && !m_speeds.empty())
+    {
+        const float speed = (std::max)(forwardSpeed, 0.0f);
+        float toBrake = 1.0e9f; // m to the next corner's braking point (or its start, once past that)
+        if (const TrackCorner* next = m_track->NextCorner(p.s))
+        {
+            float drop = 0.0f, slowest = 0.0f;
+            toBrake = (std::min)(Ahead(p.s, BrakePoint(*next, &drop, &slowest)), Ahead(p.s, next->start));
+        }
+        m_farStraight = speed > k_farStraightSpeed && !m_track->CornerAt(p.s) && toBrake > k_farStraightTime * speed + 20.0f &&
+                        fabsf(FollowedCurvature(p.s)) < 0.003f &&
+                        fabsf(FollowedCurvature(main.Wrap(p.s + k_farStraightTime * speed))) < 0.003f;
+    }
     m_state.lateral = p.lateral;
     m_located = true;
     const TrafficCar* self = nullptr;
@@ -973,6 +1184,9 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
         self = m_traffic->Find(&vehicle);
     }
     m_self = self;
+    m_state.race = {};
+    if (!self)
+        m_duel = {};
     m_state.traffic = DriverTraffic::Clear;
     m_state.gap = -1.0f;
 
@@ -1048,6 +1262,7 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
     }
     if (m_state.status == DriverStatus::Recovering)
     {
+        m_duel = {};
         const float aimS = p.s + k_recoveryAim;
         const XMVECTOR toAim = Load(main.Point(aimS, m_line->LateralAt(main, aimS))) - Load(body.position);
         const float bearing = atan2f(Dot(toAim, right), Dot(toAim, forward));
@@ -1293,7 +1508,7 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
     TrafficPlan traffic;
     if (self)
     {
-        traffic = PlanTraffic(*self, aimS, aimLateral, lookahead, forwardSpeed);
+        traffic = PlanTraffic(*self, aimS, aimLateral, lookahead, forwardSpeed, dt);
         aimLateral = traffic.lateral;
     }
     if (fabsf(m_state.lineError) > k_rejoinError && !lineBiasActive && !traffic.steered)
@@ -1422,11 +1637,13 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
     // present cornering follows the line's curve, fully once 1 m wide (not when
     // a mistake commits the driver to stay on the gas).
     float understeerSpeed = 1.0e4f, understeer = 0.0f;
-    const float lineCurvature = LineCurvature(p.s);
+    const float lineCurvature = FollowedCurvature(p.s);
     if (!suppressAutoLift && ((wanted > high && curvature > 0.0f) || (wanted < low && curvature < 0.0f)) &&
         lineCurvature * curvature > 0.0f)
     {
-        const float wide = curvature > 0.0f ? -m_state.lineError : m_state.lineError;
+        // Wide of the line it follows (a lane or cover while racing).
+        const float followError = p.lateral - FollowedLateral(p.s, lineLateral);
+        const float wide = curvature > 0.0f ? -followError : followError;
         understeer = std::clamp((wide - k_wideStart) / (k_wideFull - k_wideStart), 0.0f, 1.0f);
         understeerSpeed = sqrtf(fabsf(yawRate * forwardSpeed) / (std::max)(fabsf(lineCurvature), 1e-4f));
     }
@@ -1474,8 +1691,8 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
     }
     // Act ahead by half the time the brake pedal takes to go down.
     const float lead = p.s + (std::max)(forwardSpeed, 0.0f) * (k_pedalLead + 0.5f / m_profile.BrakeRate());
-    const float planned = TargetSpeed(lead);
-    const float beyond = TargetSpeed(lead + k_feedForwardSpan);
+    const float planned = RaceSpeed(lead);
+    const float beyond = RaceSpeed(lead + k_feedForwardSpan);
     float feedForward = (beyond * beyond - planned * planned) / (2.0f * k_feedForwardSpan);
     float target = planned;
     if (understeerSpeed < planned && understeer > 0.0f)
@@ -1483,10 +1700,32 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
         target = planned + understeer * ((std::max)(understeerSpeed, k_minLiftShare * planned) - planned);
         feedForward *= 1.0f - understeer;
     }
+    // Traffic holds it back when its cap binds or it moves it off its lane.
+    m_held = traffic.speedCap < target + 0.5f || fabsf(traffic.lateral - m_state.race.lateral) > 0.3f;
     if (traffic.speedCap < target)
     {
         target = traffic.speedCap;
         feedForward = traffic.capAccel;
+    }
+    // Held off the line by a race move, a car alongside, going round one, or
+    // mid-transition between lines: no faster than that lane's corners allow
+    // (an inside lane at the line's speed runs wide).
+    const RaceMove move = m_duel.move;
+    const bool crossing = move == RaceMove::Cutback && m_duel.corner && m_duel.side == m_duel.corner->direction;
+    const bool laneMove = m_duel.corner && move != RaceMove::None && move != RaceMove::Follow &&
+                          move != RaceMove::Attack && !crossing;
+    const bool displaced = fabsf(traffic.lateral - m_state.race.lateral) > k_laneCapOffset ||
+                           (m_followBlend > 0.0f && fabsf(p.lateral - FollowedLateral(p.s, lineLateral)) > 0.6f);
+    if ((laneMove || m_state.traffic == DriverTraffic::Alongside || m_state.traffic == DriverTraffic::Passing) &&
+        traffic.steered && displaced)
+    {
+        const float v = (std::max)(forwardSpeed, 0.0f);
+        const float laneCap = LaneSpeed(p.s, p.lateral, traffic.lateral, v, laneMove ? Ahead(p.s, m_duel.corner->end) : 1.0e4f);
+        if (laneCap < target)
+        {
+            target = laneCap;
+            feedForward = (std::min)(feedForward, 0.0f);
+        }
     }
     m_state.targetSpeed = target;
     const float error = target - forwardSpeed;

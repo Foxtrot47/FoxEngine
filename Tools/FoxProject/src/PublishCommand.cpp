@@ -28,6 +28,7 @@ namespace FoxProject {
 namespace {
 
 constexpr const char* k_presetDirectory = "Assets/Particles/Presets";
+constexpr const char* k_vehiclesDirectory = "Assets/Vehicles";
 
 bool IsMeshSource(const std::string& path)
 {
@@ -312,6 +313,12 @@ public:
             i = ReadQuotedLiteral(text, i, literal);
             AddScriptLiteral(literal, scriptPath);
         }
+        // fox.vehicle.definitions() picks cars at runtime: ship every installed definition.
+        if (text.find("fox.vehicle.definitions") != std::string::npos)
+            for (const std::string& path : ListFilesRecursive(k_vehiclesDirectory))
+                if (fs::path(path).filename() == "vehicle.json" &&
+                    fs::path(path).parent_path().parent_path() == fs::path(k_vehiclesDirectory))
+                    AddVehicleDefinition(path);
     }
 
     // Ships each mesh as its cooked cache entry (MeshCache loads entries whose

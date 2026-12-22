@@ -195,6 +195,25 @@
       }
     },
     {
+      "id": "0000000000000092",
+      "name": "Race Control",
+      "actor": "Assets/Scripts/Actors/RaceControl.lua",
+      "components": {
+        "transform": {
+          "position": [
+            295.426,
+            -5.676,
+            -197.326
+          ],
+          "rotationDegrees": [
+            0,
+            128.122,
+            0
+          ]
+        }
+      }
+    },
+    {
       "id": "0000000000000004",
       "name": "collision",
       "components": {

@@ -1037,10 +1037,13 @@ void PhysicsWorld::Step(float dt)
 
     for (int i = 0; i < steps; ++i)
     {
+        m_vehicleStates.clear();
         for (auto& d : im.dynamics)
         {
             d.previousPosition = d.currentPosition;
             d.previousRotation = d.currentRotation;
+            if (im.GetBodyInfo(d.id).vehicleChassis)
+                m_vehicleStates.push_back(GetBodyState(d.id.GetIndexAndSequenceNumber()));
         }
         ++m_stepCount;
         for (size_t l = 0; l < im.listeners.size(); ++l)

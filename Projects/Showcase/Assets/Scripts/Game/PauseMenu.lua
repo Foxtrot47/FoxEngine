@@ -140,6 +140,9 @@ function PauseMenu:draw_menu()
             if ai_changed then
                 active.ai_driver = ai
             end
+            if active.ai_driver then
+                self:draw_racecraft(active)
+            end
             local any_ai = false
             for _, actor in ipairs(cars) do
                 if actor.ai_driver then
@@ -168,6 +171,28 @@ function PauseMenu:draw_menu()
         end
     end
     fox.ui.end_window()
+end
+
+local racecraft = {
+    { "aggression", "Aggression" }, { "defence", "Defence" }, { "adherence", "Rule adherence" },
+    { "divebomb", "Divebombs" }, { "late_block", "Late blocks" }, { "squeeze", "Squeezing" },
+}
+
+function PauseMenu:draw_racecraft(actor)
+    if fox.ui.button(self.show_racecraft and "Hide racecraft" or "Racecraft...") then
+        self.show_racecraft = not self.show_racecraft
+    end
+    if not self.show_racecraft then return end
+    for _, setting in ipairs(racecraft) do
+        local key, label = setting[1], setting[2]
+        local value, changed = fox.ui.slider_float(label, actor[key], 0, 1, "%.2f")
+        if changed then
+            actor[key] = value
+            if actor.car and actor.car.ready and actor.car.ai_driving then
+                actor.car:set_ai_driver({ [key] = value })
+            end
+        end
+    end
 end
 
 -- Buttons that make every AI-driven car err at its next corner.

@@ -8,7 +8,9 @@
 
 namespace SE {
 
+class TrackNav;
 class TrackPath;
+struct TrackCorner;
 struct VehicleDesc;
 
 // What the driver's pedals do at a station of a line's speed profile: full
@@ -46,12 +48,23 @@ struct KerbClass
 //   optimal:   minimum lap time under the car's envelope
 //   geometric: minimum curvature (widest arcs, early, symmetric apexes)
 //   tight:     curvature traded against distance (shorter, tighter arcs)
+// and the lines racing in traffic uses:
+//   lane<k>_<i>: lane i (0 = leftmost) of k cars side by side (k = 2, 3) for
+//                the whole lap: the optimal line shifted sideways by just a
+//                car's width plus clearance between neighbours (slid inward
+//                where the bounds are narrower), so cars on different lanes
+//                of the same k never meet but drive the optimal line's shape
+//   cover<n>:    defends the inside of corner n: held within a car's width
+//                of the inside bound from half a second before its braking point
+//                (eased over in the 1.5 s before) to turn-in, free after;
+//                none for corners without a braking zone or where it costs
+//                over 0.4 s (the car behind would run into it)
 // Bounds are the range the car's centre may use per station: the legal band,
 // the kerbs this car rides (two wheels on, one tire still on the line), the
 // edge of the ones it only touches, minus `margin`.
 struct RacingLineSet
 {
-    static constexpr int k_version = 10;
+    static constexpr int k_version = 19;
     std::string key;
     std::vector<float> lower, upper; // m, per main station
     std::vector<KerbClass> kerbs;
@@ -61,6 +74,10 @@ struct RacingLineSet
 
     const RacingLine* Find(const std::string& name) const;
     const RacingLine* Optimal() const { return Find("optimal"); }
+    // Lane `index` (0 = leftmost) of `count` (2 or 3) side by side, or null.
+    const RacingLine* Lane(int count, int index) const;
+    // The line covering the inside of corner `number` (1-based), or null.
+    const RacingLine* Cover(int number) const;
 };
 
 struct RacingLineOptions
@@ -68,6 +85,8 @@ struct RacingLineOptions
     float margin = 0.1f;       // m kept inside the bounds
     float tightWeight = 0.3f;  // share of the distance term in the tight line
     int maxEvaluations = 60000; // lap-time evaluations spent on the optimal line
+    int coverEvaluations = 15000; // ... on each corner's cover line
+    float laneClearance = 0.4f;   // m between the bodies of cars on neighbouring lanes
 };
 
 // Share of the envelope a speed profile uses: cornering grip (lateral limit,
@@ -87,9 +106,16 @@ float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& later
                           std::vector<float>* speed = nullptr, std::vector<LinePhase>* phase = nullptr,
                           const SpeedProfileScale& scale = {});
 
+// The braking zone of `corner` on a speed profile (one value per main
+// station): the s where the speed starts falling toward the corner's slowest
+// point (`slowestS`) and the speed lost (`drop`); 40 m before the corner when
+// it loses no more than 1 m/s.
+float CornerBrakePoint(const TrackPath& main, const TrackCorner& corner, const std::vector<float>& speed,
+                       float* drop, float* slowestS);
+
 // Classifies the probed kerbs for the car, bounds the line and solves the
-// three lines. `cancel`, when set, stops the work early (returns false).
-bool ComputeRacingLines(const TrackPath& main, const SurfaceTable& surfaces, const VehicleDesc& desc,
+// lines. `cancel`, when set, stops the work early (returns false).
+bool ComputeRacingLines(const TrackNav& track, const SurfaceTable& surfaces, const VehicleDesc& desc,
                         const VehicleEnvelope& envelope, const RacingLineOptions& options, RacingLineSet& out,
                         std::string* error = nullptr, const std::atomic<bool>* cancel = nullptr);
 

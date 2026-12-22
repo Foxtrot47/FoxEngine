@@ -169,6 +169,8 @@ public:
     void RemoveBody(BodyHandle body);
 
     BodyState         GetBodyState(BodyHandle body) const;
+    // Chassis at the start of this fixed step, before any controller runs.
+    const std::vector<BodyState>& VehicleStates() const { return m_vehicleStates; }
     DirectX::XMFLOAT3 GetPointVelocity(BodyHandle body, DirectX::XMFLOAT3 worldPoint) const;
     // Accumulated until the end of the next fixed step; ignored for
     // non-dynamic bodies.
@@ -199,6 +201,7 @@ private:
 
     Settings              m_settings;
     uint64_t              m_stepCount = 0;
+    std::vector<BodyState> m_vehicleStates;
     std::unique_ptr<Impl> m_impl;
 };
 

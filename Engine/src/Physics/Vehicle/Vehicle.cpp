@@ -476,6 +476,12 @@ void Vehicle::OnPhysicsStep(PhysicsWorld& world, float dt)
     SampleContacts(world, dt, position, rotation, right, up, fwd);
     SolveWheelDynamics(dt, step);
     ApplyWheelForces(world, up, dt);
+    m_aeroInput.wake = 0.0f;
+    for (const auto& car : world.VehicleStates())
+    {
+        const XMFLOAT3 delta = Store(Load(car.position) - position);
+        m_aeroInput.wake = (std::max)(m_aeroInput.wake, WakeStrength(delta, car.linearVelocity, state.linearVelocity));
+    }
     ApplyAerodynamics(world, position, rotation);
     UpdateTelemetry(state, dt, right, up, fwd, step);
 }
@@ -1204,6 +1210,7 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
     t.downforceFront  = m_aeroForces.downforceFront;
     t.downforceRear   = m_aeroForces.downforceRear;
     t.drag            = m_aeroForces.drag;
+    t.wake            = m_aeroInput.wake;
     t.rideHeightFront = m_aeroInput.frontRideHeight;
     t.rideHeightRear  = m_aeroInput.rearRideHeight;
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)

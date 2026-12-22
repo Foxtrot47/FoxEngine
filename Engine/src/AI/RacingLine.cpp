@@ -45,6 +45,20 @@ constexpr float k_minGain = 1.0e-5f; // s a local change must save to be kept
 constexpr int k_curvatureReach = 2;
 // A driver holds a pedal phase at least this long; shorter runs merge into a neighbour.
 constexpr float k_minPhaseTime = 0.3f; // s
+// Lanes: the optimal line's shift for side-by-side running is smoothed over
+// 2 * k_laneEase + 1 stations, k_laneEasePasses times.
+constexpr int k_laneEase = 12;
+constexpr int k_laneEasePasses = 8;
+constexpr int k_laneSmooth = 5; // stations either side the lanes are finally eased over (twice)
+// Cover lines: held to the inside from this long before the braking point
+// (moving over during the second before that) to turn-in, for corners that
+// shed at least k_coverMinDrop.
+constexpr float k_coverLeadTime = 0.5f;  // s
+constexpr float k_coverRampTime = 1.5f;  // s, eased over (a violent switch loses more than it defends)
+constexpr float k_coverMinDrop = 3.0f;   // m/s
+constexpr float k_coverAfter = 150.0f;   // m past the corner's end the search reshapes the line
+constexpr float k_coverMaxCost = 0.4f;   // s a cover may cost over the optimal line
+constexpr float k_coverMaxExitLoss = 3.0f; // m/s exit speed a cover may lose at most
 
 struct V3
 {
@@ -880,6 +894,95 @@ uint64_t Fnv(const void* data, size_t size, uint64_t hash)
 template <typename T>
 uint64_t FnvValue(const T& value, uint64_t hash) { return Fnv(&value, sizeof(T), hash); }
 
+// Minimum time by local search: smooth bumps of several widths on the controls
+// [from, from + span) (cyclic), each kept when the objective gets lower.
+// `evaluator` holds the profile of `controls`, whose objective is `best`.
+// False when cancelled.
+bool Improve(const Spline& spline, const std::vector<float>& lower, const std::vector<float>& upper,
+             const std::vector<float>& clo, const std::vector<float>& chi, int from, int span, int maxEvaluations,
+             double best, ProfileEvaluator& evaluator, std::vector<float>& controls, const std::atomic<bool>* cancel)
+{
+    const int n = spline.Stations(), m = spline.Controls();
+    span = (std::min)(span, m);
+    int evaluations = 1; // the caller's evaluation of the start
+    std::vector<float> trial(m), values;
+    for (float step : { 0.4f, 0.2f, 0.1f, 0.05f })
+    {
+        for (int sweep = 0; sweep < 6 && evaluations < maxEvaluations; ++sweep)
+        {
+            const double sweepStart = best;
+            for (int width : { 8, 4, 2, 0 })
+                for (int jj = 0; jj < span && evaluations < maxEvaluations; ++jj)
+                {
+                    const int j = Wrap(from + jj, m);
+                    if ((jj & 63) == 0 && Cancelled(cancel))
+                        return false;
+                    for (float sign : { 1.0f, -1.0f })
+                    {
+                        bool moved = false;
+                        for (int k = -width; k <= width; ++k)
+                        {
+                            const int c = Wrap(j + k, m);
+                            const float weight = 1.0f - static_cast<float>(abs(k)) / (width + 1);
+                            trial[c] = std::clamp(controls[c] + sign * step * weight, clo[c], chi[c]);
+                            moved = moved || trial[c] != controls[c];
+                        }
+                        if (!moved)
+                            continue;
+                        int first = 0, length = 0;
+                        spline.StationRange(j - width, j + width, first, length);
+                        values.resize(length);
+                        for (int k = -width; k <= width; ++k)
+                            std::swap(trial[Wrap(j + k, m)], controls[Wrap(j + k, m)]);
+                        for (int k = 0; k < length; ++k)
+                        {
+                            const int i = Wrap(first + k, n);
+                            values[k] = std::clamp(spline.Value(controls, i), lower[i], upper[i]);
+                        }
+                        const double time = evaluator.Try(values.data(), first, length);
+                        ++evaluations;
+                        if (time < best - k_minGain)
+                        {
+                            evaluator.Commit();
+                            best = time;
+                            break;
+                        }
+                        evaluator.Revert();
+                        for (int k = -width; k <= width; ++k)
+                            std::swap(trial[Wrap(j + k, m)], controls[Wrap(j + k, m)]);
+                    }
+                }
+            if (sweepStart - best < 1e-3f)
+                break;
+        }
+    }
+    return true;
+}
+
+// Per control, the bounds of the stations around it (the spline stays within
+// the station bounds near each control).
+void ControlBounds(int n, int m, const std::vector<float>& lower, const std::vector<float>& upper,
+                   std::vector<float>& clo, std::vector<float>& chi)
+{
+    clo.resize(m);
+    chi.resize(m);
+    for (int j = 0; j < m; ++j)
+    {
+        float lo = -1e9f, hi = 1e9f;
+        const float centre = static_cast<float>(j) * n / m;
+        const float halfSpan = 1.5f * n / m;
+        for (int i = static_cast<int>(floorf(centre - halfSpan)); i <= static_cast<int>(ceilf(centre + halfSpan)); ++i)
+        {
+            lo = (std::max)(lo, lower[Wrap(i, n)]);
+            hi = (std::min)(hi, upper[Wrap(i, n)]);
+        }
+        if (lo > hi)
+            lo = hi = 0.5f * (lo + hi);
+        clo[j] = lo;
+        chi[j] = hi;
+    }
+}
+
 float SampleStations(const TrackPath& path, const std::vector<float>& values, float s)
 {
     const auto& st = path.Stations();
@@ -907,6 +1010,46 @@ const RacingLine* RacingLineSet::Find(const std::string& name) const
         if (line.name == name)
             return &line;
     return nullptr;
+}
+
+const RacingLine* RacingLineSet::Lane(int count, int index) const
+{
+    return Find("lane" + std::to_string(count) + "_" + std::to_string(index));
+}
+
+const RacingLine* RacingLineSet::Cover(int number) const
+{
+    return Find("cover" + std::to_string(number));
+}
+
+float CornerBrakePoint(const TrackPath& main, const TrackCorner& corner, const std::vector<float>& speed,
+                       float* drop, float* slowestS)
+{
+    const auto& st = main.Stations();
+    const int count = static_cast<int>(st.size());
+    const float span = main.Wrap(corner.end - corner.start);
+    int slowest = (main.SegmentAt(main.Wrap(corner.start)) + 1) % count; // first station inside
+    for (int n = 0, i = slowest; n < count && main.Wrap(st[i].s - corner.start) <= span; ++n, i = (i + 1) % count)
+        if (speed[i] < speed[slowest])
+            slowest = i;
+    // Walk back up to 200 m for the highest approach speed before `slowest`,
+    // allowing small flat spots over crests and hills without stopping early
+    // (stops once the speed drops well below the peak seen).
+    int peak = slowest;
+    float walked = 0.0f;
+    for (int n = 0, i = slowest; n < count / 2 && walked < 200.0f; ++n)
+    {
+        const int j = (i + count - 1) % count;
+        walked += main.Wrap(st[i].s - st[j].s);
+        if (speed[j] > speed[peak] + 0.05f)
+            peak = j;
+        else if (peak != slowest && speed[j] < speed[peak] - 1.5f)
+            break;
+        i = j;
+    }
+    *drop = speed[peak] - speed[slowest];
+    *slowestS = st[slowest].s;
+    return *drop > 1.0f ? st[peak].s : main.Wrap(corner.start - 40.0f);
 }
 
 const char* LinePhaseName(LinePhase phase)
@@ -937,11 +1080,12 @@ float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& later
     return time;
 }
 
-bool ComputeRacingLines(const TrackPath& main, const SurfaceTable& surfaces, const VehicleDesc& desc,
+bool ComputeRacingLines(const TrackNav& track, const SurfaceTable& surfaces, const VehicleDesc& desc,
                         const VehicleEnvelope& envelope, const RacingLineOptions& options, RacingLineSet& out,
                         std::string* error, const std::atomic<bool>* cancel)
 {
     const auto started = std::chrono::steady_clock::now();
+    const TrackPath& main = track.Main();
     const auto fail = [&](const std::string& message) {
         if (error)
             *error = message;
@@ -1002,35 +1146,26 @@ bool ComputeRacingLines(const TrackPath& main, const SurfaceTable& surfaces, con
     // Controls stay within the bounds of the stations around them.
     const int m = (std::max)(n / k_stationsPerControl, 8);
     const Spline spline(n, m);
-    std::vector<float> clo(m), chi(m);
-    for (int j = 0; j < m; ++j)
-    {
-        float lo = -1e9f, hi = 1e9f;
-        const float centre = static_cast<float>(j) * n / m;
-        const float halfSpan = 1.5f * n / m;
-        for (int i = static_cast<int>(floorf(centre - halfSpan)); i <= static_cast<int>(ceilf(centre + halfSpan)); ++i)
-        {
-            lo = (std::max)(lo, out.lower[Wrap(i, n)]);
-            hi = (std::min)(hi, out.upper[Wrap(i, n)]);
-        }
-        if (lo > hi)
-            lo = hi = 0.5f * (lo + hi);
-        clo[j] = lo;
-        chi[j] = hi;
-    }
+    std::vector<float> clo, chi;
+    ControlBounds(n, m, out.lower, out.upper, clo, chi);
 
-    const auto toStations = [&](const std::vector<float>& controls) {
+    const auto toStations = [&](const std::vector<float>& controls, const std::vector<float>& lower,
+                                const std::vector<float>& upper) {
         std::vector<float> lateral(n);
         for (int i = 0; i < n; ++i)
-            lateral[i] = std::clamp(spline.Value(controls, i), out.lower[i], out.upper[i]);
+            lateral[i] = std::clamp(spline.Value(controls, i), lower[i], upper[i]);
         return lateral;
     };
-    const auto finish = [&](const char* name, const std::vector<float>& controls) {
+    const auto finishWithin = [&](const std::string& name, const std::vector<float>& controls,
+                                  const std::vector<float>& lower, const std::vector<float>& upper) {
         RacingLine line;
         line.name = name;
-        line.lateral = toStations(controls);
+        line.lateral = toStations(controls, lower, upper);
         line.lapTime = ComputeSpeedProfile(main, line.lateral, envelope, &line.speed, &line.phase);
         out.lines.push_back(std::move(line));
+    };
+    const auto finish = [&](const char* name, const std::vector<float>& controls) {
+        finishWithin(name, controls, out.lower, out.upper);
     };
 
     std::vector<float> geometric, tight;
@@ -1040,67 +1175,183 @@ bool ComputeRacingLines(const TrackPath& main, const SurfaceTable& surfaces, con
     if (Cancelled(cancel))
         return fail("cancelled");
 
-    // Minimum time: local search from the geometric line with smooth bumps of
-    // several widths, each kept when the lap gets faster.
+    // Minimum time: local search from the geometric line.
     std::vector<float> controls = geometric;
     ProfileEvaluator evaluator(main, envelope);
-    std::vector<float> stations = toStations(controls);
-    double best = evaluator.Evaluate(stations);
-    int evaluations = 1;
-    std::vector<float> trial(m), values;
-    for (float step : { 0.4f, 0.2f, 0.1f, 0.05f })
-    {
-        for (int sweep = 0; sweep < 6 && evaluations < options.maxEvaluations; ++sweep)
-        {
-            const double sweepStart = best;
-            for (int width : { 8, 4, 2, 0 })
-                for (int j = 0; j < m && evaluations < options.maxEvaluations; ++j)
-                {
-                    if ((j & 63) == 0 && Cancelled(cancel))
-                        return fail("cancelled");
-                    for (float sign : { 1.0f, -1.0f })
-                    {
-                        bool moved = false;
-                        for (int k = -width; k <= width; ++k)
-                        {
-                            const int c = Wrap(j + k, m);
-                            const float weight = 1.0f - static_cast<float>(abs(k)) / (width + 1);
-                            trial[c] = std::clamp(controls[c] + sign * step * weight, clo[c], chi[c]);
-                            moved = moved || trial[c] != controls[c];
-                        }
-                        if (!moved)
-                            continue;
-                        int first = 0, length = 0;
-                        spline.StationRange(j - width, j + width, first, length);
-                        values.resize(length);
-                        for (int k = -width; k <= width; ++k)
-                            std::swap(trial[Wrap(j + k, m)], controls[Wrap(j + k, m)]);
-                        for (int k = 0; k < length; ++k)
-                        {
-                            const int i = Wrap(first + k, n);
-                            values[k] = std::clamp(spline.Value(controls, i), out.lower[i], out.upper[i]);
-                        }
-                        const double time = evaluator.Try(values.data(), first, length);
-                        ++evaluations;
-                        if (time < best - k_minGain)
-                        {
-                            evaluator.Commit();
-                            best = time;
-                            break;
-                        }
-                        evaluator.Revert();
-                        for (int k = -width; k <= width; ++k)
-                            std::swap(trial[Wrap(j + k, m)], controls[Wrap(j + k, m)]);
-                    }
-                }
-            if (sweepStart - best < 1e-3f)
-                break;
-        }
-    }
+    if (!Improve(spline, out.lower, out.upper, clo, chi, 0, m, options.maxEvaluations,
+                 evaluator.Evaluate(toStations(controls, out.lower, out.upper)), evaluator, controls, cancel))
+        return fail("cancelled");
 
     finish("optimal", controls);
     finish("geometric", geometric);
     finish("tight", tight);
+
+    // Each lane and cover line starts from a smooth seed within its control
+    // bounds `[lo, hi]` (with controls outside [from, from + span) pinned to
+    // the optimal line for localized covers), then searched for lap time.
+    const auto solveControls = [&](const std::string& name, const std::vector<float>& lower,
+                                   const std::vector<float>& upper, const std::vector<float>& lo,
+                                   const std::vector<float>& hi, int from, int span, int evaluations) {
+        std::vector<float> pinnedLo = lo, pinnedHi = hi;
+        if (span < m)
+            for (int j = 0; j < m; ++j)
+                if (Wrap(j - from, m) >= span)
+                    pinnedLo[j] = pinnedHi[j] = std::clamp(controls[j], lo[j], hi[j]);
+        std::vector<float> shaped;
+        if (!SolveShape(main, spline, pinnedLo, pinnedHi, 0.0f, shaped))
+            return false;
+        double startObj = evaluator.Evaluate(toStations(shaped, lower, upper));
+        if (span < m)
+        {
+            std::vector<float> clamped(m);
+            for (int j = 0; j < m; ++j)
+                clamped[j] = std::clamp(controls[j], lo[j], hi[j]);
+            const double clampedObj = evaluator.Evaluate(toStations(clamped, lower, upper));
+            if (clampedObj < startObj)
+            {
+                shaped = std::move(clamped);
+                startObj = clampedObj;
+            }
+            else
+                startObj = evaluator.Evaluate(toStations(shaped, lower, upper));
+        }
+        if (!Improve(spline, lower, upper, lo, hi, from, span, evaluations, startObj, evaluator, shaped, cancel))
+            return false;
+        finishWithin(name, shaped, lower, upper);
+        return true;
+    };
+    const auto solveWithin = [&](const std::string& name, const std::vector<float>& lower,
+                                 const std::vector<float>& upper, int from, int span, int evaluations) {
+        std::vector<float> lo, hi;
+        ControlBounds(n, m, lower, upper, lo, hi);
+        return solveControls(name, lower, upper, lo, hi, from, span, evaluations);
+    };
+
+    // Lanes: the optimal line shifted sideways by just enough for k cars to run
+    // side by side (a car's width plus clearance between neighbours), pushed
+    // back inside the bounds where the track is narrow. A free search per lane
+    // wanders far from the optimal line, and a car that follows one lifts and
+    // brakes where the optimal line would not.
+    const std::vector<float> optimalLateral = out.lines.front().lateral; // out.lines grows below
+    const float slot = 2.0f * envelope.halfWidth + options.laneClearance;
+    std::vector<float> lower(n), upper(n);
+    for (int k = 2; k <= 3; ++k)
+    {
+        // The first lane's lateral: the block of k lanes centred on the optimal
+        // line, slid inward where the bounds are narrow. The slide is eased
+        // over k_laneEase stations so the lanes' curvature stays the optimal
+        // line's, and put back inside the bounds (a block always fits where
+        // the track is wider than it).
+        const float block = (k - 1) * slot;
+        std::vector<float> lo(n), hi(n), first(n), eased(n);
+        // The slide is the offset from the optimal line, eased on its own so
+        // the lane keeps the optimal line's own shape (and curvature) around it.
+        for (int i = 0; i < n; ++i)
+        {
+            const float low = out.lower[i], high = (std::max)(out.upper[i] - block, low);
+            lo[i] = low - optimalLateral[i];
+            hi[i] = high - optimalLateral[i];
+            first[i] = std::clamp(-0.5f * block, lo[i], hi[i]);
+        }
+        // Easing and clamping alternate, so the slide follows the bounds
+        // without the kink a single clamp leaves where they start to bind (a
+        // kink is a curvature spike: the lane's speed profile drops there and
+        // a car on the lane brakes for it down the whole straight).
+        const auto ease = [&](int reach) {
+            for (int i = 0; i < n; ++i)
+            {
+                float sum = 0.0f;
+                for (int d = -reach; d <= reach; ++d)
+                    sum += first[Wrap(i + d, n)];
+                eased[i] = sum / static_cast<float>(2 * reach + 1);
+            }
+            first.swap(eased);
+        };
+        for (int pass = 0; pass < k_laneEasePasses; ++pass)
+        {
+            ease(k_laneEase);
+            for (int i = 0; i < n; ++i)
+                first[i] = std::clamp(first[i], lo[i], hi[i]);
+        }
+        std::vector<std::vector<float>> lanes(k, std::vector<float>(n));
+        for (int i = 0; i < n; ++i)
+            for (int lane = 0; lane < k; ++lane)
+                lanes[lane][i] = std::clamp(optimalLateral[i] + first[i] + lane * slot, out.lower[i], out.upper[i]);
+        // A lane pressed against a bound takes the bound's own kinks (the
+        // probed edge is not smooth): a short easing takes them out, at the
+        // cost of a few centimetres either way of the bound.
+        std::vector<float> smooth(n);
+        for (auto& lateral : lanes)
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                for (int i = 0; i < n; ++i)
+                {
+                    float sum = 0.0f;
+                    for (int d = -k_laneSmooth; d <= k_laneSmooth; ++d)
+                        sum += lateral[Wrap(i + d, n)];
+                    smooth[i] = sum / static_cast<float>(2 * k_laneSmooth + 1);
+                }
+                lateral.swap(smooth);
+            }
+        for (int lane = 0; lane < k; ++lane)
+        {
+            RacingLine line;
+            line.name = "lane" + std::to_string(k) + "_" + std::to_string(lane);
+            line.lateral = std::move(lanes[lane]);
+            line.lapTime = ComputeSpeedProfile(main, line.lateral, envelope, &line.speed, &line.phase);
+            out.lines.push_back(std::move(line));
+        }
+    }
+
+    // Covers: within a car's width of the inside bound over the corner's
+    // braking zone, so no car fits beside it on the inside.
+    const std::vector<float> optimalSpeed = out.lines.front().speed; // out.lines grows below
+    const float coverWidth = 2.0f * envelope.halfWidth + options.laneClearance; // no car fits inside it
+    for (const TrackCorner& corner : track.Corners())
+    {
+        float drop = 0.0f, slowestS = 0.0f;
+        const float brakeS = CornerBrakePoint(main, corner, optimalSpeed, &drop, &slowestS);
+        if (drop < k_coverMinDrop)
+            continue;
+        const float speed = SampleStations(main, optimalSpeed, brakeS);
+        const float holdFrom = brakeS - k_coverLeadTime * speed;
+        const float rampFrom = holdFrom - k_coverRampTime * speed;
+        // Turn-in: the corner's start, or a quarter of the way into the
+        // braking zone when braking starts inside the corner (or just before it).
+        float turnIn = corner.start;
+        if (main.Wrap(corner.start - rampFrom) < main.Wrap(brakeS - rampFrom) + 10.0f)
+            turnIn = brakeS + 0.25f * main.Wrap(slowestS - brakeS);
+        const float holdLength = main.Wrap(turnIn - holdFrom);
+        const float rampLength = main.Wrap(holdFrom - rampFrom);
+        lower = out.lower;
+        upper = out.upper;
+        for (int i = 0; i < n; ++i)
+        {
+            const float d = main.Wrap(st[i].s - rampFrom);
+            if (d > rampLength + holdLength)
+                continue;
+            const float w = d < rampLength ? d / (std::max)(rampLength, 1.0f) : 1.0f;
+            if (corner.direction > 0)
+                lower[i] += w * (std::max)(0.0f, upper[i] - coverWidth - lower[i]);
+            else
+                upper[i] -= w * (std::max)(0.0f, upper[i] - (lower[i] + coverWidth));
+        }
+        // Reshape from before the ramp to past the corner's end.
+        const int first = main.SegmentAt(main.Wrap(rampFrom - 40.0f));
+        const int last = main.SegmentAt(main.Wrap(corner.end + k_coverAfter));
+        const int from = first * m / n;
+        const int span = Wrap(last - first, n) * m / n + 2;
+        if (!solveWithin("cover" + std::to_string(corner.number), lower, upper, from, span,
+                         options.coverEvaluations))
+            return fail("cover solve failed or cancelled");
+        // A cover far slower than the racing line or ruining exit momentum is
+        // no defence: the car behind runs into it or cuts back past it.
+        const float exitOpt = SampleStations(main, optimalSpeed, corner.end);
+        const float exitCover = out.lines.back().SpeedAt(main, corner.end);
+        if (out.lines.back().lapTime > out.lines.front().lapTime + k_coverMaxCost ||
+            exitCover < exitOpt - k_coverMaxExitLoss)
+            out.lines.pop_back();
+    }
     out.computeSeconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - started).count();
     return true;
 }
@@ -1113,6 +1364,8 @@ std::string RacingLineKey(const TrackPath& main, const SurfaceTable& surfaces, c
     hash = FnvValue(options.margin, hash);
     hash = FnvValue(options.tightWeight, hash);
     hash = FnvValue(options.maxEvaluations, hash);
+    hash = FnvValue(options.coverEvaluations, hash);
+    hash = FnvValue(options.laneClearance, hash);
     hash = FnvValue(k_distanceScale, hash);
     hash = FnvValue(k_stationsPerControl, hash);
     hash = FnvValue(k_touchDepth, hash);

@@ -244,7 +244,7 @@ void TestStadiumLines()
     SE::RacingLineSet set;
     std::string error;
     const auto start = std::chrono::steady_clock::now();
-    Require(SE::ComputeRacingLines(main, surfaces, LoadPorsche(), e, {}, set, &error), error.c_str());
+    Require(SE::ComputeRacingLines(nav, surfaces, LoadPorsche(), e, {}, set, &error), error.c_str());
     std::printf("  solved in %.1f s\n", Seconds(start));
     const std::vector<float> centre(main.Stations().size(), 0.0f);
     const float centreLap = SE::ComputeSpeedProfile(main, centre, e);
@@ -305,12 +305,66 @@ void TestStadiumLines()
     Require(phaseAt(cornerStart + cornerLength + 20.0f) == SE::LinePhase::Throttle, "accelerates out of the corner");
     Require(phaseAt(cornerStart + cornerLength + 75.0f) == SE::LinePhase::Throttle, "accelerates down the straight");
 
+    // Side-by-side lanes: neighbours a car's width plus clearance apart at
+    // every station (where k cars fit), each fastest within its band.
+    const auto& st = main.Stations();
+    const float slot = 2.0f * e.halfWidth + SE::RacingLineOptions{}.laneClearance;
+    for (int k = 2; k <= 3; ++k)
+    {
+        std::printf("  %d wide:", k);
+        for (int lane = 0; lane < k; ++lane)
+        {
+            const SE::RacingLine* line = set.Lane(k, lane);
+            Require(line != nullptr, "every lane is planned");
+            std::printf(" lane %d %.2f s", lane, line->lapTime);
+            if (lane == 0)
+                continue;
+            const SE::RacingLine* left = set.Lane(k, lane - 1);
+            float closest = 1e9f;
+            for (size_t i = 0; i < st.size(); ++i)
+                closest = (std::min)(closest, line->lateral[i] - left->lateral[i]);
+            Require(closest > slot - 0.05f, "neighbouring lanes keep a car's width apart");
+        }
+        std::printf("\n");
+    }
+    Require(set.Lane(2, 1)->lapTime < optimal->lapTime * 1.1f && set.Lane(2, 0)->lapTime < optimal->lapTime * 1.1f,
+            "a lane is the optimal line shifted a car's width: within 10% of its pace");
+    // Two-wide lanes hug the optimal line (average well within one car width
+    // + clearance, and entering corners side by side rather than jumping across
+    // to the opposite edge).
+    for (int lane = 0; lane < 2; ++lane)
+    {
+        const SE::RacingLine* line = set.Lane(2, lane);
+        float avgDelta = 0.0f;
+        for (size_t i = 0; i < st.size(); ++i)
+            avgDelta += fabsf(line->lateral[i] - optimal->lateral[i]) / static_cast<float>(st.size());
+        const float entryDelta = fabsf(line->LateralAt(main, cornerStart - 20.0f) - optimal->LateralAt(main, cornerStart - 20.0f));
+        std::printf("  lane2_%d |lat - optimal| avg=%.2f m, entry=%.2f m (slot %.2f m)\n", lane, avgDelta, entryDelta, slot);
+        Require(avgDelta <= slot + 0.5f && entryDelta <= slot + 1.8f, "two-wide lane stays side by side with optimal");
+    }
+
+    // Cover lines: inside (right) through the braking zone of each corner,
+    // a car's width from the inside bound, costing little over the optimal line.
+    for (int number = 1; number <= 2; ++number)
+    {
+        const SE::RacingLine* cover = set.Cover(number);
+        Require(cover != nullptr, "each braked corner has a cover line");
+        const float brakeS = number == 1 ? cornerStart - 10.0f : cornerStart + cornerLength + 300.0f - 10.0f;
+        const float lateral = cover->LateralAt(main, brakeS);
+        const float bound = set.upper[main.SegmentAt(brakeS)];
+        std::printf("  cover T%d: %.2f s (+%.2f), lateral %.2f at the braking point (inside bound %.2f), apex %.2f\n",
+                    number, cover->lapTime, cover->lapTime - optimal->lapTime, lateral, bound,
+                    cover->LateralAt(main, brakeS + 10.0f + 0.6f * cornerLength));
+        Require(lateral > bound - 2.0f * e.halfWidth - SE::RacingLineOptions{}.laneClearance - 0.05f, "covers the inside under braking");
+        Require(cover->lapTime < optimal->lapTime + 0.4f, "a cover costs little");
+    }
+
     const std::string path = (std::filesystem::temp_directory_path() / "FoxRacingLineTests" / "lines.json").string();
     set.key = "test-key";
     Require(SE::SaveRacingLines(path, set), "lines save");
     SE::RacingLineSet loaded;
     Require(SE::LoadRacingLines(path, "test-key", main.Stations().size(), loaded), "lines load");
-    Require(loaded.lines.size() == 3 && fabsf(loaded.Find("optimal")->lapTime - optimal->lapTime) < 1e-4f &&
+    Require(loaded.lines.size() == set.lines.size() && fabsf(loaded.Find("optimal")->lapTime - optimal->lapTime) < 1e-4f &&
                 loaded.Find("optimal")->phase == optimal->phase,
             "lines round-trip");
     Require(!SE::LoadRacingLines(path, "other-key", main.Stations().size(), loaded), "a stale key is rejected");
@@ -341,7 +395,7 @@ DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile,
     const SE::TrackPath& main = nav->Main();
     auto set = std::make_shared<SE::RacingLineSet>();
     std::string error;
-    Require(SE::ComputeRacingLines(main, SE::SurfaceTable(), LoadPorsche(), e, {}, *set, &error), error.c_str());
+    Require(SE::ComputeRacingLines(*nav, SE::SurfaceTable(), LoadPorsche(), e, {}, *set, &error), error.c_str());
     const SE::RacingLine* optimal = set->Optimal();
     Require(optimal != nullptr, "an optimal line");
 
@@ -547,7 +601,8 @@ struct TrafficCarSetup
 {
     float startS = 5.0f;
     bool parked = false;
-    float lateral = 0.0f;           // parked: m right of the centreline
+    float lateral = 0.0f;           // m right of the line (parked or absolute: centreline)
+    bool absolute = false;
     SE::DriverProfile profile;
 };
 
@@ -556,6 +611,16 @@ struct TrafficCarResult
     std::vector<float> laps;
     float minGap = 1.0e9f;          // m of clear road to the car ahead in its path, while it had one
     bool followed = false, passed = false;
+    bool attacked = false, alongside = false, overtook = false;
+    float passS = -1.0f;
+    bool covered = false, conceded = false, blocked = false, squeezed = false;
+    bool cutback = false, outside = false, inside = false;
+    float wake = 0.0f, diveOffset = 0.0f;
+    int firstCornerSides = 3;       // fewest cars side by side with it from the first corner's turn-in to its apex (first lap)
+    float laneShare = 1.0f;         // lowest target speed over its lane's planned speed while side by side and held back, no car ahead in its path
+    float offTrack = 0.0f;          // m furthest its centre went past the legal edge
+    int commits = 0, overtakes = 0; // attack moves started, cars passed (from behind to a car length ahead)
+    bool recovered = false;
 };
 
 class Parked final : public SE::VehicleController
@@ -567,21 +632,33 @@ public:
     }
 };
 
+// Car-to-car contacts: every one, and the hits among them (closing faster
+// than k_rubSpeed along the contact normal; slower is rubbing, which racing allows).
 class CarContacts final : public SE::PhysicsStepListener
 {
 public:
+    static constexpr float k_rubSpeed = 1.5f; // m/s
     std::vector<SE::BodyHandle> bodies;
-    int count = 0;
+    int count = 0, hits = 0;
+    float hardest = 0.0f;
     void OnPhysicsStep(SE::PhysicsWorld&, float) override {}
     void OnPhysicsContact(SE::PhysicsWorld&, const SE::PhysicsContact& contact) override
     {
         const auto isCar = [this](SE::BodyHandle b) { return std::find(bodies.begin(), bodies.end(), b) != bodies.end(); };
-        if (isCar(contact.bodyA) && isCar(contact.bodyB))
-            ++count;
+        if (!isCar(contact.bodyA) || !isCar(contact.bodyB))
+            return;
+        ++count;
+        const auto& v = contact.relativeVelocity;
+        const auto& n = contact.normal;
+        const float closing = fabsf(v.x * n.x + v.y * n.y + v.z * n.z);
+        hardest = (std::max)(hardest, closing);
+        if (closing > k_rubSpeed)
+            ++hits;
     }
 };
 
 // Runs until car 0 has driven `laps` timed laps (or 6 planned laps of time).
+// `contactsOut` gets the hits (rubbing is not counted).
 std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vector<TrafficCarSetup>& setups,
                                            int laps, int* contactsOut)
 {
@@ -590,7 +667,7 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
     const SE::TrackPath& main = nav->Main();
     auto set = std::make_shared<SE::RacingLineSet>();
     std::string error;
-    Require(SE::ComputeRacingLines(main, SE::SurfaceTable(), LoadPorsche(), e, {}, *set, &error), error.c_str());
+    Require(SE::ComputeRacingLines(*nav, SE::SurfaceTable(), LoadPorsche(), e, {}, *set, &error), error.c_str());
     const SE::RacingLine* optimal = set->Optimal();
     Require(optimal != nullptr, "an optimal line");
 
@@ -609,7 +686,8 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
     {
         const TrafficCarSetup& setup = setups[i];
         const SE::TrackStation start = main.Sample(setup.startS);
-        transforms[i].position = main.Point(setup.startS, setup.parked ? setup.lateral : optimal->LateralAt(main, setup.startS));
+        const float line = setup.parked || setup.absolute ? 0.0f : optimal->LateralAt(main, setup.startS);
+        transforms[i].position = main.Point(setup.startS, line + setup.lateral);
         transforms[i].eulerDeg = { 0.0f, atan2f(start.forward.x, start.forward.z) * 180.0f / k_pi, 0.0f };
         cars.push_back(std::make_unique<SE::Vehicle>());
         Require(cars.back()->Init(world, LoadPorsche(), &transforms[i], &bodies[i], &error), error.c_str());
@@ -631,6 +709,14 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
 
     constexpr float k_dt = 1.0f / 120.0f;
     std::vector<TrafficCarResult> results(n);
+    // Distance driven along the track (unwrapped) and who is ahead of whom by
+    // more than a car length (+1), within one (0) or behind (-1).
+    std::vector<float> progress(n), lastS(n);
+    for (size_t i = 0; i < n; ++i)
+        lastS[i] = progress[i] = setups[i].startS;
+    std::vector<std::vector<int>> order(n, std::vector<int>(n, 0));
+    std::vector<SE::RaceMove> lastMove(n, SE::RaceMove::None);
+    const SE::TrackCorner* first = nav->Corners().empty() ? nullptr : &nav->Corners().front();
     float time = 0.0f;
     while (time < 6.0f * optimal->lapTime && static_cast<int>(results[0].laps.size()) < laps)
     {
@@ -641,6 +727,66 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
             if (!drivers[i])
                 continue;
             const SE::DriverState& state = drivers[i]->State();
+            progress[i] += main.Delta(lastS[i], state.s);
+            lastS[i] = state.s;
+        }
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (!drivers[i])
+                continue;
+            const SE::DriverState& state = drivers[i]->State();
+            auto& result = results[i];
+            result.wake = (std::max)(result.wake, cars[i]->GetTelemetry().wake);
+            const SE::RacePlan& race = state.race;
+            const bool attack = race.move == SE::RaceMove::Inside || race.move == SE::RaceMove::Outside ||
+                                race.move == SE::RaceMove::Cutback || race.move == SE::RaceMove::Divebomb;
+            const bool attacking = lastMove[i] == SE::RaceMove::Inside || lastMove[i] == SE::RaceMove::Outside ||
+                                   lastMove[i] == SE::RaceMove::Cutback || lastMove[i] == SE::RaceMove::Divebomb;
+            if (attack && !attacking)
+                ++result.commits;
+            lastMove[i] = race.move;
+            for (size_t j = 0; j < n; ++j)
+            {
+                if (j == i || !drivers[j])
+                    continue;
+                const float ahead = progress[i] - progress[j];
+                const int now = ahead > 5.0f ? 1 : (ahead < -5.0f ? -1 : 0);
+                if (now == 1 && order[i][j] == -1)
+                    ++result.overtakes;
+                if (now != 0)
+                    order[i][j] = now;
+            }
+            if (first && progress[i] < main.Length() && main.Delta(first->start, state.s) >= 0.0f &&
+                main.Delta(state.s, first->apex) >= 0.0f)
+                result.firstCornerSides = (std::min)(result.firstCornerSides, race.sideBySide);
+            // Held back (the target below the car's speed) under its lane's
+            // plan, with no car ahead in its path.
+            if (race.sideBySide >= 2 && state.gap < 0.0f && state.targetSpeed < cars[i]->GetTelemetry().speed)
+                if (const SE::RacingLine* lane = set->Find(race.line))
+                {
+                    result.laneShare = (std::min)(result.laneShare, state.targetSpeed / (std::max)(lane->SpeedAt(main, state.s), 1.0f));
+                }
+            const SE::TrackStation station = main.Sample(state.s);
+            result.offTrack = (std::max)({ result.offTrack, state.lateral - station.Side(SE::TrackSideIndex::Right).legal,
+                                           -state.lateral - station.Side(SE::TrackSideIndex::Left).legal });
+            result.recovered |= state.status == SE::DriverStatus::Recovering;
+            result.attacked |= race.move == SE::RaceMove::Attack && race.chance > 0.0f;
+            result.alongside |= result.attacked && state.traffic == SE::DriverTraffic::Alongside;
+            result.covered |= race.move == SE::RaceMove::Cover && race.lateral > 0.5f;
+            result.conceded |= race.move == SE::RaceMove::Concede;
+            result.blocked |= race.move == SE::RaceMove::LateBlock;
+            result.squeezed |= race.squeezing;
+            result.inside |= race.move == SE::RaceMove::Inside && race.brakeOffset > 0.0f;
+            result.outside |= race.move == SE::RaceMove::Outside && race.lateral < -0.5f;
+            result.cutback |= race.move == SE::RaceMove::Cutback && race.lateral > 0.5f;
+            if (race.move == SE::RaceMove::Divebomb)
+                result.diveOffset = (std::max)(result.diveOffset, race.brakeOffset);
+            if (n == 2 && i == 0 && drivers[1] && result.alongside && !result.overtook &&
+                main.Delta(drivers[1]->State().s, state.s) > 6.0f)
+            {
+                result.overtook = true;
+                result.passS = state.s;
+            }
             Require(state.status == SE::DriverStatus::Driving || state.status == SE::DriverStatus::Recovering,
                     "keeps driving in traffic");
             if (state.gap >= 0.0f)
@@ -654,8 +800,9 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
     world.RemoveStepListener(&contacts);
     for (auto& car : cars)
         car->SetController(nullptr);
-    *contactsOut = contacts.count;
-    std::printf("    planned %.2f s; %d car contacts\n", optimal->lapTime, contacts.count);
+    *contactsOut = contacts.hits;
+    std::printf("    planned %.2f s; %d car contacts, %d hits (hardest %.1f m/s)\n", optimal->lapTime, contacts.count,
+                contacts.hits, contacts.hardest);
     for (size_t i = 0; i < n; ++i)
     {
         if (!drivers[i])
@@ -663,8 +810,11 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
         std::printf("    car %zu: laps", i);
         for (float lap : results[i].laps)
             std::printf(" %.2f", lap);
-        std::printf(" s; min gap %.2f m%s%s\n", results[i].minGap < 1.0e8f ? results[i].minGap : -1.0f,
-                    results[i].followed ? "; followed" : "", results[i].passed ? "; passed" : "");
+        std::printf(" s; min gap %.2f m%s%s; moves %d, overtakes %d; side by side at T1 %d; lane share %.2f; off %.2f m%s\n",
+                    results[i].minGap < 1.0e8f ? results[i].minGap : -1.0f, results[i].followed ? "; followed" : "",
+                    results[i].passed ? "; passed" : "", results[i].commits, results[i].overtakes,
+                    results[i].firstCornerSides, results[i].laneShare, results[i].offTrack,
+                    results[i].recovered ? "; recovered" : "");
     }
     return results;
 }
@@ -675,15 +825,17 @@ void TestTraffic()
     int contacts = 0;
 
     // A full-grip car starts 40 m behind a slower one: it catches it and
-    // follows without touching (overtaking comes with racecraft).
+    // follows without touching when it has no appetite for a pass.
     std::printf("  following a slower car:\n");
     SE::DriverProfile slow;
     slow.grip = 0.85f;
     slow.braking = 0.85f;
     std::vector<TrafficCarSetup> follow(2);
     follow[0].startS = 5.0f;
+    follow[0].profile.aggression = 0.0f;
     follow[1].startS = 45.0f;
     follow[1].profile = slow;
+    follow[1].profile.aggression = 0.0f;
     const auto followed = DriveTraffic(ChicaneCircuit(k_halfWidth), follow, 3, &contacts);
     Require(contacts == 0, "the cars never touch");
     Require(followed[0].laps.size() == 3, "the follower drives its laps");
@@ -706,7 +858,7 @@ void TestTraffic()
         SE::TrackNav probe = ChicaneCircuit(k_halfWidth);
         auto set = std::make_shared<SE::RacingLineSet>();
         std::string error;
-        Require(SE::ComputeRacingLines(probe.Main(), SE::SurfaceTable(), LoadPorsche(), Envelope(), {}, *set, &error),
+        Require(SE::ComputeRacingLines(probe, SE::SurfaceTable(), LoadPorsche(), Envelope(), {}, *set, &error),
                 error.c_str());
         stopped[1].lateral = set->Optimal()->LateralAt(probe.Main(), stopped[1].startS);
         stopped[2].lateral = set->Optimal()->LateralAt(probe.Main(), stopped[2].startS);
@@ -717,10 +869,163 @@ void TestTraffic()
     Require(passed[0].passed, "the driver passes them");
 }
 
+void TestRacecraft()
+{
+    int contacts = 0;
+    std::vector<TrafficCarSetup> pair(2);
+    auto& challenger = pair[0].profile;
+    auto& leader = pair[1].profile;
+    std::printf("  slipstream on equal pace:\n");
+    pair[0].startS = 2800.0f; // just out of the last turn; 1.58 km to the next
+    pair[1].startS = 2818.0f;
+    leader.aggression = 0.0f;
+    challenger.aggression = 1.0f;
+    const auto tow = DriveTraffic(Stadium(1600.0f, 60.0f, 6.0f), pair, 1, &contacts);
+    std::printf("    peak wake %.2f, clear at s=%.1f m\n", tow[0].wake, tow[0].passS);
+    // The first corner runs from s = 800 to 988: with no speed cap behind the
+    // leader the challenger runs alongside it down the straight (neither lifts)
+    // and the pair take the corner side by side, without contact.
+    Require(tow[0].wake > 0.5f && tow[0].alongside && contacts == 0,
+            "equal-pace cars: draw alongside in the tow down the straight and share the first corner");
+
+    pair[0].startS = 5.0f;
+    challenger.aggression = 0.9f;
+    pair[1].startS = 45.0f;
+    leader.aggression = 0.55f;
+    leader.grip = leader.braking = 0.85f;
+    leader.defence = 0.0f;
+    std::printf("  against a yielding driver:\n");
+    const auto race = DriveTraffic(ChicaneCircuit(6.0f), pair, 1, &contacts);
+    Require(race[0].wake > 0.1f && race[0].overtook && race[1].conceded, "uses the tow and clears a moving rival");
+    Require(contacts == 0 && !race[0].squeezed && race[0].diveOffset == 0.0f, "clean overtake without contact");
+
+    std::printf("  contested hairpins:\n");
+    leader.defence = 1.0f;
+    const auto fight = DriveTraffic(ChicaneCircuit(6.0f), pair, 3, &contacts);
+    Require(fight[1].covered && !fight[1].blocked, "covers the inside before braking");
+    Require(contacts == 0 && fight[0].overtook, "clears a much slower defending rival without touching");
+
+    // Equal cars, the leader defending: they race wheel to wheel without
+    // hitting each other, and the attacker only commits to moves that it
+    // predicts to complete.
+    std::printf("  equal-pace defender:\n");
+    {
+        std::vector<TrafficCarSetup> equal(2);
+        equal[0].startS = 5.0f;
+        equal[0].profile.aggression = 0.9f;
+        equal[1].startS = 18.0f;
+        equal[1].profile.defence = 1.0f;
+        const auto held = DriveTraffic(ChicaneCircuit(6.0f), equal, 3, &contacts);
+        Require(contacts == 0, "an equal-pace duel without hits");
+        Require(held[0].overtakes * 2 >= held[0].commits, "most committed moves complete");
+        Require(held[1].laps.size() >= 2 && held[1].laps[1] < 23.03f + 2.5f, "racing each other, both keep racing pace");
+    }
+
+    std::printf("  low adherence:\n");
+    leader.aggression = 1.0f;
+    leader.adherence = 0.0f;
+    const auto block = DriveTraffic(ChicaneCircuit(6.0f), pair, 1, &contacts);
+    Require(block[1].blocked, "an aggressive defender blocks late");
+    challenger.adherence = 0.0f;
+    leader.defence = 0.0f;
+    const auto dive = DriveTraffic(ChicaneCircuit(6.0f), pair, 1, &contacts);
+    Require(dive[0].diveOffset <= 0.0f, "a divebomb brakes no later than its own line allows");
+
+    std::printf("  overlapping starts:\n");
+    pair[1].startS = pair[0].startS + 1.0f;
+    pair[1].lateral = 3.3f;
+    challenger = {};
+    const auto squeeze = DriveTraffic(ChicaneCircuit(6.0f), pair, 1, &contacts);
+    Require(squeeze[1].squeezed && !squeeze[0].squeezed, "only the aggressive leader squeezes");
+    leader.squeeze = 0.0f;
+    const auto room = DriveTraffic(ChicaneCircuit(6.0f), pair, 1, &contacts);
+    Require(!room[1].squeezed, "squeezing can be disabled independently");
+
+    std::printf("  five-car standing start:\n");
+    std::vector<TrafficCarSetup> train(5);
+    for (int i = 0; i < 5; ++i)
+    {
+        train[i].startS = 5.0f + 12.0f * i;
+        train[i].profile.grip = 1.0f - 0.02f * i;
+    }
+    const auto pack = DriveTraffic(ChicaneCircuit(6.0f), train, 2, &contacts);
+    int commits = 0, overtakes = 0;
+    for (const auto& car : pack)
+    {
+        commits += car.commits;
+        overtakes += car.overtakes;
+    }
+    std::printf("    %d moves, %d overtakes\n", commits, overtakes);
+    Require(contacts == 0 && pack[0].laps.size() == 2, "a pack races without hitting each other");
+    // Defenders cover the inside wherever it is open, so an attack into a covered
+    // inside fails: one failed commit in a pack is the cost of fighting for it.
+    Require(commits <= 2 * overtakes + 1, "committed moves in a pack mostly complete");
+
+    // Three equal cars abreast on their three-wide lanes 300 m before a
+    // hairpin: they brake and turn in side by side, each in its lane at its
+    // lane's speed (nobody lifts for the others), and stay on the track.
+    std::printf("  three wide:\n");
+    const SE::TrackNav wide = Stadium(600.0f, 40.0f, 6.0f);
+    auto lines = std::make_shared<SE::RacingLineSet>();
+    std::string error;
+    Require(SE::ComputeRacingLines(wide, SE::SurfaceTable(), LoadPorsche(), Envelope(), {}, *lines, &error),
+            error.c_str());
+    std::vector<TrafficCarSetup> abreast(3);
+    for (int i = 0; i < 3; ++i)
+    {
+        abreast[i].startS = 5.0f;
+        abreast[i].absolute = true;
+        abreast[i].lateral = lines->Lane(3, i)->LateralAt(wide.Main(), abreast[i].startS);
+    }
+    const auto three = DriveTraffic(wide, abreast, 1, &contacts);
+    for (const auto& car : three)
+    {
+        Require(car.firstCornerSides == 3, "three wide from turn-in to the apex");
+        Require(car.laneShare > 0.9f, "side by side, nobody lifts below its lane's speed");
+        Require(car.offTrack < 0.5f && !car.recovered, "nobody is pushed off the track");
+    }
+
+    // Wide track (16 m corridor): overtaking stays side by side with optimal
+    // without jumping to the far side or overshooting under braking, and a
+    // moderate-aggression car > 1 s back does not commit premature overtakes.
+    std::printf("  wide track clean overtake:\n");
+    {
+        std::vector<TrafficCarSetup> widePair(2);
+        widePair[0].startS = 5.0f;
+        widePair[0].profile.aggression = 0.9f;
+        widePair[1].startS = 35.0f;
+        widePair[1].profile.grip = widePair[1].profile.braking = 0.88f;
+        widePair[1].profile.defence = 0.7f;
+        const auto res = DriveTraffic(ChicaneCircuit(8.0f), widePair, 2, &contacts);
+        Require(contacts == 0, "wide-track overtake without contact");
+        Require(res[0].overtakes >= 1 && res[0].offTrack < 0.5f && !res[0].recovered,
+                "wide-track attacker completes pass cleanly on track");
+        Require(res[1].offTrack < 0.5f && !res[1].recovered,
+                "wide-track defender stays cleanly on track");
+    }
+    std::printf("  no overtake from > 1 s back on normal corners:\n");
+    {
+        std::vector<TrafficCarSetup> farPair(2);
+        farPair[0].startS = 5.0f;
+        farPair[0].profile.aggression = 0.55f;
+        farPair[1].startS = 100.0f; // > 1.5 s ahead on ChicaneCircuit
+        farPair[1].profile.aggression = 0.55f;
+        const auto res = DriveTraffic(ChicaneCircuit(6.0f), farPair, 1, &contacts);
+        Require(contacts == 0 && res[0].commits == 0, "does not commit an overtake from > 1 s back");
+    }
+}
+
+
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string(argv[1]) == "--traffic")
+    {
+        TestTraffic();
+        TestRacecraft();
+        return 0;
+    }
     std::printf("envelope:\n");
     TestEnvelope();
     std::printf("speed profile:\n");
@@ -737,6 +1042,7 @@ int main()
     TestMistakes();
     std::printf("traffic:\n");
     TestTraffic();
+    TestRacecraft();
     std::printf("RacingLineTests: all groups passed\n");
     return 0;
 }
