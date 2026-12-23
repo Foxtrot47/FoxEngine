@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Renderer/ShaderTypes.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -9,12 +10,6 @@
 #include <unordered_map>
 
 namespace SE {
-
-struct ShaderDefine
-{
-    std::string name;
-    std::string value;
-};
 
 // Cached shaders keep their address for the library's lifetime; hot reload swaps
 // the D3D objects inside, so hold the pointer and read vs/ps/cs at bind time

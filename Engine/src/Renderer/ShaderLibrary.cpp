@@ -103,7 +103,8 @@ bool ShaderLibrary::Compile(const Entry& entry, const char* entryPoint, const ch
         macros.push_back({ d.name.c_str(), d.value.c_str() });
     macros.push_back({ nullptr, nullptr });
 
-    UINT flags = D3DCOMPILE_ENABLE_STRICTNESS;
+    // Row-major by default, as SpirvCompiler must do for Slang.
+    UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR;
 #ifdef SE_DEBUG
     flags |= D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
 #endif

@@ -97,6 +97,19 @@ if(BUILD_TESTING)
     target_compile_options(InputManagerTests PRIVATE /W4 /WX /MP)
     add_test(NAME InputManagerTests COMMAND InputManagerTests)
 
+    # Vulkan shaders: every permutation as validated SPIR-V with the D3D11 buffer layouts.
+    find_package(SPIRV-Tools CONFIG REQUIRED)
+    find_package(slang CONFIG REQUIRED)
+    add_executable(ShaderSpirvTests Tests/ShaderSpirvTests.cpp)
+    target_link_libraries(ShaderSpirvTests PRIVATE FoxEngine SPIRV-Tools-static)
+    target_compile_options(ShaderSpirvTests PRIVATE /W4 /WX /MP)
+    # Slang loads its SPIR-V optimizer at run time, so import scanning does not find it.
+    add_custom_command(TARGET ShaderSpirvTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:slang::slang-glslang>" "$<TARGET_FILE_DIR:ShaderSpirvTests>"
+        VERBATIM)
+    add_test(NAME ShaderSpirvTests COMMAND ShaderSpirvTests)
+
     # The LuaLS reference is generated from the bindings; fail when it drifts.
     add_test(NAME LuaApiStubs COMMAND FoxProject api --check)
     add_test(NAME ShowcaseProject COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" check)
@@ -113,7 +126,7 @@ if(BUILD_TESTING)
         -P ${CMAKE_SOURCE_DIR}/Tests/RenderParity.cmake)
     set_tests_properties(RenderParity PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
         SKIP_REGULAR_EXPRESSION "no reference images")
-    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests PhysicsWorldTests VehicleTests VehicleSoundTests InputManagerTests)
+    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests PhysicsWorldTests VehicleTests VehicleSoundTests InputManagerTests ShaderSpirvTests)
         fox_deploy_vcpkg_deps(${_test_tgt})
     endforeach()
 endif()

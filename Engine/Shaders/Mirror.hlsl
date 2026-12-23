@@ -8,8 +8,8 @@
 // discarded so the body's own bezel shows.
 cbuffer MirrorCB : register(b0)
 {
-    float4x4 ViewProj;
-    float4x4 ImageViewProj; // the reflected camera
+    column_major float4x4 ViewProj;
+    column_major float4x4 ImageViewProj; // the reflected camera
     float4   Corner[4];     // world position
     float4   Viewer;        // xyz = the viewer's eye
     float4   AimPlane;      // xyz = unit normal, w = plane offset (dot(normal, point on plane))

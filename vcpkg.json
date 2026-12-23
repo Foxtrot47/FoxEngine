@@ -11,7 +11,9 @@
     "lua",
     "mikktspace",
     "nlohmann-json",
+    "shader-slang",
     "sol2",
+    "spirv-tools",
     "zstd"
   ],
   "overrides": [

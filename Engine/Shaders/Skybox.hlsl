@@ -8,9 +8,9 @@
 
 cbuffer SkyboxCB : register(b0)
 {
-    float4x4 ViewProjNoTrans;
-    float4x4 CurrViewProjNoJitter;
-    float4x4 PrevViewProjNoJitter;
+    column_major float4x4 ViewProjNoTrans;
+    column_major float4x4 CurrViewProjNoJitter;
+    column_major float4x4 PrevViewProjNoJitter;
     float    RotationCos;
     float    RotationSin;
     float    Intensity;

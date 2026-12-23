@@ -73,7 +73,7 @@ groupshared uint s_hist[256];
 uint ColorToBin(float3 rgb)
 {
     float nits = dot(max(rgb, 0.0f), float3(0.2126f, 0.7152f, 0.0722f)) * (InvPreExposure * NitsPerUnit);
-    float ev = log2(nits) + 3.0f;
+    float ev = log2(max(nits, 1e-20f)) + 3.0f;
     if (ev < MinHistEV)
         return 0;
     return (uint)(saturate((ev - MinHistEV) * InvHistRange) * 254.0f + 1.0f);
