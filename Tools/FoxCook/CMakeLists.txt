@@ -7,4 +7,4 @@ fox_compile_options(FoxCook)
 set_target_properties(FoxCook PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
-fox_deploy_vcpkg_deps(FoxCook)
+fox_deploy_dlls(FoxCook)

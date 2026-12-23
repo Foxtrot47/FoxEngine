@@ -10,6 +10,7 @@ file(GLOB_RECURSE PHYSICS_SOURCES "src/Physics/*.cpp")
 set(CORE_SOURCES
     ${PHYSICS_SOURCES}
     src/Audio/AudioClip.cpp
+    src/Audio/AudioPlacement.cpp
     src/Core/Clock.cpp
     src/Core/GraphicsSettings.cpp
     src/Core/Logger.cpp
@@ -67,6 +68,43 @@ endif()
 file(GLOB_RECURSE ENGINE_SOURCES "src/*.cpp")
 list(REMOVE_ITEM ENGINE_SOURCES ${CORE_SOURCES})
 
+# Sound output. The FMOD Engine SDK is proprietary and must not be redistributed with an
+# engine, so it is never in the repository; without it the build falls back to silence.
+set(FOX_FMOD_ROOT "C:/Program Files (x86)/FMOD SoundSystem/FMOD Studio API Windows" CACHE PATH
+    "FMOD Engine SDK directory (holds api/core)")
+set(FOX_AUDIO auto CACHE STRING "Audio backend: fmod (needs FOX_FMOD_ROOT), null (silent), or auto (fmod when the SDK is found)")
+set_property(CACHE FOX_AUDIO PROPERTY STRINGS auto fmod null)
+if(EXISTS "${FOX_FMOD_ROOT}/api/core/inc/fmod.hpp" AND EXISTS "${FOX_FMOD_ROOT}/api/core/lib/x64/fmod.dll")
+    set(_fox_fmod_found TRUE)
+else()
+    set(_fox_fmod_found FALSE)
+endif()
+set(_fox_audio "${FOX_AUDIO}")
+if(_fox_audio STREQUAL "auto")
+    if(_fox_fmod_found)
+        set(_fox_audio fmod)
+    else()
+        set(_fox_audio null)
+    endif()
+endif()
+if(_fox_audio STREQUAL "fmod")
+    if(NOT _fox_fmod_found)
+        message(FATAL_ERROR "FOX_AUDIO=fmod: no FMOD Engine SDK in FOX_FMOD_ROOT (${FOX_FMOD_ROOT})")
+    endif()
+    add_library(FMOD::fmod SHARED IMPORTED GLOBAL)
+    set_target_properties(FMOD::fmod PROPERTIES
+        IMPORTED_CONFIGURATIONS RELEASE # every configuration maps to Release imports
+        IMPORTED_LOCATION_RELEASE "${FOX_FMOD_ROOT}/api/core/lib/x64/fmod.dll"
+        IMPORTED_IMPLIB_RELEASE "${FOX_FMOD_ROOT}/api/core/lib/x64/fmod_vc.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "${FOX_FMOD_ROOT}/api/core/inc")
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Audio/AudioDeviceNull.cpp")
+elseif(_fox_audio STREQUAL "null")
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Audio/AudioDeviceFmod.cpp")
+else()
+    message(FATAL_ERROR "FOX_AUDIO must be auto, fmod or null, not '${FOX_AUDIO}'")
+endif()
+message(STATUS "Audio backend: ${_fox_audio}")
+
 add_library(FoxEngine STATIC ${ENGINE_SOURCES})
 
 target_include_directories(FoxEngine PRIVATE src)
@@ -87,7 +125,6 @@ target_link_libraries(FoxEngine PUBLIC
     FoxCore
     d3d11.lib
     dxgi.lib
-    xaudio2.lib
     d3dcompiler.lib
     dxguid.lib
     assimp::assimp
@@ -99,6 +136,9 @@ target_link_libraries(FoxEngine PUBLIC
 )
 
 target_link_libraries(FoxEngine PRIVATE zstd::libzstd)
+if(TARGET FMOD::fmod)
+    target_link_libraries(FoxEngine PRIVATE FMOD::fmod)
+endif()
 # glTF import (cgltf, header-only) and MikkTSpace tangents stay private to Renderer/GltfImport.cpp.
 target_include_directories(FoxEngine PRIVATE ${CGLTF_INCLUDE_DIR})
 target_link_libraries(FoxEngine PRIVATE mikktspace::mikktspace)

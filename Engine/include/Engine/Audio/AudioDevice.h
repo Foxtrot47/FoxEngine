@@ -1,44 +1,12 @@
 #pragma once
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
-#include <vector>
-#include <DirectXMath.h>
-#include <wrl/client.h>
 #include "Engine/Audio/AudioClip.h"
-
-struct IXAudio2;
-struct IXAudio2MasteringVoice;
-struct IXAudio2SourceVoice;
+#include "Engine/Audio/AudioPlacement.h"
 
 namespace SE {
-
-// World-space ear: the camera.
-struct AudioListener
-{
-    DirectX::XMFLOAT3 position = {};
-    DirectX::XMFLOAT3 forward  = { 0.0f, 0.0f, 1.0f };
-    DirectX::XMFLOAT3 up       = { 0.0f, 1.0f, 0.0f };
-    DirectX::XMFLOAT3 velocity = {}; // m/s, for Doppler
-};
-
-// World-space sound source. Gain is 1 up to refDistance and falls as 1/d
-// beyond; with a cone, gain blends from 1 inside the inner angle to
-// coneOuterGain outside the outer angle (full angles around `forward`).
-struct AudioEmitter
-{
-    DirectX::XMFLOAT3 position = {};
-    DirectX::XMFLOAT3 velocity = {};
-    DirectX::XMFLOAT3 forward  = { 0.0f, 0.0f, 1.0f };
-    DirectX::XMFLOAT3 up       = { 0.0f, 1.0f, 0.0f };
-    bool  cone          = false;
-    float coneInnerDeg  = 360.0f;
-    float coneOuterDeg  = 360.0f;
-    float coneOuterGain = 1.0f;
-    float refDistance   = 1.0f;
-};
 
 class AudioDevice;
 
@@ -46,14 +14,12 @@ class AudioDevice;
 class AudioVoice
 {
 public:
-    AudioVoice() = default;
+    AudioVoice();
     ~AudioVoice();
     AudioVoice(AudioVoice&& other) noexcept;
     AudioVoice& operator=(AudioVoice&& other) noexcept;
-    AudioVoice(const AudioVoice&) = delete;
-    AudioVoice& operator=(const AudioVoice&) = delete;
 
-    explicit operator bool() const { return m_voice != nullptr; }
+    explicit operator bool() const { return m_state != nullptr; }
 
     // pitch is the playback rate before Doppler (1 = recorded pitch).
     void Update(const AudioEmitter& emitter, float volume, float pitch);
@@ -65,17 +31,14 @@ public:
 
 private:
     friend class AudioDevice;
-    void Destroy();
-
-    AudioDevice*                     m_device  = nullptr;
-    IXAudio2SourceVoice*             m_voice   = nullptr;
-    std::shared_ptr<const AudioClip> m_clip; // the voice reads its samples in place
-    bool                             m_running = false;
+    struct State; // backend
+    std::unique_ptr<State> m_state;
 };
 
-// XAudio2 output with a mastering limiter and X3DAudio placement. Without an
-// audio endpoint Init fails and IsAvailable stays false; callers then skip
-// sound.
+// Sound output with a limiter on the mix. The backend is chosen at build time
+// (CMake FOX_AUDIO): FMOD Core, or null, which has no output. Without an output
+// Init fails and IsAvailable stays false; callers then skip sound. Main thread
+// only, voices included.
 class AudioDevice
 {
 public:
@@ -89,7 +52,7 @@ public:
     bool Init();
     // Every AudioVoice must be destroyed first.
     void Shutdown();
-    bool IsAvailable() const { return m_xaudio != nullptr; }
+    bool IsAvailable() const { return m_impl != nullptr; }
 
     // Shared while any voice or caller holds the clip.
     std::shared_ptr<const AudioClip> LoadClip(const std::string& path, std::string* error = nullptr);
@@ -103,18 +66,11 @@ public:
 
 private:
     friend class AudioVoice;
-    void Place(IXAudio2SourceVoice* voice, uint16_t channels, const AudioEmitter& emitter, float volume,
-               float pitch);
-    void PlaceHeadLocked(IXAudio2SourceVoice* voice, uint16_t channels, float volume, float pitch);
+    struct Impl; // backend
 
-    Microsoft::WRL::ComPtr<IXAudio2> m_xaudio;
-    IXAudio2MasteringVoice*          m_master = nullptr;
-    uint32_t                         m_outputChannels = 0;
-    std::array<uint8_t, 20>          m_x3d = {}; // X3DAUDIO_HANDLE
-    AudioListener                    m_listener;
-    std::vector<float>               m_matrix;
+    std::unique_ptr<Impl> m_impl;
+    AudioListener         m_listener;
     std::unordered_map<std::string, std::weak_ptr<const AudioClip>> m_clips;
-    bool                             m_comInitialized = false;
 };
 
 } // namespace SE

@@ -25,13 +25,18 @@ get_filename_component(FOX_DEFAULT_PROJECT "${FOX_DEFAULT_PROJECT}" ABSOLUTE BAS
 if(WIN32 AND DEFINED _VCPKG_INSTALLED_DIR AND DEFINED Z_VCPKG_TOOLCHAIN_DIR
          AND EXISTS "${Z_VCPKG_TOOLCHAIN_DIR}/msbuild/applocal.ps1")
     z_vcpkg_set_powershell_path()
-    function(fox_deploy_vcpkg_deps _tgt)
+    function(fox_deploy_dlls _tgt)
         add_custom_command(TARGET "${_tgt}" POST_BUILD
             COMMAND "${Z_VCPKG_POWERSHELL_PATH}" -noprofile -executionpolicy Bypass -file "${Z_VCPKG_TOOLCHAIN_DIR}/msbuild/applocal.ps1" -targetBinary "$<TARGET_FILE:${_tgt}>" -installedDir "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin" -OutVariable out
             VERBATIM)
+        if(TARGET FMOD::fmod)
+            add_custom_command(TARGET "${_tgt}" POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:FMOD::fmod>" "$<TARGET_FILE_DIR:${_tgt}>"
+                VERBATIM)
+        endif()
     endfunction()
 else()
-    function(fox_deploy_vcpkg_deps _tgt)
+    function(fox_deploy_dlls _tgt)
     endfunction()
 endif()
 
@@ -73,8 +78,13 @@ if(BUILD_TESTING)
     add_test(NAME VehicleTests COMMAND VehicleTests)
     set_tests_properties(VehicleTests PROPERTIES WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}")
 
+    add_executable(AudioPlacementTests Tests/AudioPlacementTests.cpp)
+    target_link_libraries(AudioPlacementTests PRIVATE FoxCore)
+    fox_compile_options(AudioPlacementTests)
+    add_test(NAME AudioPlacementTests COMMAND AudioPlacementTests)
+
     foreach(_test_tgt IN ITEMS PhysicsWorldTests VehicleTests)
-        fox_deploy_vcpkg_deps(${_test_tgt})
+        fox_deploy_dlls(${_test_tgt})
     endforeach()
 endif()
 
@@ -158,6 +168,6 @@ if(BUILD_TESTING AND WIN32)
             SKIP_REGULAR_EXPRESSION "no reference images")
     endif()
     foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests VehicleSoundTests InputManagerTests ShaderSpirvTests)
-        fox_deploy_vcpkg_deps(${_test_tgt})
+        fox_deploy_dlls(${_test_tgt})
     endforeach()
 endif()
