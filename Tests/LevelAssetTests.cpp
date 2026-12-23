@@ -1865,6 +1865,11 @@ static void TestMaterialTexturePath()
     Require(SE::MaterialTexturePath(dir, "textures_png/missing.png") == dir + "missing.dds",
             "missing texture did not fall back to <dir>/<stem>.dds");
 
+    fs::create_directories(root / "lower" / "textures");
+    std::ofstream(root / "lower" / "textures" / "a.dds").put('x');
+    Require(SE::MaterialTexturePath(dir + "lower/", "textures/a.png") == dir + "lower/textures/a.dds",
+            "an authored textures/ folder lost its spelling");
+
     fs::create_directories(root / "Textures");
     std::ofstream(root / "Textures" / "a.dds").put('x');
     Require(SE::MaterialTexturePath(dir, "textures_png/a.png") == dir + "Textures/a.dds",

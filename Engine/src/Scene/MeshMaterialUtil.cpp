@@ -1,6 +1,7 @@
 #include "Engine/Scene/MeshMaterialUtil.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include "Engine/Core/Logger.h"
 #include "Engine/Assets/AssetManager.h"
@@ -55,9 +56,16 @@ std::string MaterialTexturePath(const std::string& directory, const std::string&
     // Authored relative paths come first after the Textures/ convention: glTF
     // URIs are relative to the mesh file. The fallback names the expected DDS.
     const std::string fallback = LevelDependencyPlan::NormalizePath(directory + StemDDS(raw));
+    const std::string relative = RelativeDDS(raw);
+    std::string convention = "Textures/" + StemDDS(raw);
+    // Windows would find an authored "textures/" folder under the convention's name; keep the
+    // authored spelling so the path also exists on case-sensitive file systems.
+    if (std::equal(relative.begin(), relative.end(), convention.begin(), convention.end(),
+                   [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }))
+        convention = relative;
     const std::string candidates[] = {
-        LevelDependencyPlan::NormalizePath(directory + "Textures/" + StemDDS(raw)),
-        LevelDependencyPlan::NormalizePath(directory + RelativeDDS(raw)),
+        LevelDependencyPlan::NormalizePath(directory + convention),
+        LevelDependencyPlan::NormalizePath(directory + relative),
         fallback,
         LevelDependencyPlan::NormalizePath(directory + Slashed(raw)),
         LevelDependencyPlan::NormalizePath(directory + BaseName(raw)),
