@@ -1,9 +1,11 @@
 #include "Engine/Scene/SceneRuntime.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 #include <nlohmann/json.hpp>
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/Renderer.h"
@@ -466,6 +468,13 @@ void SceneRuntime::PumpVehicleSpawn()
     PendingVehicle& pending = *m_pendingVehicle;
     bool complete = true;
     const auto pumpMesh = [&](MeshAddOperation& op) {
+        // Deterministic runs finish the spawn in the frame that asked for it.
+        while (m_deterministic && op.GetState() != MeshAddState::Idle &&
+               op.GetState() != MeshAddState::Complete && op.GetState() != MeshAddState::Failed)
+        {
+            op.PumpUploads(m_renderer->GetDevice(), *m_assets);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         if (op.GetState() == MeshAddState::Idle)
             return true;
         op.PumpUploads(m_renderer->GetDevice(), *m_assets);

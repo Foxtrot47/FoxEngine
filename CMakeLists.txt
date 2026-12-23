@@ -105,6 +105,14 @@ if(BUILD_TESTING)
     add_test(NAME ActorPlacementCheck
         COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ActorCheckProject" check)
     set_tests_properties(ActorPlacementCheck PROPERTIES PASS_REGULAR_EXPRESSION "check: 7 error\\(s\\), 0 warning\\(s\\)")
+    # Renders the reference views and compares them; needs a GPU and recorded references.
+    add_test(NAME RenderParity COMMAND ${CMAKE_COMMAND}
+        -DPLAYER=$<TARGET_FILE:Player> -DFOXPROJECT=$<TARGET_FILE:FoxProject>
+        -DPROJECT=${FOX_DEFAULT_PROJECT} -DSPEC=${CMAKE_SOURCE_DIR}/Tests/Captures/parity.json
+        -DGOLDENS=${FOX_DEFAULT_PROJECT}/Cache/Goldens/d3d11 -DOUTPUT=${CMAKE_BINARY_DIR}/RenderParity
+        -P ${CMAKE_SOURCE_DIR}/Tests/RenderParity.cmake)
+    set_tests_properties(RenderParity PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
+        SKIP_REGULAR_EXPRESSION "no reference images")
     foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests PhysicsWorldTests VehicleTests VehicleSoundTests InputManagerTests)
         fox_deploy_vcpkg_deps(${_test_tgt})
     endforeach()

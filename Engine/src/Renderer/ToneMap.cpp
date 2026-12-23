@@ -219,8 +219,9 @@ void ToneMap::PollExposureStats(ID3D11DeviceContext* ctx)
         if (m_statsSlotSeq[i] <= m_statsReadSeq || m_statsSlotSeq[i] <= bestSeq)
             continue;
         D3D11_MAPPED_SUBRESOURCE mapped = {};
-        if (FAILED(ctx->Map(m_statsStaging[i].Get(), 0, D3D11_MAP_READ,
-                            D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)))
+        const bool newest = m_statsSlotSeq[i] + 1 == m_statsNextSeq;
+        const UINT flags = waitForReadback && newest ? 0u : D3D11_MAP_FLAG_DO_NOT_WAIT;
+        if (FAILED(ctx->Map(m_statsStaging[i].Get(), 0, D3D11_MAP_READ, flags, &mapped)))
             continue;
         const float* v = static_cast<const float*>(mapped.pData);
         m_stats.valid          = true;

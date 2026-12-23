@@ -3,6 +3,7 @@ file(GLOB FOXPROJECT_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 add_executable(FoxProject ${FOXPROJECT_SOURCES})
 
 target_link_libraries(FoxProject PRIVATE FoxEngine)
+target_include_directories(FoxProject SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/ThirdParty/flip)
 
 # `FoxProject publish` ships the generic player built for the same configuration.
 add_dependencies(FoxProject Player)

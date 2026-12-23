@@ -12,6 +12,10 @@ public:
     // Call once per frame at the top of the game loop.
     void Tick();
 
+    // Above 0, every Tick advances by exactly this many seconds instead of wall
+    // time, so a run depends only on its frame count (frame captures).
+    void SetFixedDelta(float seconds) { m_fixedDelta = seconds; }
+
     float    GetDeltaTime()  const { return m_deltaTime; }
     double   GetTotalTime()  const { return m_totalTime; }
     uint64_t GetFrameCount() const { return m_frameCount; }
@@ -28,6 +32,7 @@ private:
     LARGE_INTEGER m_lastTime   = {};
     LARGE_INTEGER m_startTime  = {};
 
+    float    m_fixedDelta    = 0.0f;
     float    m_deltaTime     = 0.0f;
     double   m_totalTime     = 0.0;
     uint64_t m_frameCount    = 0;

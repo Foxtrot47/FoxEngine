@@ -1567,6 +1567,22 @@ void SceneRuntime::ResetTemporalHistory()
     m_havePrevViewProj = false;
 }
 
+void SceneRuntime::SetDeterministic(bool enabled)
+{
+    m_deterministic = enabled;
+    toneMap.waitForReadback = enabled;
+}
+
+void SceneRuntime::RestartFrameSequence()
+{
+    ResetTemporalHistory();
+    taa.ResetJitter();
+    fsr.ResetJitter();
+    toneMap.ResetAutoExposure();
+    toneMap.ResetFrameIndex();
+    m_cutoutFrameIndex = 0;
+}
+
 void SceneRuntime::Render(float aspect)
 {
     ID3D11DeviceContext* ctx = m_renderer->GetContext();
@@ -1617,7 +1633,7 @@ void SceneRuntime::Render(float aspect)
     skybox.selfLitScale  = ToneMap::SelfLitScale(m_preExposure, 0.0f);
     skybox.preExposure   = m_preExposure;
     UpdateSkyDiscs();
-    environmentLighting.PollAverageIrradiance(ctx);
+    environmentLighting.PollAverageIrradiance(ctx, m_deterministic);
     if (!m_reflectionProbeDescs.empty() && m_probePreExposure > 0.0f &&
         std::fabs(std::log2(m_preExposure / m_probePreExposure)) > 5.0f)
         m_probesDirty = true; // stored at a pre-exposure too far from this frame's
@@ -2752,6 +2768,7 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     m_prevViewProjNoJitter = m_viewProjNoJitter;
     m_prevSkyViewProjNoJitter = m_skyViewProjNoJitter;
 
+    m_sceneColorIsFsr = useFsr;
     RenderTarget& outRT = useFsr ? m_fsrOutputRT : hdrRT;
 
     if (motionBlur.enabled && litView && !camera->orthographic &&

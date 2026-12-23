@@ -1,0 +1,45 @@
+{
+  // Reference views for comparing renderers and catching unintended image changes.
+  // Needs every sample scene's assets, including the imported LMU tracks and cars.
+  "format": "FoxCapture", "version": 1,
+  "width": 1280, "height": 720,
+  "simulateFrames": 120, "settleFrames": 64,
+  // Runs of one build are normally bit-identical; roadatlanta has differed by 1/255 in 21 pixels.
+  "maxFlip": 0.0005,
+  "scenes": [
+    { "scene": "showcase.json", "shots": [
+      { "name": "start" },
+      { "name": "close", "eye": [2.5, 1.8, -7.5], "yaw": -12, "pitch": -4 }
+    ] },
+    // Passes the project leaves off, or uses an alternative of.
+    { "scene": "showcase.json", "name": "showcase-taa", "ambientOcclusion": "SSAO",
+      "lua": "fox.graphics.aa_mode = 'taa'; fox.graphics.bloom = true; fox.graphics.motion_blur = true",
+      "shots": [{ "name": "start" }, { "name": "close", "eye": [2.5, 1.8, -7.5], "yaw": -12, "pitch": -4 }] },
+    { "scene": "showcase.json", "name": "showcase-fxaa",
+      "lua": "fox.graphics.aa_mode = 'fxaa'; fox.graphics.auto_exposure = false; fox.graphics.vignette = 0.5",
+      "shots": [{ "name": "start" }] },
+    { "scene": "actors.json", "shots": [
+      { "name": "start" },
+      { "name": "brazier", "eye": [-3.5, 1.6, -1.5], "yaw": 0, "pitch": -8 }
+    ] },
+    { "scene": "actors.json", "name": "actors-night", "lua": "fox.lighting.sun_elevation = -20",
+      "shots": [{ "name": "start" }] },
+    { "scene": "specgloss.json", "shots": [{ "name": "start" }] },
+    { "scene": "shooting_range.json", "shots": [{ "name": "start" }] },
+    { "scene": "suntemple.json", "shots": [{ "name": "start" }] },
+    { "scene": "bistro.json", "shots": [{ "name": "street", "eye": [-15, 3, -10], "yaw": 60 }] },
+    { "scene": "monza.json", "shots": [{ "name": "chase" }] },
+    // Driver camera: working mirrors.
+    { "scene": "monza.json", "name": "monza-driver", "lua": "local c = fox.world.actors(\"Assets/Scripts/Actors/CarSpawn.lua\")[1]; c:cycle_camera(c.car); c:cycle_camera(c.car)",
+      "shots": [{ "name": "mirrors" }] },
+    // Full throttle and lock: smoke and skid marks. Smoke blends in the order the GPU's atomic
+    // counters handed out, which changes per run (FLIP 0.003-0.004).
+    { "scene": "monza.json", "name": "monza-slide", "simulateFrames": 300, "maxFlip": 0.01,
+      "lua": "local c = fox.world.actors(\"Assets/Scripts/Actors/CarSpawn.lua\")[1]; c.on_fixed_update = function(self) self.car:set_input(1, 0, 1, 0) end; c.car.traction_control = false",
+      "shots": [{ "name": "chase" }] },
+    { "scene": "roadatlanta.json", "shots": [{ "name": "chase" }] },
+    { "scene": "roadatlanta.json", "name": "roadatlanta-night", "lua": "fox.lighting.sun_elevation = -20",
+      "shots": [{ "name": "chase" }] },
+    { "scene": "daytona.json", "shots": [{ "name": "chase" }] }
+  ]
+}

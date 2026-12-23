@@ -18,9 +18,17 @@ void Clock::Tick()
               / static_cast<float>(m_frequency.QuadPart);
 
     m_lastTime   = now;
-    m_deltaTime  = raw < k_MaxDelta ? raw : k_MaxDelta;
-    m_totalTime  = static_cast<double>(now.QuadPart - m_startTime.QuadPart)
-                 / static_cast<double>(m_frequency.QuadPart);
+    if (m_fixedDelta > 0.0f)
+    {
+        m_deltaTime  = m_fixedDelta;
+        m_totalTime += m_fixedDelta;
+    }
+    else
+    {
+        m_deltaTime  = raw < k_MaxDelta ? raw : k_MaxDelta;
+        m_totalTime  = static_cast<double>(now.QuadPart - m_startTime.QuadPart)
+                     / static_cast<double>(m_frequency.QuadPart);
+    }
     m_accumulator += m_deltaTime;
     ++m_frameCount;
 }

@@ -22,6 +22,14 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no n
 
 **Shader/asset/script iteration**: Edit shaders in `Engine/Shaders/` or assets/scripts in the selected project's `Assets/` and re-run the exe; no rebuild needed. Lua scripts hot reload while FoxPlayer or editor Play mode runs. Only C++ changes require a build.
 
+**Render captures**: `FoxPlayer --capture <spec.json> [--capture-out <dir>]` renders the spec's views with a fixed time step, restarted temporal state and blocking GPU readbacks, writes a PNG (display) and DDS (HDR before tone mapping) per view plus `capture.json` (camera, pre-exposure, GPU timings), and exits non-zero on failure (reason in the project's `FoxEngine.log`). `Tests/Captures/parity.json` holds the reference views; spec fields are documented in `Player/src/CaptureSession.h`. The `RenderParity` CTest captures it and compares with `<project>/Cache/Goldens/d3d11`, and is skipped until references exist. Record them before a renderer change, from the same build configuration and GPU:
+
+```powershell
+FoxPlayer --capture Tests/Captures/parity.json --capture-out Projects/Showcase/Cache/Goldens/d3d11
+```
+
+A new per-frame source of variation (wall clock, async work, non-blocking readback, frame counter) must be pinned in `SceneRuntime::SetDeterministic` / `RestartFrameSequence`.
+
 ## Architecture
 
 - **Engine/** — Static library (`FoxEngine.lib`). All code in `namespace SE {}`.
@@ -189,6 +197,7 @@ A level `meshRenderer` with `"collision": true` builds a static mesh collider fr
 |---------|---------|
 | `new <Name> [--dir <subdir>] [--actor]` | Create `Assets/Scripts[/<subdir>]/<Name>.lua` and `<Name>_test.lua`; `--actor` scaffolds a placeable `fox.actor` class instead of a `fox.script` |
 | `test [filter]` | Run `Assets/Scripts/**/*_test.lua` headless (`fox.test.case`, `expect`, `expect_eq`, `expect_near`) |
+| `compare <reference> <captured> [--exact]` | Compare two `FoxPlayer --capture` directories with FLIP (`ThirdParty/flip`); fails above each image's `maxFlip` (`--exact`: on any changed byte) and writes `<image>.flip.png` error maps |
 | `check` | Validate `project.json`, every script and every scene, including actor classes, component overrides and property overrides of placements and script components |
 | `eval <lua...>` | Evaluate Lua in a headless session (no window or scene) |
 | `api [--check]` | Regenerate or verify `Engine/Scripts/types/fox.lua` |

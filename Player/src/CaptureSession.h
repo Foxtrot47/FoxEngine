@@ -1,0 +1,102 @@
+#pragma once
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+#include <DirectXMath.h>
+#include <nlohmann/json.hpp>
+
+namespace SE {
+class Renderer;
+class SceneRuntime;
+} // namespace SE
+
+// `FoxPlayer --capture <spec.json>`: renders a fixed list of views with everything that
+// normally varies between runs pinned down, so two runs of one build give identical
+// images and two renderers can be compared. For each scene: load, simulate
+// `simulateFrames` fixed steps, freeze time, then per shot restart the temporal state,
+// render `settleFrames` frames and write
+//   <scene>_<shot>.png  the display image
+//   <scene>_<shot>.dds  the HDR image before tone mapping (pre-exposed, RGBA16F)
+// plus capture.json with the settings, pre-exposure and GPU timings.
+//
+// Spec: { "format": "FoxCapture", "version": 1, "width", "height", "simulateFrames",
+//   "settleFrames", "maxFlip", "scenes": [ { "scene": "file.json", "name", "lua",
+//   "ambientOcclusion": "SSAO"|"GTAO", "maxFlip", "simulateFrames",
+//   "shots": [ { "name", "eye": [x, y, z], "yaw", "pitch", "fov" } ] } ] }
+// `name` (default: the scene file's) prefixes the images, so a scene can appear more than
+// once. `lua` runs one frame into the simulation, once actors have started. A shot without
+// `eye` keeps the camera the scene ended up with. maxFlip is the mean FLIP error
+// `FoxProject compare` accepts for the scene.
+class CaptureSession
+{
+public:
+    static constexpr float k_fixedDelta = 1.0f / 60.0f;
+
+    bool Load(const std::filesystem::path& spec, const std::filesystem::path& outputDirectory,
+              std::string& error);
+
+    uint32_t Width() const { return m_width; }
+    uint32_t Height() const { return m_height; }
+    const std::string& FirstScene() const { return m_scenes.front().path; }
+
+    // The requested scene is active: start its simulation.
+    void OnSceneReady();
+    // The scene's `lua`, in the one frame it is due; otherwise empty.
+    std::string DueSetupScript() const;
+    // Time step of this frame's script, physics and particle update.
+    float SimulationDelta() const { return m_phase == Phase::Simulate ? k_fixedDelta : 0.0f; }
+    // Between the scene update and Render.
+    void BeforeRender(SE::SceneRuntime& scene);
+    // After the frame was drawn, before Present: writes images and advances. Returns
+    // false when the session ended (see Succeeded).
+    bool AfterFrame(SE::Renderer& renderer, SE::SceneRuntime& scene);
+    void Fail(const std::string& message);
+
+    bool Succeeded() const { return m_finished && m_error.empty(); }
+
+private:
+    enum class Phase { Loading, Simulate, Settle };
+
+    struct Shot
+    {
+        std::string name;
+        std::optional<DirectX::XMFLOAT3> eye;
+        float yaw = 0.0f;
+        float pitch = 0.0f;
+        std::optional<float> fov;
+    };
+    struct Scene
+    {
+        std::string path;
+        std::string name;
+        std::string lua;
+        std::string ambientOcclusion; // empty = the project's
+        int simulateFrames = 0;
+        float maxFlip = 0.0f;
+        std::vector<Shot> shots;
+    };
+    struct Camera
+    {
+        DirectX::XMFLOAT3 eye, target, up;
+        float fovDeg = 60.0f;
+    };
+
+    bool WriteShot(SE::Renderer& renderer, SE::SceneRuntime& scene);
+    bool WriteManifest();
+
+    std::filesystem::path m_output;
+    uint32_t m_width = 1280;
+    uint32_t m_height = 720;
+    int m_settleFrames = 64;
+    std::vector<Scene> m_scenes;
+
+    Phase m_phase = Phase::Loading;
+    size_t m_scene = 0;
+    size_t m_shot = 0;
+    int m_frame = 0;
+    Camera m_sceneCamera; // where the simulation left it
+    nlohmann::json m_images = nlohmann::json::array();
+    bool m_finished = false;
+    std::string m_error;
+};

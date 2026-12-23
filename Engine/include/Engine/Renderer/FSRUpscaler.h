@@ -51,6 +51,8 @@ public:
 
     // Discard accumulated history (scene load, teleport, toggle).
     void ResetHistory() { m_reset = true; }
+    // Restart the jitter sequence (frame captures).
+    void ResetJitter() { m_jitterIndex = 0; }
 
     // 0.0 improves temporal stability of thin/bright features at the cost of
     // slightly more ghosting in motion; 1.0 is the FSR default.

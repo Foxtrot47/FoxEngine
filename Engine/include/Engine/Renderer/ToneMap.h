@@ -70,6 +70,12 @@ public:
                uint32_t width, uint32_t height);
 
     void ResetAutoExposure() { m_exposureHistoryValid = false; }
+    // Restart the output dither sequence (frame captures).
+    void ResetFrameIndex() { m_frameIndex = 0; }
+
+    // Wait for each frame's exposure readback, so the pre-exposure trails by exactly
+    // one frame instead of by however far the GPU is behind (frame captures).
+    bool     waitForReadback = false;
 
     // Latest finished auto-exposure readback (a few frames old); valid is false
     // while auto-exposure is off or before the first readback.

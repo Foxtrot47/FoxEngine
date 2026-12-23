@@ -23,6 +23,7 @@ public:
     void Shutdown();
 
     Window&              GetWindow()   { return m_window; }
+    Clock&               GetClock()          { return m_clock; }
     const Clock&         GetClock()    const { return m_clock; }
     Renderer&            GetRenderer() { return m_renderer; }
     ImGuiLayer&          GetImGui()    { return m_imgui; }

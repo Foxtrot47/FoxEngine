@@ -36,6 +36,8 @@ public:
 
     // Discard accumulated history (scene load, teleport, toggle).
     void ResetHistory() { m_historyValid = false; }
+    // Restart the jitter sequence (frame captures).
+    void ResetJitter() { m_jitterIndex = 0; }
 
     bool  enabled     = true;
     float blendFactor = 0.93f; // history weight

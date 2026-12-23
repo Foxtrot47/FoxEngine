@@ -4,6 +4,7 @@
 // executable as <ProjectName>.exe next to the published content.
 //
 // Usage: FoxPlayer.exe [--project <dir-or-project.json>] [--scene <path>]
+//        FoxPlayer.exe [--project <...>] --capture <spec.json> [--capture-out <dir>]
 
 #include <windows.h>
 #include <shellapi.h>
@@ -19,6 +20,7 @@
 #include "Engine/Core/ProjectRoot.h"
 #include "Engine/Scene/SceneRuntime.h"
 #include "Engine/Scripting/ScriptSystem.h"
+#include "CaptureSession.h"
 
 namespace {
 
@@ -60,6 +62,8 @@ struct LaunchOptions
     std::filesystem::path project;
     std::string error;
     std::string scene;                 // overrides project.json startupScene
+    std::filesystem::path capture;     // absolute; empty = play normally (see CaptureSession)
+    std::filesystem::path captureOut;  // absolute; empty = Cache/Captures/<spec name>
     std::vector<std::string> warnings; // logged once the log file is open
 };
 
@@ -77,7 +81,7 @@ LaunchOptions ParseCommandLine()
     for (int i = 1; i < argc; ++i)
     {
         const std::wstring arg = argv[i];
-        if (arg == L"--project" || arg == L"--scene")
+        if (arg == L"--project" || arg == L"--scene" || arg == L"--capture" || arg == L"--capture-out")
         {
             if (i + 1 >= argc || argv[i + 1][0] == L'\0' ||
                 std::wstring(argv[i + 1]).rfind(L"--", 0) == 0)
@@ -86,6 +90,9 @@ LaunchOptions ParseCommandLine()
                 break;
             }
             if (arg == L"--project") options.project = argv[++i];
+            // The project becomes the working directory later: resolve against the shell's now.
+            else if (arg == L"--capture") options.capture = std::filesystem::absolute(argv[++i]);
+            else if (arg == L"--capture-out") options.captureOut = std::filesystem::absolute(argv[++i]);
             else options.scene = NarrowPath(argv[++i]);
         }
         else if (arg.rfind(L"--project=", 0) == 0)
@@ -129,14 +136,16 @@ public:
         SE::Engine::Shutdown();
     }
 
-    bool Setup(const SE::ProjectSettings& project, const std::string& startupScene)
+    // capture (optional) must outlive the player.
+    bool Setup(const SE::ProjectSettings& project, const std::string& startupScene, CaptureSession* capture)
     {
+        m_capture = capture;
         m_title = project.window.title.empty() ? project.name : project.window.title;
         // Development runs show frame timings in the title; published games do not.
-        SetTitleStats(!project.published);
-        GetShaders().hotReload = !project.published;
+        SetTitleStats(!project.published && !capture);
+        GetShaders().hotReload = !project.published && !capture;
         SetTitleBase(Widen(m_title));
-        if (project.window.fullscreen)
+        if (project.window.fullscreen && !capture)
             GetWindow().ToggleFullscreen();
 
         if (!m_scene.Init(GetRenderer(), GetShaders(), GetAssets(), GetInput(), GetAudio(),
@@ -151,7 +160,7 @@ public:
         host.projectName  = project.name;
         host.published    = project.published;
         // Development runs pick up saved scripts while playing.
-        host.hotReload    = !project.published;
+        host.hotReload    = !project.published && !capture;
         host.inputActions = project.inputActions;
         host.scenes       = SE::Project::SceneList(project);
         // Posted, so it is safe inside a script callback.
@@ -161,6 +170,11 @@ public:
         };
         if (!m_scripts.Start(host, project.autoloads))
             return false;
+        if (capture)
+        {
+            GetClock().SetFixedDelta(CaptureSession::k_fixedDelta);
+            m_scene.SetDeterministic(true);
+        }
 
         m_startupScene = startupScene;
         m_scene.graphics = project.graphics;
@@ -176,7 +190,20 @@ protected:
         // a superseded request (a script loaded another scene meanwhile).
         if (m_scene.TickSceneLoad([this]() { return GetWindow().PumpMessages(); }) &&
             !m_scene.IsLoading())
+        {
+            if (m_capture)
+            {
+                m_scripts.Execute("math.randomseed(1)");
+                m_capture->OnSceneReady();
+            }
             m_scripts.OnSceneReady();
+        }
+
+        if (m_capture && !m_scene.sceneLoadError.empty())
+        {
+            m_capture->Fail(m_scene.lastRequestedScenePath + ": " + m_scene.sceneLoadError);
+            m_scene.sceneLoadError.clear();
+        }
 
         if (!m_scene.HasScene() || m_scene.IsLoading())
         {
@@ -195,14 +222,28 @@ protected:
 
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         m_scripts.SetViewRect({ viewport->Pos.x, viewport->Pos.y, viewport->Size.x, viewport->Size.y });
-        m_scripts.SetInputFocus(GetForegroundWindow() == GetWindow().GetHandle());
-        m_scripts.Simulate(GetClock().GetDeltaTime());
-        m_scene.UpdateAudio(GetClock().GetDeltaTime());
+        m_scripts.SetInputFocus(!m_capture && GetForegroundWindow() == GetWindow().GetHandle());
+        if (m_capture)
+        {
+            const std::string setup = m_capture->DueSetupScript();
+            if (!setup.empty())
+            {
+                const SE::ScriptEvalResult result = m_scripts.Execute(setup);
+                if (!result.ok)
+                    m_capture->Fail("lua: " + result.text);
+            }
+        }
+        m_scripts.Simulate(m_capture ? m_capture->SimulationDelta() : GetClock().GetDeltaTime());
+        if (m_capture)
+            m_capture->BeforeRender(m_scene);
+        else
+            m_scene.UpdateAudio(GetClock().GetDeltaTime());
 
         const float aspect = static_cast<float>(GetWindow().GetWidth()) /
                              static_cast<float>((std::max)(GetWindow().GetHeight(), 1u));
         m_scene.Render(aspect);
-        m_scripts.DrawGui();
+        if (!m_capture)
+            m_scripts.DrawGui();
     }
 
     void OnPostProcess() override
@@ -216,6 +257,12 @@ protected:
         m_scene.PostProcess(GetWindow().GetWidth(), GetWindow().GetHeight(),
                             GetClock().GetDeltaTime(),
                             [this]() { GetRenderer().BindBackBuffer(GetRenderer().GetContext()); });
+    }
+
+    void OnPrePresent() override
+    {
+        if (m_capture && !m_capture->AfterFrame(GetRenderer(), m_scene))
+            PostMessageW(GetWindow().GetHandle(), WM_CLOSE, 0, 0);
     }
 
 private:
@@ -305,6 +352,7 @@ private:
     SE::ScriptSystem  m_scripts;
     std::string       m_title;         // window title when no script set one
     std::string       m_startupScene;
+    CaptureSession*   m_capture = nullptr;
 };
 
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
@@ -342,7 +390,23 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     }
     const SE::ProjectSettings& project = loaded.project;
 
-    std::string startupScene = options.scene;
+    // Captures run unattended: errors go to the log and the exit code, not a dialog.
+    CaptureSession capture;
+    const bool capturing = !options.capture.empty();
+    std::string captureError;
+    if (capturing && !capture.Load(options.capture,
+                                   options.captureOut.empty()
+                                       ? std::filesystem::absolute("Cache/Captures" / options.capture.stem())
+                                       : options.captureOut,
+                                   captureError))
+    {
+        SE::Logger::Get().Initialize("FoxEngine.log");
+        SE_LOG_ERROR("Capture: %s", captureError.c_str());
+        SE::Logger::Get().Shutdown();
+        return 1;
+    }
+
+    std::string startupScene = capturing ? capture.FirstScene() : options.scene;
     if (startupScene.empty())
         startupScene = project.startupScene;
     if (startupScene.empty())
@@ -359,21 +423,23 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
     SE::WindowDesc desc;
     desc.title  = Widen(project.window.title.empty() ? project.name : project.window.title);
-    desc.width  = project.window.width;
-    desc.height = project.window.height;
+    desc.width  = capturing ? capture.Width() : project.window.width;
+    desc.height = capturing ? capture.Height() : project.window.height;
 
     Player player;
     if (!player.Initialize(desc))
         return 1;
     for (const std::string& warning : options.warnings)
         SE_LOG_WARN("%s", warning.c_str());
-    if (!player.Setup(project, startupScene))
+    if (!player.Setup(project, startupScene, capturing ? &capture : nullptr))
     {
         player.Shutdown();
+        if (capturing)
+            return 1;
         ShowFatalError("Could not start the game; see FoxEngine.log.");
         return 1;
     }
     player.Run();
     player.Shutdown();
-    return 0;
+    return capturing && !capture.Succeeded() ? 1 : 0;
 }

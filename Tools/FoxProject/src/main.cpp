@@ -26,6 +26,9 @@ void PrintUsage()
         "                         a substring of 'file: case name'\n"
         "  check                  validate project.json, every script and every scene\n"
         "                         (script property overrides included)\n"
+        "  compare <reference> <captured> [--exact]\n"
+        "                         compare two `FoxPlayer --capture` directories with FLIP;\n"
+        "                         --exact: every image must be bit-identical\n"
         "  eval <lua code...>     evaluate Lua in a headless session and print the result\n"
         "  new <Name> [--dir <subdir>] [--actor]\n"
         "                         create Assets/Scripts[/<subdir>]/<Name>.lua and <Name>_test.lua\n"
@@ -84,6 +87,7 @@ int main(int argc, char** argv)
         { "api", &FoxProject::CommandApi },
         { "test", &FoxProject::CommandTest },
         { "check", &FoxProject::CommandCheck },
+        { "compare", &FoxProject::CommandCompare },
         { "eval", &FoxProject::CommandEval },
         { "new", &FoxProject::CommandNew },
         { "publish", &FoxProject::CommandPublish },

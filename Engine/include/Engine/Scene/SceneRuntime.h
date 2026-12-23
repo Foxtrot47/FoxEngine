@@ -129,6 +129,17 @@ public:
     // Joins the async load worker. Call before the D3D device is released.
     void Shutdown();
 
+    // --- Frame capture ---
+    // Makes a run depend only on its frame count and time steps: GPU readbacks and
+    // vehicle spawns block instead of finishing some frames later. Slow.
+    void SetDeterministic(bool enabled);
+    // Restarts everything that carries over between frames (temporal history, jitter,
+    // dither, eye adaptation), so the frames that follow do not depend on earlier ones.
+    void RestartFrameSequence();
+    // The last frame's pre-exposed HDR image, as tone mapping read it.
+    const RenderTarget& GetSceneColor() const { return m_sceneColorIsFsr ? m_fsrOutputRT : m_forwardHDR_RT; }
+    float GetPreExposure() const { return m_preExposure; }
+
     // --- Async scene loading ---
     // levelJson, when non-empty, is FoxLevel JSON text loaded instead of
     // reading scenePath from disk; scenePath stays the scene's identity
@@ -755,6 +766,8 @@ private:
     uint32_t          m_cutoutFrameIndex      = 0;    // cutout dither animation step
     MotionBlur        m_motionBlur;
     float             m_lastUpdateDt          = 0.0f;
+    bool              m_deterministic         = false;
+    bool              m_sceneColorIsFsr       = false; // PostProcess tone mapped m_fsrOutputRT
     ReflectionProbes  m_reflectionProbes;
     MirrorRenderer    m_mirrorRenderer;
     std::vector<SceneDescriptor::ReflectionProbeDesc> m_reflectionProbeDescs;

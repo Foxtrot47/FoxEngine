@@ -125,6 +125,7 @@ CheckReport RunCheck(ToolContext& context);
 int CommandApi(ToolContext& context, const std::vector<std::string>& args);
 int CommandTest(ToolContext& context, const std::vector<std::string>& args);
 int CommandCheck(ToolContext& context, const std::vector<std::string>& args);
+int CommandCompare(ToolContext& context, const std::vector<std::string>& args);
 int CommandEval(ToolContext& context, const std::vector<std::string>& args);
 int CommandNew(ToolContext& context, const std::vector<std::string>& args);
 int CommandPublish(ToolContext& context, const std::vector<std::string>& args);
