@@ -1,6 +1,8 @@
 #include "Engine/Core/ProjectRoot.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <filesystem>
 
 namespace SE {
@@ -16,11 +18,16 @@ bool HasFile(const fs::path& directory, const char* file)
 
 fs::path ExecutableDirectory()
 {
+#ifdef _WIN32
     wchar_t path[MAX_PATH];
     const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
     if (length == 0 || length == MAX_PATH)
         return {};
     return fs::path(path).parent_path();
+#else
+    std::error_code ec;
+    return fs::read_symlink("/proc/self/exe", ec).parent_path();
+#endif
 }
 
 fs::path FindAbove(fs::path directory, const char* file)

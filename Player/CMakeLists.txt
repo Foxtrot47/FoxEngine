@@ -6,16 +6,7 @@ add_executable(Player WIN32 ${PLAYER_SOURCES})
 
 target_link_libraries(Player PRIVATE FoxEngine shell32)
 
-target_compile_definitions(Player PRIVATE
-    UNICODE
-    _UNICODE
-)
-
-target_compile_options(Player PRIVATE
-    /W4
-    /WX
-    /MP
-)
+fox_compile_options(Player)
 
 set_target_properties(Player PROPERTIES
     OUTPUT_NAME "FoxPlayer"

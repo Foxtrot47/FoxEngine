@@ -9,16 +9,10 @@ target_include_directories(FoxProject SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/ThirdPa
 add_dependencies(FoxProject Player)
 
 target_compile_definitions(FoxProject PRIVATE
-    UNICODE
-    _UNICODE
     FOX_PLAYER_EXE="$<TARGET_FILE:Player>"
 )
 
-target_compile_options(FoxProject PRIVATE
-    /W4
-    /WX
-    /MP
-)
+fox_compile_options(FoxProject)
 
 set_target_properties(FoxProject PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"

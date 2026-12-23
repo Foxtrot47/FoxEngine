@@ -1,6 +1,6 @@
 #include "Engine/Input/KeyNames.h"
-#include <windows.h>
 #include "Engine/Input/GamepadState.h"
+#include "Engine/Input/Key.h"
 #include <cctype>
 #include <unordered_map>
 #include <utility>
@@ -22,7 +22,7 @@ struct KeyTable
         byLowerName.emplace(std::move(lower), KeyCode{ device, code });
         names.push_back(std::move(name));
     }
-    void Key(std::string name, int vk) { Add(std::move(name), KeyCode::Device::Keyboard, static_cast<uint16_t>(vk)); }
+    void AddKey(std::string name, int code) { Add(std::move(name), KeyCode::Device::Keyboard, static_cast<uint16_t>(code)); }
     void Pad(std::string name, uint16_t mask) { Add("Gamepad." + std::move(name), KeyCode::Device::Gamepad, mask); }
 };
 
@@ -30,53 +30,53 @@ const KeyTable& Table()
 {
     static const KeyTable table = [] {
         KeyTable t;
-        for (char c = 'A'; c <= 'Z'; ++c) t.Key(std::string(1, c), c);
-        for (char c = '0'; c <= '9'; ++c) t.Key(std::string(1, c), c);
-        for (int i = 1; i <= 12; ++i) t.Key("F" + std::to_string(i), VK_F1 + i - 1);
+        for (char c = 'A'; c <= 'Z'; ++c) t.AddKey(std::string(1, c), c);
+        for (char c = '0'; c <= '9'; ++c) t.AddKey(std::string(1, c), c);
+        for (int i = 1; i <= 12; ++i) t.AddKey("F" + std::to_string(i), Key::F1 + i - 1);
 
-        t.Key("Space", VK_SPACE);
-        t.Key("Enter", VK_RETURN);
-        t.Key("Escape", VK_ESCAPE);
-        t.Key("Tab", VK_TAB);
-        t.Key("Backspace", VK_BACK);
-        t.Key("Insert", VK_INSERT);
-        t.Key("Delete", VK_DELETE);
-        t.Key("Home", VK_HOME);
-        t.Key("End", VK_END);
-        t.Key("PageUp", VK_PRIOR);
-        t.Key("PageDown", VK_NEXT);
-        t.Key("Up", VK_UP);
-        t.Key("Down", VK_DOWN);
-        t.Key("Left", VK_LEFT);
-        t.Key("Right", VK_RIGHT);
+        t.AddKey("Space", Key::Space);
+        t.AddKey("Enter", Key::Enter);
+        t.AddKey("Escape", Key::Escape);
+        t.AddKey("Tab", Key::Tab);
+        t.AddKey("Backspace", Key::Backspace);
+        t.AddKey("Insert", Key::Insert);
+        t.AddKey("Delete", Key::Delete);
+        t.AddKey("Home", Key::Home);
+        t.AddKey("End", Key::End);
+        t.AddKey("PageUp", Key::PageUp);
+        t.AddKey("PageDown", Key::PageDown);
+        t.AddKey("Up", Key::Up);
+        t.AddKey("Down", Key::Down);
+        t.AddKey("Left", Key::Left);
+        t.AddKey("Right", Key::Right);
         // Raw keyboard input reports the generic modifier codes for either side.
-        t.Key("Shift", VK_SHIFT);
-        t.Key("Ctrl", VK_CONTROL);
-        t.Key("Alt", VK_MENU);
-        t.Key("CapsLock", VK_CAPITAL);
+        t.AddKey("Shift", Key::Shift);
+        t.AddKey("Ctrl", Key::Ctrl);
+        t.AddKey("Alt", Key::Alt);
+        t.AddKey("CapsLock", Key::CapsLock);
 
-        t.Key("Backquote", VK_OEM_3);
-        t.Key("Minus", VK_OEM_MINUS);
-        t.Key("Equals", VK_OEM_PLUS);
-        t.Key("LeftBracket", VK_OEM_4);
-        t.Key("RightBracket", VK_OEM_6);
-        t.Key("Backslash", VK_OEM_5);
-        t.Key("Semicolon", VK_OEM_1);
-        t.Key("Quote", VK_OEM_7);
-        t.Key("Comma", VK_OEM_COMMA);
-        t.Key("Period", VK_OEM_PERIOD);
-        t.Key("Slash", VK_OEM_2);
+        t.AddKey("Backquote", Key::Backquote);
+        t.AddKey("Minus", Key::Minus);
+        t.AddKey("Equals", Key::Equals);
+        t.AddKey("LeftBracket", Key::LeftBracket);
+        t.AddKey("RightBracket", Key::RightBracket);
+        t.AddKey("Backslash", Key::Backslash);
+        t.AddKey("Semicolon", Key::Semicolon);
+        t.AddKey("Quote", Key::Quote);
+        t.AddKey("Comma", Key::Comma);
+        t.AddKey("Period", Key::Period);
+        t.AddKey("Slash", Key::Slash);
 
-        for (int i = 0; i <= 9; ++i) t.Key("Numpad" + std::to_string(i), VK_NUMPAD0 + i);
-        t.Key("NumpadAdd", VK_ADD);
-        t.Key("NumpadSubtract", VK_SUBTRACT);
-        t.Key("NumpadMultiply", VK_MULTIPLY);
-        t.Key("NumpadDivide", VK_DIVIDE);
-        t.Key("NumpadDecimal", VK_DECIMAL);
+        for (int i = 0; i <= 9; ++i) t.AddKey("Numpad" + std::to_string(i), Key::Numpad0 + i);
+        t.AddKey("NumpadAdd", Key::NumpadAdd);
+        t.AddKey("NumpadSubtract", Key::NumpadSubtract);
+        t.AddKey("NumpadMultiply", Key::NumpadMultiply);
+        t.AddKey("NumpadDivide", Key::NumpadDivide);
+        t.AddKey("NumpadDecimal", Key::NumpadDecimal);
 
-        t.Key("MouseLeft", VK_LBUTTON);
-        t.Key("MouseRight", VK_RBUTTON);
-        t.Key("MouseMiddle", VK_MBUTTON);
+        t.AddKey("MouseLeft", Key::MouseLeft);
+        t.AddKey("MouseRight", Key::MouseRight);
+        t.AddKey("MouseMiddle", Key::MouseMiddle);
 
         t.Pad("A", GamepadButton::A);
         t.Pad("B", GamepadButton::B);

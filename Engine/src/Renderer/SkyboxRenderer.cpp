@@ -1,6 +1,6 @@
 #include "Engine/Renderer/SkyboxRenderer.h"
 #include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Core/HResult.h"
 #include "Engine/Core/ProjectRoot.h"
 #include <d3dcompiler.h>
 #include <algorithm>

@@ -8,10 +8,9 @@ namespace SE {
 std::string LevelDependencyPlan::NormalizePath(const std::string& path)
 {
     if (path.empty()) return {};
-    std::filesystem::path p(path);
-    p = p.lexically_normal();
-    std::string result = p.generic_string();
+    std::string result = path;
     std::replace(result.begin(), result.end(), '\\', '/');
+    result = std::filesystem::path(result).lexically_normal().generic_string();
     while (result.size() > 2 && result.back() == '/') result.pop_back();
     return result;
 }

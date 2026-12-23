@@ -1,25 +1,24 @@
 #pragma once
 #include <cstdint>
-#include <Xinput.h>
 
 namespace SE {
 
-// Mirror XINPUT_GAMEPAD_* masks — use these with IsButtonDown/Pressed/Released.
+// Button masks (the XInput values) — use these with IsButtonDown/Pressed/Released.
 namespace GamepadButton {
-    inline constexpr uint16_t DpadUp        = XINPUT_GAMEPAD_DPAD_UP;
-    inline constexpr uint16_t DpadDown      = XINPUT_GAMEPAD_DPAD_DOWN;
-    inline constexpr uint16_t DpadLeft      = XINPUT_GAMEPAD_DPAD_LEFT;
-    inline constexpr uint16_t DpadRight     = XINPUT_GAMEPAD_DPAD_RIGHT;
-    inline constexpr uint16_t Start         = XINPUT_GAMEPAD_START;
-    inline constexpr uint16_t Back          = XINPUT_GAMEPAD_BACK;
-    inline constexpr uint16_t LeftThumb     = XINPUT_GAMEPAD_LEFT_THUMB;
-    inline constexpr uint16_t RightThumb    = XINPUT_GAMEPAD_RIGHT_THUMB;
-    inline constexpr uint16_t LeftShoulder  = XINPUT_GAMEPAD_LEFT_SHOULDER;
-    inline constexpr uint16_t RightShoulder = XINPUT_GAMEPAD_RIGHT_SHOULDER;
-    inline constexpr uint16_t A             = XINPUT_GAMEPAD_A;
-    inline constexpr uint16_t B             = XINPUT_GAMEPAD_B;
-    inline constexpr uint16_t X             = XINPUT_GAMEPAD_X;
-    inline constexpr uint16_t Y             = XINPUT_GAMEPAD_Y;
+    inline constexpr uint16_t DpadUp        = 0x0001;
+    inline constexpr uint16_t DpadDown      = 0x0002;
+    inline constexpr uint16_t DpadLeft      = 0x0004;
+    inline constexpr uint16_t DpadRight     = 0x0008;
+    inline constexpr uint16_t Start         = 0x0010;
+    inline constexpr uint16_t Back          = 0x0020;
+    inline constexpr uint16_t LeftThumb     = 0x0040;
+    inline constexpr uint16_t RightThumb    = 0x0080;
+    inline constexpr uint16_t LeftShoulder  = 0x0100;
+    inline constexpr uint16_t RightShoulder = 0x0200;
+    inline constexpr uint16_t A             = 0x1000;
+    inline constexpr uint16_t B             = 0x2000;
+    inline constexpr uint16_t X             = 0x4000;
+    inline constexpr uint16_t Y             = 0x8000;
 }
 
 struct GamepadRawInput

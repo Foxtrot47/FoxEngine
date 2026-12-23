@@ -1,5 +1,5 @@
 #include "Engine/Renderer/ContactShadows.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Core/HResult.h"
 
 namespace SE {
 

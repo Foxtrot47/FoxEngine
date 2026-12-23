@@ -37,7 +37,7 @@ void ShortenFloats(ojson& value)
 std::string FormatEntityID(uint64_t id)
 {
     char text[17];
-    sprintf_s(text, "%016llx", static_cast<unsigned long long>(id));
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(id));
     return text;
 }
 

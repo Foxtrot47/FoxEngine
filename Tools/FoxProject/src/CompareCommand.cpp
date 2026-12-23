@@ -1,4 +1,3 @@
-#define NOMINMAX // FLIP.h uses std::min and std::max
 #include <windows.h>
 #include <DirectXTex.h>
 #include <algorithm>

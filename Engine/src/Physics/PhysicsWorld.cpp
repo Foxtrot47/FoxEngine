@@ -88,7 +88,6 @@ namespace Layers {
 constexpr JPH::ObjectLayer Static    = 0;
 constexpr JPH::ObjectLayer Dynamic   = 1;
 constexpr JPH::ObjectLayer Kinematic = 2;
-constexpr JPH::ObjectLayer Count     = 3;
 }
 
 namespace BroadPhaseLayers {

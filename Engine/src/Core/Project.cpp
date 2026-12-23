@@ -446,7 +446,7 @@ bool Project::SaveGraphics(const std::string& path, const GraphicsSettings& grap
 
     try
     {
-        (void)json::parse(text, nullptr, /*allow_exceptions*/ true, /*ignore_comments*/ true);
+        [[maybe_unused]] const json rewritten = json::parse(text, nullptr, /*allow_exceptions*/ true, /*ignore_comments*/ true);
     }
     catch (const json::parse_error& parseError)
     {

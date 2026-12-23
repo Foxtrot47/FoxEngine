@@ -3,14 +3,19 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#ifdef _WIN32
 #include <share.h>
+#include <windows.h>
+#endif
 
 namespace SE {
 
 static const char* k_LevelTag[] = { "DEBUG", "INFO ", "WARN ", "ERROR", "FATAL" };
 
+#ifdef _WIN32
 // Console colours: dark grey, white, yellow, red, bright red.
 static const WORD k_LevelColour[] = { 8, 15, 14, 12, 12 };
+#endif
 
 Logger& Logger::Get()
 {
@@ -20,7 +25,7 @@ Logger& Logger::Get()
 
 void Logger::Initialize(const char* logFilePath)
 {
-#ifdef SE_DEBUG
+#if defined(SE_DEBUG) && defined(_WIN32)
     if (AllocConsole())
     {
         freopen_s(reinterpret_cast<FILE**>(stdout), "CONOUT$", "w", stdout);
@@ -42,7 +47,11 @@ void Logger::Initialize(const char* logFilePath)
 #endif
 
     if (logFilePath)
-        m_logFile = _fsopen(logFilePath, "w", _SH_DENYNO);
+#ifdef _WIN32
+        m_logFile = _fsopen(logFilePath, "w", _SH_DENYNO); // readable while the game runs
+#else
+        m_logFile = std::fopen(logFilePath, "w");
+#endif
 
     SE_LOG_INFO("Logger initialised");
 }
@@ -57,7 +66,7 @@ void Logger::Shutdown()
         m_logFile = nullptr;
     }
 
-#ifdef SE_DEBUG
+#if defined(SE_DEBUG) && defined(_WIN32)
     if (m_hasConsole)
     {
         FreeConsole();
@@ -102,6 +111,7 @@ void Logger::Write(LogLevel level, const char* file, int line, const char* msg)
 
     std::lock_guard lock(m_mutex);
 
+#ifdef _WIN32
     // VS Output window.
     OutputDebugStringA(lineText.c_str());
 
@@ -114,6 +124,7 @@ void Logger::Write(LogLevel level, const char* file, int line, const char* msg)
         // Reset to white.
         SetConsoleTextAttribute(hOut, 15);
     }
+#endif
 
     // Log file (no colour codes).
     if (m_logFile)

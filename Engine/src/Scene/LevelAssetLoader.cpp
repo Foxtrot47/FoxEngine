@@ -894,7 +894,7 @@ void ConvertLegacy(LevelAssetLoadResult& result, const json& root)
     LevelEntityID nextID = 1;
     auto addEntity = [&](const std::string& name, json components) {
         char id[17];
-        sprintf_s(id, "%016llx", static_cast<unsigned long long>(nextID++));
+        std::snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(nextID++));
         canonical["entities"].push_back({
             { "id", id }, { "name", name }, { "active", true },
             { "components", std::move(components) }

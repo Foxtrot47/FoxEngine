@@ -1,5 +1,5 @@
 #pragma once
-#include <windows.h>
+#include <chrono>
 #include <cstdint>
 
 namespace SE {
@@ -28,9 +28,8 @@ public:
     bool  ShouldFixedUpdate();
 
 private:
-    LARGE_INTEGER m_frequency  = {};
-    LARGE_INTEGER m_lastTime   = {};
-    LARGE_INTEGER m_startTime  = {};
+    std::chrono::steady_clock::time_point m_lastTime;
+    std::chrono::steady_clock::time_point m_startTime;
 
     float    m_fixedDelta    = 0.0f;
     float    m_deltaTime     = 0.0f;

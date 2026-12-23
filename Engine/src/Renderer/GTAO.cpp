@@ -1,5 +1,5 @@
 #include "Engine/Renderer/GTAO.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Core/HResult.h"
 #include <algorithm>
 #include <cmath>
 

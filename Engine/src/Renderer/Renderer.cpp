@@ -1,5 +1,5 @@
 #include "Engine/Renderer/Renderer.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Core/HResult.h"
 #include <dxgi1_2.h>
 
 namespace SE {

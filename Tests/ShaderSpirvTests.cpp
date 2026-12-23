@@ -1,6 +1,5 @@
 // Compiles every engine shader permutation to SPIR-V, validates it for Vulkan 1.3 and
 // checks it against FXC's reflection: the renderer fills buffers in the D3D11 layout.
-#define NOMINMAX
 #include "Engine/Core/ProjectRoot.h"
 #include "Engine/Renderer/SpirvCompiler.h"
 #include <d3d11shader.h>

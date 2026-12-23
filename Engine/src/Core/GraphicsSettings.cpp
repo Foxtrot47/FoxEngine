@@ -277,9 +277,10 @@ void ShortenFloats(ojson& value)
     if (value.is_number_float())
     {
         char text[32];
-        const auto result = std::to_chars(text, text + sizeof(text) - 1, static_cast<float>(value.get<double>()));
-        *result.ptr = '\0';
-        value = std::strtod(text, nullptr);
+        const auto result = std::to_chars(text, text + sizeof(text), static_cast<float>(value.get<double>()));
+        double shortest = 0.0;
+        std::from_chars(text, result.ptr, shortest); // unlike strtod, ignores the locale
+        value = shortest;
     }
     else if (value.is_structured())
         for (auto& child : value)

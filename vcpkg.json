@@ -2,19 +2,20 @@
   "name": "foxengine",
   "version": "0.1.0",
   "dependencies": [
-    "assimp",
-    "cgltf",
-    { "name": "imgui", "features": ["dx11-binding", "win32-binding", "docking-experimental", "freetype"] },
-    "imguizmo",
-    "directxtex",
+    { "name": "assimp", "platform": "windows" },
+    { "name": "cgltf", "platform": "windows" },
+    { "name": "imgui", "features": ["dx11-binding", "win32-binding", "docking-experimental", "freetype"], "platform": "windows" },
+    "directxmath",
+    { "name": "imguizmo", "platform": "windows" },
+    { "name": "directxtex", "platform": "windows" },
     "joltphysics",
-    "lua",
-    "mikktspace",
+    { "name": "lua", "platform": "windows" },
+    { "name": "mikktspace", "platform": "windows" },
     "nlohmann-json",
-    "shader-slang",
-    "sol2",
-    "spirv-tools",
-    "zstd"
+    { "name": "shader-slang", "platform": "windows" },
+    { "name": "sol2", "platform": "windows" },
+    { "name": "spirv-tools", "platform": "windows" },
+    { "name": "zstd", "platform": "windows" }
   ],
   "overrides": [
     { "name": "lua", "version": "5.4.8" }

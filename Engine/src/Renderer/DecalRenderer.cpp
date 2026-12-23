@@ -1,5 +1,5 @@
 #include "Engine/Renderer/DecalRenderer.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Core/HResult.h"
 #include "Engine/Renderer/Frustum.h"
 #include <algorithm>
 #include <cmath>

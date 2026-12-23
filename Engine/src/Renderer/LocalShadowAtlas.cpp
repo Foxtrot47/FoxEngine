@@ -1,5 +1,5 @@
 #include "Engine/Renderer/LocalShadowAtlas.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Core/HResult.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>

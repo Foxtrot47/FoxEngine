@@ -1,5 +1,5 @@
 #include "Engine/Renderer/CascadedShadowMap.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Core/HResult.h"
 #include <cfloat>
 #include <cmath>
 #include <algorithm>

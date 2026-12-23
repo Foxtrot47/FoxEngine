@@ -1,5 +1,5 @@
 #include "Engine/Renderer/ForwardPipeline.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Core/HResult.h"
 #include "Engine/Renderer/DecalRenderer.h"
 #include "Engine/Renderer/MeshVertexLayout.h"
 #include "Engine/Renderer/PrimitiveMesh.h"

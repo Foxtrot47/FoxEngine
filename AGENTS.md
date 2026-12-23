@@ -18,7 +18,14 @@ Source-tree default: `Projects/Showcase/project.json`; CMake `FOX_DEFAULT_PROJEC
 
 Engine resources are separate: `SE::EnginePath("Engine/...")` / `EnginePath("ThirdParty/...")` resolve from `GetEngineRoot()`, discovered above the executable then from the configured source root. ShaderLibrary resolves relative shader paths centrally, only on cache misses. API stubs always remain engine-owned. Published games include their own `Engine/` resources and select their adjacent `project.json` without relying on the checkout.
 
-New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no need to edit CMakeLists, but you must re-run CMake configure for them to be picked up.
+Linux builds the portable part of the engine (`FoxCore`) and its tests so far, with GCC or Clang:
+
+```sh
+export VCPKG_ROOT=path/to/vcpkg
+cmake --preset linux && cmake --build --preset linux && ctest --preset linux    # or linux-clang
+```
+
+New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` into `FoxEngine`, but you must re-run CMake configure for them to be picked up. Portable sources outside `Engine/src/Physics/` must be added to `CORE_SOURCES` in `Engine/CMakeLists.txt`, or they build on Windows only.
 
 **Shader/asset/script iteration**: Edit shaders in `Engine/Shaders/` or assets/scripts in the selected project's `Assets/` and re-run the exe; no rebuild needed. Lua scripts hot reload while FoxPlayer or editor Play mode runs. Only C++ changes require a build.
 
@@ -32,7 +39,7 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 
 ## Architecture
 
-- **Engine/** — Static library (`FoxEngine.lib`). All code in `namespace SE {}`.
+- **Engine/** — Two static libraries, all code in `namespace SE {}`. `FoxCore`: project files, levels, physics, vehicles, logging; needs no window or GPU, builds on Windows and Linux, and must not include `FoxEngine` headers, `windows.h` or D3D11. `FoxEngine` links it and adds the renderer, window, audio, scripting and scene runtime.
 - **Player/**: `FoxPlayer.exe`, the generic game executable: loads `project.json`, its startup scene and scripts. Holds no game logic; `FoxProject publish` ships it as `<ProjectName>.exe`.
 - **Editor/**: `FoxEditor.exe` level editor with Play mode, Console, script property editing and an MCP server on `127.0.0.1:47800/mcp` (`.mcp.json`; inspect, edit, screenshot, play and drive input from an agent; `--mcp-port`/`--no-mcp`; see `Editor/README.md`).
 - **Tools/FoxProject/**: Headless project CLI: API stubs, Lua tests, validation, REPL, scaffolding, publish (see Scripting).
@@ -232,7 +239,7 @@ Gameplay loop: edit the script → `FoxProject check` → `FoxProject test` → 
 3. **No premature abstraction.** Refactor only when duplication actually hurts (3+ occurrences).
 4. **Commit format**: Follow Conventional Commits v1.0.0 (e.g., `feat(renderer): add GTAO pass`).
 5. **Dependencies are additive.** Add via vcpkg or `ThirdParty/`. Never inline library source.
-6. **Platform**: Windows 10+ x64 only. No cross-platform layers.
+6. **Platform**: Windows 10+ x64 is primary; Linux x64 follows on the Vulkan backend. Keep platform code in the few files that need it, behind `#ifdef _WIN32`.
 7. **Debug-first**: Default config is Debug. RelWithDebInfo for profiling.
 
 ## Design Decisions

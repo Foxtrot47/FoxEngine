@@ -1,5 +1,6 @@
 #include "Engine/Input/ActionMap.h"
 #include "Engine/Input/InputManager.h"
+#include <Xinput.h>
 #include <array>
 #include <cmath>
 #include <cstdio>

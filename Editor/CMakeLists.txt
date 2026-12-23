@@ -6,16 +6,7 @@ find_package(imguizmo CONFIG REQUIRED)
 
 target_link_libraries(Editor PRIVATE FoxEngine imguizmo::imguizmo shell32 ole32 ws2_32)
 
-target_compile_definitions(Editor PRIVATE
-    UNICODE
-    _UNICODE
-)
-
-target_compile_options(Editor PRIVATE
-    /W4
-    /WX
-    /MP
-)
+fox_compile_options(Editor)
 
 set_target_properties(Editor PROPERTIES
     OUTPUT_NAME "FoxEditor"

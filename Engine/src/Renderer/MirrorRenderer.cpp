@@ -1,5 +1,5 @@
 #include "Engine/Renderer/MirrorRenderer.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Core/HResult.h"
 #include <algorithm>
 
 using namespace DirectX;
