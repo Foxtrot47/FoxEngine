@@ -1,4 +1,5 @@
 #include "Engine/Renderer/MirrorRenderer.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/HResult.h"
 #include <algorithm>
 
@@ -100,7 +101,7 @@ XMFLOAT2 MirrorUV(const MirrorFrame& frame, const MirrorView& view, const XMFLOA
              0.5f - 0.5f * XMVectorGetY(clip) / XMVectorGetW(clip) };
 }
 
-bool MirrorRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderLibrary& shaders)
+bool MirrorRenderer::Init(Rhi::Device& device, RenderStateCache& cache, ShaderLibrary& shaders)
 {
     const ShaderPermutation* perm = shaders.Get("Engine/Shaders/Mirror.hlsl");
     if (!perm)
@@ -131,7 +132,7 @@ bool MirrorRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderL
     sampler.AddressW      = D3D11_TEXTURE_ADDRESS_CLAMP;
     sampler.MaxAnisotropy = 1;
     sampler.MaxLOD        = D3D11_FLOAT32_MAX;
-    SE_HR(device->CreateSamplerState(&sampler, &m_sampler));
+    SE_HR(D3D11(device)->CreateSamplerState(&sampler, &m_sampler));
     return true;
 }
 

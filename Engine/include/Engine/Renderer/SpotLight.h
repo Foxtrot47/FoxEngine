@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <cstdint>
@@ -14,7 +15,7 @@ class SpotLight
 public:
     static constexpr int k_maxSpotLights = 8;
 
-    bool Init(ID3D11Device* device);
+    bool Init(Rhi::Device& device);
 
     // Bind up to k_maxSpotLights active spot lights to cbuffer (b5).
     void BindMany(ID3D11DeviceContext* ctx, const SpotLight* lights,

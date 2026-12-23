@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdint>
@@ -36,8 +37,8 @@ public:
     static bool Decode(const std::string& path, TextureSourceData& output,
                        TextureDecodeMode mode = TextureDecodeMode::Color,
                        std::string* error = nullptr);
-    bool Upload(ID3D11Device* device, const TextureSourceData& source);
-    bool CreateFromMemory(ID3D11Device* device, ID3D11DeviceContext* ctx,
+    bool Upload(Rhi::Device& device, const TextureSourceData& source);
+    bool CreateFromMemory(Rhi::Device& device, ID3D11DeviceContext* ctx,
                           const uint8_t* rgba, uint32_t width, uint32_t height);
 
     // Bind the linear interpretation (normal/roughness/metallic/data maps).
@@ -53,7 +54,7 @@ public:
     ID3D11ShaderResourceView* GetSrgbSRV() const { return m_srvSrgb ? m_srvSrgb.Get() : m_srv.Get(); }
 
 private:
-    bool CreateSRV(ID3D11Device* device, ID3D11DeviceContext* ctx,
+    bool CreateSRV(Rhi::Device& device, ID3D11DeviceContext* ctx,
                    const uint8_t* rgba, uint32_t width, uint32_t height);
 
     ComPtr<ID3D11Texture2D> m_texture;

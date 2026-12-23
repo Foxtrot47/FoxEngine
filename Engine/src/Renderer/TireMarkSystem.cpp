@@ -1,4 +1,5 @@
 #include "Engine/Renderer/TireMarkSystem.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +28,7 @@ XMFLOAT3 Store(FXMVECTOR v) { XMFLOAT3 out; XMStoreFloat3(&out, v); return out; 
 
 } // namespace
 
-bool TireMarkSystem::Init(ID3D11Device* device, AssetHandle<Texture2D> texture)
+bool TireMarkSystem::Init(Rhi::Device& device, AssetHandle<Texture2D> texture)
 {
     m_texture = std::move(texture);
 

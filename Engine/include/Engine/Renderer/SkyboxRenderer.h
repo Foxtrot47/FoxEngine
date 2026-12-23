@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -14,7 +15,7 @@ namespace SE {
 class SkyboxRenderer
 {
 public:
-    bool Init(ID3D11Device* device, RenderStateCache& cache, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, RenderStateCache& cache, ShaderLibrary& shaders);
     void SetPanorama(ID3D11ShaderResourceView* panorama);
 
     // Strip translation from view, draw unit cube at far plane. Optional unjittered

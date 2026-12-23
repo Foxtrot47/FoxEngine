@@ -1,11 +1,12 @@
 #include "Engine/Renderer/ParticleSystem.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 
 using namespace DirectX;
 
 namespace SE {
 
-bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxParts)
+bool ParticleSystem::Init(Rhi::Device& device, ShaderLibrary& shaders, int maxParts)
 {
     if (maxParts > 0) config.maxParticles = maxParts;
     int maxParticles = config.maxParticles;
@@ -35,13 +36,13 @@ bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxP
         bd.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
         bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
         bd.StructureByteStride = 80;
-        if (FAILED(device->CreateBuffer(&bd, nullptr, &m_particleBuffer))) return false;
+        if (FAILED(D3D11(device)->CreateBuffer(&bd, nullptr, &m_particleBuffer))) return false;
 
         D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
         uavDesc.Format = DXGI_FORMAT_UNKNOWN;
         uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
         uavDesc.Buffer.NumElements = maxParticles;
-        if (FAILED(device->CreateUnorderedAccessView(m_particleBuffer.Get(), &uavDesc, &m_particleUAV))) return false;
+        if (FAILED(D3D11(device)->CreateUnorderedAccessView(m_particleBuffer.Get(), &uavDesc, &m_particleUAV))) return false;
     }
 
     // Dead list (structured buffer of uint)
@@ -58,13 +59,13 @@ bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxP
         for (int i = 0; i < maxParticles; ++i)
             deadInit[i] = static_cast<uint32_t>(i);
         D3D11_SUBRESOURCE_DATA initData = { deadInit.data() };
-        if (FAILED(device->CreateBuffer(&bd, &initData, &m_deadListBuffer))) return false;
+        if (FAILED(D3D11(device)->CreateBuffer(&bd, &initData, &m_deadListBuffer))) return false;
 
         D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
         uavDesc.Format = DXGI_FORMAT_UNKNOWN;
         uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
         uavDesc.Buffer.NumElements = maxParticles;
-        if (FAILED(device->CreateUnorderedAccessView(m_deadListBuffer.Get(), &uavDesc, &m_deadListUAV))) return false;
+        if (FAILED(D3D11(device)->CreateUnorderedAccessView(m_deadListBuffer.Get(), &uavDesc, &m_deadListUAV))) return false;
     }
 
     // Counters (RWByteAddressBuffer, 8 bytes: deadCount + renderCount)
@@ -78,14 +79,14 @@ bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxP
         // Initialize: deadCount = maxParticles, aliveCount = 0
         uint32_t initData[2] = { static_cast<uint32_t>(maxParticles), 0 };
         D3D11_SUBRESOURCE_DATA init = { initData };
-        if (FAILED(device->CreateBuffer(&bd, &init, &m_countersBuffer))) return false;
+        if (FAILED(D3D11(device)->CreateBuffer(&bd, &init, &m_countersBuffer))) return false;
 
         D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
         uavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
         uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
         uavDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
         uavDesc.Buffer.NumElements = 2;
-        if (FAILED(device->CreateUnorderedAccessView(m_countersBuffer.Get(), &uavDesc, &m_countersUAV))) return false;
+        if (FAILED(D3D11(device)->CreateUnorderedAccessView(m_countersBuffer.Get(), &uavDesc, &m_countersUAV))) return false;
     }
 
     // Instance buffer for rendering — StructuredBuffer read by VS via SRV
@@ -96,19 +97,19 @@ bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxP
         bd.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
         bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
         bd.StructureByteStride = 64;
-        if (FAILED(device->CreateBuffer(&bd, nullptr, &m_instanceBuffer))) return false;
+        if (FAILED(D3D11(device)->CreateBuffer(&bd, nullptr, &m_instanceBuffer))) return false;
 
         D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
         uavDesc.Format = DXGI_FORMAT_UNKNOWN;
         uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
         uavDesc.Buffer.NumElements = maxParticles;
-        if (FAILED(device->CreateUnorderedAccessView(m_instanceBuffer.Get(), &uavDesc, &m_instanceUAV))) return false;
+        if (FAILED(D3D11(device)->CreateUnorderedAccessView(m_instanceBuffer.Get(), &uavDesc, &m_instanceUAV))) return false;
 
         D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
         srvDesc.Format = DXGI_FORMAT_UNKNOWN;
         srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
         srvDesc.Buffer.NumElements = maxParticles;
-        if (FAILED(device->CreateShaderResourceView(m_instanceBuffer.Get(), &srvDesc, &m_instanceSRV))) return false;
+        if (FAILED(D3D11(device)->CreateShaderResourceView(m_instanceBuffer.Get(), &srvDesc, &m_instanceSRV))) return false;
     }
 
     // Draw args buffer (indirect arguments)
@@ -121,14 +122,14 @@ bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxP
 
         uint32_t initArgs[5] = { 6, 0, 0, 0, 0 }; // 6 indices, 0 instances
         D3D11_SUBRESOURCE_DATA init = { initArgs };
-        if (FAILED(device->CreateBuffer(&bd, &init, &m_drawArgsBuffer))) return false;
+        if (FAILED(D3D11(device)->CreateBuffer(&bd, &init, &m_drawArgsBuffer))) return false;
 
         D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
         uavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
         uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
         uavDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
         uavDesc.Buffer.NumElements = 5;
-        if (FAILED(device->CreateUnorderedAccessView(m_drawArgsBuffer.Get(), &uavDesc, &m_drawArgsUAV))) return false;
+        if (FAILED(D3D11(device)->CreateUnorderedAccessView(m_drawArgsBuffer.Get(), &uavDesc, &m_drawArgsUAV))) return false;
     }
 
     // --- Render resources ---
@@ -146,7 +147,7 @@ bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxP
     vbd.ByteWidth = sizeof(quadVerts);
     vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
     D3D11_SUBRESOURCE_DATA vInit = { quadVerts };
-    if (FAILED(device->CreateBuffer(&vbd, &vInit, &m_quadVB))) return false;
+    if (FAILED(D3D11(device)->CreateBuffer(&vbd, &vInit, &m_quadVB))) return false;
 
     uint16_t indices[6] = { 0, 1, 2, 0, 2, 3 };
     D3D11_BUFFER_DESC ibd = {};
@@ -154,14 +155,14 @@ bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxP
     ibd.ByteWidth = sizeof(indices);
     ibd.BindFlags = D3D11_BIND_INDEX_BUFFER;
     D3D11_SUBRESOURCE_DATA iInit = { indices };
-    if (FAILED(device->CreateBuffer(&ibd, &iInit, &m_quadIB))) return false;
+    if (FAILED(D3D11(device)->CreateBuffer(&ibd, &iInit, &m_quadIB))) return false;
 
     // Input layout — only per-vertex data (instances come from SRV, not VB)
     D3D11_INPUT_ELEMENT_DESC layout[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0 },
     };
-    if (FAILED(device->CreateInputLayout(layout, 2, m_renderPerm->vsBlob->GetBufferPointer(),
+    if (FAILED(D3D11(device)->CreateInputLayout(layout, 2, m_renderPerm->vsBlob->GetBufferPointer(),
             m_renderPerm->vsBlob->GetBufferSize(), &m_inputLayout))) return false;
 
     // Blend state: additive
@@ -174,27 +175,27 @@ bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxP
     blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
     blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
     blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    if (FAILED(device->CreateBlendState(&blendDesc, &m_blendAdditive))) return false;
+    if (FAILED(D3D11(device)->CreateBlendState(&blendDesc, &m_blendAdditive))) return false;
 
     // Blend state: alpha blend
     blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
     blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
     blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
     blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-    if (FAILED(device->CreateBlendState(&blendDesc, &m_blendAlpha))) return false;
+    if (FAILED(D3D11(device)->CreateBlendState(&blendDesc, &m_blendAlpha))) return false;
 
     // Depth: read only
     D3D11_DEPTH_STENCIL_DESC dsDesc = {};
     dsDesc.DepthEnable = TRUE;
     dsDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     dsDesc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
-    if (FAILED(device->CreateDepthStencilState(&dsDesc, &m_depthState))) return false;
+    if (FAILED(D3D11(device)->CreateDepthStencilState(&dsDesc, &m_depthState))) return false;
 
     // Raster: no cull
     D3D11_RASTERIZER_DESC rasDesc = {};
     rasDesc.FillMode = D3D11_FILL_SOLID;
     rasDesc.CullMode = D3D11_CULL_NONE;
-    if (FAILED(device->CreateRasterizerState(&rasDesc, &m_rasterState))) return false;
+    if (FAILED(D3D11(device)->CreateRasterizerState(&rasDesc, &m_rasterState))) return false;
 
     // Sampler
     D3D11_SAMPLER_DESC sampDesc = {};
@@ -202,7 +203,7 @@ bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxP
     sampDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
     sampDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
     sampDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    if (FAILED(device->CreateSamplerState(&sampDesc, &m_sampler))) return false;
+    if (FAILED(D3D11(device)->CreateSamplerState(&sampDesc, &m_sampler))) return false;
 
     // Constant buffers
     if (!m_cameraCB.Create(device)) return false;
@@ -222,8 +223,8 @@ bool ParticleSystem::Init(ID3D11Device* device, ShaderLibrary& shaders, int maxP
         uint32_t white = 0xFFFFFFFF;
         D3D11_SUBRESOURCE_DATA init = { &white, 4, 0 };
         ComPtr<ID3D11Texture2D> tex;
-        if (SUCCEEDED(device->CreateTexture2D(&td, &init, &tex)))
-            device->CreateShaderResourceView(tex.Get(), nullptr, &m_defaultSRV);
+        if (SUCCEEDED(D3D11(device)->CreateTexture2D(&td, &init, &tex)))
+            D3D11(device)->CreateShaderResourceView(tex.Get(), nullptr, &m_defaultSRV);
     }
 
     return true;

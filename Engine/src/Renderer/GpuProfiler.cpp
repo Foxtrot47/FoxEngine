@@ -1,4 +1,5 @@
 #include "Engine/Renderer/GpuProfiler.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include <algorithm>
 
@@ -12,13 +13,13 @@ constexpr uint8_t k_scopeBegun = 1, k_scopeEnded = 2;
 
 } // namespace
 
-bool GpuProfiler::Init(ID3D11Device* device, const std::vector<const char*>& scopeNames)
+bool GpuProfiler::Init(Rhi::Device& device, const std::vector<const char*>& scopeNames)
 {
     Shutdown();
     D3D11_QUERY_DESC disjointDesc = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
     D3D11_QUERY_DESC stampDesc = { D3D11_QUERY_TIMESTAMP, 0 };
-    const auto create = [device](const D3D11_QUERY_DESC& desc, Microsoft::WRL::ComPtr<ID3D11Query>& query) {
-        return SUCCEEDED(device->CreateQuery(&desc, query.GetAddressOf()));
+    const auto create = [&device](const D3D11_QUERY_DESC& desc, Microsoft::WRL::ComPtr<ID3D11Query>& query) {
+        return SUCCEEDED(D3D11(device)->CreateQuery(&desc, query.GetAddressOf()));
     };
     for (Frame& frame : m_frames)
     {

@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include "Engine/Renderer/ConstantBuffer.h"
@@ -30,7 +31,7 @@ public:
     int        numLights = 0;
     PointLight lights[8];
 
-    bool Init(ID3D11Device* device);
+    bool Init(Rhi::Device& device);
 
     // Fill and bind LightCB (b1, PS and VS: billboards face CameraPos) + PointLightCB
     // (b2, PS). extraLights (actor lights) follow lights[] in the slots left of the

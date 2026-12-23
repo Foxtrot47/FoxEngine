@@ -1,12 +1,13 @@
 #include "Engine/Renderer/RenderStateCache.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/HResult.h"
 #include <cstring>
 
 namespace SE {
 
-void RenderStateCache::Init(ID3D11Device* device)
+void RenderStateCache::Init(Rhi::Device& device)
 {
-    m_device = device;
+    m_device = D3D11(device);
 }
 
 void RenderStateCache::Clear()

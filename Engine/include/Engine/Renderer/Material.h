@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include "Engine/Renderer/Texture2D.h"
@@ -9,7 +10,7 @@ namespace SE {
 class Material
 {
 public:
-    bool Create(ID3D11Device* device);
+    bool Create(Rhi::Device& device);
     // Binds albedo(t0), roughness(t1), normal(t2), MaterialCB(b3)
     void Bind(ID3D11DeviceContext* ctx);
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdint>
@@ -18,9 +19,9 @@ class Bloom
 public:
     static constexpr int k_numLevels = 5;
 
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders,
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders,
               uint32_t width, uint32_t height);
-    void Resize(ID3D11Device* device, uint32_t width, uint32_t height);
+    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
     void Shutdown();
 
     // Reads from hdrRT, additively blends bloom result back into hdrRT.
@@ -42,7 +43,7 @@ private:
         float _pad[3];
     };
 
-    void initRTs(ID3D11Device* device, uint32_t w, uint32_t h);
+    void initRTs(Rhi::Device& device, uint32_t w, uint32_t h);
     void shutdownRTs();
 
     // Bind VS+PS from permutation, override sampler to linear, draw the fullscreen quad.

@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <array>
@@ -18,7 +19,7 @@ public:
 
     // scopeNames: the scopes Begin/End accept, by index; the pointers must outlive
     // the profiler (string literals).
-    bool Init(ID3D11Device* device, const std::vector<const char*>& scopeNames);
+    bool Init(Rhi::Device& device, const std::vector<const char*>& scopeNames);
     void Shutdown();
 
     // Brackets one frame. A frame whose ring slot is still waiting for the GPU is

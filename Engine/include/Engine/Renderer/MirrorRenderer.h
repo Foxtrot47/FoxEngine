@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <cstdint>
@@ -58,7 +59,7 @@ DirectX::XMFLOAT2 MirrorUV(const MirrorFrame& frame, const MirrorView& view, con
 class MirrorRenderer
 {
 public:
-    bool Init(ID3D11Device* device, RenderStateCache& cache, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, RenderStateCache& cache, ShaderLibrary& shaders);
 
     // Draws the mirror's rectangle, lifted a few millimetres toward the viewer so it
     // wins the depth test against the glass mesh it covers. Depth-tested and

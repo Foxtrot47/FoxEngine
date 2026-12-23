@@ -1,8 +1,9 @@
 #include "Engine/Renderer/Material.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 namespace SE {
 
-bool Material::Create(ID3D11Device* device)
+bool Material::Create(Rhi::Device& device)
 {
     return m_cb.Create(device);
 }

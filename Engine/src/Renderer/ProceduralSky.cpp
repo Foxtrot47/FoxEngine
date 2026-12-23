@@ -1,11 +1,12 @@
 #include "Engine/Renderer/ProceduralSky.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include <algorithm>
 #include <cmath>
 
 namespace SE {
 
-bool ProceduralSky::Init(ID3D11Device* device, ShaderLibrary& shaders)
+bool ProceduralSky::Init(Rhi::Device& device, ShaderLibrary& shaders)
 {
     m_perm   = shaders.Get("Engine/Shaders/ProceduralSky.hlsl");
     m_msPerm = shaders.Get("Engine/Shaders/ProceduralSky.hlsl", { { "FOX_SKY_MS_LUT", "1" } });
@@ -27,7 +28,7 @@ bool ProceduralSky::Init(ID3D11Device* device, ShaderLibrary& shaders)
     sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD   = D3D11_FLOAT32_MAX;
-    return SUCCEEDED(device->CreateSamplerState(&sd, &m_sampler));
+    return SUCCEEDED(D3D11(device)->CreateSamplerState(&sd, &m_sampler));
 }
 
 DirectX::XMFLOAT3 ProceduralSky::ComputeMoonDirection(const DirectX::XMFLOAT3& sunDir)

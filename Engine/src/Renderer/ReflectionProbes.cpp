@@ -1,10 +1,11 @@
 #include "Engine/Renderer/ReflectionProbes.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/EnvironmentLighting.h"
 
 namespace SE {
 
-bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
+bool ReflectionProbes::Init(Rhi::Device& device, ShaderLibrary& shaders)
 {
     m_toEquirectPerm = shaders.Get("Engine/Shaders/CubeToEquirect.hlsl");
     if (!m_toEquirectPerm)
@@ -26,7 +27,7 @@ bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
     td.Usage            = D3D11_USAGE_DEFAULT;
     td.BindFlags        = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     td.MiscFlags        = D3D11_RESOURCE_MISC_TEXTURECUBE;
-    if (FAILED(device->CreateTexture2D(&td, nullptr, &m_cubeTex)))
+    if (FAILED(D3D11(device)->CreateTexture2D(&td, nullptr, &m_cubeTex)))
         return false;
     for (int f = 0; f < 6; ++f)
     {
@@ -35,14 +36,14 @@ bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
         rd.ViewDimension                  = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
         rd.Texture2DArray.FirstArraySlice = static_cast<UINT>(f);
         rd.Texture2DArray.ArraySize       = 1;
-        if (FAILED(device->CreateRenderTargetView(m_cubeTex.Get(), &rd, &m_cubeRTV[f])))
+        if (FAILED(D3D11(device)->CreateRenderTargetView(m_cubeTex.Get(), &rd, &m_cubeRTV[f])))
             return false;
     }
     D3D11_SHADER_RESOURCE_VIEW_DESC cubeSrv = {};
     cubeSrv.Format                = td.Format;
     cubeSrv.ViewDimension         = D3D11_SRV_DIMENSION_TEXTURECUBE;
     cubeSrv.TextureCube.MipLevels = 1;
-    if (FAILED(device->CreateShaderResourceView(m_cubeTex.Get(), &cubeSrv, &m_cubeSRV)))
+    if (FAILED(D3D11(device)->CreateShaderResourceView(m_cubeTex.Get(), &cubeSrv, &m_cubeSRV)))
         return false;
 
     D3D11_TEXTURE2D_DESC dd = {};
@@ -54,8 +55,8 @@ bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
     dd.SampleDesc.Count = 1;
     dd.Usage            = D3D11_USAGE_DEFAULT;
     dd.BindFlags        = D3D11_BIND_DEPTH_STENCIL;
-    if (FAILED(device->CreateTexture2D(&dd, nullptr, &m_depthTex)) ||
-        FAILED(device->CreateDepthStencilView(m_depthTex.Get(), nullptr, &m_dsv)))
+    if (FAILED(D3D11(device)->CreateTexture2D(&dd, nullptr, &m_depthTex)) ||
+        FAILED(D3D11(device)->CreateDepthStencilView(m_depthTex.Get(), nullptr, &m_dsv)))
         return false;
 
     if (!m_equirectRT.Init(device, k_width, k_height, DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -72,8 +73,8 @@ bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
     ad.SampleDesc.Count = 1;
     ad.Usage            = D3D11_USAGE_DEFAULT;
     ad.BindFlags        = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    if (FAILED(device->CreateTexture2D(&ad, nullptr, &m_arrayTex)) ||
-        FAILED(device->CreateShaderResourceView(m_arrayTex.Get(), nullptr, &m_arraySRV)))
+    if (FAILED(D3D11(device)->CreateTexture2D(&ad, nullptr, &m_arrayTex)) ||
+        FAILED(D3D11(device)->CreateShaderResourceView(m_arrayTex.Get(), nullptr, &m_arraySRV)))
         return false;
     for (uint32_t slice = 0; slice < k_maxReflectionProbes; ++slice)
         for (uint32_t mip = 0; mip < k_mipCount; ++mip)
@@ -84,7 +85,7 @@ bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
             rd.Texture2DArray.MipSlice        = mip;
             rd.Texture2DArray.FirstArraySlice = slice;
             rd.Texture2DArray.ArraySize       = 1;
-            if (FAILED(device->CreateRenderTargetView(m_arrayTex.Get(), &rd,
+            if (FAILED(D3D11(device)->CreateRenderTargetView(m_arrayTex.Get(), &rd,
                                                       &m_arrayRTVs[slice][mip])))
                 return false;
         }
@@ -99,8 +100,8 @@ bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
     id.SampleDesc.Count = 1;
     id.Usage            = D3D11_USAGE_DEFAULT;
     id.BindFlags        = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    if (FAILED(device->CreateTexture2D(&id, nullptr, &m_irradianceTex)) ||
-        FAILED(device->CreateShaderResourceView(m_irradianceTex.Get(), nullptr, &m_irradianceSRV)))
+    if (FAILED(D3D11(device)->CreateTexture2D(&id, nullptr, &m_irradianceTex)) ||
+        FAILED(D3D11(device)->CreateShaderResourceView(m_irradianceTex.Get(), nullptr, &m_irradianceSRV)))
         return false;
     for (uint32_t slice = 0; slice < k_maxReflectionProbes; ++slice)
     {
@@ -109,7 +110,7 @@ bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
         rd.ViewDimension                  = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
         rd.Texture2DArray.FirstArraySlice = slice;
         rd.Texture2DArray.ArraySize       = 1;
-        if (FAILED(device->CreateRenderTargetView(m_irradianceTex.Get(), &rd,
+        if (FAILED(D3D11(device)->CreateRenderTargetView(m_irradianceTex.Get(), &rd,
                                                   &m_irradianceRTVs[slice])))
             return false;
     }
@@ -118,7 +119,7 @@ bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
     sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD   = D3D11_FLOAT32_MAX;
-    return SUCCEEDED(device->CreateSamplerState(&sd, &m_linearClamp));
+    return SUCCEEDED(D3D11(device)->CreateSamplerState(&sd, &m_linearClamp));
 }
 
 void ReflectionProbes::SetProbes(const std::vector<Probe>& probes)

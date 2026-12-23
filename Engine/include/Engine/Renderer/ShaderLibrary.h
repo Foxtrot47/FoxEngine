@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Renderer/ShaderTypes.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -30,7 +31,7 @@ struct ComputeShader
 class ShaderLibrary
 {
 public:
-    void Init(ID3D11Device* device);
+    void Init(Rhi::Device& device);
 
     // Compile and cache a VS+PS permutation keyed by (file + defines).
     // Relative files resolve from the engine root, not the project cwd.

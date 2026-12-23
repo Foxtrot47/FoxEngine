@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <array>
@@ -17,7 +18,7 @@ class ToneMap
 public:
     enum class Operator { Reinhard = 0, ACES = 1 };
 
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
 
     // Scene radiance unit -> luminance (cd/m2): the engine's light convention is sun
     // intensity 2.6 = 100,000 lux (vehicle.json headlights, LMU tracks). Auto-exposure

@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 
 namespace SE {
@@ -18,7 +19,7 @@ void DrawSunProps(SE::SceneRuntime& scene);
 void DrawSpotLightProps(SE::SceneRuntime& scene, int index);
 void DrawPointLightProps(SE::SceneRuntime& scene, int index);
 void DrawEmitterProps(SE::SceneRuntime& scene, int index, SE::AssetManager& assets,
-                      ID3D11Device* device, SE::ShaderLibrary& shaders);
+                      SE::Rhi::Device& device, SE::ShaderLibrary& shaders);
 void DrawReflectionProbeProps(SE::SceneRuntime& scene, int index);
 
 } // namespace Editor

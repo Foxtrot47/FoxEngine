@@ -1,4 +1,5 @@
 #include "Engine/Renderer/ShaderLibrary.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/ProjectRoot.h"
 #include "RHI/D3D11/DxbcCompiler.h"
@@ -7,9 +8,9 @@
 
 namespace SE {
 
-void ShaderLibrary::Init(ID3D11Device* device)
+void ShaderLibrary::Init(Rhi::Device& device)
 {
-    m_device = device;
+    m_device = D3D11(device);
 }
 
 std::string ShaderLibrary::MakeKey(const std::string& file,

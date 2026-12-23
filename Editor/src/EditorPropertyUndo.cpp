@@ -1,4 +1,5 @@
 #include "EditorPropertyUndo.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "EditorUndo.h"
 
 #include "Engine/Scene/SceneRuntime.h"
@@ -196,7 +197,7 @@ std::shared_ptr<const EntityState> Capture(SE::SceneRuntime& scene, const Select
     }
 }
 
-void Apply(SE::SceneRuntime& scene, const EntityState& s, ID3D11Device* device,
+void Apply(SE::SceneRuntime& scene, const EntityState& s, SE::Rhi::Device& device,
            SE::ShaderLibrary& shaders)
 {
     const int i = s.sel.index;
@@ -342,7 +343,7 @@ void PropertyUndoTracker::Begin(SE::SceneRuntime& scene, const Selection& sel)
 }
 
 void PropertyUndoTracker::End(SE::SceneRuntime& scene, UndoStack& undo,
-                              ID3D11Device* device, SE::ShaderLibrary& shaders)
+                              SE::Rhi::Device& device, SE::ShaderLibrary& shaders)
 {
     if (!m_before)
         return;
@@ -362,10 +363,11 @@ void PropertyUndoTracker::End(SE::SceneRuntime& scene, UndoStack& undo,
     std::shared_ptr<const EntityState> before = std::move(m_before);
     m_before = after;
     SE::SceneRuntime* scenePtr = &scene;
+    SE::Rhi::Device* devicePtr = &device;
     SE::ShaderLibrary* shaderPtr = &shaders;
     undo.Push({ EditLabel(before->sel.kind),
-                [scenePtr, before, device, shaderPtr] { Apply(*scenePtr, *before, device, *shaderPtr); },
-                [scenePtr, after, device, shaderPtr]  { Apply(*scenePtr, *after, device, *shaderPtr); } });
+                [scenePtr, before, devicePtr, shaderPtr] { Apply(*scenePtr, *before, *devicePtr, *shaderPtr); },
+                [scenePtr, after, devicePtr, shaderPtr]  { Apply(*scenePtr, *after, *devicePtr, *shaderPtr); } });
 }
 
 } // namespace Editor

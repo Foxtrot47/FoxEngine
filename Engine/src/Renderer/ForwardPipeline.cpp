@@ -1,4 +1,5 @@
 #include "Engine/Renderer/ForwardPipeline.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/HResult.h"
 #include "Engine/Renderer/DecalRenderer.h"
 #include "Engine/Renderer/MeshVertexLayout.h"
@@ -93,7 +94,7 @@ constexpr MaterialTextureSlot k_materialTextureSlots[] = {
 
 } // anonymous namespace
 
-bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLibrary& shaders)
+bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets, ShaderLibrary& shaders)
 {
     const ShaderPermutation* perm = shaders.Get("Engine/Shaders/Basic.hlsl");
     if (!perm)
@@ -110,7 +111,7 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
     }
     m_terrainPerm = terrainPerm;
 
-    SE_HR(device->CreateInputLayout(k_meshInputLayout, static_cast<UINT>(std::size(k_meshInputLayout)),
+    SE_HR(D3D11(device)->CreateInputLayout(k_meshInputLayout, static_cast<UINT>(std::size(k_meshInputLayout)),
         perm->vsBlob->GetBufferPointer(), perm->vsBlob->GetBufferSize(), &m_layout));
 
     if (!m_transformCB.Create(device)) return false;
@@ -158,7 +159,7 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
         bd.ByteWidth          = sizeof(MeshVertexPos) * 2;
         bd.BindFlags          = D3D11_BIND_VERTEX_BUFFER;
         bd.CPUAccessFlags     = D3D11_CPU_ACCESS_WRITE;
-        SE_HR(device->CreateBuffer(&bd, nullptr, &m_lineBuffer));
+        SE_HR(D3D11(device)->CreateBuffer(&bd, nullptr, &m_lineBuffer));
     }
 
     m_defaultWhite  = assets.GetDefaultWhite();
@@ -181,7 +182,7 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
         bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         bd.RenderTarget[1].RenderTargetWriteMask = 0;
         bd.RenderTarget[2].RenderTargetWriteMask = 0;
-        SE_HR(device->CreateBlendState(&bd, m_alphaBlend.GetAddressOf()));
+        SE_HR(D3D11(device)->CreateBlendState(&bd, m_alphaBlend.GetAddressOf()));
     }
 
     // Depth-test without depth writes for transparent materials so post-process
@@ -191,7 +192,7 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
         dsd.DepthEnable    = TRUE;
         dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
         dsd.DepthFunc      = D3D11_COMPARISON_LESS;
-        SE_HR(device->CreateDepthStencilState(&dsd, m_transparentDepthState.GetAddressOf()));
+        SE_HR(D3D11(device)->CreateDepthStencilState(&dsd, m_transparentDepthState.GetAddressOf()));
     }
 
     // Mesh decals lie a centimetre or so above the surface they mark: equal depth
@@ -203,7 +204,7 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
         dsd.DepthEnable    = TRUE;
         dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
         dsd.DepthFunc      = D3D11_COMPARISON_LESS_EQUAL;
-        SE_HR(device->CreateDepthStencilState(&dsd, m_decalDepthState.GetAddressOf()));
+        SE_HR(D3D11(device)->CreateDepthStencilState(&dsd, m_decalDepthState.GetAddressOf()));
     }
     {
         // D32_FLOAT: DepthBias counts units of 2^-24 for depths in [0.5, 1).
@@ -213,7 +214,7 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
         rd.DepthClipEnable = TRUE;
         rd.DepthBias = -4;
         rd.SlopeScaledDepthBias = -1.5f;
-        SE_HR(device->CreateRasterizerState(&rd, m_decalRS.GetAddressOf()));
+        SE_HR(D3D11(device)->CreateRasterizerState(&rd, m_decalRS.GetAddressOf()));
     }
 
     // Two-sided rasterizer for cutout/transparent foliage
@@ -223,14 +224,14 @@ bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLib
         rd.CullMode = D3D11_CULL_NONE;
         rd.FrontCounterClockwise = FALSE;
         rd.DepthClipEnable = TRUE;
-        SE_HR(device->CreateRasterizerState(&rd, m_noCullRS.GetAddressOf()));
+        SE_HR(D3D11(device)->CreateRasterizerState(&rd, m_noCullRS.GetAddressOf()));
         rd.FillMode = D3D11_FILL_WIREFRAME;
-        SE_HR(device->CreateRasterizerState(&rd, m_wireframeRS.GetAddressOf()));
+        SE_HR(D3D11(device)->CreateRasterizerState(&rd, m_wireframeRS.GetAddressOf()));
         // DrawWireMesh: edges pulled toward the camera so they win the depth
         // test against the shaded surface they lie on.
         rd.DepthBias = -8;
         rd.SlopeScaledDepthBias = -1.5f;
-        SE_HR(device->CreateRasterizerState(&rd, m_wireOverlayRS.GetAddressOf()));
+        SE_HR(D3D11(device)->CreateRasterizerState(&rd, m_wireOverlayRS.GetAddressOf()));
     }
 
     return true;

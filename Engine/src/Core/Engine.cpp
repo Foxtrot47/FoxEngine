@@ -23,8 +23,8 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
         return false;
     }
 
-    m_assets.Init(m_renderer.GetDevice(), m_renderer.GetContext());
-    m_shaders.Init(m_renderer.GetDevice());
+    m_assets.Init(m_renderer.GetRhi(), m_renderer.GetContext());
+    m_shaders.Init(m_renderer.GetRhi());
 
     if (!m_imgui.Init(m_window.GetSDL(),
                       m_renderer.GetDevice(),

@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include "Engine/Renderer/ShaderLibrary.h"
@@ -10,7 +11,7 @@ namespace SE {
 class FullscreenQuad
 {
 public:
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
     void Shutdown();
 
     // Bind the passthrough shader + point sampler, then draw quad.

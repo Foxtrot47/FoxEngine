@@ -1,4 +1,5 @@
 #include "Engine/Renderer/ShadowBatcher.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/HResult.h"
 #include <algorithm>
 #include <cmath>
@@ -91,7 +92,7 @@ bool ShadowBatcher::CutoutMaterialKey::operator<(const CutoutMaterialKey& o) con
            std::tie(o.uvSet, o.alphaCutoff, o.uvScale[0], o.uvScale[1], o.uvOffset[0], o.uvOffset[1]);
 }
 
-bool ShadowBatcher::Init(ID3D11Device* device, ShaderLibrary& shaders)
+bool ShadowBatcher::Init(Rhi::Device& device, ShaderLibrary& shaders)
 {
     const ShaderPermutation* opaquePerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl");
     if (!opaquePerm)
@@ -107,12 +108,12 @@ bool ShadowBatcher::Init(ID3D11Device* device, ShaderLibrary& shaders)
         return false;
     }
 
-    SE_HR(device->CreateInputLayout(
+    SE_HR(D3D11(device)->CreateInputLayout(
         k_opaqueShadowInputLayout, static_cast<UINT>(std::size(k_opaqueShadowInputLayout)),
         opaquePerm->vsBlob->GetBufferPointer(), opaquePerm->vsBlob->GetBufferSize(),
         m_opaqueLayout.GetAddressOf()));
 
-    SE_HR(device->CreateInputLayout(
+    SE_HR(D3D11(device)->CreateInputLayout(
         k_cutoutShadowInputLayout, static_cast<UINT>(std::size(k_cutoutShadowInputLayout)),
         cutoutPerm->vsBlob->GetBufferPointer(), cutoutPerm->vsBlob->GetBufferSize(),
         m_cutoutLayout.GetAddressOf()));
@@ -123,7 +124,7 @@ bool ShadowBatcher::Init(ID3D11Device* device, ShaderLibrary& shaders)
     sd.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
     sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
     sd.MaxLOD   = D3D11_FLOAT32_MAX;
-    SE_HR(device->CreateSamplerState(&sd, m_alphaSampler.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateSamplerState(&sd, m_alphaSampler.GetAddressOf()));
 
     if (!m_materialCB.Create(device))
         return false;

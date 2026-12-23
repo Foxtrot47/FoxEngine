@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -26,9 +27,9 @@ namespace SE {
 class GTAO
 {
 public:
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders,
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders,
               uint32_t width, uint32_t height);
-    void Resize(ID3D11Device* device, uint32_t width, uint32_t height);
+    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
     void Shutdown();
 
     // Computes AO from depth + normals and multiplies it into hdrRT. `frameIndex` must
@@ -80,7 +81,7 @@ private:
     };
     static_assert(sizeof(GTAOCBData) == 176, "GTAOCBData must match the GTAOCB cbuffer");
 
-    bool CreateTargets(ID3D11Device* device, uint32_t width, uint32_t height);
+    bool CreateTargets(Rhi::Device& device, uint32_t width, uint32_t height);
     void ReleaseTargets();
 
     void DrawPass(ID3D11DeviceContext* ctx, const ShaderPermutation* perm,

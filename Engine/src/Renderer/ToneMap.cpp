@@ -1,4 +1,5 @@
 #include "Engine/Renderer/ToneMap.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Core/Logger.h"
 #include <algorithm>
@@ -56,7 +57,7 @@ float ToneMap::BeginFrame()
     return m_preExposure;
 }
 
-bool ToneMap::Init(ID3D11Device* device, ShaderLibrary& shaders)
+bool ToneMap::Init(Rhi::Device& device, ShaderLibrary& shaders)
 {
     m_perm = shaders.Get("Engine/Shaders/ToneMap.hlsl");
     if (!m_perm) { SE_LOG_ERROR("ToneMap: failed to load shader"); return false; }
@@ -75,21 +76,21 @@ bool ToneMap::Init(ID3D11Device* device, ShaderLibrary& shaders)
         hd.Usage               = D3D11_USAGE_DEFAULT;
         hd.BindFlags           = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         hd.MiscFlags           = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
-        if (SUCCEEDED(device->CreateBuffer(&hd, nullptr, &m_histBuffer)))
+        if (SUCCEEDED(D3D11(device)->CreateBuffer(&hd, nullptr, &m_histBuffer)))
         {
             D3D11_SHADER_RESOURCE_VIEW_DESC srvd = {};
             srvd.Format               = DXGI_FORMAT_R32_TYPELESS;
             srvd.ViewDimension        = D3D11_SRV_DIMENSION_BUFFEREX;
             srvd.BufferEx.NumElements = kHistBins;
             srvd.BufferEx.Flags       = D3D11_BUFFEREX_SRV_FLAG_RAW;
-            device->CreateShaderResourceView(m_histBuffer.Get(), &srvd, &m_histSRV);
+            D3D11(device)->CreateShaderResourceView(m_histBuffer.Get(), &srvd, &m_histSRV);
 
             D3D11_UNORDERED_ACCESS_VIEW_DESC uavd = {};
             uavd.Format              = DXGI_FORMAT_R32_TYPELESS;
             uavd.ViewDimension       = D3D11_UAV_DIMENSION_BUFFER;
             uavd.Buffer.NumElements  = kHistBins;
             uavd.Buffer.Flags        = D3D11_BUFFER_UAV_FLAG_RAW;
-            device->CreateUnorderedAccessView(m_histBuffer.Get(), &uavd, &m_histUAV);
+            D3D11(device)->CreateUnorderedAccessView(m_histBuffer.Get(), &uavd, &m_histUAV);
         }
 
         // x = exposure, y = adapted EV100, z = metered EV100, w = compensation EV
@@ -103,26 +104,26 @@ bool ToneMap::Init(ID3D11Device* device, ShaderLibrary& shaders)
         ed.BindFlags           = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         ed.MiscFlags           = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
         ed.StructureByteStride = sizeof(initial);
-        if (SUCCEEDED(device->CreateBuffer(&ed, &initData, &m_exposureBuffer)))
+        if (SUCCEEDED(D3D11(device)->CreateBuffer(&ed, &initData, &m_exposureBuffer)))
         {
             D3D11_SHADER_RESOURCE_VIEW_DESC srvd = {};
             srvd.Format              = DXGI_FORMAT_UNKNOWN;
             srvd.ViewDimension       = D3D11_SRV_DIMENSION_BUFFER;
             srvd.Buffer.NumElements  = 1;
-            device->CreateShaderResourceView(m_exposureBuffer.Get(), &srvd, &m_exposureSRV);
+            D3D11(device)->CreateShaderResourceView(m_exposureBuffer.Get(), &srvd, &m_exposureSRV);
 
             D3D11_UNORDERED_ACCESS_VIEW_DESC uavd = {};
             uavd.Format             = DXGI_FORMAT_UNKNOWN;
             uavd.ViewDimension      = D3D11_UAV_DIMENSION_BUFFER;
             uavd.Buffer.NumElements = 1;
-            device->CreateUnorderedAccessView(m_exposureBuffer.Get(), &uavd, &m_exposureUAV);
+            D3D11(device)->CreateUnorderedAccessView(m_exposureBuffer.Get(), &uavd, &m_exposureUAV);
 
             D3D11_BUFFER_DESC sd = ed;
             sd.Usage          = D3D11_USAGE_STAGING;
             sd.BindFlags      = 0;
             sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
             for (auto& staging : m_statsStaging)
-                device->CreateBuffer(&sd, nullptr, &staging);
+                D3D11(device)->CreateBuffer(&sd, nullptr, &staging);
         }
     }
 

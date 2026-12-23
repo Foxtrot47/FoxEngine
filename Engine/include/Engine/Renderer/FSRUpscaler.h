@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -20,7 +21,7 @@ class FSRUpscaler
 public:
     ~FSRUpscaler() { Shutdown(); }
 
-    bool Init(ID3D11Device* device, uint32_t renderWidth, uint32_t renderHeight,
+    bool Init(Rhi::Device& device, uint32_t renderWidth, uint32_t renderHeight,
               uint32_t displayWidth, uint32_t displayHeight);
     void Shutdown();
     bool IsInitialized() const { return m_contextValid; }
@@ -59,7 +60,7 @@ public:
     void SetVelocityFactor(float factor);
 
 private:
-    bool CreateSharedTexture(ID3D11Device* device, const FfxCreateResourceDescription& desc,
+    bool CreateSharedTexture(Rhi::Device& device, const FfxCreateResourceDescription& desc,
                              UINT bindFlags, DXGI_FORMAT format, ComPtr<ID3D11Texture2D>& outTex);
 
     FfxInterface             m_backend = {};

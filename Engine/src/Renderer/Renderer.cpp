@@ -15,7 +15,7 @@ bool Renderer::Initialize(SDL_Window* window, uint32_t width, uint32_t height)
     m_rhi = Rhi::CreateD3D11Device(desc);
     if (!m_rhi)
         return false;
-    m_stateCache.Init(GetDevice());
+    m_stateCache.Init(*m_rhi);
     BindBackBuffer(GetContext());
     SE_LOG_INFO("Renderer: D3D11 on %s, %ux%u", m_rhi->AdapterName().c_str(), width, height);
     return true;

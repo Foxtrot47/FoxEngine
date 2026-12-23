@@ -1,4 +1,5 @@
 #include "EditorThumbnails.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -156,7 +157,7 @@ void ThumbnailCache::WorkerLoop()
     }
 }
 
-void ThumbnailCache::Update(ID3D11Device* device, ID3D11DeviceContext* ctx)
+void ThumbnailCache::Update(SE::Rhi::Device& device, ID3D11DeviceContext* ctx)
 {
     std::vector<CpuThumb> finished;
     {

@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -15,7 +16,7 @@ static constexpr int CSM_NUM_CASCADES = 4;
 class CascadedShadowMap
 {
 public:
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t resolution = 2048);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t resolution = 2048);
 
     // Compute cascade split distances and per-cascade light view-projection matrices.
     void Update(DirectX::XMFLOAT3 lightDir,

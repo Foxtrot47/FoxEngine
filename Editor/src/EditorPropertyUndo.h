@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <memory>
 #include "EditorSelection.h"
 
@@ -24,7 +25,7 @@ class PropertyUndoTracker
 {
 public:
     void Begin(SE::SceneRuntime& scene, const Selection& sel);
-    void End(SE::SceneRuntime& scene, UndoStack& undo, ID3D11Device* device,
+    void End(SE::SceneRuntime& scene, UndoStack& undo, SE::Rhi::Device& device,
              SE::ShaderLibrary& shaders);
     // Records an edit made outside an ImGui edit widget (buttons, popups);
     // call between Begin and End.

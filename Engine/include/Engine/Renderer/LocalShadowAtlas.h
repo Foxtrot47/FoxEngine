@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -23,7 +24,7 @@ public:
     static constexpr uint32_t k_defaultResolution = 2048;
     static constexpr uint32_t k_maxTiles          = 64; // up to 8 spot + up to 8 point lights x 6 faces
 
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t resolution = k_defaultResolution);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t resolution = k_defaultResolution);
     void Shutdown();
 
     // Clears cached tile signatures (call when a new scene loads).

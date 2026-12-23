@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <atomic>
 #include <chrono>
@@ -81,7 +82,7 @@ public:
     bool Start(const std::string& path, AssetCacheSnapshot cache, std::string levelJson = {},
                ActorClassMap actorClasses = {});
     void Cancel();
-    void PumpUploads(ID3D11Device* device, ID3D11DeviceContext* context,
+    void PumpUploads(Rhi::Device& device, ID3D11DeviceContext* context,
                      AssetManager& assets);
     LevelLoadStatus GetStatus() const;
     std::unique_ptr<PreparedLevel> TakePreparedLevel();

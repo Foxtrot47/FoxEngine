@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdint>
@@ -13,7 +14,7 @@ template<typename T>
 class ConstantBuffer
 {
 public:
-    bool Create(ID3D11Device* device)
+    bool Create(Rhi::Device& device)
     {
         // D3D11 requires cbuffer size to be a multiple of 16 bytes.
         constexpr UINT k_size = (sizeof(T) + 15u) & ~15u;
@@ -24,7 +25,7 @@ public:
         bd.BindFlags         = D3D11_BIND_CONSTANT_BUFFER;
         bd.CPUAccessFlags    = D3D11_CPU_ACCESS_WRITE;
 
-        HRESULT hr = device->CreateBuffer(&bd, nullptr, &m_buffer);
+        HRESULT hr = D3D11(device)->CreateBuffer(&bd, nullptr, &m_buffer);
         if (FAILED(hr))
         {
             SE_LOG_ERROR("ConstantBuffer::Create failed: 0x%08X", hr);

@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdint>
@@ -13,7 +14,7 @@ namespace SE {
 class FXAA
 {
 public:
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
 
     // Apply FXAA to the given LDR SRV, outputting to the currently-bound RTV.
     void Apply(ID3D11DeviceContext* ctx,

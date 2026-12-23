@@ -1,4 +1,5 @@
 #include "Engine/Renderer/FullscreenQuad.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include <DirectXMath.h>
 
@@ -12,7 +13,7 @@ struct FSQuadVertex
     XMFLOAT2 uv;
 };
 
-bool FullscreenQuad::Init(ID3D11Device* device, ShaderLibrary& shaders)
+bool FullscreenQuad::Init(Rhi::Device& device, ShaderLibrary& shaders)
 {
     // Two triangles covering NDC [-1,1]
     FSQuadVertex verts[] = {
@@ -28,13 +29,13 @@ bool FullscreenQuad::Init(ID3D11Device* device, ShaderLibrary& shaders)
     bd.Usage     = D3D11_USAGE_IMMUTABLE;
     bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
     D3D11_SUBRESOURCE_DATA sd = { verts };
-    HRESULT hr = device->CreateBuffer(&bd, &sd, m_vb.GetAddressOf());
+    HRESULT hr = D3D11(device)->CreateBuffer(&bd, &sd, m_vb.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("FullscreenQuad: VB creation failed"); return false; }
 
     bd.ByteWidth = sizeof(indices);
     bd.BindFlags = D3D11_BIND_INDEX_BUFFER;
     sd.pSysMem   = indices;
-    hr = device->CreateBuffer(&bd, &sd, m_ib.GetAddressOf());
+    hr = D3D11(device)->CreateBuffer(&bd, &sd, m_ib.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("FullscreenQuad: IB creation failed"); return false; }
 
     // Compile passthrough shader
@@ -45,7 +46,7 @@ bool FullscreenQuad::Init(ID3D11Device* device, ShaderLibrary& shaders)
         { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0,                            D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
     };
-    hr = device->CreateInputLayout(layout, 2,
+    hr = D3D11(device)->CreateInputLayout(layout, 2,
         m_perm->vsBlob->GetBufferPointer(), m_perm->vsBlob->GetBufferSize(),
         m_layout.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("FullscreenQuad: input layout creation failed"); return false; }
@@ -56,7 +57,7 @@ bool FullscreenQuad::Init(ID3D11Device* device, ShaderLibrary& shaders)
     samp.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
     samp.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
     samp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    hr = device->CreateSamplerState(&samp, m_pointSampler.GetAddressOf());
+    hr = D3D11(device)->CreateSamplerState(&samp, m_pointSampler.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("FullscreenQuad: sampler creation failed"); return false; }
 
     SE_LOG_INFO("FullscreenQuad initialised");

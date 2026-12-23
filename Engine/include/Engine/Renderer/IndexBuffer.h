@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdint>
@@ -10,7 +11,7 @@ namespace SE {
 class IndexBuffer
 {
 public:
-    bool Create(ID3D11Device* device, const uint32_t* indices, uint32_t count);
+    bool Create(Rhi::Device& device, const uint32_t* indices, uint32_t count);
 
     void Bind(ID3D11DeviceContext* ctx) const;
 

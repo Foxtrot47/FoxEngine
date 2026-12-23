@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <cstdint>
 #include <memory>
 #include <d3d11.h>
@@ -47,7 +48,7 @@ public:
 
     // False when the shaders or GPU resources could not be created (logged);
     // Render is then a no-op.
-    bool Init(ID3D11Device* device, SE::ShaderLibrary& shaders);
+    bool Init(SE::Rhi::Device& device, SE::ShaderLibrary& shaders);
 
     // Call after SceneRuntime::PostProcess, with rtv the viewport image
     // (Renderer::k_displayFormat) of width x height. Uses the scene camera's

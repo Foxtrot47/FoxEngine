@@ -1,11 +1,12 @@
 #include "Engine/Renderer/VolumetricFog.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 
 using namespace DirectX;
 
 namespace SE {
 
-bool VolumetricFog::Init(ID3D11Device* device, ShaderLibrary& shaders,
+bool VolumetricFog::Init(Rhi::Device& device, ShaderLibrary& shaders,
                          uint32_t width, uint32_t height)
 {
     m_width  = width;
@@ -35,7 +36,7 @@ bool VolumetricFog::Init(ID3D11Device* device, ShaderLibrary& shaders,
     sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    HRESULT hr = device->CreateSamplerState(&sd, m_pointSampler.GetAddressOf());
+    HRESULT hr = D3D11(device)->CreateSamplerState(&sd, m_pointSampler.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("VolumetricFog: sampler failed"); return false; }
 
     D3D11_SAMPLER_DESC skySd = {};
@@ -44,7 +45,7 @@ bool VolumetricFog::Init(ID3D11Device* device, ShaderLibrary& shaders,
     skySd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
     skySd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     skySd.MaxLOD   = D3D11_FLOAT32_MAX;
-    hr = device->CreateSamplerState(&skySd, m_skySampler.GetAddressOf());
+    hr = D3D11(device)->CreateSamplerState(&skySd, m_skySampler.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("VolumetricFog: sky sampler failed"); return false; }
 
     // Composite blend: Final = Src.rgb + Dest * Src.a
@@ -58,7 +59,7 @@ bool VolumetricFog::Init(ID3D11Device* device, ShaderLibrary& shaders,
     bd.RenderTarget[0].DestBlendAlpha        = D3D11_BLEND_ZERO;
     bd.RenderTarget[0].BlendOpAlpha          = D3D11_BLEND_OP_ADD;
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    hr = device->CreateBlendState(&bd, m_compositeBlend.GetAddressOf());
+    hr = D3D11(device)->CreateBlendState(&bd, m_compositeBlend.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("VolumetricFog: blend state failed"); return false; }
 
     SE_LOG_INFO("VolumetricFog initialised — march %ux%u, output %ux%u",
@@ -66,7 +67,7 @@ bool VolumetricFog::Init(ID3D11Device* device, ShaderLibrary& shaders,
     return true;
 }
 
-void VolumetricFog::Resize(ID3D11Device* device, uint32_t width, uint32_t height)
+void VolumetricFog::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
     m_width  = width;
     m_height = height;

@@ -87,7 +87,7 @@ public:
         m_scene.graphics = graphics;
         m_projectSettings.SetSaved(graphics);
         // A failure (logged) only disables the editor viewport helpers.
-        m_viewportRenderer.Init(GetRenderer().GetDevice(), GetShaders());
+        m_viewportRenderer.Init(GetRenderer().GetRhi(), GetShaders());
         // Script schemas for Details; a failure only disables property editing.
         m_scriptCatalog.Start();
         // Edit mode previews placed actors from their class files; the play
@@ -725,7 +725,7 @@ private:
             m_viewportRT.GetHeight() == h)
             return;
         m_viewportRT.Shutdown();
-        m_viewportRT.Init(GetRenderer().GetDevice(), w, h, SE::Renderer::k_displayFormat);
+        m_viewportRT.Init(GetRenderer().GetRhi(), w, h, SE::Renderer::k_displayFormat);
     }
 
     bool CanEditScene() const
@@ -776,11 +776,11 @@ private:
         }
         if (m_panels.details)
             Editor::DrawDetailsPanel(m_scene, m_selection, m_undo, GetAssets(),
-                                     GetRenderer().GetDevice(), GetShaders(),
+                                     GetRenderer().GetRhi(), GetShaders(),
                                      m_scriptCatalog, playing);
         if (m_panels.contentBrowser)
             m_contentBrowser.Draw(m_scene, m_selection, m_undo, GetAssets(),
-                                  GetRenderer().GetDevice(), GetRenderer().GetContext(),
+                                  GetRenderer().GetRhi(), GetRenderer().GetContext(),
                                   SpawnPosition(), playing);
         if (m_panels.console)
         {
@@ -1639,7 +1639,7 @@ private:
                 if (!Editor::RaycastViewport(m_scene, imageMin, imageMax, ImGui::GetMousePos(), position))
                     position = SpawnPosition();
                 m_contentBrowser.PlaceAsset(data, position, m_scene, m_selection, m_undo, GetAssets(),
-                                            GetRenderer().GetDevice(), GetShaders());
+                                            GetRenderer().GetRhi(), GetShaders());
             }
         }
         ImGui::EndDragDropTarget();

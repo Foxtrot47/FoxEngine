@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include "EditorSelection.h"
 #include "EditorUndo.h"
@@ -18,7 +19,7 @@ class ScriptCatalog;
 // names the count and edits target the primary. Edits push undo entries once
 // the gesture ends. While playing everything is shown read-only.
 void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                      SE::AssetManager& assets, ID3D11Device* device,
+                      SE::AssetManager& assets, SE::Rhi::Device& device,
                       SE::ShaderLibrary& shaders, ScriptCatalog& scripts, bool playing);
 
 } // namespace Editor

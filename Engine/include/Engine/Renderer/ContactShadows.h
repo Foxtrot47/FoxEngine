@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -15,7 +16,7 @@ namespace SE {
 class ContactShadows
 {
 public:
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
     void Shutdown();
 
     // Multiplies contact shadow attenuation directly into hdrRT (using DestColor * SrcColor blend).

@@ -1,4 +1,5 @@
 #include "Engine/Renderer/TAA.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 
 namespace SE {
@@ -15,7 +16,7 @@ static float Halton(uint32_t index, uint32_t base)
     return r;
 }
 
-bool TAA::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t width, uint32_t height)
+bool TAA::Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t width, uint32_t height)
 {
     m_perm = shaders.Get("Engine/Shaders/TAA.hlsl");
     if (!m_perm) { SE_LOG_ERROR("TAA: failed to load shader"); return false; }
@@ -27,13 +28,13 @@ bool TAA::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t width, uin
     sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD   = D3D11_FLOAT32_MAX;
-    if (FAILED(device->CreateSamplerState(&sd, &m_linearSampler))) return false;
+    if (FAILED(D3D11(device)->CreateSamplerState(&sd, &m_linearSampler))) return false;
 
     Resize(device, width, height);
     return true;
 }
 
-void TAA::Resize(ID3D11Device* device, uint32_t width, uint32_t height)
+void TAA::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
     m_resolveRT.Shutdown();
     m_historyRT.Shutdown();

@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -29,9 +30,9 @@ class MotionBlur
 public:
     static constexpr uint32_t k_tileSize = 16;
 
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders,
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders,
               uint32_t width, uint32_t height);
-    void Resize(ID3D11Device* device, uint32_t width, uint32_t height);
+    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
     void Shutdown();
 
     // Reads from sceneHDR, velocity (render-res UV delta), and depth (render-res),
@@ -64,10 +65,11 @@ private:
     };
     static_assert(sizeof(MotionBlurCB) == 176, "MotionBlurCB must match HLSL layout");
 
-    void initRTs(ID3D11Device* device, uint32_t w, uint32_t h);
+    void initRTs(Rhi::Device& device, uint32_t w, uint32_t h);
     void shutdownRTs();
     void bindDest(ID3D11DeviceContext* ctx, RenderTarget& rt);
 
+    Rhi::Device* m_device = nullptr;
     RenderTarget m_tileMaxRT;
     RenderTarget m_neighborMaxRT;
     RenderTarget m_blurRT;

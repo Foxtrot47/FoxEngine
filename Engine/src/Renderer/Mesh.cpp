@@ -1,4 +1,5 @@
 #include "Engine/Renderer/Mesh.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include "Renderer/GltfImport.h"
 #include <assimp/Importer.hpp>
@@ -410,7 +411,7 @@ bool Mesh::Import(const char* path, MeshSourceData& output,
         : ImportAssimp(path, output, progress, error);
 }
 
-bool SplitMeshVB::Create(ID3D11Device* device, const MeshVertex* verts, size_t count)
+bool SplitMeshVB::Create(Rhi::Device& device, const MeshVertex* verts, size_t count)
 {
     if (!verts || count == 0)
         return false;
@@ -429,7 +430,7 @@ bool SplitMeshVB::Create(ID3D11Device* device, const MeshVertex* verts, size_t c
                        static_cast<uint32_t>(count * sizeof(MeshVertexAttrs)), sizeof(MeshVertexAttrs));
 }
 
-bool SplitMeshVB::CreateDynamic(ID3D11Device* device, size_t maxVertices)
+bool SplitMeshVB::CreateDynamic(Rhi::Device& device, size_t maxVertices)
 {
     return pos.CreateDynamic(device, static_cast<uint32_t>(maxVertices * sizeof(MeshVertexPos)),
                              sizeof(MeshVertexPos)) &&
@@ -455,7 +456,7 @@ void SplitMeshVB::BindPositionOnly(ID3D11DeviceContext* ctx) const
     pos.Bind(ctx, 0);
 }
 
-bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source)
+bool Mesh::Upload(Rhi::Device& device, MeshSourceData&& source)
 {
     m_subMeshes.clear();
     m_subMeshes.reserve(source.subMeshes.size());
@@ -476,7 +477,7 @@ bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source)
     return true;
 }
 
-bool Mesh::CreateDynamicQuadMesh(ID3D11Device* device, uint32_t maxQuads, const SubMeshInfo& info)
+bool Mesh::CreateDynamicQuadMesh(Rhi::Device& device, uint32_t maxQuads, const SubMeshInfo& info)
 {
     m_subMeshes.clear();
     if (maxQuads == 0)

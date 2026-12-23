@@ -1,4 +1,5 @@
 #include "Engine/Scene/SceneRuntime.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -198,7 +199,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     m_outputWidth  = width;
     m_outputHeight = height;
 
-    ID3D11Device* device = renderer.GetDevice();
+    Rhi::Device& device = renderer.GetRhi();
 
     if (!skybox.Init(device, renderer.GetStateCache(), shaders)) return false;
     if (!proceduralSky.Init(device, shaders)) return false;
@@ -312,7 +313,7 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
 
     if (!startedLoadThisFrame && !m_loadingScenePath.empty())
     {
-        m_levelLoad.PumpUploads(m_renderer->GetDevice(), m_renderer->GetContext(), *m_assets);
+        m_levelLoad.PumpUploads(m_renderer->GetRhi(), m_renderer->GetContext(), *m_assets);
         const LevelLoadStatus operationStatus = m_levelLoad.GetStatus();
         if (operationStatus.state == LevelLoadState::Failed ||
             operationStatus.state == LevelLoadState::Cancelled)
@@ -398,7 +399,7 @@ bool SceneRuntime::CreateParticleSystems(const SceneDescriptor& desc, PreparedLe
                                          std::vector<std::unique_ptr<ParticleSystem>>& outSystems,
                                          std::vector<SceneDescriptor::ParticleEmitterDesc>& outDescs)
 {
-    ID3D11Device* device = m_renderer->GetDevice();
+    Rhi::Device& device = m_renderer->GetRhi();
     outSystems.reserve(desc.particles.size());
     outDescs.reserve(desc.particles.size());
     for (size_t particleIndex = 0; particleIndex < desc.particles.size(); ++particleIndex)
@@ -443,7 +444,7 @@ std::vector<int> SceneRuntime::MatchParticlePresets(
     return selected;
 }
 
-void SceneRuntime::SetupPlanarReflection(ID3D11Device* device)
+void SceneRuntime::SetupPlanarReflection(Rhi::Device& device)
 {
     m_planarObjectIndex = -1;
     m_planarReflectionScale = 0.5f;
@@ -611,7 +612,7 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     if (!pumpMessages())
         return false;
 
-    ID3D11Device* device = m_renderer->GetDevice();
+    Rhi::Device& device = m_renderer->GetRhi();
 
     // --- Mesh entities ---
     std::vector<LoadedMesh> newLoadedMeshes;
@@ -1112,7 +1113,7 @@ bool SceneRuntime::AddParticleEmitter(const XMFLOAT3& position)
 
     auto ps = std::make_unique<ParticleSystem>();
     ApplyParticleDescToSystem(def, *ps);
-    if (!ps->Init(m_renderer->GetDevice(), *m_shaders))
+    if (!ps->Init(m_renderer->GetRhi(), *m_shaders))
         return false;
     particleSystems.push_back(std::move(ps));
     particleEmitterDescs.push_back(def);
@@ -1261,7 +1262,7 @@ int SceneRuntime::DuplicateParticleEmitter(int index)
 
     auto ps = std::make_unique<ParticleSystem>();
     ApplyParticleDescToSystem(def, *ps);
-    if (!ps->Init(m_renderer->GetDevice(), *m_shaders))
+    if (!ps->Init(m_renderer->GetRhi(), *m_shaders))
         return -1;
     ps->SetTexture(particleSystems[index]->GetTexture());
     particleSystems.push_back(std::move(ps));
@@ -2430,7 +2431,7 @@ void SceneRuntime::UpdateEnvironmentLighting(ID3D11DeviceContext* ctx,
     if (!forceRebuild && !modeChanged && !skyParamChanged && !procChanged && !storageDrifted)
         return;
 
-    ID3D11Device* device = m_renderer->GetDevice();
+    Rhi::Device& device = m_renderer->GetRhi();
     skybox.useRotation = !isProcedural;
 
     if (isProcedural)
@@ -2826,7 +2827,7 @@ float SceneRuntime::FsrUpscaleRatio() const
 // display-resolution targets at (w, h).
 void SceneRuntime::ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uint32_t h)
 {
-    ID3D11Device* dev = m_renderer->GetDevice();
+    Rhi::Device& dev = m_renderer->GetRhi();
     m_forwardHDR_RT.Shutdown();
     m_forwardHDR_RT.Init(dev, rw, rh, DXGI_FORMAT_R16G16B16A16_FLOAT, true, true);
     m_normalRT.Shutdown();
@@ -2870,7 +2871,7 @@ void SceneRuntime::UpdateFsrLifetime(uint32_t rw, uint32_t rh, uint32_t w, uint3
         m_fsrOutputRT.GetWidth() == w && m_fsrOutputRT.GetHeight() == h)
         return;
 
-    ID3D11Device* dev = m_renderer->GetDevice();
+    Rhi::Device& dev = m_renderer->GetRhi();
     if (!fsr.Init(dev, rw, rh, w, h))
         fsrEnabled = false;
     fsr.SetVelocityFactor(fsrVelocityFactor);

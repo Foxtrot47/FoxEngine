@@ -1,4 +1,5 @@
 #include "Engine/Renderer/LocalShadowAtlas.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/HResult.h"
 #include <algorithm>
 #include <cmath>
@@ -65,7 +66,7 @@ bool LocalShadowAtlas::HasAnyCaster(const LightEnvironment& lights,
     return false;
 }
 
-bool LocalShadowAtlas::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t resolution)
+bool LocalShadowAtlas::Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t resolution)
 {
     m_resolution = resolution;
 
@@ -86,18 +87,18 @@ bool LocalShadowAtlas::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32
     td.SampleDesc = { 1, 0 };
     td.Usage      = D3D11_USAGE_DEFAULT;
     td.BindFlags  = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-    SE_HR(device->CreateTexture2D(&td, nullptr, m_atlasTex.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateTexture2D(&td, nullptr, m_atlasTex.GetAddressOf()));
 
     D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
     dsvDesc.Format        = DXGI_FORMAT_D32_FLOAT;
     dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
-    SE_HR(device->CreateDepthStencilView(m_atlasTex.Get(), &dsvDesc, m_dsv.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateDepthStencilView(m_atlasTex.Get(), &dsvDesc, m_dsv.GetAddressOf()));
 
     D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
     srvDesc.Format              = DXGI_FORMAT_R32_FLOAT;
     srvDesc.ViewDimension       = D3D11_SRV_DIMENSION_TEXTURE2D;
     srvDesc.Texture2D.MipLevels = 1;
-    SE_HR(device->CreateShaderResourceView(m_atlasTex.Get(), &srvDesc, m_atlasSRV.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateShaderResourceView(m_atlasTex.Get(), &srvDesc, m_atlasSRV.GetAddressOf()));
 
     // Reversed-Z hardware PCF comparison sampler: near=1, far=0 -> receiver lit iff dref >= stored.
     D3D11_SAMPLER_DESC sd = {};
@@ -106,7 +107,7 @@ bool LocalShadowAtlas::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
     sd.BorderColor[0] = sd.BorderColor[1] = sd.BorderColor[2] = sd.BorderColor[3] = 0.0f;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
-    SE_HR(device->CreateSamplerState(&sd, m_cmpSampler.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateSamplerState(&sd, m_cmpSampler.GetAddressOf()));
 
     // Reversed-Z rasterizers: negative SlopeScaledDepthBias pushes caster depth toward 0 (far).
     D3D11_RASTERIZER_DESC rs = {};
@@ -115,25 +116,25 @@ bool LocalShadowAtlas::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32
     rs.DepthBias            = 0;
     rs.SlopeScaledDepthBias = -1.5f;
     rs.DepthClipEnable      = TRUE;
-    SE_HR(device->CreateRasterizerState(&rs, m_opaqueRS.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateRasterizerState(&rs, m_opaqueRS.GetAddressOf()));
 
     rs.CullMode = D3D11_CULL_NONE;
-    SE_HR(device->CreateRasterizerState(&rs, m_cutoutRS.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateRasterizerState(&rs, m_cutoutRS.GetAddressOf()));
 
     D3D11_RASTERIZER_DESC clearRs = {};
     clearRs.FillMode        = D3D11_FILL_SOLID;
     clearRs.CullMode        = D3D11_CULL_NONE;
     clearRs.DepthClipEnable = FALSE;
-    SE_HR(device->CreateRasterizerState(&clearRs, m_clearRS.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateRasterizerState(&clearRs, m_clearRS.GetAddressOf()));
 
     D3D11_DEPTH_STENCIL_DESC ds = {};
     ds.DepthEnable    = TRUE;
     ds.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
     ds.DepthFunc      = D3D11_COMPARISON_GREATER_EQUAL;
-    SE_HR(device->CreateDepthStencilState(&ds, m_reversedZDS.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateDepthStencilState(&ds, m_reversedZDS.GetAddressOf()));
 
     ds.DepthFunc = D3D11_COMPARISON_ALWAYS;
-    SE_HR(device->CreateDepthStencilState(&ds, m_clearDS.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateDepthStencilState(&ds, m_clearDS.GetAddressOf()));
 
     // Dynamic StructuredBuffer for up to k_maxTiles tile descriptors (t6).
     D3D11_BUFFER_DESC bd = {};
@@ -143,14 +144,14 @@ bool LocalShadowAtlas::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32
     bd.CPUAccessFlags      = D3D11_CPU_ACCESS_WRITE;
     bd.MiscFlags           = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
     bd.StructureByteStride = sizeof(TileGPU);
-    SE_HR(device->CreateBuffer(&bd, nullptr, m_tileBuffer.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateBuffer(&bd, nullptr, m_tileBuffer.GetAddressOf()));
 
     D3D11_SHADER_RESOURCE_VIEW_DESC bufSrv = {};
     bufSrv.Format              = DXGI_FORMAT_UNKNOWN;
     bufSrv.ViewDimension       = D3D11_SRV_DIMENSION_BUFFER;
     bufSrv.Buffer.FirstElement = 0;
     bufSrv.Buffer.NumElements  = k_maxTiles;
-    SE_HR(device->CreateShaderResourceView(m_tileBuffer.Get(), &bufSrv, m_tileSRV.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateShaderResourceView(m_tileBuffer.Get(), &bufSrv, m_tileSRV.GetAddressOf()));
 
     if (!m_cb.Create(device)) return false;
 

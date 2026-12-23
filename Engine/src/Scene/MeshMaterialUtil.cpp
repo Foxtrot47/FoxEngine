@@ -1,4 +1,5 @@
 #include "Engine/Scene/MeshMaterialUtil.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <cctype>
@@ -76,7 +77,7 @@ std::string MaterialTexturePath(const std::string& directory, const std::string&
     return fallback;
 }
 
-AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, ID3D11Device* device, const std::string& path)
+AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, Rhi::Device& device, const std::string& path)
 {
     const std::string normalized = LevelDependencyPlan::NormalizePath(path);
     if (normalized.empty())

@@ -1,11 +1,12 @@
 #include "Engine/Renderer/ContactShadows.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/HResult.h"
 
 namespace SE {
 
 using namespace DirectX;
 
-bool ContactShadows::Init(ID3D11Device* device, ShaderLibrary& shaders)
+bool ContactShadows::Init(Rhi::Device& device, ShaderLibrary& shaders)
 {
     m_perm = shaders.Get("Engine/Shaders/ContactShadows.hlsl");
     if (!m_perm)
@@ -21,7 +22,7 @@ bool ContactShadows::Init(ID3D11Device* device, ShaderLibrary& shaders)
     sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    SE_HR(device->CreateSamplerState(&sd, m_pointSampler.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateSamplerState(&sd, m_pointSampler.GetAddressOf()));
 
     // Multiplicative blend into HDR RT (avoids SRV/RTV hazard on hdrRT).
     D3D11_BLEND_DESC bd = {};
@@ -33,7 +34,7 @@ bool ContactShadows::Init(ID3D11Device* device, ShaderLibrary& shaders)
     bd.RenderTarget[0].DestBlendAlpha        = D3D11_BLEND_ONE;
     bd.RenderTarget[0].BlendOpAlpha          = D3D11_BLEND_OP_ADD;
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    SE_HR(device->CreateBlendState(&bd, m_multiplyBlend.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateBlendState(&bd, m_multiplyBlend.GetAddressOf()));
 
     return true;
 }

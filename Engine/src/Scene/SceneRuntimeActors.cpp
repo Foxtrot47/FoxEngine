@@ -1,4 +1,5 @@
 #include "Engine/Scene/SceneRuntime.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -82,7 +83,7 @@ bool SceneRuntime::LoadActorMesh(ActorPart& part, bool loadMissing)
         }
         if (!part.mesh)
         {
-            ID3D11Device* device = m_renderer->GetDevice();
+            Rhi::Device& device = m_renderer->GetRhi();
             std::unordered_set<std::string> seen;
             for (const auto& subMesh : source.subMeshes)
                 ForEachTexturePath(subMesh.material, [&](const std::string& raw) {
@@ -135,7 +136,7 @@ void SceneRuntime::LoadActorPrimitive(ActorPart& part)
             ? BuildBoxMeshSource({ def.size[0], def.size[1], def.size[2] }, k_roughness)
             : BuildSphereMeshSource(def.radius, k_roughness);
         auto created = std::make_shared<Mesh>();
-        if (!created->Upload(m_renderer->GetDevice(), std::move(source)))
+        if (!created->Upload(m_renderer->GetRhi(), std::move(source)))
         {
             SE_LOG_WARN("Actor: %s mesh upload failed", key);
             m_primitiveMeshes.erase(key);
@@ -176,7 +177,7 @@ void SceneRuntime::BuildActorParts(LoadedActor& actor, Scene& scene, PhysicsWorl
     actor.parts.clear();
     actor.dynamicPart = -1;
 
-    ID3D11Device* device = m_renderer->GetDevice();
+    Rhi::Device& device = m_renderer->GetRhi();
     for (const ActorComponentDefinition& def : actor.def.resolved)
     {
         ActorPart part;

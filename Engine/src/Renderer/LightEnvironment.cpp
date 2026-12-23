@@ -1,9 +1,10 @@
 #include "Engine/Renderer/LightEnvironment.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include <cmath>
 
 namespace SE {
 
-bool LightEnvironment::Init(ID3D11Device* device)
+bool LightEnvironment::Init(Rhi::Device& device)
 {
     if (!m_lightCB.Create(device))      return false;
     if (!m_pointLightCB.Create(device)) return false;

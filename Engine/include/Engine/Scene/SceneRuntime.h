@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <array>
 #include <DirectXMath.h>
 #include <functional>
@@ -611,7 +612,7 @@ private:
                                std::vector<SceneDescriptor::ParticleEmitterDesc>& outDescs);
     std::vector<int> MatchParticlePresets(
         const std::vector<SceneDescriptor::ParticleEmitterDesc>& descs) const;
-    void SetupPlanarReflection(ID3D11Device* device);
+    void SetupPlanarReflection(Rhi::Device& device);
     void ApplySceneSettings(const SceneDescriptor& desc);
     void BeginAsyncSceneLoad(const std::string& scenePath);
 

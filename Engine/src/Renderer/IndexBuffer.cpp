@@ -1,9 +1,10 @@
 #include "Engine/Renderer/IndexBuffer.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 
 namespace SE {
 
-bool IndexBuffer::Create(ID3D11Device* device, const uint32_t* indices, uint32_t count)
+bool IndexBuffer::Create(Rhi::Device& device, const uint32_t* indices, uint32_t count)
 {
     m_count = count;
 
@@ -15,7 +16,7 @@ bool IndexBuffer::Create(ID3D11Device* device, const uint32_t* indices, uint32_t
     D3D11_SUBRESOURCE_DATA init = {};
     init.pSysMem = indices;
 
-    HRESULT hr = device->CreateBuffer(&bd, &init, &m_buffer);
+    HRESULT hr = D3D11(device)->CreateBuffer(&bd, &init, &m_buffer);
     if (FAILED(hr))
     {
         SE_LOG_ERROR("IndexBuffer::Create failed: 0x%08X", hr);

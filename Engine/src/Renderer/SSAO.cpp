@@ -1,4 +1,5 @@
 #include "Engine/Renderer/SSAO.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include <random>
 #include <algorithm>
@@ -31,7 +32,7 @@ void SSAO::GenerateKernel()
     }
 }
 
-void SSAO::CreateNoiseTexture(ID3D11Device* device)
+void SSAO::CreateNoiseTexture(Rhi::Device& device)
 {
     // 4x4 texture of random rotation vectors (in tangent-space XY plane)
     std::default_random_engine rng(7);
@@ -68,17 +69,17 @@ void SSAO::CreateNoiseTexture(ID3D11Device* device)
     initData.SysMemPitch = 4 * sizeof(PixelRGBA8);
 
     ComPtr<ID3D11Texture2D> tex;
-    HRESULT hr = device->CreateTexture2D(&td, &initData, tex.GetAddressOf());
+    HRESULT hr = D3D11(device)->CreateTexture2D(&td, &initData, tex.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("SSAO: noise texture creation failed"); return; }
 
     D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
     srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
     srvDesc.Texture2D.MipLevels = 1;
-    device->CreateShaderResourceView(tex.Get(), &srvDesc, m_noiseSRV.GetAddressOf());
+    D3D11(device)->CreateShaderResourceView(tex.Get(), &srvDesc, m_noiseSRV.GetAddressOf());
 }
 
-bool SSAO::Init(ID3D11Device* device, ShaderLibrary& shaders,
+bool SSAO::Init(Rhi::Device& device, ShaderLibrary& shaders,
                 uint32_t width, uint32_t height)
 {
     m_width  = width;
@@ -112,7 +113,7 @@ bool SSAO::Init(ID3D11Device* device, ShaderLibrary& shaders,
     sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    HRESULT hr = device->CreateSamplerState(&sd, m_clampSampler.GetAddressOf());
+    HRESULT hr = D3D11(device)->CreateSamplerState(&sd, m_clampSampler.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("SSAO: clamp sampler failed"); return false; }
 
     // Wrap sampler for noise texture tiling
@@ -120,7 +121,7 @@ bool SSAO::Init(ID3D11Device* device, ShaderLibrary& shaders,
     sd.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
     sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
     sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_POINT;
-    hr = device->CreateSamplerState(&sd, m_wrapSampler.GetAddressOf());
+    hr = D3D11(device)->CreateSamplerState(&sd, m_wrapSampler.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("SSAO: wrap sampler failed"); return false; }
 
     // Multiply blend state: Final = DestColor * SrcColor
@@ -133,14 +134,14 @@ bool SSAO::Init(ID3D11Device* device, ShaderLibrary& shaders,
     bd.RenderTarget[0].DestBlendAlpha        = D3D11_BLEND_ZERO;
     bd.RenderTarget[0].BlendOpAlpha          = D3D11_BLEND_OP_ADD;
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    hr = device->CreateBlendState(&bd, m_multiplyBlend.GetAddressOf());
+    hr = D3D11(device)->CreateBlendState(&bd, m_multiplyBlend.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("SSAO: blend state failed"); return false; }
 
     SE_LOG_INFO("SSAO initialised — %ux%u, %d samples", width, height, KERNEL_SIZE);
     return true;
 }
 
-void SSAO::Resize(ID3D11Device* device, uint32_t width, uint32_t height)
+void SSAO::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
     m_width  = width;
     m_height = height;

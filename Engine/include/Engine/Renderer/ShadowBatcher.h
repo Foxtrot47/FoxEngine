@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -33,7 +34,7 @@ struct ShadowPassConfig
 class ShadowBatcher
 {
 public:
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
     void Shutdown();
 
     // Resets the dynamic instance VB ring cursor once per frame so multiple shadow

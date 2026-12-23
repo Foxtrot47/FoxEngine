@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <vector>
 #include <string>
@@ -50,8 +51,8 @@ struct SplitMeshVB
     VertexBuffer pos;
     VertexBuffer attr;
 
-    bool Create(ID3D11Device* device, const MeshVertex* verts, size_t count);
-    bool CreateDynamic(ID3D11Device* device, size_t maxVertices);
+    bool Create(Rhi::Device& device, const MeshVertex* verts, size_t count);
+    bool CreateDynamic(Rhi::Device& device, size_t maxVertices);
     void Update(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
                 const MeshVertexAttrs* attrs, size_t count);
     void Bind(ID3D11DeviceContext* ctx) const;
@@ -191,8 +192,8 @@ public:
     static MeshImporter ResolveImporter(const std::string& path, MeshImporter importer = MeshImporter::Auto);
     // Directory part of `path` including the trailing separator, or "" if none.
     static std::string SourceDirectory(const std::string& path);
-    bool Upload(ID3D11Device* device, MeshSourceData&& source);
-    bool CreateDynamicQuadMesh(ID3D11Device* device, uint32_t maxQuads, const SubMeshInfo& info);
+    bool Upload(Rhi::Device& device, MeshSourceData&& source);
+    bool CreateDynamicQuadMesh(Rhi::Device& device, uint32_t maxQuads, const SubMeshInfo& info);
     void UpdateDynamicSubMesh(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
                               const MeshVertexAttrs* attrs, uint32_t vertexCount,
                               uint32_t activeIndexCount, const AABB& bounds);

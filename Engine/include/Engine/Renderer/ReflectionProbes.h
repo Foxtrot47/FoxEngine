@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -36,7 +37,7 @@ public:
     static constexpr uint32_t k_irradWidth = 64;
     static constexpr uint32_t k_irradHeight = 32;
 
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
 
     // Replaces the probe set; only the first k_maxReflectionProbes are kept (warns).
     void SetProbes(const std::vector<Probe>& probes);

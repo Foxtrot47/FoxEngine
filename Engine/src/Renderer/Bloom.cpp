@@ -1,10 +1,11 @@
 #include "Engine/Renderer/Bloom.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include <algorithm>
 
 namespace SE {
 
-bool Bloom::Init(ID3D11Device* device, ShaderLibrary& shaders,
+bool Bloom::Init(Rhi::Device& device, ShaderLibrary& shaders,
                  uint32_t width, uint32_t height)
 {
     m_thresholdPerm  = shaders.Get("Engine/Shaders/Bloom.hlsl", {{ "BLOOM_THRESHOLD",  "1" }});
@@ -30,7 +31,7 @@ bool Bloom::Init(ID3D11Device* device, ShaderLibrary& shaders,
     bd.RenderTarget[0].DestBlendAlpha       = D3D11_BLEND_ONE;
     bd.RenderTarget[0].BlendOpAlpha         = D3D11_BLEND_OP_ADD;
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    HRESULT hr = device->CreateBlendState(&bd, m_additiveBlend.GetAddressOf());
+    HRESULT hr = D3D11(device)->CreateBlendState(&bd, m_additiveBlend.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("Bloom: CreateBlendState failed (0x%08X)", hr); return false; }
 
     D3D11_SAMPLER_DESC sd = {};
@@ -38,7 +39,7 @@ bool Bloom::Init(ID3D11Device* device, ShaderLibrary& shaders,
     sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    hr = device->CreateSamplerState(&sd, m_linearSampler.GetAddressOf());
+    hr = D3D11(device)->CreateSamplerState(&sd, m_linearSampler.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("Bloom: CreateSamplerState failed (0x%08X)", hr); return false; }
 
     initRTs(device, width, height);
@@ -47,7 +48,7 @@ bool Bloom::Init(ID3D11Device* device, ShaderLibrary& shaders,
     return true;
 }
 
-void Bloom::Resize(ID3D11Device* device, uint32_t width, uint32_t height)
+void Bloom::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
     shutdownRTs();
     initRTs(device, width, height);
@@ -159,7 +160,7 @@ void Bloom::Apply(ID3D11DeviceContext* ctx, RenderTarget& hdrRT)
 
 // --- private helpers ---
 
-void Bloom::initRTs(ID3D11Device* device, uint32_t w, uint32_t h)
+void Bloom::initRTs(Rhi::Device& device, uint32_t w, uint32_t h)
 {
     for (int k = 0; k < k_numLevels; ++k)
     {

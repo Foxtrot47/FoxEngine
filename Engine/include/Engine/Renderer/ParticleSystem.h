@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -72,7 +73,7 @@ struct ParticleEmitterConfig
 class ParticleSystem
 {
 public:
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders, int maxParticles = 0);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders, int maxParticles = 0);
 
     void SetPosition(const DirectX::XMFLOAT3& pos) { m_worldPos = pos; }
     void SetTexture(AssetHandle<Texture2D> tex) { m_texture = tex; }

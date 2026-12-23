@@ -1,4 +1,5 @@
 #include "Engine/Renderer/SkyboxRenderer.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Core/HResult.h"
 #include "Engine/Core/ProjectRoot.h"
@@ -8,7 +9,7 @@
 
 namespace SE {
 
-bool SkyboxRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderLibrary& shaders)
+bool SkyboxRenderer::Init(Rhi::Device& device, RenderStateCache& cache, ShaderLibrary& shaders)
 {
     const ShaderPermutation* perm = shaders.Get("Engine/Shaders/Skybox.hlsl");
     if (!perm)
@@ -21,7 +22,7 @@ bool SkyboxRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderL
     D3D11_INPUT_ELEMENT_DESC layoutDesc[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
     };
-    SE_HR(device->CreateInputLayout(layoutDesc, 1,
+    SE_HR(D3D11(device)->CreateInputLayout(layoutDesc, 1,
         perm->vsBlob->GetBufferPointer(), perm->vsBlob->GetBufferSize(), &m_layout));
 
     if (!m_cb.Create(device)) return false;
@@ -64,11 +65,11 @@ bool SkyboxRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderL
     sd.AddressW      = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxAnisotropy = 1;
     sd.MaxLOD        = D3D11_FLOAT32_MAX;
-    SE_HR(device->CreateSamplerState(&sd, &m_sampler));
+    SE_HR(D3D11(device)->CreateSamplerState(&sd, &m_sampler));
 
     // Sun/moon disc and starfield textures (engine resources, shared by every
     // project; see Engine/Textures/Sky/ATTRIBUTION.md).
-    auto loadSkyTexture = [device](const char* relativePath, Texture2D& outTex) {
+    auto loadSkyTexture = [&device](const char* relativePath, Texture2D& outTex) {
         TextureSourceData src;
         std::string error;
         const std::string path = EnginePath(relativePath).string();

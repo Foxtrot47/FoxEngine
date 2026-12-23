@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -47,7 +48,7 @@ public:
     static constexpr uint32_t k_maxTextures = 32;   // distinct textures per array
     static constexpr uint32_t k_textureSize = 1024; // slice resolution (full mip chain)
 
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
 
     // Decals of this frame, for every view (main, planar, mirrors, probes).
     void Prepare(ID3D11DeviceContext* ctx, const std::vector<DecalInstance>& decals,
@@ -92,7 +93,7 @@ private:
     // Resamples every source into one slice of a new array (srgb: albedo views).
     bool BuildArray(ID3D11DeviceContext* ctx, const std::vector<SliceSource>& sources, bool srgb,
                     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& outSRV);
-    bool EnsureDataBuffer(ID3D11Device* device);
+    bool EnsureDataBuffer(Rhi::Device& device);
 
     const ShaderPermutation* m_blit = nullptr; // DecalBlit.hlsl
     SamplerState             m_linearClamp;

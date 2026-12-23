@@ -1,4 +1,5 @@
 #include "Engine/Scene/MeshAddOperation.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <chrono>
 #include <unordered_set>
@@ -94,7 +95,7 @@ void MeshAddOperation::Prepare()
     m_state = MeshAddState::Uploading;
 }
 
-void MeshAddOperation::PumpUploads(ID3D11Device* device, AssetManager& assets)
+void MeshAddOperation::PumpUploads(Rhi::Device& device, AssetManager& assets)
 {
     using Clock = std::chrono::steady_clock;
     const auto frameStart = Clock::now();

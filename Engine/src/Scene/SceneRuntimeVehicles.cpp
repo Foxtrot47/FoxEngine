@@ -1,4 +1,5 @@
 #include "Engine/Scene/SceneRuntime.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <chrono>
@@ -326,7 +327,7 @@ constexpr float k_cameraCutSpeed          = 200.0f; // m/s; faster camera moves 
 constexpr const char* k_tireSmokeTexture         = "Assets/Particles/tire_smoke.dds";
 constexpr const char* k_tireSkidTexture          = "Assets/Particles/tire_skid.dds";
 
-AssetHandle<Texture2D> LoadTextureByPath(AssetManager& assets, ID3D11Device* device, const char* path)
+AssetHandle<Texture2D> LoadTextureByPath(AssetManager& assets, Rhi::Device& device, const char* path)
 {
     const std::string normalized = LevelDependencyPlan::NormalizePath(path);
     if (auto cached = assets.FindTexture(normalized))
@@ -471,12 +472,12 @@ void SceneRuntime::PumpVehicleSpawn()
         while (m_deterministic && op.GetState() != MeshAddState::Idle &&
                op.GetState() != MeshAddState::Complete && op.GetState() != MeshAddState::Failed)
         {
-            op.PumpUploads(m_renderer->GetDevice(), *m_assets);
+            op.PumpUploads(m_renderer->GetRhi(), *m_assets);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         if (op.GetState() == MeshAddState::Idle)
             return true;
-        op.PumpUploads(m_renderer->GetDevice(), *m_assets);
+        op.PumpUploads(m_renderer->GetRhi(), *m_assets);
         const MeshAddState state = op.GetState();
         if (state == MeshAddState::Failed)
         {
@@ -513,7 +514,7 @@ void SceneRuntime::PumpVehicleSpawn()
             std::lround(width * mirror.desc.size.y / mirror.desc.size.x)));
         // Mipmapped: the image is usually larger than the mirror on screen, and plain
         // bilinear sampling of a minified image makes its edges crawl as the car moves.
-        if (!mirror.image.Init(m_renderer->GetDevice(), width, height, DXGI_FORMAT_R16G16B16A16_FLOAT,
+        if (!mirror.image.Init(m_renderer->GetRhi(), width, height, DXGI_FORMAT_R16G16B16A16_FLOAT,
                                /*withDepth=*/true, /*depthReadable=*/false, /*generateMips=*/true))
             SE_LOG_WARN("Vehicle %s: mirror '%s' has no image target; it stays a plain surface",
                         pending.desc.name.c_str(), mirror.desc.name.c_str());
@@ -572,17 +573,17 @@ void SceneRuntime::PumpVehicleSpawn()
     }
     if (m_renderer && m_shaders && m_assets)
     {
-        const AssetHandle<Texture2D> smokeTex = LoadTextureByPath(*m_assets, m_renderer->GetDevice(), k_tireSmokeTexture);
+        const AssetHandle<Texture2D> smokeTex = LoadTextureByPath(*m_assets, m_renderer->GetRhi(), k_tireSmokeTexture);
         for (int w = 0; w < VehicleDesc::WheelCount; ++w)
         {
             auto ps = std::make_unique<ParticleSystem>();
             ConfigureTireSmokeEmitter(*ps, smokeTex);
-            if (ps->Init(m_renderer->GetDevice(), *m_shaders))
+            if (ps->Init(m_renderer->GetRhi(), *m_shaders))
                 instance->tireSmoke[w] = std::move(ps);
         }
         if (tireMarks.GetSegmentCount() == 0 && vehicles.empty())
-            tireMarks.Init(m_renderer->GetDevice(),
-                           LoadTextureByPath(*m_assets, m_renderer->GetDevice(), k_tireSkidTexture));
+            tireMarks.Init(m_renderer->GetRhi(),
+                           LoadTextureByPath(*m_assets, m_renderer->GetRhi(), k_tireSkidTexture));
     }
     SE_LOG_INFO("Vehicle spawned: %s", pending.desc.name.c_str());
     vehicles.push_back(std::move(instance));

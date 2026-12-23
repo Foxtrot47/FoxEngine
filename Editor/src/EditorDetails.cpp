@@ -1,4 +1,5 @@
 #include "EditorDetails.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "EditorEntityOps.h"
 #include "EditorIcons.h"
 #include "EditorOutliner.h"
@@ -454,7 +455,7 @@ bool DrawActorPartDetails(SE::SceneRuntime& scene, int index, int partIndex, Scr
 }
 
 void DrawSelectionDetails(SE::SceneRuntime& scene, const Selection& sel,
-                          SE::AssetManager& assets, ID3D11Device* device,
+                          SE::AssetManager& assets, SE::Rhi::Device& device,
                           SE::ShaderLibrary& shaders)
 {
     switch (sel.kind)
@@ -488,7 +489,7 @@ void ApplyPendingActorRebuild(SE::SceneRuntime& scene)
 } // namespace
 
 void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                      SE::AssetManager& assets, ID3D11Device* device,
+                      SE::AssetManager& assets, SE::Rhi::Device& device,
                       SE::ShaderLibrary& shaders, ScriptCatalog& scripts, bool playing)
 {
     ImGui::Begin("Details");

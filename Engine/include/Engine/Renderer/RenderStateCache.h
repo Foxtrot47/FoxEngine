@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <vector>
@@ -11,7 +12,7 @@ namespace SE {
 class RenderStateCache
 {
 public:
-    void Init(ID3D11Device* device);
+    void Init(Rhi::Device& device);
     void Clear();
 
     ID3D11RasterizerState*   GetRasterizerState(const D3D11_RASTERIZER_DESC& desc);

@@ -1,12 +1,14 @@
 #include "Engine/Renderer/MotionBlur.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include <algorithm>
 
 namespace SE {
 
-bool MotionBlur::Init(ID3D11Device* device, ShaderLibrary& shaders,
+bool MotionBlur::Init(Rhi::Device& device, ShaderLibrary& shaders,
                       uint32_t width, uint32_t height)
 {
+    m_device = &device;
     m_tileMaxPerm     = shaders.Get("Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "0" }});
     m_neighborMaxPerm = shaders.Get("Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "1" }});
     m_gatherPerm      = shaders.Get("Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "2" }});
@@ -26,7 +28,7 @@ bool MotionBlur::Init(ID3D11Device* device, ShaderLibrary& shaders,
     sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD   = D3D11_FLOAT32_MAX;
-    HRESULT hr = device->CreateSamplerState(&sd, m_linearSampler.GetAddressOf());
+    HRESULT hr = D3D11(device)->CreateSamplerState(&sd, m_linearSampler.GetAddressOf());
     if (FAILED(hr))
     {
         SE_LOG_ERROR("MotionBlur: CreateSamplerState failed (0x%08X)", hr);
@@ -39,7 +41,7 @@ bool MotionBlur::Init(ID3D11Device* device, ShaderLibrary& shaders,
     return true;
 }
 
-void MotionBlur::Resize(ID3D11Device* device, uint32_t width, uint32_t height)
+void MotionBlur::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
     shutdownRTs();
     initRTs(device, width, height);
@@ -71,11 +73,7 @@ void MotionBlur::Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneHDR,
 
     if (m_blurRT.GetWidth() != w || m_blurRT.GetHeight() != h)
     {
-        ComPtr<ID3D11Device> device;
-        ctx->GetDevice(device.GetAddressOf());
-        if (!device)
-            return;
-        Resize(device.Get(), w, h);
+        Resize(*m_device, w, h);
     }
 
     MotionBlurCB cb = {};
@@ -141,7 +139,7 @@ void MotionBlur::Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneHDR,
     ctx->CopyResource(sceneHDR.GetTexture(), m_blurRT.GetTexture());
 }
 
-void MotionBlur::initRTs(ID3D11Device* device, uint32_t w, uint32_t h)
+void MotionBlur::initRTs(Rhi::Device& device, uint32_t w, uint32_t h)
 {
     const uint32_t safeW = (std::max)(1u, w);
     const uint32_t safeH = (std::max)(1u, h);

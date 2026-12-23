@@ -1,10 +1,11 @@
 #include "Engine/Renderer/VertexBuffer.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include <cstring>
 
 namespace SE {
 
-bool VertexBuffer::Create(ID3D11Device* device, const void* data,
+bool VertexBuffer::Create(Rhi::Device& device, const void* data,
                            uint32_t byteSize, uint32_t stride)
 {
     m_stride = stride;
@@ -17,7 +18,7 @@ bool VertexBuffer::Create(ID3D11Device* device, const void* data,
     D3D11_SUBRESOURCE_DATA init = {};
     init.pSysMem = data;
 
-    HRESULT hr = device->CreateBuffer(&bd, &init, &m_buffer);
+    HRESULT hr = D3D11(device)->CreateBuffer(&bd, &init, &m_buffer);
     if (FAILED(hr))
     {
         SE_LOG_ERROR("VertexBuffer::Create failed: 0x%08X", hr);
@@ -26,7 +27,7 @@ bool VertexBuffer::Create(ID3D11Device* device, const void* data,
     return true;
 }
 
-bool VertexBuffer::CreateDynamic(ID3D11Device* device, uint32_t byteSize, uint32_t stride)
+bool VertexBuffer::CreateDynamic(Rhi::Device& device, uint32_t byteSize, uint32_t stride)
 {
     m_stride = stride;
 
@@ -36,7 +37,7 @@ bool VertexBuffer::CreateDynamic(ID3D11Device* device, uint32_t byteSize, uint32
     bd.BindFlags         = D3D11_BIND_VERTEX_BUFFER;
     bd.CPUAccessFlags    = D3D11_CPU_ACCESS_WRITE;
 
-    HRESULT hr = device->CreateBuffer(&bd, nullptr, &m_buffer);
+    HRESULT hr = D3D11(device)->CreateBuffer(&bd, nullptr, &m_buffer);
     if (FAILED(hr))
     {
         SE_LOG_ERROR("VertexBuffer::CreateDynamic failed: 0x%08X", hr);

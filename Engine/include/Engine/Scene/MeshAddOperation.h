@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <atomic>
 #include <memory>
@@ -34,7 +35,7 @@ public:
     MeshAddOperation& operator=(const MeshAddOperation&) = delete;
 
     bool Start(const std::string& path, AssetCacheSnapshot cache);
-    void PumpUploads(ID3D11Device* device, AssetManager& assets);
+    void PumpUploads(Rhi::Device& device, AssetManager& assets);
     MeshAddState GetState() const;
     std::string GetError() const;
     std::string GetPath() const;

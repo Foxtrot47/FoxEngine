@@ -1,4 +1,5 @@
 #include "Engine/Renderer/GTAO.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/HResult.h"
 #include <algorithm>
 #include <cmath>
@@ -19,7 +20,7 @@ const ShaderPermutation* GetPass(ShaderLibrary& shaders, const char* pass)
 
 } // namespace
 
-bool GTAO::Init(ID3D11Device* device, ShaderLibrary& shaders,
+bool GTAO::Init(Rhi::Device& device, ShaderLibrary& shaders,
                 uint32_t width, uint32_t height)
 {
     m_linearizePerm  = GetPass(shaders, "0");
@@ -42,7 +43,7 @@ bool GTAO::Init(ID3D11Device* device, ShaderLibrary& shaders,
     sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD   = D3D11_FLOAT32_MAX;
-    SE_HR(device->CreateSamplerState(&sd, m_pointSampler.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateSamplerState(&sd, m_pointSampler.GetAddressOf()));
 
     // Multiply blend: Final = DestColor * SrcColor. Reading and writing hdrRT in one pass
     // would be an SRV/RTV hazard, so the AO is composited by the blender.
@@ -55,13 +56,13 @@ bool GTAO::Init(ID3D11Device* device, ShaderLibrary& shaders,
     bd.RenderTarget[0].DestBlendAlpha        = D3D11_BLEND_ONE;
     bd.RenderTarget[0].BlendOpAlpha          = D3D11_BLEND_OP_ADD;
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    SE_HR(device->CreateBlendState(&bd, m_multiplyBlend.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateBlendState(&bd, m_multiplyBlend.GetAddressOf()));
 
     SE_LOG_INFO("GTAO initialised — %ux%u", width, height);
     return true;
 }
 
-bool GTAO::CreateTargets(ID3D11Device* device, uint32_t width, uint32_t height)
+bool GTAO::CreateTargets(Rhi::Device& device, uint32_t width, uint32_t height)
 {
     m_width  = width;
     m_height = height;
@@ -81,7 +82,7 @@ bool GTAO::CreateTargets(ID3D11Device* device, uint32_t width, uint32_t height)
     td.SampleDesc.Count = 1;
     td.Usage            = D3D11_USAGE_DEFAULT;
     td.BindFlags        = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    HRESULT hr = device->CreateTexture2D(&td, nullptr, m_viewZ.GetAddressOf());
+    HRESULT hr = D3D11(device)->CreateTexture2D(&td, nullptr, m_viewZ.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("GTAO: view-Z texture failed (0x%08X)", hr); return false; }
 
     D3D11_SHADER_RESOURCE_VIEW_DESC sv = {};
@@ -89,19 +90,19 @@ bool GTAO::CreateTargets(ID3D11Device* device, uint32_t width, uint32_t height)
     sv.ViewDimension             = D3D11_SRV_DIMENSION_TEXTURE2D;
     sv.Texture2D.MostDetailedMip = 0;
     sv.Texture2D.MipLevels       = mips;
-    SE_HR(device->CreateShaderResourceView(m_viewZ.Get(), &sv, m_viewZAll.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateShaderResourceView(m_viewZ.Get(), &sv, m_viewZAll.GetAddressOf()));
 
     for (uint32_t i = 0; i < mips; ++i)
     {
         sv.Texture2D.MostDetailedMip = i;
         sv.Texture2D.MipLevels       = 1;
-        SE_HR(device->CreateShaderResourceView(m_viewZ.Get(), &sv, m_viewZMipSRV[i].GetAddressOf()));
+        SE_HR(D3D11(device)->CreateShaderResourceView(m_viewZ.Get(), &sv, m_viewZMipSRV[i].GetAddressOf()));
 
         D3D11_RENDER_TARGET_VIEW_DESC rv = {};
         rv.Format             = td.Format;
         rv.ViewDimension      = D3D11_RTV_DIMENSION_TEXTURE2D;
         rv.Texture2D.MipSlice = i;
-        SE_HR(device->CreateRenderTargetView(m_viewZ.Get(), &rv, m_viewZMipRTV[i].GetAddressOf()));
+        SE_HR(D3D11(device)->CreateRenderTargetView(m_viewZ.Get(), &rv, m_viewZMipRTV[i].GetAddressOf()));
     }
 
     // Float: the raw estimate is linear and may exceed 1 until it has been accumulated.
@@ -126,7 +127,7 @@ void GTAO::ReleaseTargets()
     m_history[1].Shutdown();
 }
 
-void GTAO::Resize(ID3D11Device* device, uint32_t width, uint32_t height)
+void GTAO::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
     ReleaseTargets();
     CreateTargets(device, width, height);

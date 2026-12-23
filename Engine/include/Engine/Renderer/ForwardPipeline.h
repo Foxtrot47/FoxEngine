@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -102,7 +103,7 @@ public:
         float     emissiveExposureWeight = ToneMap::k_defaultEmissiveExposureWeight;
     };
 
-    bool Init(ID3D11Device* device, AssetManager& assets, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, AssetManager& assets, ShaderLibrary& shaders);
 
     // Bind shaders + shared pipeline state; cache view/proj for this frame.
     // Also binds a default ForwardShadowCB (b4) with zero point shadow casters.

@@ -1,4 +1,5 @@
 #include "Engine/Scene/SceneRuntime.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include "Engine/Renderer/Renderer.h"
@@ -99,7 +100,7 @@ void SceneRuntime::ReloadDecalTextures(int index)
     if (index < 0 || index >= static_cast<int>(decals.size()))
         return;
     LoadedDecal& decal = decals[index];
-    ID3D11Device* device = m_renderer->GetDevice();
+    Rhi::Device& device = m_renderer->GetRhi();
     decal.albedo = LoadTextureNow(*m_assets, device, decal.def.decal.albedo);
     decal.normal = LoadTextureNow(*m_assets, device, decal.def.decal.normal);
 }
@@ -115,7 +116,7 @@ uint32_t SceneRuntime::SpawnDecal(const RuntimeDecalDesc& desc)
     if (m_nextDecalId == 0)
         m_nextDecalId = 1;
     decal.desc = desc;
-    ID3D11Device* device = m_renderer->GetDevice();
+    Rhi::Device& device = m_renderer->GetRhi();
     decal.albedo = LoadTextureNow(*m_assets, device, desc.decal.albedo);
     decal.normal = LoadTextureNow(*m_assets, device, desc.decal.normal);
     m_runtimeDecals.push_back(std::move(decal));

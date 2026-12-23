@@ -1,9 +1,10 @@
 #include "Engine/Renderer/RenderTarget.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 
 namespace SE {
 
-bool RenderTarget::Init(ID3D11Device* device, uint32_t width, uint32_t height,
+bool RenderTarget::Init(Rhi::Device& device, uint32_t width, uint32_t height,
                          DXGI_FORMAT format, bool withDepth, bool depthReadable,
                          bool generateMips, bool withUAV)
 {
@@ -19,7 +20,7 @@ bool RenderTarget::Init(ID3D11Device* device, uint32_t width, uint32_t height,
     return true;
 }
 
-bool RenderTarget::InitColor(ID3D11Device* device, DXGI_FORMAT format,
+bool RenderTarget::InitColor(Rhi::Device& device, DXGI_FORMAT format,
                              bool generateMips, bool withUAV)
 {
     D3D11_TEXTURE2D_DESC td = {};
@@ -34,18 +35,18 @@ bool RenderTarget::InitColor(ID3D11Device* device, DXGI_FORMAT format,
                           | (withUAV ? D3D11_BIND_UNORDERED_ACCESS : 0u);
     td.MiscFlags        = generateMips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
 
-    HRESULT hr = device->CreateTexture2D(&td, nullptr, m_tex.GetAddressOf());
+    HRESULT hr = D3D11(device)->CreateTexture2D(&td, nullptr, m_tex.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("RenderTarget: CreateTexture2D failed (0x%08X)", hr); return false; }
 
-    hr = device->CreateRenderTargetView(m_tex.Get(), nullptr, m_rtv.GetAddressOf());
+    hr = D3D11(device)->CreateRenderTargetView(m_tex.Get(), nullptr, m_rtv.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("RenderTarget: CreateRTV failed (0x%08X)", hr); return false; }
 
-    hr = device->CreateShaderResourceView(m_tex.Get(), nullptr, m_srv.GetAddressOf());
+    hr = D3D11(device)->CreateShaderResourceView(m_tex.Get(), nullptr, m_srv.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("RenderTarget: CreateSRV failed (0x%08X)", hr); return false; }
     return true;
 }
 
-bool RenderTarget::InitDepth(ID3D11Device* device, bool depthReadable)
+bool RenderTarget::InitDepth(Rhi::Device& device, bool depthReadable)
 {
     D3D11_TEXTURE2D_DESC dd = {};
     dd.Width            = m_width;
@@ -67,25 +68,25 @@ bool RenderTarget::InitDepth(ID3D11Device* device, bool depthReadable)
         dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
     }
 
-    HRESULT hr = device->CreateTexture2D(&dd, nullptr, m_depthTex.GetAddressOf());
+    HRESULT hr = D3D11(device)->CreateTexture2D(&dd, nullptr, m_depthTex.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("RenderTarget: depth CreateTexture2D failed (0x%08X)", hr); return false; }
 
     D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
     dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
     dsvDesc.Format        = depthReadable ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_D24_UNORM_S8_UINT;
-    hr = device->CreateDepthStencilView(m_depthTex.Get(), &dsvDesc, m_dsv.GetAddressOf());
+    hr = D3D11(device)->CreateDepthStencilView(m_depthTex.Get(), &dsvDesc, m_dsv.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("RenderTarget: CreateDSV failed (0x%08X)", hr); return false; }
 
     return !depthReadable || InitReadableDepthViews(device, dsvDesc);
 }
 
-bool RenderTarget::InitReadableDepthViews(ID3D11Device* device,
+bool RenderTarget::InitReadableDepthViews(Rhi::Device& device,
                                           const D3D11_DEPTH_STENCIL_VIEW_DESC& dsvDesc)
 {
     // Create a read-only DSV so depth can be bound as SRV simultaneously
     D3D11_DEPTH_STENCIL_VIEW_DESC roDesc = dsvDesc;
     roDesc.Flags = D3D11_DSV_READ_ONLY_DEPTH;
-    HRESULT hr = device->CreateDepthStencilView(m_depthTex.Get(), &roDesc, m_dsvReadOnly.GetAddressOf());
+    HRESULT hr = D3D11(device)->CreateDepthStencilView(m_depthTex.Get(), &roDesc, m_dsvReadOnly.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("RenderTarget: CreateReadOnlyDSV failed (0x%08X)", hr); return false; }
 
     D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
@@ -93,7 +94,7 @@ bool RenderTarget::InitReadableDepthViews(ID3D11Device* device,
     srvDesc.ViewDimension             = D3D11_SRV_DIMENSION_TEXTURE2D;
     srvDesc.Texture2D.MipLevels       = 1;
     srvDesc.Texture2D.MostDetailedMip = 0;
-    hr = device->CreateShaderResourceView(m_depthTex.Get(), &srvDesc, m_depthSrv.GetAddressOf());
+    hr = D3D11(device)->CreateShaderResourceView(m_depthTex.Get(), &srvDesc, m_depthSrv.GetAddressOf());
     if (FAILED(hr)) { SE_LOG_ERROR("RenderTarget: depth CreateSRV failed (0x%08X)", hr); return false; }
     return true;
 }

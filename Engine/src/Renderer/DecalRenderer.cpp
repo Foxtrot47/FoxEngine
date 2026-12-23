@@ -1,4 +1,5 @@
 #include "Engine/Renderer/DecalRenderer.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/HResult.h"
 #include "Engine/Renderer/Frustum.h"
 #include <algorithm>
@@ -10,7 +11,7 @@ namespace SE {
 
 using Microsoft::WRL::ComPtr;
 
-bool DecalRenderer::Init(ID3D11Device* device, ShaderLibrary& shaders)
+bool DecalRenderer::Init(Rhi::Device& device, ShaderLibrary& shaders)
 {
     m_blit = shaders.Get("Engine/Shaders/DecalBlit.hlsl");
     if (!m_blit)
@@ -25,7 +26,7 @@ bool DecalRenderer::Init(ID3D11Device* device, ShaderLibrary& shaders)
     return EnsureDataBuffer(device);
 }
 
-bool DecalRenderer::EnsureDataBuffer(ID3D11Device* device)
+bool DecalRenderer::EnsureDataBuffer(Rhi::Device& device)
 {
     D3D11_BUFFER_DESC bd = {};
     bd.ByteWidth           = k_maxVisible * static_cast<uint32_t>(sizeof(DecalGPU));
@@ -34,7 +35,7 @@ bool DecalRenderer::EnsureDataBuffer(ID3D11Device* device)
     bd.CPUAccessFlags      = D3D11_CPU_ACCESS_WRITE;
     bd.MiscFlags           = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
     bd.StructureByteStride = sizeof(DecalGPU);
-    if (FAILED(device->CreateBuffer(&bd, nullptr, m_dataBuffer.GetAddressOf())))
+    if (FAILED(D3D11(device)->CreateBuffer(&bd, nullptr, m_dataBuffer.GetAddressOf())))
     {
         SE_LOG_ERROR("DecalRenderer: decal buffer creation failed");
         return false;
@@ -43,7 +44,7 @@ bool DecalRenderer::EnsureDataBuffer(ID3D11Device* device)
     sd.Format             = DXGI_FORMAT_UNKNOWN;
     sd.ViewDimension      = D3D11_SRV_DIMENSION_BUFFER;
     sd.Buffer.NumElements = k_maxVisible;
-    SE_HR(device->CreateShaderResourceView(m_dataBuffer.Get(), &sd, m_dataSRV.GetAddressOf()));
+    SE_HR(D3D11(device)->CreateShaderResourceView(m_dataBuffer.Get(), &sd, m_dataSRV.GetAddressOf()));
     return m_dataSRV != nullptr;
 }
 

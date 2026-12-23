@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <d3d11.h>
 #include <DirectXMath.h>
@@ -30,8 +31,8 @@ public:
     // so the visible sky and the lighting it produces always match.
     using Params = EnvironmentParams;
 
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders);
-    bool Build(ID3D11Device* device, ID3D11DeviceContext* ctx,
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
+    bool Build(Rhi::Device& device, ID3D11DeviceContext* ctx,
                ID3D11ShaderResourceView* panorama, const Params& params = {});
     void Clear();
 
@@ -82,16 +83,16 @@ private:
     static_assert(sizeof(FilterCB) == 32, "FilterCB must match EnvironmentFilter.hlsl");
 
     static FilterCB MakeCB(const Params& params, float sourceMips);
-    bool CreateFilteredTarget(ID3D11Device* device, uint32_t width, uint32_t height,
+    bool CreateFilteredTarget(Rhi::Device& device, uint32_t width, uint32_t height,
                               uint32_t mipLevels,
                               Microsoft::WRL::ComPtr<ID3D11Texture2D>& texture,
                               Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& srv,
                               std::vector<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>>& rtvs);
-    bool CreateBRDFLut(ID3D11Device* device);
+    bool CreateBRDFLut(Rhi::Device& device);
     void DrawFilter(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
                     uint32_t width, uint32_t height,
                     ID3D11ShaderResourceView* source, const FilterCB& data);
-    void QueueAverageReadback(ID3D11Device* device, ID3D11DeviceContext* ctx);
+    void QueueAverageReadback(Rhi::Device& device, ID3D11DeviceContext* ctx);
 
     const ShaderPermutation* m_filterPerm = nullptr;
     FullscreenQuad m_quad;

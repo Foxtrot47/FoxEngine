@@ -1,4 +1,5 @@
 #include "Engine/Renderer/SamplerState.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 
 namespace SE {
@@ -27,7 +28,7 @@ static D3D11_TEXTURE_ADDRESS_MODE ToD3D(AddressMode a)
     }
 }
 
-bool SamplerState::Create(ID3D11Device* device, const SamplerDesc& desc)
+bool SamplerState::Create(Rhi::Device& device, const SamplerDesc& desc)
 {
     D3D11_SAMPLER_DESC sd = {};
     sd.Filter        = ToD3D(desc.filter);
@@ -39,7 +40,7 @@ bool SamplerState::Create(ID3D11Device* device, const SamplerDesc& desc)
     sd.MinLOD        = 0.0f;
     sd.MaxLOD        = D3D11_FLOAT32_MAX;
 
-    HRESULT hr = device->CreateSamplerState(&sd, &m_sampler);
+    HRESULT hr = D3D11(device)->CreateSamplerState(&sd, &m_sampler);
     if (FAILED(hr))
     {
         SE_LOG_ERROR("SamplerState::Create failed: 0x%08X", hr);

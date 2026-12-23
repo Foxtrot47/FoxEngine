@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <string>
 #include <vector>
@@ -22,6 +23,6 @@ std::vector<ForwardPipeline::SubMat> BuildSubMeshMaterials(AssetManager& assets,
 
 // Texture from the asset cache; decoded and uploaded now (and cached) when
 // missing. Null for an empty path or a file that cannot be decoded (logged).
-AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, ID3D11Device* device, const std::string& path);
+AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, Rhi::Device& device, const std::string& path);
 
 } // namespace SE

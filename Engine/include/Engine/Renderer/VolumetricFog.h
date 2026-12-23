@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <wrl/client.h>
@@ -19,9 +20,9 @@ namespace SE {
 class VolumetricFog
 {
 public:
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders,
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders,
               uint32_t width, uint32_t height);
-    void Resize(ID3D11Device* device, uint32_t width, uint32_t height);
+    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
     void Shutdown();
 
     // Ray-marches fog and composites it into hdrRT.

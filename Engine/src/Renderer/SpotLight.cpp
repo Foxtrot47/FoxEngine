@@ -1,4 +1,5 @@
 #include "Engine/Renderer/SpotLight.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include <algorithm>
 #include <cmath>
 
@@ -6,7 +7,7 @@ using namespace DirectX;
 
 namespace SE {
 
-bool SpotLight::Init(ID3D11Device* device)
+bool SpotLight::Init(Rhi::Device& device)
 {
     return m_lightCB.Create(device);
 }

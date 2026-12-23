@@ -1,4 +1,5 @@
 #include "Engine/Renderer/EnvironmentLighting.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include <DirectXPackedVector.h>
 #include <algorithm>
@@ -6,7 +7,7 @@
 
 namespace SE {
 
-bool EnvironmentLighting::Init(ID3D11Device* device, ShaderLibrary& shaders)
+bool EnvironmentLighting::Init(Rhi::Device& device, ShaderLibrary& shaders)
 {
     m_filterPerm = shaders.Get("Engine/Shaders/EnvironmentFilter.hlsl");
     if (!m_filterPerm || !m_quad.Init(device, shaders) || !m_cb.Create(device))
@@ -18,7 +19,7 @@ bool EnvironmentLighting::Init(ID3D11Device* device, ShaderLibrary& shaders)
     desc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
     desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     desc.MaxLOD = D3D11_FLOAT32_MAX;
-    if (FAILED(device->CreateSamplerState(&desc, &m_sampler)))
+    if (FAILED(D3D11(device)->CreateSamplerState(&desc, &m_sampler)))
         return false;
 
     m_brdfLutReady = false;
@@ -37,7 +38,7 @@ EnvironmentLighting::FilterCB EnvironmentLighting::MakeCB(const Params& params, 
 }
 
 bool EnvironmentLighting::CreateFilteredTarget(
-    ID3D11Device* device, uint32_t width, uint32_t height, uint32_t mipLevels,
+    Rhi::Device& device, uint32_t width, uint32_t height, uint32_t mipLevels,
     Microsoft::WRL::ComPtr<ID3D11Texture2D>& texture,
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& srv,
     std::vector<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>>& rtvs)
@@ -51,14 +52,14 @@ bool EnvironmentLighting::CreateFilteredTarget(
     td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    if (FAILED(device->CreateTexture2D(&td, nullptr, &texture)))
+    if (FAILED(D3D11(device)->CreateTexture2D(&td, nullptr, &texture)))
         return false;
 
     D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
     sd.Format = td.Format;
     sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
     sd.Texture2D.MipLevels = mipLevels;
-    if (FAILED(device->CreateShaderResourceView(texture.Get(), &sd, &srv)))
+    if (FAILED(D3D11(device)->CreateShaderResourceView(texture.Get(), &sd, &srv)))
         return false;
 
     rtvs.resize(mipLevels);
@@ -68,13 +69,13 @@ bool EnvironmentLighting::CreateFilteredTarget(
         rd.Format = td.Format;
         rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
         rd.Texture2D.MipSlice = mip;
-        if (FAILED(device->CreateRenderTargetView(texture.Get(), &rd, &rtvs[mip])))
+        if (FAILED(D3D11(device)->CreateRenderTargetView(texture.Get(), &rd, &rtvs[mip])))
             return false;
     }
     return true;
 }
 
-bool EnvironmentLighting::CreateBRDFLut(ID3D11Device* device)
+bool EnvironmentLighting::CreateBRDFLut(Rhi::Device& device)
 {
     D3D11_TEXTURE2D_DESC td = {};
     td.Width = 128;
@@ -85,9 +86,9 @@ bool EnvironmentLighting::CreateBRDFLut(ID3D11Device* device)
     td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    if (FAILED(device->CreateTexture2D(&td, nullptr, &m_brdfLutTexture)) ||
-        FAILED(device->CreateRenderTargetView(m_brdfLutTexture.Get(), nullptr, &m_brdfLutRTV)) ||
-        FAILED(device->CreateShaderResourceView(m_brdfLutTexture.Get(), nullptr, &m_brdfLutSRV)))
+    if (FAILED(D3D11(device)->CreateTexture2D(&td, nullptr, &m_brdfLutTexture)) ||
+        FAILED(D3D11(device)->CreateRenderTargetView(m_brdfLutTexture.Get(), nullptr, &m_brdfLutRTV)) ||
+        FAILED(D3D11(device)->CreateShaderResourceView(m_brdfLutTexture.Get(), nullptr, &m_brdfLutSRV)))
         return false;
     return true;
 }
@@ -111,7 +112,7 @@ void EnvironmentLighting::DrawFilter(ID3D11DeviceContext* ctx, ID3D11RenderTarge
     ctx->PSSetShaderResources(0, 1, &nullSRV);
 }
 
-void EnvironmentLighting::QueueAverageReadback(ID3D11Device* device, ID3D11DeviceContext* ctx)
+void EnvironmentLighting::QueueAverageReadback(Rhi::Device& device, ID3D11DeviceContext* ctx)
 {
     if (!m_avgStaging[0])
     {
@@ -122,7 +123,7 @@ void EnvironmentLighting::QueueAverageReadback(ID3D11Device* device, ID3D11Devic
         stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         stageDesc.MiscFlags = 0;
         for (auto& staging : m_avgStaging)
-            if (FAILED(device->CreateTexture2D(&stageDesc, nullptr, &staging)))
+            if (FAILED(D3D11(device)->CreateTexture2D(&stageDesc, nullptr, &staging)))
             {
                 for (auto& s : m_avgStaging) s.Reset();
                 return;
@@ -191,10 +192,10 @@ void EnvironmentLighting::PollAverageIrradiance(ID3D11DeviceContext* ctx, bool w
     }
 }
 
-bool EnvironmentLighting::Build(ID3D11Device* device, ID3D11DeviceContext* ctx,
+bool EnvironmentLighting::Build(Rhi::Device& device, ID3D11DeviceContext* ctx,
                                 ID3D11ShaderResourceView* panorama, const Params& params)
 {
-    if (!device || !ctx || !panorama)
+    if (!ctx || !panorama)
     {
         Clear();
         return false;

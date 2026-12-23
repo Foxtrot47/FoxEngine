@@ -1,4 +1,5 @@
 #include "EditorViewportDraw.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 #include "EditorEntityOps.h"
 #include "EditorIcons.h"
@@ -863,7 +864,7 @@ private:
 struct ViewportRenderer::Impl
 {
     bool          ready  = false;
-    ID3D11Device* device = nullptr;
+    SE::Rhi::Device* device = nullptr;
 
     const SE::ShaderPermutation* linePerm    = nullptr;
     const SE::ShaderPermutation* gridPerm    = nullptr;
@@ -906,7 +907,7 @@ struct ViewportRenderer::Impl
         bd.CPUAccessFlags      = D3D11_CPU_ACCESS_WRITE;
         bd.MiscFlags           = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
         bd.StructureByteStride = sizeof(GpuLine);
-        if (FAILED(device->CreateBuffer(&bd, nullptr, lineBuffer.GetAddressOf())))
+        if (FAILED(SE::D3D11(*device)->CreateBuffer(&bd, nullptr, lineBuffer.GetAddressOf())))
         {
             SE_LOG_ERROR("ViewportRenderer: line buffer creation failed (%zu lines)", capacity);
             return false;
@@ -916,7 +917,7 @@ struct ViewportRenderer::Impl
         sd.ViewDimension       = D3D11_SRV_DIMENSION_BUFFER;
         sd.Buffer.FirstElement = 0;
         sd.Buffer.NumElements  = static_cast<UINT>(capacity);
-        if (FAILED(device->CreateShaderResourceView(lineBuffer.Get(), &sd, lineSRV.GetAddressOf())))
+        if (FAILED(SE::D3D11(*device)->CreateShaderResourceView(lineBuffer.Get(), &sd, lineSRV.GetAddressOf())))
         {
             SE_LOG_ERROR("ViewportRenderer: line buffer SRV creation failed");
             lineBuffer.Reset();
@@ -931,7 +932,7 @@ struct ViewportRenderer::Impl
         if (mask.GetRTV() && mask.GetWidth() == width && mask.GetHeight() == height)
             return true;
         mask.Shutdown();
-        if (mask.Init(device, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, /*withDepth=*/true))
+        if (mask.Init(*device, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, /*withDepth=*/true))
             return true;
         mask.Shutdown();
         return false;
@@ -974,11 +975,11 @@ struct ViewportRenderer::Impl
 ViewportRenderer::ViewportRenderer() : m_impl(std::make_unique<Impl>()) {}
 ViewportRenderer::~ViewportRenderer() = default;
 
-bool ViewportRenderer::Init(ID3D11Device* device, SE::ShaderLibrary& shaders)
+bool ViewportRenderer::Init(SE::Rhi::Device& device, SE::ShaderLibrary& shaders)
 {
     Impl& m = *m_impl;
     m.ready  = false;
-    m.device = device;
+    m.device = &device;
     m.linePerm    = shaders.Get("Engine/Shaders/EditorLines.hlsl");
     m.gridPerm    = shaders.Get("Engine/Shaders/EditorGrid.hlsl");
     m.maskPerm    = shaders.Get("Engine/Shaders/EditorOutlineMask.hlsl");
@@ -992,7 +993,7 @@ bool ViewportRenderer::Init(ID3D11Device* device, SE::ShaderLibrary& shaders)
     const D3D11_INPUT_ELEMENT_DESC layout[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
     };
-    bool ok = SUCCEEDED(device->CreateInputLayout(layout, 1, m.maskPerm->vsBlob->GetBufferPointer(),
+    bool ok = SUCCEEDED(SE::D3D11(device)->CreateInputLayout(layout, 1, m.maskPerm->vsBlob->GetBufferPointer(),
                                                   m.maskPerm->vsBlob->GetBufferSize(),
                                                   m.maskLayout.GetAddressOf()));
 
@@ -1000,17 +1001,17 @@ bool ViewportRenderer::Init(ID3D11Device* device, SE::ShaderLibrary& shaders)
     rd.FillMode        = D3D11_FILL_SOLID;
     rd.CullMode        = D3D11_CULL_NONE;
     rd.DepthClipEnable = TRUE;
-    ok = ok && SUCCEEDED(device->CreateRasterizerState(&rd, m.rasterNoCull.GetAddressOf()));
+    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateRasterizerState(&rd, m.rasterNoCull.GetAddressOf()));
 
     D3D11_DEPTH_STENCIL_DESC dd = {};
     dd.DepthEnable    = FALSE;
     dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     dd.DepthFunc      = D3D11_COMPARISON_ALWAYS;
-    ok = ok && SUCCEEDED(device->CreateDepthStencilState(&dd, m.depthOff.GetAddressOf()));
+    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateDepthStencilState(&dd, m.depthOff.GetAddressOf()));
     dd.DepthEnable    = TRUE;
     dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
     dd.DepthFunc      = D3D11_COMPARISON_LESS;
-    ok = ok && SUCCEEDED(device->CreateDepthStencilState(&dd, m.depthMask.GetAddressOf()));
+    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateDepthStencilState(&dd, m.depthMask.GetAddressOf()));
 
     // Colour only: the viewport image's alpha stays opaque for ImGui::Image.
     D3D11_BLEND_DESC bd = {};
@@ -1024,7 +1025,7 @@ bool ViewportRenderer::Init(ID3D11Device* device, SE::ShaderLibrary& shaders)
     rt.BlendOpAlpha          = D3D11_BLEND_OP_ADD;
     rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN |
                                D3D11_COLOR_WRITE_ENABLE_BLUE;
-    ok = ok && SUCCEEDED(device->CreateBlendState(&bd, m.blendAlpha.GetAddressOf()));
+    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateBlendState(&bd, m.blendAlpha.GetAddressOf()));
     rt = {};
     rt.BlendEnable           = FALSE;
     rt.SrcBlend              = D3D11_BLEND_ONE;
@@ -1034,7 +1035,7 @@ bool ViewportRenderer::Init(ID3D11Device* device, SE::ShaderLibrary& shaders)
     rt.DestBlendAlpha        = D3D11_BLEND_ZERO;
     rt.BlendOpAlpha          = D3D11_BLEND_OP_ADD;
     rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    ok = ok && SUCCEEDED(device->CreateBlendState(&bd, m.blendOpaque.GetAddressOf()));
+    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateBlendState(&bd, m.blendOpaque.GetAddressOf()));
 
     D3D11_SAMPLER_DESC sd = {};
     sd.Filter         = D3D11_FILTER_MIN_MAG_MIP_POINT;
@@ -1043,7 +1044,7 @@ bool ViewportRenderer::Init(ID3D11Device* device, SE::ShaderLibrary& shaders)
     sd.AddressW       = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
     sd.MaxLOD         = D3D11_FLOAT32_MAX;
-    ok = ok && SUCCEEDED(device->CreateSamplerState(&sd, m.pointClamp.GetAddressOf()));
+    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateSamplerState(&sd, m.pointClamp.GetAddressOf()));
 
     ok = ok && m.viewCB.Create(device) && m.maskCB.Create(device);
     if (!ok)

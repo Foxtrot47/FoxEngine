@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <filesystem>
 #include <string>
@@ -36,7 +37,7 @@ public:
     // mode) blocks adding meshes to the scene. Tiles are drag sources of
     // k_assetPayload.
     void Draw(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-              SE::AssetManager& assets, ID3D11Device* device, ID3D11DeviceContext* ctx,
+              SE::AssetManager& assets, SE::Rhi::Device& device, ID3D11DeviceContext* ctx,
               const DirectX::XMFLOAT3& spawnPos, bool readOnly);
 
     // Viewport drop of a dragged asset tile at a world position: meshes are
@@ -45,7 +46,7 @@ public:
     // request. Returns false for asset kinds that cannot be placed.
     bool PlaceAsset(const std::string& path, const DirectX::XMFLOAT3& position,
                     SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                    SE::AssetManager& assets, ID3D11Device* device, SE::ShaderLibrary& shaders);
+                    SE::AssetManager& assets, SE::Rhi::Device& device, SE::ShaderLibrary& shaders);
 
     // Scene path the user asked to open since the last call, or empty.
     std::string TakeSceneOpenRequest() { return std::exchange(m_sceneOpenRequest, {}); }
@@ -73,12 +74,12 @@ private:
                              SE::AssetManager& assets, bool canModify);
     void DrawDragSource(const Entry& entry);
     void PumpMeshAdd(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                     SE::AssetManager& assets, ID3D11Device* device,
+                     SE::AssetManager& assets, SE::Rhi::Device& device,
                      const DirectX::XMFLOAT3& spawnPos);
     // Adds an emitter configured from the preset at position, selected and undoable.
     bool AddPresetEmitter(const std::string& path, const DirectX::XMFLOAT3& position,
                           SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                          SE::AssetManager& assets, ID3D11Device* device,
+                          SE::AssetManager& assets, SE::Rhi::Device& device,
                           SE::ShaderLibrary& shaders);
     void DrawStatusLine();
     void NavigateTo(const std::string& dir);

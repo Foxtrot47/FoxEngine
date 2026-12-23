@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdint>
@@ -34,7 +35,7 @@ struct SamplerDesc
 class SamplerState
 {
 public:
-    bool Create(ID3D11Device* device, const SamplerDesc& desc = {});
+    bool Create(Rhi::Device& device, const SamplerDesc& desc = {});
 
     void BindPS(ID3D11DeviceContext* ctx, uint32_t slot) const;
     void BindVS(ID3D11DeviceContext* ctx, uint32_t slot) const;

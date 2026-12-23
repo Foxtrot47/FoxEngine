@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -29,7 +30,7 @@ public:
     // Returns the thumbnail SRV, or nullptr while it loads or when decoding
     // failed. The first call for a path queues it on the worker thread.
     ID3D11ShaderResourceView* Get(const std::string& path);
-    void Update(ID3D11Device* device, ID3D11DeviceContext* ctx);
+    void Update(SE::Rhi::Device& device, ID3D11DeviceContext* ctx);
 
 private:
     struct CpuThumb

@@ -1,9 +1,10 @@
 #include "Engine/Renderer/FXAA.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 
 namespace SE {
 
-bool FXAA::Init(ID3D11Device* device, ShaderLibrary& shaders)
+bool FXAA::Init(Rhi::Device& device, ShaderLibrary& shaders)
 {
     m_perm = shaders.Get("Engine/Shaders/FXAA.hlsl");
     if (!m_perm) { SE_LOG_ERROR("FXAA: failed to load shader"); return false; }

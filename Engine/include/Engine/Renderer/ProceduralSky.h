@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <d3d11.h>
 #include <DirectXMath.h>
@@ -30,7 +31,7 @@ public:
     // Its solid angle (0.26 deg radius): the disc's true luminance is irradiance / this.
     static constexpr float k_moonSolidAngle = 6.4e-5f;
 
-    bool Init(ID3D11Device* device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
 
     // Re-renders the equirectangular HDR sky (rebuilding the multiple-scattering
     // LUT first when turbidity changed) and regenerates its mip chain. Restores the

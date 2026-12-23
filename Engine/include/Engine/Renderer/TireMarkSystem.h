@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/RHI/D3D11Interop.h"
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <cstdint>
@@ -33,7 +34,7 @@ public:
         float             vCoord     = 0.0f;
     };
 
-    bool Init(ID3D11Device* device, AssetHandle<Texture2D> texture);
+    bool Init(Rhi::Device& device, AssetHandle<Texture2D> texture);
     void Clear();
 
     // Advances one wheel's skidmark trail from its latest physics telemetry.

@@ -1,4 +1,5 @@
 #include "Engine/Renderer/FSRUpscaler.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 
 #include <FidelityFX/host/backends/dx11/ffx_dx11.h>
@@ -28,7 +29,7 @@ FfxResource WrapResource(ID3D11Resource* resource, const wchar_t* name,
 
 } // namespace
 
-bool FSRUpscaler::Init(ID3D11Device* device, uint32_t renderWidth, uint32_t renderHeight,
+bool FSRUpscaler::Init(Rhi::Device& device, uint32_t renderWidth, uint32_t renderHeight,
                        uint32_t displayWidth, uint32_t displayHeight)
 {
     Shutdown();
@@ -41,7 +42,7 @@ bool FSRUpscaler::Init(ID3D11Device* device, uint32_t renderWidth, uint32_t rend
     const size_t scratchSize = ffxGetScratchMemorySizeDX11(FFX_FSR3UPSCALER_CONTEXT_COUNT);
     m_scratch.resize(scratchSize);
 
-    FfxErrorCode err = ffxGetInterfaceDX11(&m_backend, ffxGetDeviceDX11_Fsr31(device),
+    FfxErrorCode err = ffxGetInterfaceDX11(&m_backend, ffxGetDeviceDX11_Fsr31(D3D11(device)),
                                            m_scratch.data(), scratchSize,
                                            FFX_FSR3UPSCALER_CONTEXT_COUNT);
     if (err != FFX_OK)
@@ -96,7 +97,7 @@ bool FSRUpscaler::Init(ID3D11Device* device, uint32_t renderWidth, uint32_t rend
     return true;
 }
 
-bool FSRUpscaler::CreateSharedTexture(ID3D11Device* device, const FfxCreateResourceDescription& desc,
+bool FSRUpscaler::CreateSharedTexture(Rhi::Device& device, const FfxCreateResourceDescription& desc,
                                       UINT bindFlags, DXGI_FORMAT format, ComPtr<ID3D11Texture2D>& outTex)
 {
     D3D11_TEXTURE2D_DESC td = {};
@@ -109,7 +110,7 @@ bool FSRUpscaler::CreateSharedTexture(ID3D11Device* device, const FfxCreateResou
     td.Usage            = D3D11_USAGE_DEFAULT;
     td.BindFlags        = bindFlags;
 
-    HRESULT hr = device->CreateTexture2D(&td, nullptr, outTex.ReleaseAndGetAddressOf());
+    HRESULT hr = D3D11(device)->CreateTexture2D(&td, nullptr, outTex.ReleaseAndGetAddressOf());
     if (FAILED(hr))
     {
         SE_LOG_ERROR("FSR: failed to create shared texture (%ux%u)", td.Width, td.Height);

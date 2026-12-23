@@ -1,4 +1,5 @@
 #include "Engine/Renderer/Texture2D.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include <DirectXTex.h>
 #include <cctype>
 #include <cstring>
@@ -55,7 +56,7 @@ const CastableFormat* FindCastableFormat(DXGI_FORMAT format)
     return nullptr;
 }
 
-HRESULT CreateSrv(ID3D11Device* device, ID3D11Texture2D* texture,
+HRESULT CreateSrv(Rhi::Device& device, ID3D11Texture2D* texture,
                   const TextureSourceData& source, DXGI_FORMAT format,
                   ID3D11ShaderResourceView** outView)
 {
@@ -77,7 +78,7 @@ HRESULT CreateSrv(ID3D11Device* device, ID3D11Texture2D* texture,
         sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
         sd.Texture2D.MipLevels = UINT(-1);
     }
-    return device->CreateShaderResourceView(texture, &sd, outView);
+    return D3D11(device)->CreateShaderResourceView(texture, &sd, outView);
 }
 
 } // namespace
@@ -145,9 +146,9 @@ bool Texture2D::Decode(const std::string& path, TextureSourceData& output,
     return CopyScratch(image, output);
 }
 
-bool Texture2D::Upload(ID3D11Device* device, const TextureSourceData& source)
+bool Texture2D::Upload(Rhi::Device& device, const TextureSourceData& source)
 {
-    if (!device || source.subresources.empty()) return false;
+    if (source.subresources.empty()) return false;
     D3D11_TEXTURE2D_DESC desc = {};
     desc.Width = source.width;
     desc.Height = source.height;
@@ -166,7 +167,7 @@ bool Texture2D::Upload(ID3D11Device* device, const TextureSourceData& source)
         initial[i].SysMemPitch = source.subresources[i].rowPitch;
         initial[i].SysMemSlicePitch = source.subresources[i].slicePitch;
     }
-    if (FAILED(device->CreateTexture2D(&desc, initial.data(), &m_texture))) return false;
+    if (FAILED(D3D11(device)->CreateTexture2D(&desc, initial.data(), &m_texture))) return false;
     m_srv.Reset();
     m_srvSrgb.Reset();
     if (castable)
@@ -177,7 +178,7 @@ bool Texture2D::Upload(ID3D11Device* device, const TextureSourceData& source)
     else
     {
         // No sRGB variant (float or two-channel data): both bindings read it as stored.
-        if (FAILED(device->CreateShaderResourceView(m_texture.Get(), nullptr, &m_srv))) return false;
+        if (FAILED(D3D11(device)->CreateShaderResourceView(m_texture.Get(), nullptr, &m_srv))) return false;
         m_srvSrgb = m_srv;
     }
 
@@ -187,7 +188,7 @@ bool Texture2D::Upload(ID3D11Device* device, const TextureSourceData& source)
     return true;
 }
 
-bool Texture2D::CreateFromMemory(ID3D11Device* device, ID3D11DeviceContext* ctx,
+bool Texture2D::CreateFromMemory(Rhi::Device& device, ID3D11DeviceContext* ctx,
                                  const uint8_t* rgba, uint32_t width, uint32_t height)
 {
     return CreateSRV(device, ctx, rgba, width, height);
@@ -203,7 +204,7 @@ void Texture2D::BindPSSrgb(ID3D11DeviceContext* ctx, uint32_t slot) const
     ctx->PSSetShaderResources(slot, 1, m_srvSrgb.GetAddressOf());
 }
 
-bool Texture2D::CreateSRV(ID3D11Device* device, ID3D11DeviceContext* ctx,
+bool Texture2D::CreateSRV(Rhi::Device& device, ID3D11DeviceContext* ctx,
                           const uint8_t* rgba, uint32_t width, uint32_t height)
 {
     m_width = width;
@@ -218,15 +219,15 @@ bool Texture2D::CreateSRV(ID3D11Device* device, ID3D11DeviceContext* ctx,
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
     td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-    if (FAILED(device->CreateTexture2D(&td, nullptr, &m_texture))) return false;
+    if (FAILED(D3D11(device)->CreateTexture2D(&td, nullptr, &m_texture))) return false;
     D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
     sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
     sd.Texture2D.MipLevels = UINT(-1);
-    if (FAILED(device->CreateShaderResourceView(m_texture.Get(), &sd, &m_srv))) return false;
+    if (FAILED(D3D11(device)->CreateShaderResourceView(m_texture.Get(), &sd, &m_srv))) return false;
     sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     m_srvSrgb.Reset();
-    if (FAILED(device->CreateShaderResourceView(m_texture.Get(), &sd, &m_srvSrgb))) return false;
+    if (FAILED(D3D11(device)->CreateShaderResourceView(m_texture.Get(), &sd, &m_srvSrgb))) return false;
 
     ctx->UpdateSubresource(m_texture.Get(), 0, nullptr, rgba, width * 4, 0);
     ctx->GenerateMips(m_srv.Get());

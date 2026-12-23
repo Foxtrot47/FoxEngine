@@ -1,4 +1,5 @@
 #include "EditorPanels.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "EditorIcons.h"
 #include "EditorPropertyGrid.h"
 
@@ -237,7 +238,7 @@ namespace {
 
 void LoadPresetIntoEmitter(SE::SceneRuntime& scene, int i, SE::ParticleSystem& ps,
                            const std::string& presetPath, SE::AssetManager& assets,
-                           ID3D11Device* device, SE::ShaderLibrary& shaders)
+                           SE::Rhi::Device& device, SE::ShaderLibrary& shaders)
 {
     SE::SceneDescriptor::ParticleEmitterDesc preset;
     if (!SE::SceneLoader::LoadParticlePreset(presetPath, preset))
@@ -254,7 +255,7 @@ void LoadPresetIntoEmitter(SE::SceneRuntime& scene, int i, SE::ParticleSystem& p
 }
 
 void DrawEmitterPreset(SE::SceneRuntime& scene, int i, SE::ParticleSystem& ps,
-                       SE::AssetManager& assets, ID3D11Device* device,
+                       SE::AssetManager& assets, SE::Rhi::Device& device,
                        SE::ShaderLibrary& shaders)
 {
     if (!PG::BeginCategory("Preset", { ICON_MD_DESCRIPTION, "Assets/Particles/Presets" }))
@@ -395,7 +396,7 @@ void DrawEmitterConfig(SE::SceneRuntime& scene, int index, SE::ParticleSystem& p
 } // namespace
 
 void DrawEmitterProps(SE::SceneRuntime& scene, int index, SE::AssetManager& assets,
-                      ID3D11Device* device, SE::ShaderLibrary& shaders)
+                      SE::Rhi::Device& device, SE::ShaderLibrary& shaders)
 {
     if (index < 0 || index >= static_cast<int>(scene.particleSystems.size()))
         return;

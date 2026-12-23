@@ -1,4 +1,5 @@
 #include "Engine/Renderer/CascadedShadowMap.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/HResult.h"
 #include <cfloat>
 #include <cmath>
@@ -8,7 +9,7 @@ namespace SE {
 
 using namespace DirectX;
 
-bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t resolution)
+bool CascadedShadowMap::Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t resolution)
 {
     m_resolution = resolution;
 
@@ -27,7 +28,7 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
     td.SampleDesc = { 1, 0 };
     td.Usage      = D3D11_USAGE_DEFAULT;
     td.BindFlags  = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-    SE_HR(device->CreateTexture2D(&td, nullptr, &m_depthTex));
+    SE_HR(D3D11(device)->CreateTexture2D(&td, nullptr, &m_depthTex));
 
     // Per-cascade DSVs (one slice each)
     for (int i = 0; i < CSM_NUM_CASCADES; ++i)
@@ -37,7 +38,7 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
         dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
         dsvDesc.Texture2DArray.FirstArraySlice = (UINT)i;
         dsvDesc.Texture2DArray.ArraySize       = 1;
-        SE_HR(device->CreateDepthStencilView(m_depthTex.Get(), &dsvDesc, &m_dsv[i]));
+        SE_HR(D3D11(device)->CreateDepthStencilView(m_depthTex.Get(), &dsvDesc, &m_dsv[i]));
     }
 
     // SRV: whole array
@@ -47,23 +48,23 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
     srvDesc.Texture2DArray.MipLevels       = 1;
     srvDesc.Texture2DArray.ArraySize       = CSM_NUM_CASCADES;
     srvDesc.Texture2DArray.FirstArraySlice = 0;
-    SE_HR(device->CreateShaderResourceView(m_depthTex.Get(), &srvDesc, &m_srv));
+    SE_HR(D3D11(device)->CreateShaderResourceView(m_depthTex.Get(), &srvDesc, &m_srv));
 
     // Lightweight 512x512 1-slice Texture2DArray for reflection probe captures (0.5 MiB).
     D3D11_TEXTURE2D_DESC ptd = td;
     ptd.Width     = k_probeResolution;
     ptd.Height    = k_probeResolution;
     ptd.ArraySize = 1;
-    SE_HR(device->CreateTexture2D(&ptd, nullptr, &m_probeDepthTex));
+    SE_HR(D3D11(device)->CreateTexture2D(&ptd, nullptr, &m_probeDepthTex));
     D3D11_DEPTH_STENCIL_VIEW_DESC pdsv = {};
     pdsv.Format                         = DXGI_FORMAT_D16_UNORM;
     pdsv.ViewDimension                  = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
     pdsv.Texture2DArray.FirstArraySlice = 0;
     pdsv.Texture2DArray.ArraySize       = 1;
-    SE_HR(device->CreateDepthStencilView(m_probeDepthTex.Get(), &pdsv, &m_probeDSV));
+    SE_HR(D3D11(device)->CreateDepthStencilView(m_probeDepthTex.Get(), &pdsv, &m_probeDSV));
     D3D11_SHADER_RESOURCE_VIEW_DESC psrv = srvDesc;
     psrv.Texture2DArray.ArraySize = 1;
-    SE_HR(device->CreateShaderResourceView(m_probeDepthTex.Get(), &psrv, &m_probeSRV));
+    SE_HR(D3D11(device)->CreateShaderResourceView(m_probeDepthTex.Get(), &psrv, &m_probeSRV));
 
     // PCF comparison sampler
     D3D11_SAMPLER_DESC sd = {};
@@ -72,7 +73,7 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
     sd.BorderColor[0] = sd.BorderColor[1] = sd.BorderColor[2] = sd.BorderColor[3] = 1.0f;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
-    SE_HR(device->CreateSamplerState(&sd, &m_shadowSampler));
+    SE_HR(D3D11(device)->CreateSamplerState(&sd, &m_shadowSampler));
 
     // Rasterizer states: DepthClipEnable=FALSE enables hardware depth pancaking (sunward
     // casters ahead of minZ clamp to z=0 instead of clipping), keeping the ortho Z range tight.
@@ -84,10 +85,10 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
     rsDesc.DepthBiasClamp        = 0.0f;
     rsDesc.SlopeScaledDepthBias  = 1.25f;
     rsDesc.DepthClipEnable       = FALSE;
-    SE_HR(device->CreateRasterizerState(&rsDesc, &m_shadowRS));
+    SE_HR(D3D11(device)->CreateRasterizerState(&rsDesc, &m_shadowRS));
 
     rsDesc.CullMode = D3D11_CULL_NONE;
-    SE_HR(device->CreateRasterizerState(&rsDesc, &m_cutoutRS));
+    SE_HR(D3D11(device)->CreateRasterizerState(&rsDesc, &m_cutoutRS));
 
     if (!m_cb.Create(device))    return false;
     if (!m_csmCB.Create(device)) return false;

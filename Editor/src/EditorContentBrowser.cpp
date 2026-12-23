@@ -1,4 +1,5 @@
 #include "EditorContentBrowser.h"
+#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -421,7 +422,7 @@ bool ContentBrowser::StartMeshAdd(const std::string& path, SE::AssetManager& ass
 // Pumps async import work; a finished mesh is added (at its drop position,
 // else spawnPos), selected and recorded on the undo stack.
 void ContentBrowser::PumpMeshAdd(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                                 SE::AssetManager& assets, ID3D11Device* device,
+                                 SE::AssetManager& assets, SE::Rhi::Device& device,
                                  const DirectX::XMFLOAT3& spawnPos)
 {
     m_meshAdd.PumpUploads(device, assets);
@@ -445,7 +446,7 @@ void ContentBrowser::PumpMeshAdd(SE::SceneRuntime& scene, SelectionSet& sel, Und
 bool ContentBrowser::AddPresetEmitter(const std::string& path, const DirectX::XMFLOAT3& position,
                                       SE::SceneRuntime& scene, SelectionSet& sel,
                                       UndoStack& undo, SE::AssetManager& assets,
-                                      ID3D11Device* device, SE::ShaderLibrary& shaders)
+                                      SE::Rhi::Device& device, SE::ShaderLibrary& shaders)
 {
     SE::SceneDescriptor::ParticleEmitterDesc preset;
     if (!SE::SceneLoader::LoadParticlePreset(path, preset))
@@ -492,7 +493,7 @@ bool ContentBrowser::AddPresetEmitter(const std::string& path, const DirectX::XM
 
 bool ContentBrowser::PlaceAsset(const std::string& path, const DirectX::XMFLOAT3& position,
                                 SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                                SE::AssetManager& assets, ID3D11Device* device,
+                                SE::AssetManager& assets, SE::Rhi::Device& device,
                                 SE::ShaderLibrary& shaders)
 {
     const bool canModify = scene.HasScene() && !scene.IsLoading() && !m_readOnly;
@@ -546,7 +547,7 @@ void ContentBrowser::DrawFilters()
 }
 
 void ContentBrowser::Draw(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                          SE::AssetManager& assets, ID3D11Device* device,
+                          SE::AssetManager& assets, SE::Rhi::Device& device,
                           ID3D11DeviceContext* ctx,
                           const DirectX::XMFLOAT3& spawnPos, bool readOnly)
 {
