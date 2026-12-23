@@ -82,6 +82,7 @@ bool CaptureSession::Load(const std::filesystem::path& spec, const std::filesyst
                 return false;
             }
             scene.simulateFrames = entry.value("simulateFrames", simulateFrames);
+            scene.freeze = entry.value("freeze", true);
             scene.maxFlip = entry.value("maxFlip", maxFlip);
             for (const json& value : entry.at("shots"))
             {
@@ -177,10 +178,15 @@ void CaptureSession::BeforeRender(SE::SceneRuntime& scene)
 
     // Scripts still run (with dt 0) and may write the camera, so place it every frame.
     const Shot& shot = m_scenes[m_scene].shots[m_shot];
-    camera.eye = m_sceneCamera.eye;
-    camera.target = m_sceneCamera.target;
-    camera.up = m_sceneCamera.up;
-    camera.fovDeg = shot.fov.value_or(m_sceneCamera.fovDeg);
+    if (m_scenes[m_scene].freeze)
+    {
+        camera.eye = m_sceneCamera.eye;
+        camera.target = m_sceneCamera.target;
+        camera.up = m_sceneCamera.up;
+        camera.fovDeg = m_sceneCamera.fovDeg;
+    }
+    if (shot.fov)
+        camera.fovDeg = *shot.fov;
     if (shot.eye)
     {
         const float yaw = XMConvertToRadians(shot.yaw);

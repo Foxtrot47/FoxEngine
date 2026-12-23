@@ -1224,7 +1224,7 @@ McpTools::Outcome McpTools::EditorStatus()
                                 { "path", d.path }, { "message", d.message } });
     }
     const SE::ScriptSystem& scripts = *m_access.scripts;
-    // Smoothed GPU ms per render scope, plus the whole Render-to-PostProcess frame.
+    // Smoothed GPU ms per render scope, plus the whole frame.
     json gpuMs = json::object();
     for (const auto& [name, ms] : scene.GetGpuTimings())
         gpuMs[name] = ms;

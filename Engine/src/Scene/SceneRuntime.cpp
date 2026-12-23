@@ -221,22 +221,18 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!m_normalRT.Init(device, width, height, Rhi::Format::RGBA16_Float))
         return false;
 
-    if (!toneMap.Init(device, shaders)) return false;
+    if (!toneMap.Init(device)) return false;
 
     if (!localShadowAtlas.Init(device, shaders, LocalShadowAtlas::k_defaultResolution)) return false;
     if (!contactShadows.Init(device, shaders)) return false;
 
-    if (!bloom.Init(device, shaders, width, height)) return false;
-    if (!m_motionBlur.Init(device, shaders, width, height)) return false;
+    if (!bloom.Init(device, width, height)) return false;
+    if (!m_motionBlur.Init(device, width, height)) return false;
     if (!m_reflectionProbes.Init(device, shaders)) return false;
-    // Order matches GpuScope; timings are optional (a failure only logs).
-    m_gpuProfiler.Init(device, { "shadows", "planar", "mirrors", "probes", "forward",
-                                 "contact_shadows", "ao", "fog",
-                                 "temporal", "motion_blur", "bloom", "tonemap" });
     if (!ssao.Init(device, shaders, width, height)) return false;
     if (!gtao.Init(device, shaders, width, height)) return false;
     if (!volFog.Init(device, shaders, width, height)) return false;
-    if (!fxaa.Init(device, shaders)) return false;
+    if (!fxaa.Init(device)) return false;
 
     // Velocity buffer (UV-space motion vectors) + TAA
     if (!m_velocityRT.Init(device, width, height, Rhi::Format::RG16_Float))
@@ -1586,7 +1582,7 @@ void SceneRuntime::RestartFrameSequence()
 void SceneRuntime::Render(float aspect)
 {
     ID3D11DeviceContext* ctx = m_renderer->GetContext();
-    m_gpuProfiler.BeginFrame(ctx);
+    Rhi::CommandList& commands = m_renderer->GetRhi().Commands();
     m_prevPreExposure = m_preExposure;
     m_preExposure = toneMap.BeginFrame();
 
@@ -1651,7 +1647,7 @@ void SceneRuntime::Render(float aspect)
 
     if (m_probesDirty)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuProbes);
+        Rhi::GpuScope scope(commands, "probes");
         CaptureReflectionProbes(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     }
     m_shadowDrawCalls = 0; // main-view shadow passes only, not probe captures
@@ -1665,7 +1661,7 @@ void SceneRuntime::Render(float aspect)
     const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
     if (litView)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuShadows);
+        Rhi::GpuScope scope(commands, "shadows");
         const bool needSun   = lights.sunEnabled || debugShadow;
         SpotLight activeSpots[SpotLight::k_maxSpotLights];
         const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
@@ -1717,14 +1713,14 @@ void SceneRuntime::Render(float aspect)
     m_planarDrawCalls = 0;
     if (litView)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuPlanar);
+        Rhi::GpuScope scope(commands, "planar");
         RenderPlanarReflection(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     }
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuMirrors);
+        Rhi::GpuScope scope(commands, "mirrors");
         RenderMirrorViews(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     }
-    GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuForward);
+    Rhi::GpuScope scope(commands, "forward");
     RenderForwardPass(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     if (drawDebugHelpers) RenderDebugShapes(ctx);
     if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe) RenderParticles(ctx);
@@ -2652,17 +2648,18 @@ void SceneRuntime::RenderParticles(ID3D11DeviceContext* ctx)
 
 // --- Post-process ------------------------------------------------------------
 
-void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, float frameDt,
-                               const std::function<void()>& bindOutput)
+void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
 {
     ID3D11DeviceContext* ctx = m_renderer->GetContext();
-    m_outputWidth  = outputWidth;
-    m_outputHeight = outputHeight;
+    Rhi::Device& device = m_renderer->GetRhi();
+    Rhi::CommandList& commands = device.Commands();
+    m_outputWidth  = output.texture->Desc().width;
+    m_outputHeight = output.texture->Desc().height;
     volFog.referenceLuminance = (std::max)(lights.lightIntensity, 1e-3f) / XM_PI;
     volFog.preExposure = m_preExposure;
     volFog.envDecode   = 1.0f / environmentLighting.GetStorageScale();
 
-    const uint32_t w = outputWidth, h = outputHeight;
+    const uint32_t w = m_outputWidth, h = m_outputHeight;
 
     // FSR renders the scene at reduced resolution and upscales to the output.
     const float fsrRatio = fsrEnabled && !camera->orthographic ? FsrUpscaleRatio() : 1.0f;
@@ -2686,7 +2683,7 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     // Screen-space contact shadows (near-field grounding along active directional light).
     if (contactShadows.enabled && lights.sunEnabled && litView && !camera->orthographic)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuContactShadows);
+        Rhi::GpuScope scope(commands, "contact_shadows");
         XMFLOAT3 activeDir, activeColor;
         GetActiveDirectionalLight(activeDir, activeColor);
         contactShadows.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_normalRT.GetSRV(),
@@ -2697,7 +2694,7 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     // views omit them rather than applying an incorrect depth interpretation.
     if (aoEnabled && litView && !camera->orthographic)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuAo);
+        Rhi::GpuScope scope(commands, "ao");
         if (aoTechnique == AOTechnique::SSAO)
         {
             ssao.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_normalRT.GetSRV(), m_cachedProj);
@@ -2712,7 +2709,7 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     // Volumetric fog / god rays (in-scatter into hdrRT before bloom picks up shafts)
     if (volFog.enabled && litView && !camera->orthographic)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuFog);
+        Rhi::GpuScope scope(commands, "fog");
         XMFLOAT3 lightDir, lightColor;
         GetActiveDirectionalLight(lightDir, lightColor);
         XMMATRIX cascadeVP[4] = { shadowMap.GetCascadeVP(0),
@@ -2755,12 +2752,12 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     const XMMATRIX prevViewProj = m_prevViewProjNoJitter;
     if (useFsr)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuTemporal);
+        Rhi::GpuScope scope(commands, "temporal");
         DispatchFsr(ctx, frameDt);
     }
     else if (taa.enabled)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuTemporal);
+        Rhi::GpuScope scope(commands, "temporal");
         XMMATRIX invVP = XMMatrixInverse(nullptr, m_viewProjNoJitter);
         taa.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_velocityRT.GetSRV(),
                   invVP, prevViewProj, m_preExposure / m_prevPreExposure);
@@ -2771,45 +2768,57 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     m_sceneColorIsFsr = useFsr;
     RenderTarget& outRT = useFsr ? m_fsrOutputRT : hdrRT;
 
+    // From here on every pass is on the RHI.
+    ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    commands.InvalidateState();
+    hdrRT.AfterNative(commands);
+    m_velocityRT.AfterNative(commands);
+    if (useFsr)
+        m_fsrOutputRT.AfterNative(commands);
+
     if (motionBlur.enabled && litView && !camera->orthographic &&
         frameDt > 0.0f && m_lastUpdateDt > 0.0f)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuMotionBlur);
+        Rhi::GpuScope scope(commands, "motion_blur");
         XMMATRIX invVP = XMMatrixInverse(nullptr, m_viewProjNoJitter);
-        m_motionBlur.Apply(ctx, outRT, m_velocityRT.GetSRV(), hdrRT.GetDepthSRV(),
+        m_motionBlur.Apply(device, outRT, m_velocityRT, hdrRT,
                            motionBlur, invVP, prevViewProj, camera->nearZ, camera->farZ);
     }
 
     // Metered before bloom, so glow around lamps and emissives does not feed exposure.
-    toneMap.MeterExposure(ctx, outRT.GetSRV(), outRT.GetWidth(), outRT.GetHeight(), frameDt,
-                          camera->orthographic ? nullptr : hdrRT.GetDepthSRV(),
-                          hdrRT.GetWidth(), hdrRT.GetHeight(), camera->nearZ, camera->farZ);
+    toneMap.MeterExposure(device, outRT, frameDt, camera->orthographic ? nullptr : &hdrRT,
+                          camera->nearZ, camera->farZ);
 
     if (bloom.enabled && litView)
     {
-        GpuProfiler::Scope scope(m_gpuProfiler, ctx, GpuBloom);
-        bloom.Apply(ctx, outRT);
+        Rhi::GpuScope scope(commands, "bloom");
+        bloom.Apply(device, outRT);
     }
 
-    m_gpuProfiler.Begin(ctx, GpuTonemap);
-    if (fxaa.enabled)
     {
-        // Tone map into intermediate LDR RT, then FXAA into the output
-        float clearBlack[4] = { 0, 0, 0, 1 };
-        m_ldrRT.Begin(ctx, clearBlack);
-        toneMap.Apply(ctx, outRT.GetSRV(), w, h);
-        m_ldrRT.End(ctx);
+        Rhi::GpuScope scope(commands, "tonemap");
+        if (fxaa.enabled)
+        {
+            m_ldrRT.To(commands, Rhi::State::RenderTarget);
+            toneMap.Apply(device, outRT, Rhi::TextureView(m_ldrRT.GetTexture()));
+            fxaa.Apply(device, m_ldrRT, output);
+        }
+        else
+        {
+            toneMap.Apply(device, outRT, output);
+        }
+    }
+    commands.InvalidateState(); // ImGui and the editor's helpers draw natively next
+}
 
-        bindOutput();
-        fxaa.Apply(ctx, m_ldrRT.GetSRV(), w, h);
-    }
-    else
-    {
-        bindOutput();
-        toneMap.Apply(ctx, outRT.GetSRV(), w, h);
-    }
-    m_gpuProfiler.End(ctx, GpuTonemap);
-    m_gpuProfiler.EndFrame(ctx);
+const std::vector<Rhi::Device::ScopeTiming>& SceneRuntime::GetGpuTimings() const
+{
+    return m_renderer->GetRhi().GpuTimings();
+}
+
+float SceneRuntime::GetGpuFrameMs() const
+{
+    return m_renderer->GetRhi().GpuFrameMs();
 }
 
 float SceneRuntime::FsrUpscaleRatio() const

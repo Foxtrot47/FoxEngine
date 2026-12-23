@@ -1,41 +1,24 @@
 #include "Engine/Renderer/MotionBlur.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
+#include "Engine/Renderer/Fullscreen.h"
 #include <algorithm>
 
 namespace SE {
 
-bool MotionBlur::Init(Rhi::Device& device, ShaderLibrary& shaders,
-                      uint32_t width, uint32_t height)
+bool MotionBlur::Init(Rhi::Device& device, uint32_t width, uint32_t height)
 {
-    m_device = &device;
-    m_tileMaxPerm     = shaders.Get("Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "0" }});
-    m_neighborMaxPerm = shaders.Get("Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "1" }});
-    m_gatherPerm      = shaders.Get("Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "2" }});
-
-    if (!m_tileMaxPerm || !m_neighborMaxPerm || !m_gatherPerm)
-    {
-        SE_LOG_ERROR("MotionBlur: failed to compile one or more shader permutations");
+    const char* shader = "Engine/Shaders/MotionBlur.hlsl";
+    m_tileMax     = CreateFullscreenPipeline(device, shader, { { "MB_PASS", "0" } }, Rhi::Format::RG16_Float);
+    m_neighborMax = CreateFullscreenPipeline(device, shader, { { "MB_PASS", "1" } }, Rhi::Format::RG16_Float);
+    m_gather      = CreateFullscreenPipeline(device, shader, { { "MB_PASS", "2" } }, Rhi::Format::RGBA16_Float);
+    m_pointSampler  = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
+                                             Rhi::AddressMode::Clamp });
+    m_linearSampler = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Clamp,
+                                             Rhi::AddressMode::Clamp });
+    if (!m_tileMax || !m_neighborMax || !m_gather || !m_pointSampler || !m_linearSampler)
         return false;
-    }
 
-    if (!m_cb.Create(device))          return false;
-    if (!m_quad.Init(device, shaders)) return false;
-
-    D3D11_SAMPLER_DESC sd = {};
-    sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.MaxLOD   = D3D11_FLOAT32_MAX;
-    HRESULT hr = D3D11(device)->CreateSamplerState(&sd, m_linearSampler.GetAddressOf());
-    if (FAILED(hr))
-    {
-        SE_LOG_ERROR("MotionBlur: CreateSamplerState failed (0x%08X)", hr);
-        return false;
-    }
-
-    initRTs(device, width, height);
+    Resize(device, width, height);
     SE_LOG_INFO("MotionBlur initialised — %ux%u (%ux%u tiles)",
                 width, height, m_tileMaxRT.GetWidth(), m_tileMaxRT.GetHeight());
     return true;
@@ -43,38 +26,27 @@ bool MotionBlur::Init(Rhi::Device& device, ShaderLibrary& shaders,
 
 void MotionBlur::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
-    shutdownRTs();
-    initRTs(device, width, height);
+    const uint32_t w = (std::max)(1u, width);
+    const uint32_t h = (std::max)(1u, height);
+    const uint32_t tileW = (w + k_tileSize - 1u) / k_tileSize;
+    const uint32_t tileH = (h + k_tileSize - 1u) / k_tileSize;
+    m_tileMaxRT.Init(device, tileW, tileH, Rhi::Format::RG16_Float);
+    m_neighborMaxRT.Init(device, tileW, tileH, Rhi::Format::RG16_Float);
+    m_blurRT.Init(device, w, h, Rhi::Format::RGBA16_Float);
 }
 
-void MotionBlur::Shutdown()
-{
-    shutdownRTs();
-    m_quad.Shutdown();
-    m_linearSampler.Reset();
-    m_tileMaxPerm = m_neighborMaxPerm = m_gatherPerm = nullptr;
-}
-
-void MotionBlur::Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneHDR,
-                       ID3D11ShaderResourceView* velocity,
-                       ID3D11ShaderResourceView* depth,
+void MotionBlur::Apply(Rhi::Device& device, RenderTarget& sceneHDR, RenderTarget& velocity, RenderTarget& depth,
                        const MotionBlurParams& params,
                        DirectX::XMMATRIX invViewProj,
                        DirectX::XMMATRIX prevViewProj,
                        float nearZ, float farZ)
 {
-    if (!params.enabled || !velocity || !depth)
+    if (!params.enabled)
         return;
-
     const uint32_t w = sceneHDR.GetWidth();
     const uint32_t h = sceneHDR.GetHeight();
-    if (w == 0 || h == 0)
-        return;
-
     if (m_blurRT.GetWidth() != w || m_blurRT.GetHeight() != h)
-    {
-        Resize(*m_device, w, h);
-    }
+        Resize(device, w, h);
 
     MotionBlurCB cb = {};
     DirectX::XMStoreFloat4x4(&cb.invViewProj,  invViewProj);
@@ -90,83 +62,35 @@ void MotionBlur::Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneHDR,
     cb.nearZ          = (std::max)(nearZ, 1e-4f);
     cb.farZ           = (std::max)(farZ, cb.nearZ + 1e-3f);
     cb.sampleCount    = (std::clamp)(params.samples, 4, 32);
-    m_cb.Update(ctx, cb);
-    m_cb.BindPS(ctx, 0);
 
-    ctx->PSSetSamplers(1, 1, m_linearSampler.GetAddressOf());
-
-    auto unbindSRVs = [&]()
-    {
-        ID3D11ShaderResourceView* nullSRVs[4] = {};
-        ctx->PSSetShaderResources(0, 4, nullSRVs);
+    using Rhi::State;
+    Rhi::CommandList& commands = device.Commands();
+    const Rhi::BufferSlice constants = device.Constants(cb);
+    const auto bindings = [&] {
+        return Rhi::Bindings().Constants(0, constants).Sampler(0, m_pointSampler).Sampler(1, m_linearSampler);
     };
+    sceneHDR.To(commands, State::ShaderRead);
+    velocity.To(commands, State::ShaderRead);
+    depth.DepthTo(commands, State::ShaderRead);
 
-    // Pass 0: Tile max velocity (16x16 tiles)
-    {
-        bindDest(ctx, m_tileMaxRT);
-        ID3D11ShaderResourceView* srvs[2] = { velocity, depth };
-        ctx->PSSetShaderResources(0, 2, srvs);
-        m_quad.Draw(ctx, m_tileMaxPerm);
-        unbindSRVs();
-    }
-
+    // Pass 0: tile max velocity (16x16 tiles)
+    DrawFullscreen(commands, m_tileMax, m_tileMaxRT,
+                   bindings().Texture(0, velocity.GetTexture()).Texture(1, depth.GetDepthTexture()));
     // Pass 1: 3x3 neighbour max velocity
-    {
-        bindDest(ctx, m_neighborMaxRT);
-        ID3D11ShaderResourceView* srv = m_tileMaxRT.GetSRV();
-        ctx->PSSetShaderResources(0, 1, &srv);
-        m_quad.Draw(ctx, m_neighborMaxPerm);
-        unbindSRVs();
-    }
+    m_tileMaxRT.To(commands, State::ShaderRead);
+    DrawFullscreen(commands, m_neighborMax, m_neighborMaxRT, bindings().Texture(0, m_tileMaxRT.GetTexture()));
+    // Pass 2: depth-aware reconstruction gather
+    m_neighborMaxRT.To(commands, State::ShaderRead);
+    DrawFullscreen(commands, m_gather, m_blurRT,
+                   bindings()
+                       .Texture(0, sceneHDR.GetTexture())
+                       .Texture(1, velocity.GetTexture())
+                       .Texture(2, depth.GetDepthTexture())
+                       .Texture(3, m_neighborMaxRT.GetTexture()));
 
-    // Pass 2: Depth-aware reconstruction gather
-    {
-        bindDest(ctx, m_blurRT);
-        ID3D11ShaderResourceView* srvs[4] = {
-            sceneHDR.GetSRV(),
-            velocity,
-            depth,
-            m_neighborMaxRT.GetSRV()
-        };
-        ctx->PSSetShaderResources(0, 4, srvs);
-        m_quad.Draw(ctx, m_gatherPerm);
-        unbindSRVs();
-    }
-
-    ID3D11RenderTargetView* nullRTV = nullptr;
-    ctx->OMSetRenderTargets(1, &nullRTV, nullptr);
-
-    ctx->CopyResource(D3D11(sceneHDR.GetTexture()), D3D11(m_blurRT.GetTexture()));
-}
-
-void MotionBlur::initRTs(Rhi::Device& device, uint32_t w, uint32_t h)
-{
-    const uint32_t safeW = (std::max)(1u, w);
-    const uint32_t safeH = (std::max)(1u, h);
-    const uint32_t tileW = (std::max)(1u, (safeW + k_tileSize - 1u) / k_tileSize);
-    const uint32_t tileH = (std::max)(1u, (safeH + k_tileSize - 1u) / k_tileSize);
-
-    m_tileMaxRT.Init(device, tileW, tileH, Rhi::Format::RG16_Float);
-    m_neighborMaxRT.Init(device, tileW, tileH, Rhi::Format::RG16_Float);
-    m_blurRT.Init(device, safeW, safeH, Rhi::Format::RGBA16_Float);
-}
-
-void MotionBlur::shutdownRTs()
-{
-    m_tileMaxRT.Shutdown();
-    m_neighborMaxRT.Shutdown();
-    m_blurRT.Shutdown();
-}
-
-void MotionBlur::bindDest(ID3D11DeviceContext* ctx, RenderTarget& rt)
-{
-    D3D11_VIEWPORT vp = {};
-    vp.Width    = static_cast<float>(rt.GetWidth());
-    vp.Height   = static_cast<float>(rt.GetHeight());
-    vp.MaxDepth = 1.0f;
-    ctx->RSSetViewports(1, &vp);
-    ID3D11RenderTargetView* rtv = rt.GetRTV();
-    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    m_blurRT.To(commands, State::CopySource);
+    sceneHDR.To(commands, State::CopyDest);
+    commands.CopyTexture(*sceneHDR.GetTexture(), *m_blurRT.GetTexture());
 }
 
 } // namespace SE

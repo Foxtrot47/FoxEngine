@@ -1,25 +1,16 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
-#include <wrl/client.h>
-#include <cstdint>
-#include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
-
-using Microsoft::WRL::ComPtr;
+#include "Engine/RHI/Rhi.h"
+#include "Engine/Renderer/RenderTarget.h"
 
 namespace SE {
 
 class FXAA
 {
 public:
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device);
 
-    // Apply FXAA to the given LDR SRV, outputting to the currently-bound RTV.
-    void Apply(ID3D11DeviceContext* ctx,
-               ID3D11ShaderResourceView* ldrSRV,
-               uint32_t width, uint32_t height);
+    // Filters the tone-mapped image into `target` (display format, State::RenderTarget).
+    void Apply(Rhi::Device& device, RenderTarget& ldr, const Rhi::TextureView& target);
 
     bool  enabled         = true;
     float subpixQuality   = 0.75f;
@@ -37,9 +28,8 @@ private:
         float _pad[3];
     };
 
-    const ShaderPermutation*  m_perm = nullptr;
-    ConstantBuffer<CBData>    m_cb;
-    FullscreenQuad            m_quad;
+    Rhi::PipelinePtr m_pipeline;
+    Rhi::SamplerPtr  m_sampler;
 };
 
 } // namespace SE

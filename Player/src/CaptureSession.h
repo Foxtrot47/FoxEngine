@@ -23,10 +23,12 @@ class SceneRuntime;
 // Spec: { "format": "FoxCapture", "version": 1, "width", "height", "simulateFrames",
 //   "settleFrames", "maxFlip", "scenes": [ { "scene": "file.json", "name", "lua",
 //   "ambientOcclusion": "SSAO"|"GTAO", "maxFlip", "simulateFrames",
-//   "shots": [ { "name", "eye": [x, y, z], "yaw", "pitch", "fov" } ] } ] }
+//   "freeze", "shots": [ { "name", "eye": [x, y, z], "yaw", "pitch", "fov" } ] } ] }
 // `name` (default: the scene file's) prefixes the images, so a scene can appear more than
 // once. `lua` runs one frame into the simulation, once actors have started. A shot without
-// `eye` keeps the camera the scene ended up with. maxFlip is the mean FLIP error
+// `eye` keeps the camera the scene ended up with. `"freeze": false` keeps the simulation
+// running through the shot, for motion blur; a shot without `eye` then follows the scene's
+// camera. maxFlip is the mean FLIP error
 // `FoxProject compare` accepts for the scene.
 class CaptureSession
 {
@@ -45,7 +47,11 @@ public:
     // The scene's `lua`, in the one frame it is due; otherwise empty.
     std::string DueSetupScript() const;
     // Time step of this frame's script, physics and particle update.
-    float SimulationDelta() const { return m_phase == Phase::Simulate ? k_fixedDelta : 0.0f; }
+    float SimulationDelta() const
+    {
+        const bool running = m_phase == Phase::Simulate || (m_phase == Phase::Settle && !m_scenes[m_scene].freeze);
+        return running ? k_fixedDelta : 0.0f;
+    }
     // Between the scene update and Render.
     void BeforeRender(SE::SceneRuntime& scene);
     // After the frame was drawn, before Present: writes images and advances. Returns
@@ -73,6 +79,7 @@ private:
         std::string lua;
         std::string ambientOcclusion; // empty = the project's
         int simulateFrames = 0;
+        bool freeze = true;
         float maxFlip = 0.0f;
         std::vector<Shot> shots;
     };

@@ -456,6 +456,18 @@ public:
     virtual void InvalidateState() = 0;
 };
 
+// Scope that ends when it leaves its block.
+class GpuScope
+{
+public:
+    GpuScope(CommandList& commands, const char* name) : m_commands(commands) { m_commands.BeginScope(name); }
+    ~GpuScope() { m_commands.EndScope(); }
+    GpuScope(const GpuScope&) = delete;
+    GpuScope& operator=(const GpuScope&) = delete;
+private:
+    CommandList& m_commands;
+};
+
 // --- Device ----------------------------------------------------------------------
 
 enum class Api : uint8_t { D3D11, Vulkan };
@@ -508,7 +520,7 @@ public:
     // Errors and warnings the validation layer has reported so far (logged); -1 without the layer.
     virtual int ValidationMessages() = 0;
 
-    // Smoothed milliseconds of each scope, in the order first seen, and of the whole frame.
+    // Smoothed milliseconds of each scope, in the order first seen, and from the start of the first to the end of the last.
     struct ScopeTiming { std::string name; float ms = 0.0f; };
     virtual const std::vector<ScopeTiming>& GpuTimings() const = 0;
     virtual float GpuFrameMs() const = 0;

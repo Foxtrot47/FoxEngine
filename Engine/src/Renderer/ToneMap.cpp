@@ -1,7 +1,6 @@
 #include "Engine/Renderer/ToneMap.h"
-#include "Engine/RHI/D3D11Interop.h"
+#include "Engine/Renderer/Fullscreen.h"
 #include "Engine/Renderer/Renderer.h"
-#include "Engine/Core/Logger.h"
 #include <algorithm>
 #include <cmath>
 
@@ -47,6 +46,7 @@ float ToneMap::SelfLitScale(float preExposure, float weight)
 float ToneMap::BeginFrame()
 {
     ++m_frameIndex;
+    PollExposureStats();
     float p = m_preExposure;
     if (!autoExposure)
         p = exposure;
@@ -57,95 +57,37 @@ float ToneMap::BeginFrame()
     return m_preExposure;
 }
 
-bool ToneMap::Init(Rhi::Device& device, ShaderLibrary& shaders)
+bool ToneMap::Init(Rhi::Device& device)
 {
-    m_perm = shaders.Get("Engine/Shaders/ToneMap.hlsl");
-    if (!m_perm) { SE_LOG_ERROR("ToneMap: failed to load shader"); return false; }
+    using Rhi::Usage;
+    const char* exposureShader = "Engine/Shaders/AutoExposure.hlsl";
+    m_toneMap      = CreateFullscreenPipeline(device, "Engine/Shaders/ToneMap.hlsl", {}, Renderer::k_displayFormat);
+    m_histogram    = device.CreatePipeline(Rhi::ComputePipelineDesc{ { exposureShader, "CS_Histogram", {} }, "exposure histogram" });
+    m_adapt        = device.CreatePipeline(Rhi::ComputePipelineDesc{ { exposureShader, "CS_Adapt", {} }, "exposure adapt" });
+    m_pointSampler = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
+                                            Rhi::AddressMode::Clamp });
 
-    if (!m_cb.Create(device))           return false;
-    if (!m_quad.Init(device, shaders))  return false;
-
-    // GPU auto-exposure resources (optional fallback if CS fails).
-    m_histCS  = shaders.GetCS("Engine/Shaders/AutoExposure.hlsl", "CS_Histogram");
-    m_adaptCS = shaders.GetCS("Engine/Shaders/AutoExposure.hlsl", "CS_Adapt");
-    if (m_histCS && m_adaptCS && m_autoCB.Create(device))
-    {
-        constexpr UINT kHistBins = 256;
-        D3D11_BUFFER_DESC hd = {};
-        hd.ByteWidth           = kHistBins * sizeof(uint32_t);
-        hd.Usage               = D3D11_USAGE_DEFAULT;
-        hd.BindFlags           = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-        hd.MiscFlags           = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
-        if (SUCCEEDED(D3D11(device)->CreateBuffer(&hd, nullptr, &m_histBuffer)))
-        {
-            D3D11_SHADER_RESOURCE_VIEW_DESC srvd = {};
-            srvd.Format               = DXGI_FORMAT_R32_TYPELESS;
-            srvd.ViewDimension        = D3D11_SRV_DIMENSION_BUFFEREX;
-            srvd.BufferEx.NumElements = kHistBins;
-            srvd.BufferEx.Flags       = D3D11_BUFFEREX_SRV_FLAG_RAW;
-            D3D11(device)->CreateShaderResourceView(m_histBuffer.Get(), &srvd, &m_histSRV);
-
-            D3D11_UNORDERED_ACCESS_VIEW_DESC uavd = {};
-            uavd.Format              = DXGI_FORMAT_R32_TYPELESS;
-            uavd.ViewDimension       = D3D11_UAV_DIMENSION_BUFFER;
-            uavd.Buffer.NumElements  = kHistBins;
-            uavd.Buffer.Flags        = D3D11_BUFFER_UAV_FLAG_RAW;
-            D3D11(device)->CreateUnorderedAccessView(m_histBuffer.Get(), &uavd, &m_histUAV);
-        }
-
-        // x = exposure, y = adapted EV100, z = metered EV100, w = compensation EV
-        const float initial[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
-        D3D11_SUBRESOURCE_DATA initData = {};
-        initData.pSysMem = initial;
-
-        D3D11_BUFFER_DESC ed = {};
-        ed.ByteWidth           = sizeof(initial);
-        ed.Usage               = D3D11_USAGE_DEFAULT;
-        ed.BindFlags           = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-        ed.MiscFlags           = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        ed.StructureByteStride = sizeof(initial);
-        if (SUCCEEDED(D3D11(device)->CreateBuffer(&ed, &initData, &m_exposureBuffer)))
-        {
-            D3D11_SHADER_RESOURCE_VIEW_DESC srvd = {};
-            srvd.Format              = DXGI_FORMAT_UNKNOWN;
-            srvd.ViewDimension       = D3D11_SRV_DIMENSION_BUFFER;
-            srvd.Buffer.NumElements  = 1;
-            D3D11(device)->CreateShaderResourceView(m_exposureBuffer.Get(), &srvd, &m_exposureSRV);
-
-            D3D11_UNORDERED_ACCESS_VIEW_DESC uavd = {};
-            uavd.Format             = DXGI_FORMAT_UNKNOWN;
-            uavd.ViewDimension      = D3D11_UAV_DIMENSION_BUFFER;
-            uavd.Buffer.NumElements = 1;
-            D3D11(device)->CreateUnorderedAccessView(m_exposureBuffer.Get(), &uavd, &m_exposureUAV);
-
-            D3D11_BUFFER_DESC sd = ed;
-            sd.Usage          = D3D11_USAGE_STAGING;
-            sd.BindFlags      = 0;
-            sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            for (auto& staging : m_statsStaging)
-                D3D11(device)->CreateBuffer(&sd, nullptr, &staging);
-        }
-    }
-
-    return true;
+    constexpr uint32_t k_histogramBins = 256;
+    m_histogramBuffer = device.CreateBuffer({ k_histogramBins * sizeof(uint32_t), 0, Usage::ShaderRead | Usage::Storage,
+                                              "exposure histogram" });
+    // x = exposure, y = adapted EV100, z = metered EV100, w = compensation EV
+    const float initial[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+    m_exposureBuffer = device.CreateBuffer({ sizeof(initial), sizeof(initial),
+                                             Usage::ShaderRead | Usage::Storage | Usage::CopySource, "exposure" }, initial);
+    return m_toneMap && m_histogram && m_adapt && m_pointSampler && m_histogramBuffer && m_exposureBuffer;
 }
 
-void ToneMap::MeterExposure(ID3D11DeviceContext* ctx,
-                            ID3D11ShaderResourceView* hdrSRV,
-                            uint32_t width, uint32_t height,
-                            float deltaTime,
-                            ID3D11ShaderResourceView* depthSRV,
-                            uint32_t depthWidth, uint32_t depthHeight,
-                            float cameraNear, float cameraFar)
+void ToneMap::MeterExposure(Rhi::Device& device, RenderTarget& hdr, float deltaTime,
+                            RenderTarget* depth, float cameraNear, float cameraFar)
 {
-    const bool available = m_histCS && m_adaptCS && m_histSRV && m_histUAV &&
-                           m_exposureSRV && m_exposureUAV;
-    if (!autoExposure || !available)
+    if (!autoExposure)
     {
         m_stats.valid = false;
+        m_readbacks = {};
         return;
     }
 
+    const uint32_t width = hdr.GetWidth(), height = hdr.GetHeight();
     AutoExposureCBData cb = {};
     cb.width          = width;
     cb.height         = height;
@@ -163,8 +105,8 @@ void ToneMap::MeterExposure(ID3D11DeviceContext* ctx,
     cb.invPreExposure = 1.0f / m_preExposure;
     cb.depthNearZ     = (std::max)(1e-4f, cameraNear);
     cb.depthFarZ      = (std::max)(cb.depthNearZ + 1e-4f, cameraFar);
-    cb.depthWidth     = depthSRV ? depthWidth : 0u;
-    cb.depthHeight    = depthSRV ? depthHeight : 0u;
+    cb.depthWidth     = depth ? depth->GetWidth() : 0u;
+    cb.depthHeight    = depth ? depth->GetHeight() : 0u;
     const std::vector<CurvePoint>& curve = exposureCurve.empty() ? DefaultExposureCurve() : exposureCurve;
     cb.curveCount = static_cast<uint32_t>((std::min)(curve.size(), size_t{ k_maxCurvePoints }));
     for (uint32_t i = 0; i < cb.curveCount; ++i)
@@ -172,76 +114,77 @@ void ToneMap::MeterExposure(ID3D11DeviceContext* ctx,
         cb.curve[i * 2]     = curve[i][0];
         cb.curve[i * 2 + 1] = curve[i][1];
     }
-    m_autoCB.Update(ctx, cb);
 
-    const UINT zeros[4] = { 0, 0, 0, 0 };
-    ctx->ClearUnorderedAccessViewUint(m_histUAV.Get(), zeros);
+    using Rhi::State;
+    Rhi::CommandList& commands = device.Commands();
+    const auto move = [&commands](const Rhi::BufferPtr& buffer, State before, State after) {
+        const Rhi::Barrier barrier = { nullptr, buffer.get(), before, after };
+        commands.Barriers(&barrier, 1);
+    };
+    const Rhi::BufferSlice constants = device.Constants(cb);
+    const Rhi::BufferSlice histogram = { m_histogramBuffer.get(), 0, m_histogramBuffer->Desc().size };
+    const Rhi::BufferSlice exposed   = { m_exposureBuffer.get(), 0, m_exposureBuffer->Desc().size };
 
     // Pass 1: histogram
-    m_autoCB.BindCS(ctx, 0);
-    ctx->CSSetShader(m_histCS->Get(), nullptr, 0);
-    ID3D11ShaderResourceView* histInputs[2] = { hdrSRV, cb.depthWidth ? depthSRV : nullptr };
-    ctx->CSSetShaderResources(0, 2, histInputs);
-    ctx->CSSetUnorderedAccessViews(0, 1, m_histUAV.GetAddressOf(), nullptr);
-    ctx->Dispatch((width + 15u) / 16u, (height + 15u) / 16u, 1u);
-
-    ID3D11ShaderResourceView* nullSRVs[2] = {};
-    ID3D11UnorderedAccessView* nullUAV = nullptr;
-    ctx->CSSetShaderResources(0, 2, nullSRVs);
-    ctx->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
+    hdr.To(commands, State::ShaderRead);
+    Rhi::Bindings inputs;
+    inputs.Constants(0, constants).Texture(0, hdr.GetTexture()).StorageBuffer(0, histogram);
+    if (depth)
+    {
+        depth->DepthTo(commands, State::ShaderRead);
+        inputs.Texture(1, depth->GetDepthTexture());
+    }
+    commands.ClearStorageBuffer(*m_histogramBuffer, 0);
+    move(m_histogramBuffer, State::Storage, State::Storage);
+    commands.SetPipeline(m_histogram);
+    commands.SetBindings(inputs);
+    commands.Dispatch((width + 15u) / 16u, (height + 15u) / 16u, 1u);
 
     // Pass 2: adapt exposure
-    ctx->CSSetShader(m_adaptCS->Get(), nullptr, 0);
-    ctx->CSSetShaderResources(0, 1, m_histSRV.GetAddressOf());
-    ctx->CSSetUnorderedAccessViews(0, 1, m_exposureUAV.GetAddressOf(), nullptr);
-    ctx->Dispatch(1u, 1u, 1u);
-
-    ctx->CSSetShaderResources(0, 1, nullSRVs);
-    ctx->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
-    ctx->CSSetShader(nullptr, nullptr, 0);
-
+    move(m_histogramBuffer, State::Storage, State::ShaderRead);
+    move(m_exposureBuffer, m_exposureState, State::Storage);
+    commands.SetPipeline(m_adapt);
+    commands.SetBindings(Rhi::Bindings().Constants(0, constants).Buffer(0, histogram).StorageBuffer(0, exposed));
+    commands.Dispatch(1u, 1u, 1u);
+    move(m_histogramBuffer, State::ShaderRead, State::Storage);
     m_exposureHistoryValid = true;
 
-    if (m_statsStaging[m_statsWriteIdx])
-    {
-        ctx->CopyResource(m_statsStaging[m_statsWriteIdx].Get(), m_exposureBuffer.Get());
-        m_statsSlotSeq[m_statsWriteIdx] = m_statsNextSeq++;
-        m_statsWriteIdx = (m_statsWriteIdx + 1) % k_statsSlots;
-    }
-    PollExposureStats(ctx);
+    move(m_exposureBuffer, State::Storage, State::CopySource);
+    if (m_readbacks.back())
+        std::rotate(m_readbacks.begin(), m_readbacks.begin() + 1, m_readbacks.end());
+    auto slot = std::find(m_readbacks.begin(), m_readbacks.end() - 1, nullptr);
+    *slot = commands.ReadBuffer(exposed);
+    move(m_exposureBuffer, State::CopySource, State::ShaderRead);
+    m_exposureState = State::ShaderRead;
 }
 
-void ToneMap::PollExposureStats(ID3D11DeviceContext* ctx)
+void ToneMap::PollExposureStats()
 {
     // Newest finished copy wins; older unread ones are skipped.
-    uint64_t bestSeq = 0;
-    for (uint32_t i = 0; i < k_statsSlots; ++i)
+    bool newest = true;
+    for (size_t i = m_readbacks.size(); i-- > 0;)
     {
-        if (m_statsSlotSeq[i] <= m_statsReadSeq || m_statsSlotSeq[i] <= bestSeq)
+        if (!m_readbacks[i])
             continue;
-        D3D11_MAPPED_SUBRESOURCE mapped = {};
-        const bool newest = m_statsSlotSeq[i] + 1 == m_statsNextSeq;
-        const UINT flags = waitForReadback && newest ? 0u : D3D11_MAP_FLAG_DO_NOT_WAIT;
-        if (FAILED(ctx->Map(m_statsStaging[i].Get(), 0, D3D11_MAP_READ, flags, &mapped)))
+        const auto* v = static_cast<const float*>(m_readbacks[i]->Data(waitForReadback && newest));
+        newest = false;
+        if (!v)
             continue;
-        const float* v = static_cast<const float*>(mapped.pData);
         m_stats.valid          = true;
         m_stats.exposure       = v[0];
         m_stats.adaptedEV100   = v[1];
         m_stats.meteredEV100   = v[2];
         m_stats.compensationEV = v[3];
-        ctx->Unmap(m_statsStaging[i].Get(), 0);
-        bestSeq = m_statsSlotSeq[i];
+        // Keep only the ones after it.
+        std::fill(m_readbacks.begin(), m_readbacks.begin() + i + 1, nullptr);
+        std::rotate(m_readbacks.begin(), m_readbacks.begin() + i + 1, m_readbacks.end());
+        return;
     }
-    if (bestSeq > 0)
-        m_statsReadSeq = bestSeq;
 }
 
-void ToneMap::Apply(ID3D11DeviceContext* ctx,
-                    ID3D11ShaderResourceView* hdrSRV,
-                    uint32_t width, uint32_t height)
+void ToneMap::Apply(Rhi::Device& device, RenderTarget& hdr, const Rhi::TextureView& target)
 {
-    const bool useAuto = autoExposure && m_exposureHistoryValid && m_exposureSRV;
+    const bool useAuto = autoExposure && m_exposureHistoryValid;
 
     CBData cb = {};
     cb.exposure            = exposure;
@@ -266,22 +209,14 @@ void ToneMap::Apply(ID3D11DeviceContext* ctx,
     cb.vignetteFeather  = vignetteFeather;
     cb.purkinjeStrength = purkinje;
     cb.nitsPerUnit      = k_nitsPerUnit;
-    m_cb.Update(ctx, cb);
-    m_cb.BindPS(ctx, 0);
 
-    D3D11_VIEWPORT vp = {};
-    vp.Width    = static_cast<float>(width);
-    vp.Height   = static_cast<float>(height);
-    vp.MaxDepth = 1.0f;
-    ctx->RSSetViewports(1, &vp);
-
-    ID3D11ShaderResourceView* srvs[2] = { hdrSRV, useAuto ? m_exposureSRV.Get() : nullptr };
-    ctx->PSSetShaderResources(0, 2, srvs);
-
-    m_quad.Draw(ctx, m_perm);
-
-    ID3D11ShaderResourceView* nullSRVs[2] = { nullptr, nullptr };
-    ctx->PSSetShaderResources(0, 2, nullSRVs);
+    Rhi::CommandList& commands = device.Commands();
+    hdr.To(commands, Rhi::State::ShaderRead);
+    Rhi::Bindings bindings;
+    bindings.Constants(0, device.Constants(cb)).Texture(0, hdr.GetTexture()).Sampler(0, m_pointSampler);
+    if (useAuto)
+        bindings.Buffer(1, { m_exposureBuffer.get(), 0, m_exposureBuffer->Desc().size });
+    DrawFullscreen(commands, m_toneMap, target, bindings);
 }
 
 } // namespace SE

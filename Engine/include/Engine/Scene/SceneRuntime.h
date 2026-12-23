@@ -24,7 +24,6 @@
 #include "Engine/Renderer/FSRUpscaler.h"
 #include "Engine/Renderer/FXAA.h"
 #include "Engine/Renderer/ForwardPipeline.h"
-#include "Engine/Renderer/GpuProfiler.h"
 #include "Engine/Renderer/LightEnvironment.h"
 #include "Engine/Renderer/LocalShadowAtlas.h"
 #include "Engine/Renderer/MotionBlur.h"
@@ -166,23 +165,19 @@ public:
     void UpdateAudio(float frameDt);
     // Shadow passes + forward PBR pass + particles into the internal HDR RT.
     void Render(float aspect);
-    // AO (SSAO or GTAO) -> fog -> FSR/TAA -> bloom -> tonemap (-> FXAA). bindOutput must
-    // bind the final destination RTV (back buffer or an offscreen target).
-    void PostProcess(uint32_t outputWidth, uint32_t outputHeight, float frameDt,
-                     const std::function<void()>& bindOutput);
+    // AO (SSAO or GTAO) -> fog -> FSR/TAA -> bloom -> tonemap (-> FXAA) into all of `output`
+    // (display format, State::RenderTarget): the back buffer or an offscreen target.
+    void PostProcess(const Rhi::TextureView& output, float frameDt);
 
     // Jittered matrices used for this frame's scene rendering.
     DirectX::XMMATRIX GetView() const { return m_cachedView; }
     DirectX::XMMATRIX GetProj() const { return m_cachedProj; }
 
-    // Smoothed GPU milliseconds per render scope (shadows, planar, probes, forward,
-    // ao, fog, temporal, motion_blur, bloom, tonemap), from Render to PostProcess.
-    const std::vector<std::pair<const char*, float>>& GetGpuTimings() const
-    {
-        return m_gpuProfiler.GetTimings();
-    }
-    // Smoothed GPU milliseconds of the whole frame (Render start to PostProcess end).
-    float GetGpuFrameMs() const { return m_gpuProfiler.GetFrameMs(); }
+    // Smoothed GPU milliseconds per render scope (shadows, planar, mirrors, probes, forward,
+    // contact_shadows, ao, fog, temporal, motion_blur, bloom, tonemap), in the order first run.
+    const std::vector<Rhi::Device::ScopeTiming>& GetGpuTimings() const;
+    // Smoothed GPU milliseconds from the start of the first scope to the end of the last.
+    float GetGpuFrameMs() const;
     // Last frame's main-view draws: sun/point/spot shadow passes and the planar
     // reflection pass (the forward pass count is pipeline.GetLastDrawCalls()).
     uint32_t GetShadowDrawCalls() const { return m_shadowDrawCalls; }
@@ -786,12 +781,6 @@ private:
     float                    m_probeSunAzim      = 0.0f;
     float                    m_probeSkyLuminance = 0.0f; // global sky average at the last capture
 
-    enum GpuScope : uint32_t
-    {
-        GpuShadows, GpuPlanar, GpuMirrors, GpuProbes, GpuForward, GpuContactShadows,
-        GpuAo, GpuFog, GpuTemporal, GpuMotionBlur, GpuBloom, GpuTonemap
-    };
-    GpuProfiler       m_gpuProfiler;
     uint32_t          m_shadowDrawCalls       = 0; // this frame's shadow draws
     ShadowBatcher     m_shadowBatcher;
     ShadowCasterList  m_shadowCasters;

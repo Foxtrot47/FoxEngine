@@ -421,7 +421,6 @@ public:
         frame.used = 0;
         frame.scopes.clear();
         m_context->Begin(frame.disjoint.Get());
-        frame.begin = Stamp(frame);
     }
 
     void EndFrame()
@@ -429,7 +428,6 @@ public:
         if (!m_active)
             return;
         Frame& frame = m_frames[m_write];
-        frame.end = Stamp(frame);
         m_context->End(frame.disjoint.Get());
         frame.pending = true;
         m_write = (m_write + 1) % k_frames;
@@ -445,7 +443,10 @@ public:
         while (index < timings.size() && timings[index].name != name)
             ++index;
         if (index == timings.size())
+        {
             timings.push_back({ name, 0.0f });
+            m_sampled.push_back(false);
+        }
         Frame& frame = m_frames[m_write];
         m_open.push_back(frame.scopes.size());
         const size_t stamp = Stamp(frame);
@@ -471,7 +472,7 @@ private:
     {
         ComPtr<ID3D11Query>              disjoint;
         std::vector<ComPtr<ID3D11Query>> stamps;
-        size_t                           used = 0, begin = 0, end = 0;
+        size_t                           used = 0;
         std::vector<Scope>               scopes;
         bool                             pending = false;
     };
@@ -500,29 +501,39 @@ private:
         {
             Frame& frame = m_frames[m_read];
             D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint = {};
-            if (m_context->GetData(frame.disjoint.Get(), &disjoint, sizeof(disjoint), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+            HRESULT hr = m_context->GetData(frame.disjoint.Get(), &disjoint, sizeof(disjoint), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+            m_ticks.assign(frame.used, 0);
+            for (size_t i = 0; hr == S_OK && i < frame.used; ++i)
+                hr = frame.stamps[i] ? m_context->GetData(frame.stamps[i].Get(), &m_ticks[i], sizeof(uint64_t),
+                                                          D3D11_ASYNC_GETDATA_DONOTFLUSH)
+                                     : E_FAIL;
+            if (hr == S_FALSE) // the disjoint query can finish before the stamps inside it
                 return;
             frame.pending = false;
-            std::vector<uint64_t> ticks(frame.used);
-            bool valid = !disjoint.Disjoint && disjoint.Frequency > 0;
-            for (size_t i = 0; valid && i < frame.used; ++i)
-                valid = frame.stamps[i] && m_context->GetData(frame.stamps[i].Get(), &ticks[i], sizeof(uint64_t),
-                                                              D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
-            if (!valid)
+            if (FAILED(hr) || disjoint.Disjoint || disjoint.Frequency == 0 || frame.scopes.empty())
                 continue;
-            const auto ms = [&](size_t begin, size_t end) {
-                return static_cast<float>(1000.0 * static_cast<double>(ticks[end] - ticks[begin]) /
-                                          static_cast<double>(disjoint.Frequency));
+
+            const auto ms = [&](uint64_t begin, uint64_t end) {
+                return static_cast<float>(1000.0 * static_cast<double>(end - begin) / static_cast<double>(disjoint.Frequency));
             };
-            std::vector<float> sums(timings.size(), 0.0f); // a scope opened twice counts both
+            const auto smooth = [](float& average, float value, bool first) {
+                average = first ? value : average + k_timingSmoothing * (value - average);
+            };
+            m_sums.assign(timings.size(), -1.0f); // a scope opened twice counts both
+            uint64_t last = 0;
             for (const Scope& scope : frame.scopes)
-                sums[scope.timing] += ms(scope.begin, scope.end);
-            const auto smooth = [this](float& average, float value) {
-                average = m_haveSample ? average + k_timingSmoothing * (value - average) : value;
-            };
-            for (size_t i = 0; i < sums.size(); ++i)
-                smooth(timings[i].ms, sums[i]);
-            smooth(frameMs, ms(frame.begin, frame.end));
+            {
+                m_sums[scope.timing] = (std::max)(m_sums[scope.timing], 0.0f) + ms(m_ticks[scope.begin], m_ticks[scope.end]);
+                last = (std::max)(last, m_ticks[scope.end]);
+            }
+            for (size_t i = 0; i < m_sums.size(); ++i)
+            {
+                if (m_sums[i] < 0.0f && !m_sampled[i])
+                    continue; // first opened in a later frame
+                smooth(timings[i].ms, (std::max)(m_sums[i], 0.0f), !m_sampled[i]);
+                m_sampled[i] = true;
+            }
+            smooth(frameMs, ms(m_ticks[frame.scopes.front().begin], last), !m_haveSample);
             m_haveSample = true;
         }
     }
@@ -531,6 +542,9 @@ private:
     ID3D11DeviceContext* m_context = nullptr;
     Frame                m_frames[k_frames];
     size_t               m_write = 0, m_read = 0;
+    std::vector<uint64_t> m_ticks;
+    std::vector<float>   m_sums;
+    std::vector<bool>    m_sampled; // per timing
     std::vector<size_t>  m_open;
     bool                 m_active = false;
     bool                 m_haveSample = false;

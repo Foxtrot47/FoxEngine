@@ -1,46 +1,30 @@
 #include "Engine/Renderer/FXAA.h"
-#include "Engine/RHI/D3D11Interop.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Renderer/Fullscreen.h"
+#include "Engine/Renderer/Renderer.h"
 
 namespace SE {
 
-bool FXAA::Init(Rhi::Device& device, ShaderLibrary& shaders)
+bool FXAA::Init(Rhi::Device& device)
 {
-    m_perm = shaders.Get("Engine/Shaders/FXAA.hlsl");
-    if (!m_perm) { SE_LOG_ERROR("FXAA: failed to load shader"); return false; }
-
-    if (!m_cb.Create(device))           return false;
-    if (!m_quad.Init(device, shaders))  return false;
-
-    return true;
+    m_pipeline = CreateFullscreenPipeline(device, "Engine/Shaders/FXAA.hlsl", {}, Renderer::k_displayFormat);
+    m_sampler  = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
+                                        Rhi::AddressMode::Clamp });
+    return m_pipeline && m_sampler;
 }
 
-void FXAA::Apply(ID3D11DeviceContext* ctx,
-                 ID3D11ShaderResourceView* ldrSRV,
-                 uint32_t width, uint32_t height)
+void FXAA::Apply(Rhi::Device& device, RenderTarget& ldr, const Rhi::TextureView& target)
 {
     CBData cb = {};
-    cb.rcpFrameX       = 1.0f / static_cast<float>(width);
-    cb.rcpFrameY       = 1.0f / static_cast<float>(height);
-    cb.subpixQuality   = subpixQuality;
-    cb.edgeThreshold   = edgeThreshold;
+    cb.rcpFrameX        = 1.0f / static_cast<float>(ldr.GetWidth());
+    cb.rcpFrameY        = 1.0f / static_cast<float>(ldr.GetHeight());
+    cb.subpixQuality    = subpixQuality;
+    cb.edgeThreshold    = edgeThreshold;
     cb.edgeThresholdMin = edgeThresholdMin;
 
-    m_cb.Update(ctx, cb);
-    m_cb.BindPS(ctx, 0);
-
-    D3D11_VIEWPORT vp = {};
-    vp.Width    = static_cast<float>(width);
-    vp.Height   = static_cast<float>(height);
-    vp.MaxDepth = 1.0f;
-    ctx->RSSetViewports(1, &vp);
-
-    ctx->PSSetShaderResources(0, 1, &ldrSRV);
-
-    m_quad.Draw(ctx, m_perm);
-
-    ID3D11ShaderResourceView* nullSRV = nullptr;
-    ctx->PSSetShaderResources(0, 1, &nullSRV);
+    Rhi::CommandList& commands = device.Commands();
+    ldr.To(commands, Rhi::State::ShaderRead);
+    DrawFullscreen(commands, m_pipeline, target,
+                   Rhi::Bindings().Constants(0, device.Constants(cb)).Texture(0, ldr.GetTexture()).Sampler(0, m_sampler));
 }
 
 } // namespace SE

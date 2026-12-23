@@ -21,9 +21,6 @@ public:
     // Records the barriers that bring the colour (every mip) or depth texture into `state`.
     void To(Rhi::CommandList& commands, Rhi::State state);
     void DepthTo(Rhi::CommandList& commands, Rhi::State state);
-    // After code outside the RHI used the texture: the state it is in now.
-    void Assume(Rhi::State state)      { m_colorState = state; }
-    void AssumeDepth(Rhi::State state) { m_depthState = state; }
     // Fills the mips from mip 0 and leaves the texture in ShaderRead.
     void GenerateMips(Rhi::CommandList& commands);
 
@@ -34,6 +31,8 @@ public:
     bool     IsValid()   const { return m_color != nullptr; }
 
     // --- For passes not yet on the RHI ---
+    // After they wrote the target (D3D11 tracks no state): both textures are in ShaderRead now.
+    void AfterNative(Rhi::CommandList& commands);
     // Save current RTV/DSV/viewport, bind this target, optionally clear.
     void Begin(ID3D11DeviceContext* ctx, const float clearColor[4] = nullptr);
     // Restore the previously saved RTV/DSV/viewport.

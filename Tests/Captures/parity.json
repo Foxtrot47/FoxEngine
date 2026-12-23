@@ -38,6 +38,10 @@
       "lua": "local c = fox.world.actors(\"Assets/Scripts/Actors/CarSpawn.lua\")[1]; c.on_fixed_update = function(self) self.car:set_input(1, 0, 1, 0) end; c.car.traction_control = false",
       "shots": [{ "name": "chase" }] },
     { "scene": "roadatlanta.json", "shots": [{ "name": "chase" }] },
+    // Motion blur needs a moving car and camera.
+    { "scene": "roadatlanta.json", "name": "roadatlanta-driving", "simulateFrames": 120, "freeze": false,
+      "lua": "local c = fox.world.actors(\"Assets/Scripts/Actors/CarSpawn.lua\")[1]; c.on_fixed_update = function(self) self.car:set_input(1, 0, 0, 0) end; fox.graphics.motion_blur = true",
+      "shots": [{ "name": "chase" }] },
     { "scene": "roadatlanta.json", "name": "roadatlanta-night", "lua": "fox.lighting.sun_elevation = -20",
       "shots": [{ "name": "chase" }] },
     { "scene": "daytona.json", "shots": [{ "name": "chase" }] }

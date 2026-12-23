@@ -1,15 +1,9 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
-#include <wrl/client.h>
 #include <array>
 #include <cstdint>
 #include <vector>
-#include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
-
-using Microsoft::WRL::ComPtr;
+#include "Engine/RHI/Rhi.h"
+#include "Engine/Renderer/RenderTarget.h"
 
 namespace SE {
 
@@ -18,7 +12,7 @@ class ToneMap
 public:
     enum class Operator { Reinhard = 0, ACES = 1 };
 
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device);
 
     // Scene radiance unit -> luminance (cd/m2): the engine's light convention is sun
     // intensity 2.6 = 100,000 lux (vehicle.json headlights, LMU tracks). Auto-exposure
@@ -51,24 +45,14 @@ public:
 
     // Meters the HDR scene into the auto-exposure state; call once per frame with
     // the image before bloom (so glow does not feed exposure). No-op when
-    // autoExposure is off. depthSRV/depthWidth/depthHeight/cameraNear/cameraFar let
-    // it down-weight near-camera geometry (a cockpit's own dashboard); pass
-    // depthSRV = nullptr when no matching depth is available.
-    void MeterExposure(ID3D11DeviceContext* ctx,
-                       ID3D11ShaderResourceView* hdrSRV,
-                       uint32_t width, uint32_t height,
-                       float deltaTime,
-                       ID3D11ShaderResourceView* depthSRV = nullptr,
-                       uint32_t depthWidth = 0, uint32_t depthHeight = 0,
-                       float cameraNear = 0.1f, float cameraFar = 1000.0f);
+    // autoExposure is off. The depth of `depth` lets it down-weight near-camera geometry
+    // (a cockpit's own dashboard); null when no matching depth is available.
+    void MeterExposure(Rhi::Device& device, RenderTarget& hdr, float deltaTime,
+                       RenderTarget* depth = nullptr, float cameraNear = 0.1f, float cameraFar = 1000.0f);
 
-    // Draw tone-mapped HDR scene to the currently-bound render target.
-    // Caller must bind the destination RTV before calling (e.g. BindBackBuffer).
-    // Uses the exposure from the latest MeterExposure when autoExposure is on.
-    // Unbinds HDR/exposure SRVs on return.
-    void Apply(ID3D11DeviceContext* ctx,
-               ID3D11ShaderResourceView* hdrSRV,
-               uint32_t width, uint32_t height);
+    // Tone maps the HDR scene into `target` (display format, State::RenderTarget), with the
+    // exposure from the latest MeterExposure when autoExposure is on.
+    void Apply(Rhi::Device& device, RenderTarget& hdr, const Rhi::TextureView& target);
 
     void ResetAutoExposure() { m_exposureHistoryValid = false; }
     // Restart the output dither sequence (frame captures).
@@ -163,34 +147,24 @@ private:
     };
     static_assert(sizeof(AutoExposureCBData) == 144, "AutoExposureCBData must match AutoExposure.hlsl");
 
-    void PollExposureStats(ID3D11DeviceContext* ctx);
+    // Reads the newest finished exposure readback into m_stats.
+    void PollExposureStats();
 
-    const ShaderPermutation*   m_perm = nullptr;
-    ConstantBuffer<CBData>     m_cb;
-    FullscreenQuad             m_quad;
+    Rhi::PipelinePtr m_toneMap;
+    Rhi::PipelinePtr m_histogram;
+    Rhi::PipelinePtr m_adapt;
+    Rhi::SamplerPtr  m_pointSampler;
+    Rhi::BufferPtr   m_histogramBuffer; // in State::Storage between frames
+    Rhi::BufferPtr   m_exposureBuffer;  // in m_exposureState
+    Rhi::State       m_exposureState = Rhi::State::Storage;
+    bool             m_exposureHistoryValid = false;
+    float            m_preExposure = 1.0f;
+    uint32_t         m_frameIndex = 0;
 
-    const ComputeShader*                   m_histCS = nullptr;
-    const ComputeShader*                   m_adaptCS = nullptr;
-    ConstantBuffer<AutoExposureCBData>     m_autoCB;
-    ComPtr<ID3D11Buffer>                   m_histBuffer;
-    ComPtr<ID3D11ShaderResourceView>       m_histSRV;
-    ComPtr<ID3D11UnorderedAccessView>      m_histUAV;
-    ComPtr<ID3D11Buffer>                   m_exposureBuffer;
-    ComPtr<ID3D11ShaderResourceView>       m_exposureSRV;
-    ComPtr<ID3D11UnorderedAccessView>      m_exposureUAV;
-    bool                                   m_exposureHistoryValid = false;
-    float                                  m_preExposure = 1.0f;
-    uint32_t                               m_frameIndex = 0;
-
-    // Exposure readback ring: a slot holds a copy while its sequence number is newer
-    // than m_statsReadSeq.
-    static constexpr uint32_t k_statsSlots = 3;
-    ComPtr<ID3D11Buffer> m_statsStaging[k_statsSlots];
-    uint64_t m_statsSlotSeq[k_statsSlots] = {};
-    uint64_t m_statsNextSeq = 1;
-    uint64_t m_statsReadSeq = 0;
-    uint32_t m_statsWriteIdx = 0;
-    ExposureStats m_stats;
+    // Copies of the exposure on their way back, oldest first. When all are waiting for the
+    // GPU, the oldest is given up.
+    std::array<Rhi::ReadbackPtr, 4> m_readbacks;
+    ExposureStats                   m_stats;
 };
 
 } // namespace SE

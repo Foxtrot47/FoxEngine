@@ -25,19 +25,7 @@ cbuffer ToneMapCB : register(b0)
     float  _pad;
 };
 
-struct VSOutput
-{
-    float4 pos : SV_POSITION;
-    float2 uv  : TEXCOORD0;
-};
-
-VSOutput VS_Main(float2 pos : POSITION, float2 uv : TEXCOORD0)
-{
-    VSOutput o;
-    o.pos = float4(pos, 0.0f, 1.0f);
-    o.uv  = uv;
-    return o;
-}
+#include "Fullscreen.hlsli"
 
 float3 TonemapReinhard(float3 x)
 {

@@ -224,9 +224,8 @@ protected:
             GetRenderer().BindBackBuffer(GetRenderer().GetContext());
             return;
         }
-        m_scene.PostProcess(GetWindow().GetWidth(), GetWindow().GetHeight(),
-                            GetClock().GetDeltaTime(),
-                            [this]() { GetRenderer().BindBackBuffer(GetRenderer().GetContext()); });
+        m_scene.PostProcess(GetRenderer().GetRhi().BackBuffer(), GetClock().GetDeltaTime());
+        GetRenderer().BindBackBuffer(GetRenderer().GetContext());
     }
 
     void OnPrePresent() override

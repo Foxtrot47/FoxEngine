@@ -15,19 +15,7 @@ cbuffer BloomCB : register(b0)
     float3 _pad;
 };
 
-struct VSOut
-{
-    float4 pos : SV_POSITION;
-    float2 uv  : TEXCOORD0;
-};
-
-VSOut VS_Main(float2 pos : POSITION, float2 uv : TEXCOORD0)
-{
-    VSOut o;
-    o.pos = float4(pos, 0.0f, 1.0f);
-    o.uv  = uv;
-    return o;
-}
+#include "Fullscreen.hlsli"
 
 // Soft-knee threshold: smoothly extracts pixels brighter than Threshold.
 float3 ApplyThreshold(float3 c)
@@ -69,7 +57,7 @@ float3 KawaseUp(float2 uv)
 
 #if defined(BLOOM_THRESHOLD)
 
-float4 PS_Main(VSOut i) : SV_TARGET
+float4 PS_Main(VSOutput i) : SV_TARGET
 {
     float3 c = g_src.Sample(g_sampler, i.uv).rgb;
     return float4(ApplyThreshold(c), 1.0f);
@@ -77,7 +65,7 @@ float4 PS_Main(VSOut i) : SV_TARGET
 
 #elif defined(BLOOM_DOWNSAMPLE)
 
-float4 PS_Main(VSOut i) : SV_TARGET
+float4 PS_Main(VSOutput i) : SV_TARGET
 {
     return float4(KawaseDown(i.uv), 1.0f);
 }
@@ -86,7 +74,7 @@ float4 PS_Main(VSOut i) : SV_TARGET
 
 // Blend upsampled coarser level (g_src) with same-level downchain (g_addend).
 // Scatter=1 → pure bloom spread; Scatter=0 → pure local detail.
-float4 PS_Main(VSOut i) : SV_TARGET
+float4 PS_Main(VSOutput i) : SV_TARGET
 {
     float3 bloom  = KawaseUp(i.uv);
     float3 addend = g_addend.Sample(g_sampler, i.uv).rgb;
@@ -97,7 +85,7 @@ float4 PS_Main(VSOut i) : SV_TARGET
 
 // Tent-upsample bloom from half-res to full-res, scale by Intensity.
 // Rendered with additive blend into the HDR RT.
-float4 PS_Main(VSOut i) : SV_TARGET
+float4 PS_Main(VSOutput i) : SV_TARGET
 {
     float3 bloom = KawaseUp(i.uv);
     return float4(bloom * Intensity, 1.0f);
@@ -105,7 +93,7 @@ float4 PS_Main(VSOut i) : SV_TARGET
 
 #else
 
-float4 PS_Main(VSOut i) : SV_TARGET
+float4 PS_Main(VSOutput i) : SV_TARGET
 {
     return g_src.Sample(g_sampler, i.uv);
 }

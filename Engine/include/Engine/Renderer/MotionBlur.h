@@ -1,15 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
 #include <cstdint>
-#include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/RenderTarget.h"
-
-using Microsoft::WRL::ComPtr;
 
 namespace SE {
 
@@ -30,16 +23,12 @@ class MotionBlur
 public:
     static constexpr uint32_t k_tileSize = 16;
 
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders,
-              uint32_t width, uint32_t height);
+    bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
     void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
-    void Shutdown();
 
-    // Reads from sceneHDR, velocity (render-res UV delta), and depth (render-res),
+    // Reads from sceneHDR, velocity (render-res UV delta), and the depth of `depth` (render-res),
     // writes the motion-blurred HDR image back into sceneHDR.
-    void Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneHDR,
-               ID3D11ShaderResourceView* velocity,
-               ID3D11ShaderResourceView* depth,
+    void Apply(Rhi::Device& device, RenderTarget& sceneHDR, RenderTarget& velocity, RenderTarget& depth,
                const MotionBlurParams& params,
                DirectX::XMMATRIX invViewProj,
                DirectX::XMMATRIX prevViewProj,
@@ -65,22 +54,15 @@ private:
     };
     static_assert(sizeof(MotionBlurCB) == 176, "MotionBlurCB must match HLSL layout");
 
-    void initRTs(Rhi::Device& device, uint32_t w, uint32_t h);
-    void shutdownRTs();
-    void bindDest(ID3D11DeviceContext* ctx, RenderTarget& rt);
-
-    Rhi::Device* m_device = nullptr;
     RenderTarget m_tileMaxRT;
     RenderTarget m_neighborMaxRT;
     RenderTarget m_blurRT;
 
-    const ShaderPermutation* m_tileMaxPerm     = nullptr;
-    const ShaderPermutation* m_neighborMaxPerm = nullptr;
-    const ShaderPermutation* m_gatherPerm      = nullptr;
-
-    ConstantBuffer<MotionBlurCB> m_cb;
-    FullscreenQuad               m_quad;
-    ComPtr<ID3D11SamplerState>   m_linearSampler;
+    Rhi::PipelinePtr m_tileMax;
+    Rhi::PipelinePtr m_neighborMax;
+    Rhi::PipelinePtr m_gather;
+    Rhi::SamplerPtr  m_pointSampler;
+    Rhi::SamplerPtr  m_linearSampler;
 };
 
 } // namespace SE

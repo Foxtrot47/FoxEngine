@@ -109,6 +109,18 @@ void RenderTarget::DepthTo(Rhi::CommandList& commands, Rhi::State state)
     Transition(commands, m_depth.get(), m_depthState, state);
 }
 
+void RenderTarget::AfterNative(Rhi::CommandList& commands)
+{
+    for (Rhi::Texture* texture : { m_color.get(), m_depth.get() })
+    {
+        if (!texture)
+            continue;
+        const Rhi::Barrier barrier = { texture, nullptr, Rhi::State::Undefined, Rhi::State::ShaderRead };
+        commands.Barriers(&barrier, 1);
+    }
+    m_colorState = m_depthState = Rhi::State::ShaderRead;
+}
+
 void RenderTarget::GenerateMips(Rhi::CommandList& commands)
 {
     if (!m_color)

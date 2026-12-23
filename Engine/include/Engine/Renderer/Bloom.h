@@ -1,14 +1,7 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
-#include <wrl/client.h>
 #include <cstdint>
-#include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/RenderTarget.h"
-
-using Microsoft::WRL::ComPtr;
 
 namespace SE {
 
@@ -19,14 +12,11 @@ class Bloom
 public:
     static constexpr int k_numLevels = 5;
 
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders,
-              uint32_t width, uint32_t height);
+    bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
     void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
-    void Shutdown();
 
-    // Reads from hdrRT, additively blends bloom result back into hdrRT.
-    // hdrRT SRV must not be bound as a PS input on entry.
-    void Apply(ID3D11DeviceContext* ctx, RenderTarget& hdrRT);
+    // Reads from hdrRT, additively blends the bloom result back into it.
+    void Apply(Rhi::Device& device, RenderTarget& hdrRT);
 
     bool  enabled   = true;
     float threshold = 0.8f;    // HDR luminance at which bloom begins
@@ -43,31 +33,17 @@ private:
         float _pad[3];
     };
 
-    void initRTs(Rhi::Device& device, uint32_t w, uint32_t h);
-    void shutdownRTs();
-
-    // Bind VS+PS from permutation, override sampler to linear, draw the fullscreen quad.
-    void draw(ID3D11DeviceContext* ctx, const ShaderPermutation* perm);
-
-    // Update and bind BloomCB (slot b0).
-    void updateCB(ID3D11DeviceContext* ctx, float srcW, float srcH,
-                  float thresh, float intens, float scat);
-
-    // Bind rt as RTV + set matching viewport; no clear.
-    void bindDest(ID3D11DeviceContext* ctx, RenderTarget& rt);
+    // The constants of a pass that reads `source`.
+    BloomCB Constants(const RenderTarget& source, float scatterWeight = 0.0f) const;
 
     RenderTarget m_downChain[k_numLevels];
     RenderTarget m_upChain[k_numLevels - 1];
 
-    const ShaderPermutation* m_thresholdPerm  = nullptr;
-    const ShaderPermutation* m_downsamplePerm = nullptr;
-    const ShaderPermutation* m_upsamplePerm   = nullptr;
-    const ShaderPermutation* m_compositePerm  = nullptr;
-
-    ConstantBuffer<BloomCB>     m_cb;
-    FullscreenQuad              m_quad;
-    ComPtr<ID3D11BlendState>    m_additiveBlend;
-    ComPtr<ID3D11SamplerState>  m_linearSampler;
+    Rhi::PipelinePtr m_threshold;
+    Rhi::PipelinePtr m_downsample;
+    Rhi::PipelinePtr m_upsample;
+    Rhi::PipelinePtr m_composite;
+    Rhi::SamplerPtr  m_linearSampler;
 };
 
 } // namespace SE

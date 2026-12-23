@@ -68,6 +68,8 @@ void Engine::Run()
 
         m_clock.Tick();
         m_shaders.PollHotReload(m_clock.GetDeltaTime());
+        if (m_shaders.hotReload)
+            m_renderer.GetRhi().PollShaderReload(m_clock.GetDeltaTime());
 
         if (!m_renderer.BeginFrame(0.1f, 0.15f, 0.25f))
         {

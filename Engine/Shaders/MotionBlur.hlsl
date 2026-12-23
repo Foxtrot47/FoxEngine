@@ -29,19 +29,7 @@ cbuffer MotionBlurCB : register(b0)
     float  _pad;
 };
 
-struct VSOutput
-{
-    float4 pos : SV_POSITION;
-    float2 uv  : TEXCOORD0;
-};
-
-VSOutput VS_Main(float2 pos : POSITION, float2 uv : TEXCOORD0)
-{
-    VSOutput o;
-    o.pos = float4(pos, 0.0f, 1.0f);
-    o.uv  = uv;
-    return o;
-}
+#include "Fullscreen.hlsli"
 
 // Camera-only reprojection for sky pixels (depth == 1), matching TAA.hlsl.
 float2 SkyVelocity(float2 uv)

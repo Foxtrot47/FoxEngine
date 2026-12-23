@@ -68,7 +68,7 @@ void DrawStatsOverlay(const SE::SceneRuntime& scene, const SE::AssetManager& ass
     for (const auto& [name, ms] : scene.GetGpuTimings())
     {
         char label[40];
-        snprintf(label, sizeof(label), "  %s", name);
+        snprintf(label, sizeof(label), "  %s", name.c_str());
         rows.Add(label, k_scopeColor, k_scopeColor, "%.2f ms", ms);
     }
     rows.Add("Resolution", k_labelColor, k_valueColor, "%u x %u", width, height);

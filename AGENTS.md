@@ -84,7 +84,7 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | `ParticleSystem` | GPU compute emit/update, billboard render, flipbook atlas, soft particles |
 | `ShaderLibrary` | Compile + cache shader permutations |
 | `RenderStateCache` | Deduplicate blend/raster/depth-stencil states |
-| `GpuProfiler` | Timestamp-query GPU timings per render scope (4-frame ring, no-flush readback, EMA); `SceneRuntime::GetGpuTimings()`, editor stats overlay and MCP `editor_status.stats.gpu_ms` |
+|`Rhi::GpuScope`|Named GPU scope: a RenderDoc marker and a timestamp pair; `SceneRuntime::GetGpuTimings()`, editor stats overlay and MCP `editor_status.stats.gpu_ms`|
 | `AssetManager` | Path-keyed cache, ref-counted handles |
 | `ScriptSystem` | Lua session: sandboxed VM, script instances + lifecycle, coroutines, hot reload, REPL, tests, API stub generation |
 | `Vehicle` | Wheeled vehicle on a Jolt chassis body: suspension, slip-curve tires (`TireModel`) and a ride-height/rake/yaw aero map (`AeroModel`) from LMU data, ABS/TC, engine + gearbox, LSD (`Engine/Physics/Vehicle/`) |

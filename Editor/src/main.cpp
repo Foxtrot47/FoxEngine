@@ -151,15 +151,16 @@ protected:
         if (rendered)
         {
             const bool animate = m_viewOptions.realtime || m_playState != PlayState::Edit;
-            m_scene.PostProcess(m_viewportRT.GetWidth(), m_viewportRT.GetHeight(),
-                                animate ? GetClock().GetDeltaTime() : 0.0f,
-                                [this]() { BindViewportRT(); });
+            m_viewportRT.To(GetRenderer().GetRhi().Commands(), SE::Rhi::State::RenderTarget);
+            m_scene.PostProcess(m_viewportRT.GetTexture(), animate ? GetClock().GetDeltaTime() : 0.0f);
             // Editor helpers go on top of the final image: no TAA, bloom or tone mapping.
             if (m_playState == PlayState::Edit && !m_viewOptions.gameView)
                 m_viewportRenderer.Render(GetRenderer().GetContext(), m_scene, m_selection,
                                           m_viewOptions.show, m_viewportRT.GetRTV(),
                                           m_viewportRT.GetWidth(), m_viewportRT.GetHeight());
         }
+        if (rendered)
+            m_viewportRT.To(GetRenderer().GetRhi().Commands(), SE::Rhi::State::ShaderRead); // for ImGui
         // Bind the swap chain so ImGui draws over a known background.
         GetRenderer().BindBackBuffer(GetRenderer().GetContext());
         if (rendered && m_mcp) m_mcp->OnViewportRendered();
@@ -701,20 +702,6 @@ private:
         if (IsPlaySession())
             title += " [Playing]";
         SetTitleBase(title);
-    }
-
-    void BindViewportRT()
-    {
-        ID3D11DeviceContext* ctx = GetRenderer().GetContext();
-        ID3D11RenderTargetView* rtv = m_viewportRT.GetRTV();
-        const float clear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-        ctx->ClearRenderTargetView(rtv, clear);
-        ctx->OMSetRenderTargets(1, &rtv, nullptr);
-        D3D11_VIEWPORT vp = {};
-        vp.Width    = static_cast<float>(m_viewportRT.GetWidth());
-        vp.Height   = static_cast<float>(m_viewportRT.GetHeight());
-        vp.MaxDepth = 1.0f;
-        ctx->RSSetViewports(1, &vp);
     }
 
     void UpdateViewportRT()
