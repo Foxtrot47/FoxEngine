@@ -8,7 +8,7 @@ namespace SE {
 
 bool EnvironmentLighting::Init(ID3D11Device* device, ShaderLibrary& shaders)
 {
-    m_filterPerm = shaders.Get(L"Engine/Shaders/EnvironmentFilter.hlsl");
+    m_filterPerm = shaders.Get("Engine/Shaders/EnvironmentFilter.hlsl");
     if (!m_filterPerm || !m_quad.Init(device, shaders) || !m_cb.Create(device))
         return false;
 

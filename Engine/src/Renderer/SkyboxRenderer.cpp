@@ -10,7 +10,7 @@ namespace SE {
 
 bool SkyboxRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderLibrary& shaders)
 {
-    const ShaderPermutation* perm = shaders.Get(L"Engine/Shaders/Skybox.hlsl");
+    const ShaderPermutation* perm = shaders.Get("Engine/Shaders/Skybox.hlsl");
     if (!perm)
     {
         SE_LOG_ERROR("SkyboxRenderer: failed to compile Skybox.hlsl via ShaderLibrary");
@@ -68,20 +68,20 @@ bool SkyboxRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderL
 
     // Sun/moon disc and starfield textures (engine resources, shared by every
     // project; see Engine/Textures/Sky/ATTRIBUTION.md).
-    auto loadSkyTexture = [device](const wchar_t* relativePath, Texture2D& outTex) {
+    auto loadSkyTexture = [device](const char* relativePath, Texture2D& outTex) {
         TextureSourceData src;
         std::string error;
-        const std::wstring path = EnginePath(relativePath).wstring();
-        if (!Texture2D::Decode(path.c_str(), src, TextureDecodeMode::Color, &error))
+        const std::string path = EnginePath(relativePath).string();
+        if (!Texture2D::Decode(path, src, TextureDecodeMode::Color, &error))
         {
-            SE_LOG_ERROR("SkyboxRenderer: failed to decode %ls: %s", relativePath, error.c_str());
+            SE_LOG_ERROR("SkyboxRenderer: failed to decode %s: %s", relativePath, error.c_str());
             return false;
         }
         return outTex.Upload(device, src);
     };
-    if (!loadSkyTexture(L"Engine/Textures/Sky/Sun.jpg", m_sunTexture) ||
-        !loadSkyTexture(L"Engine/Textures/Sky/Moon.jpg", m_moonTexture) ||
-        !loadSkyTexture(L"Engine/Textures/Sky/StarsMilkyWay.jpg", m_starsTexture))
+    if (!loadSkyTexture("Engine/Textures/Sky/Sun.jpg", m_sunTexture) ||
+        !loadSkyTexture("Engine/Textures/Sky/Moon.jpg", m_moonTexture) ||
+        !loadSkyTexture("Engine/Textures/Sky/StarsMilkyWay.jpg", m_starsTexture))
         return false;
 
     return true;

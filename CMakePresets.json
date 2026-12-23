@@ -15,6 +15,14 @@
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
     },
     {
+      "name": "windows-clang",
+      "displayName": "Windows (clang-cl, Ninja; run from a Visual Studio developer prompt)",
+      "inherits": "windows",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build-windows-clang",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang-cl" }
+    },
+    {
       "name": "linux",
       "displayName": "Linux (GCC, Ninja)",
       "inherits": "base",
@@ -32,11 +40,13 @@
   ],
   "buildPresets": [
     { "name": "windows", "configurePreset": "windows", "configuration": "Debug" },
+    { "name": "windows-clang", "configurePreset": "windows-clang", "configuration": "Debug" },
     { "name": "linux", "configurePreset": "linux", "configuration": "Debug" },
     { "name": "linux-clang", "configurePreset": "linux-clang", "configuration": "Debug" }
   ],
   "testPresets": [
     { "name": "windows", "configurePreset": "windows", "configuration": "Debug", "output": { "outputOnFailure": true } },
+    { "name": "windows-clang", "configurePreset": "windows-clang", "configuration": "Debug", "output": { "outputOnFailure": true } },
     { "name": "linux", "configurePreset": "linux", "configuration": "Debug", "output": { "outputOnFailure": true } },
     { "name": "linux-clang", "configurePreset": "linux-clang", "configuration": "Debug", "output": { "outputOnFailure": true } }
   ]

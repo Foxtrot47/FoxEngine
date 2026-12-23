@@ -1,7 +1,6 @@
 #include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/ProjectRoot.h"
-#include <windows.h>
 #include <algorithm>
 #include <fstream>
 #include <iterator>
@@ -22,7 +21,7 @@ public:
         m_dirStack.push_back(m_rootDir);
     }
 
-    HRESULT __stdcall Open(D3D_INCLUDE_TYPE, LPCSTR fileName, LPCVOID, LPCVOID* data, UINT* bytes) override
+    HRESULT __stdcall Open(D3D_INCLUDE_TYPE, LPCSTR fileName, LPCVOID, LPCVOID* data, UINT* bytes) noexcept override
     {
         const std::filesystem::path name = std::filesystem::u8path(fileName);
         std::filesystem::path path = m_dirStack.back() / name;
@@ -42,7 +41,7 @@ public:
         return S_OK;
     }
 
-    HRESULT __stdcall Close(LPCVOID data) override
+    HRESULT __stdcall Close(LPCVOID data) noexcept override
     {
         for (auto it = m_dataDirs.begin(); it != m_dataDirs.end(); ++it)
             if (it->first == data)
@@ -70,13 +69,10 @@ void ShaderLibrary::Init(ID3D11Device* device)
     m_device = device;
 }
 
-std::string ShaderLibrary::MakeKey(const std::wstring& file,
+std::string ShaderLibrary::MakeKey(const std::string& file,
                                     const std::vector<ShaderDefine>& defines) const
 {
-    // Narrow file path via WideCharToMultiByte + sorted defines → unique cache key.
-    int len = WideCharToMultiByte(CP_UTF8, 0, file.c_str(), (int)file.size(), nullptr, 0, nullptr, nullptr);
-    std::string key(len, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, file.c_str(), (int)file.size(), key.data(), len, nullptr, nullptr);
+    std::string key = file;
     key += '|';
     // Sort defines by name so order doesn't affect the key.
     auto sorted = defines;
@@ -115,7 +111,7 @@ bool ShaderLibrary::Compile(const Entry& entry, const char* entryPoint, const ch
                                           entryPoint, target, flags, 0, &outBlob, &errBlob);
     if (FAILED(hr))
     {
-        SE_LOG_ERROR("ShaderLibrary %s [%ls@%s]: %s", target, entry.file.c_str(), entryPoint,
+        SE_LOG_ERROR("ShaderLibrary %s [%s@%s]: %s", target, entry.file.c_str(), entryPoint,
                      errBlob ? (const char*)errBlob->GetBufferPointer() : "compile failed");
         return false;
     }
@@ -152,7 +148,7 @@ bool ShaderLibrary::SourcesChanged(const Entry& entry)
     return false;
 }
 
-const ShaderPermutation* ShaderLibrary::Get(const std::wstring& hlslFile,
+const ShaderPermutation* ShaderLibrary::Get(const std::string& hlslFile,
                                              const std::vector<ShaderDefine>& defines)
 {
     std::string key = MakeKey(hlslFile, defines);
@@ -168,7 +164,7 @@ const ShaderPermutation* ShaderLibrary::Get(const std::wstring& hlslFile,
     return insertIt->second.second.get();
 }
 
-const ComputeShader* ShaderLibrary::GetCS(const std::wstring& hlslFile,
+const ComputeShader* ShaderLibrary::GetCS(const std::string& hlslFile,
                                           const char* entryPoint,
                                           const std::vector<ShaderDefine>& defines)
 {
@@ -200,7 +196,7 @@ bool ShaderLibrary::ReloadPermutation(Entry& entry, ShaderPermutation& perm)
     if (FAILED(m_device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vs)) ||
         FAILED(m_device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, &ps)))
     {
-        SE_LOG_ERROR("ShaderLibrary: creating shaders for %ls failed", entry.file.c_str());
+        SE_LOG_ERROR("ShaderLibrary: creating shaders for %s failed", entry.file.c_str());
         return false;
     }
     StampSources(entry, sources);

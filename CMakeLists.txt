@@ -35,13 +35,19 @@ else()
     endfunction()
 endif()
 
-# Warnings as errors, for every target.
+# Warnings as errors for every target, UTF-8 narrow strings for executables.
 function(fox_compile_options _tgt)
+    get_target_property(_type ${_tgt} TYPE)
+    if(WIN32 AND _type STREQUAL "EXECUTABLE")
+        target_sources(${_tgt} PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Fox.exe.manifest")
+    endif()
     if(MSVC)
-        target_compile_options(${_tgt} PRIVATE /W4 /WX /MP)
+        target_compile_options(${_tgt} PRIVATE /W4 /WX /utf-8 $<$<CXX_COMPILER_ID:MSVC>:/MP>)
     else()
         target_compile_options(${_tgt} PRIVATE -Wall -Wextra -Werror)
     endif()
+    # `D3D11_SUBRESOURCE_DATA data = { pointer };` deliberately zeroes the rest.
+    target_compile_options(${_tgt} PRIVATE $<$<CXX_COMPILER_ID:Clang>:-Wno-missing-field-initializers>)
 endfunction()
 
 add_subdirectory(Engine)
@@ -136,18 +142,21 @@ if(BUILD_TESTING AND WIN32)
     add_test(NAME LuaApiStubs COMMAND FoxProject api --check)
     add_test(NAME ShowcaseProject COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" check)
     add_test(NAME ShowcaseScriptTests COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" test)
-    # Each broken actor placement in the fixture must surface as exactly one error.
+    # Each broken placement and script path in the fixture must surface as exactly one error.
     add_test(NAME ActorPlacementCheck
         COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ActorCheckProject" check)
-    set_tests_properties(ActorPlacementCheck PROPERTIES PASS_REGULAR_EXPRESSION "check: 7 error\\(s\\), 0 warning\\(s\\)")
+    set_tests_properties(ActorPlacementCheck PROPERTIES PASS_REGULAR_EXPRESSION "check: 9 error\\(s\\), 0 warning\\(s\\)")
     # Renders the reference views and compares them; needs a GPU and recorded references.
-    add_test(NAME RenderParity COMMAND ${CMAKE_COMMAND}
-        -DPLAYER=$<TARGET_FILE:Player> -DFOXPROJECT=$<TARGET_FILE:FoxProject>
-        -DPROJECT=${FOX_DEFAULT_PROJECT} -DSPEC=${CMAKE_SOURCE_DIR}/Tests/Captures/parity.json
-        -DGOLDENS=${FOX_DEFAULT_PROJECT}/Cache/Goldens/d3d11 -DOUTPUT=${CMAKE_BINARY_DIR}/RenderParity
-        -P ${CMAKE_SOURCE_DIR}/Tests/RenderParity.cmake)
-    set_tests_properties(RenderParity PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
-        SKIP_REGULAR_EXPRESSION "no reference images")
+    # MSVC only: vehicle physics rounds differently under other compilers, which moves the cars.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        add_test(NAME RenderParity COMMAND ${CMAKE_COMMAND}
+            -DPLAYER=$<TARGET_FILE:Player> -DFOXPROJECT=$<TARGET_FILE:FoxProject>
+            -DPROJECT=${FOX_DEFAULT_PROJECT} -DSPEC=${CMAKE_SOURCE_DIR}/Tests/Captures/parity.json
+            -DGOLDENS=${FOX_DEFAULT_PROJECT}/Cache/Goldens/d3d11 -DOUTPUT=${CMAKE_BINARY_DIR}/RenderParity
+            -P ${CMAKE_SOURCE_DIR}/Tests/RenderParity.cmake)
+        set_tests_properties(RenderParity PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
+            SKIP_REGULAR_EXPRESSION "no reference images")
+    endif()
     foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests VehicleSoundTests InputManagerTests ShaderSpirvTests)
         fox_deploy_vcpkg_deps(${_test_tgt})
     endforeach()

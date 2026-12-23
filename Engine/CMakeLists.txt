@@ -69,10 +69,8 @@ list(REMOVE_ITEM ENGINE_SOURCES ${CORE_SOURCES})
 
 add_library(FoxEngine STATIC ${ENGINE_SOURCES})
 
-target_include_directories(FoxEngine
-    PUBLIC  ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/include
-    PRIVATE src
-)
+target_include_directories(FoxEngine PRIVATE src)
+target_include_directories(FoxEngine SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/include)
 
 find_package(assimp CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)

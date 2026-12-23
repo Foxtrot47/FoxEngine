@@ -95,14 +95,14 @@ constexpr MaterialTextureSlot k_materialTextureSlots[] = {
 
 bool ForwardPipeline::Init(ID3D11Device* device, AssetManager& assets, ShaderLibrary& shaders)
 {
-    const ShaderPermutation* perm = shaders.Get(L"Engine/Shaders/Basic.hlsl");
+    const ShaderPermutation* perm = shaders.Get("Engine/Shaders/Basic.hlsl");
     if (!perm)
     {
         SE_LOG_ERROR("ForwardPipeline: failed to compile Basic.hlsl via ShaderLibrary");
         return false;
     }
     m_perm = perm;
-    const ShaderPermutation* terrainPerm = shaders.Get(L"Engine/Shaders/Basic.hlsl", { { "FOX_TERRAIN", "1" } });
+    const ShaderPermutation* terrainPerm = shaders.Get("Engine/Shaders/Basic.hlsl", { { "FOX_TERRAIN", "1" } });
     if (!terrainPerm)
     {
         SE_LOG_ERROR("ForwardPipeline: failed to compile Basic.hlsl (FOX_TERRAIN) via ShaderLibrary");

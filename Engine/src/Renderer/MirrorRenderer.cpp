@@ -102,7 +102,7 @@ XMFLOAT2 MirrorUV(const MirrorFrame& frame, const MirrorView& view, const XMFLOA
 
 bool MirrorRenderer::Init(ID3D11Device* device, RenderStateCache& cache, ShaderLibrary& shaders)
 {
-    const ShaderPermutation* perm = shaders.Get(L"Engine/Shaders/Mirror.hlsl");
+    const ShaderPermutation* perm = shaders.Get("Engine/Shaders/Mirror.hlsl");
     if (!perm)
     {
         SE_LOG_ERROR("MirrorRenderer: failed to compile Mirror.hlsl via ShaderLibrary");

@@ -6,7 +6,7 @@ namespace SE {
 
 bool ReflectionProbes::Init(ID3D11Device* device, ShaderLibrary& shaders)
 {
-    m_toEquirectPerm = shaders.Get(L"Engine/Shaders/CubeToEquirect.hlsl");
+    m_toEquirectPerm = shaders.Get("Engine/Shaders/CubeToEquirect.hlsl");
     if (!m_toEquirectPerm)
     {
         SE_LOG_ERROR("ReflectionProbes: CubeToEquirect.hlsl failed");

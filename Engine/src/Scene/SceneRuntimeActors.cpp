@@ -19,8 +19,6 @@ namespace SE {
 
 namespace {
 
-std::wstring Wide(const std::string& path) { return { path.begin(), path.end() }; }
-
 bool IsActive(const TransformComponent* transform)
 {
     return transform && transform->GetOwner() && transform->GetOwner()->active;
@@ -215,7 +213,7 @@ void SceneRuntime::BuildActorParts(LoadedActor& actor, Scene& scene, PhysicsWorl
             const std::string texture = LevelDependencyPlan::NormalizePath(def.emitter.texture);
             if (!texture.empty())
                 particles->SetTexture(loadMissing ? LoadTextureNow(*m_assets, device, texture)
-                                                  : m_assets->FindTexture(Wide(texture)));
+                                                  : m_assets->FindTexture(texture));
             part.particles = std::move(particles);
             break;
         }

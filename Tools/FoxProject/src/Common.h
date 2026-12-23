@@ -89,6 +89,12 @@ bool StartsWith(const std::string& text, const std::string& prefix);
 std::string ToLower(std::string text);
 std::string NormalizePath(const std::string& path);
 bool IsRegularFile(const std::string& path);
+// Windows opens a file whatever the case of its path, Linux only the exact spelling.
+// Returns an error naming the real spelling when a normalized project path differs
+// from the file on disk; empty when it matches or no such file exists.
+std::string PathCaseError(const std::string& path);
+// Every quoted string outside comments in Lua source that starts with "Assets/" or "Assets\".
+std::vector<std::string> AssetLiterals(const std::string& lua);
 
 // Every regular file below directory (project-relative, '/' separators, sorted).
 std::vector<std::string> ListFilesRecursive(const std::string& directory);

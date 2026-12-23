@@ -7,9 +7,9 @@ namespace SE {
 bool MotionBlur::Init(ID3D11Device* device, ShaderLibrary& shaders,
                       uint32_t width, uint32_t height)
 {
-    m_tileMaxPerm     = shaders.Get(L"Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "0" }});
-    m_neighborMaxPerm = shaders.Get(L"Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "1" }});
-    m_gatherPerm      = shaders.Get(L"Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "2" }});
+    m_tileMaxPerm     = shaders.Get("Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "0" }});
+    m_neighborMaxPerm = shaders.Get("Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "1" }});
+    m_gatherPerm      = shaders.Get("Engine/Shaders/MotionBlur.hlsl", {{ "MB_PASS", "2" }});
 
     if (!m_tileMaxPerm || !m_neighborMaxPerm || !m_gatherPerm)
     {

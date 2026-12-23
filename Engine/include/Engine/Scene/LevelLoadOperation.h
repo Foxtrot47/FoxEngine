@@ -120,7 +120,7 @@ private:
     AssetCacheSnapshot m_cache;
     MeshCache m_meshCache;
     std::unordered_map<std::string, AssetHandle<Mesh>> m_readyMeshes;
-    std::unordered_map<std::wstring, AssetHandle<Texture2D>> m_readyTextures;
+    std::unordered_map<std::string, AssetHandle<Texture2D>> m_readyTextures;
     size_t m_meshUploadIndex = 0;
     size_t m_textureUploadIndex = 0;
     double m_uploadMilliseconds = 0.0;

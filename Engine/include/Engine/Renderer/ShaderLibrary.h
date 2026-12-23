@@ -35,11 +35,11 @@ public:
     // Compile and cache a VS+PS permutation keyed by (file + defines).
     // Relative files resolve from the engine root, not the project cwd.
     // Returns nullptr on compilation failure.
-    const ShaderPermutation* Get(const std::wstring& hlslFile,
+    const ShaderPermutation* Get(const std::string& hlslFile,
                                   const std::vector<ShaderDefine>& defines = {});
 
     // Compile and cache a compute shader. Returns nullptr on failure.
-    const ComputeShader* GetCS(const std::wstring& hlslFile,
+    const ComputeShader* GetCS(const std::string& hlslFile,
                                const char* entryPoint = "CS_Main",
                                const std::vector<ShaderDefine>& defines = {});
 
@@ -54,13 +54,13 @@ public:
 private:
     struct Entry
     {
-        std::wstring              file;
+        std::string              file;
         std::vector<ShaderDefine> defines;
         std::string               entryPoint; // compute only
         std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>> sources;
     };
 
-    std::string MakeKey(const std::wstring& file,
+    std::string MakeKey(const std::string& file,
                         const std::vector<ShaderDefine>& defines) const;
     bool Compile(const Entry& entry, const char* entryPoint, const char* target,
                  Microsoft::WRL::ComPtr<ID3DBlob>& outBlob,

@@ -92,7 +92,10 @@ struct PublishSet
 
     void Add(const std::string& source, const std::string& destination)
     {
-        files.emplace(destination, source);
+        // Project files keep their path; everything else comes from the engine or player.
+        if (files.emplace(destination, source).second && source == destination)
+            if (const std::string caseError = PathCaseError(source); !caseError.empty())
+                Report(Severity::Error, source, {}, caseError);
     }
 
     // A project file shipped at the same relative path. Missing optional
@@ -159,8 +162,11 @@ public:
     void AddMesh(const std::string& rawPath, MeshRequest request)
     {
         const std::string path = NormalizePath(rawPath);
-        if (!path.empty())
-            m_meshes.emplace(path, std::move(request));
+        if (path.empty() || m_meshes.count(path) != 0)
+            return;
+        if (const std::string caseError = PathCaseError(path); !caseError.empty())
+            m_set.Report(Severity::Error, request.owner, request.where, caseError);
+        m_meshes.emplace(path, std::move(request));
     }
 
     // A vehicle definition ({"layout": ..., "visual": {...}}) references its
@@ -265,25 +271,8 @@ public:
         }
     }
 
-    // Copies the quoted string starting at text[quote]; returns the index of
-    // the closing quote (or text.size() when unterminated at a line end).
-    static size_t ReadQuotedLiteral(const std::string& text, size_t quote, std::string& literal)
-    {
-        literal.clear();
-        size_t j = quote + 1;
-        for (; j < text.size() && text[j] != text[quote] && text[j] != '\n'; ++j)
-        {
-            if (text[j] == '\\' && j + 1 < text.size())
-                ++j;
-            literal += text[j];
-        }
-        return j;
-    }
-
     void AddScriptLiteral(const std::string& literal, const std::string& owner)
     {
-        if (!StartsWith(literal, "Assets/"))
-            return;
         const std::string path = NormalizePath(literal);
         if (!IsRegularFile(path))
             return;
@@ -304,14 +293,8 @@ public:
         std::string text;
         if (!ReadTextFile(scriptPath, text))
             return;
-        for (size_t i = 0; i < text.size(); ++i)
-        {
-            if (text[i] != '"' && text[i] != '\'')
-                continue;
-            std::string literal;
-            i = ReadQuotedLiteral(text, i, literal);
+        for (const std::string& literal : AssetLiterals(text))
             AddScriptLiteral(literal, scriptPath);
-        }
     }
 
     // Ships each mesh as its cooked cache entry (MeshCache loads entries whose

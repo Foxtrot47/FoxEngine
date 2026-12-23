@@ -69,11 +69,11 @@ bool LocalShadowAtlas::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32
 {
     m_resolution = resolution;
 
-    m_opaquePerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl");
+    m_opaquePerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl");
     if (!m_opaquePerm) { SE_LOG_ERROR("LocalShadowAtlas: ShadowDepth.hlsl failed"); return false; }
-    m_cutoutPerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
+    m_cutoutPerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
     if (!m_cutoutPerm) { SE_LOG_ERROR("LocalShadowAtlas: ShadowDepth.hlsl (cutout) failed"); return false; }
-    m_clearPerm = shaders.Get(L"Engine/Shaders/DepthClear.hlsl");
+    m_clearPerm = shaders.Get("Engine/Shaders/DepthClear.hlsl");
     if (!m_clearPerm) { SE_LOG_ERROR("LocalShadowAtlas: DepthClear.hlsl failed"); return false; }
 
     // Single D32_FLOAT depth atlas (Reversed-Z gives uniform precision down to nearZ=0.1 m).

@@ -822,7 +822,7 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
                     {
                         const std::string name = key.get_type() == sol::type::string ? key.as<std::string>()
                                                                                       : std::string();
-                        const auto number = [&](double low, double high) {
+                        const auto number = [&, &value = value](double low, double high) {
                             if (value.get_type() != sol::type::number)
                                 Raise("fox.decal.spawn: options.%s must be a number", name.c_str());
                             return Clamped(value.as<double>(), low, high, name.c_str());

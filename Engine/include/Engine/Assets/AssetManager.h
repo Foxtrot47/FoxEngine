@@ -18,7 +18,7 @@ using AssetHandle = std::shared_ptr<T>;
 struct AssetCacheSnapshot
 {
     std::unordered_map<std::string, AssetHandle<Mesh>> meshes;
-    std::unordered_map<std::wstring, AssetHandle<Texture2D>> textures;
+    std::unordered_map<std::string, AssetHandle<Texture2D>> textures;
     std::unordered_map<std::string, std::shared_ptr<const StaticMeshCollider>> colliders;
 };
 
@@ -28,9 +28,9 @@ public:
     void Init(ID3D11Device* device, ID3D11DeviceContext* ctx);
 
     AssetHandle<Mesh>      FindMesh  (const std::string&  path);
-    AssetHandle<Texture2D> FindTexture(const std::wstring& path);
+    AssetHandle<Texture2D> FindTexture(const std::string& path);
     void CacheMesh(const std::string& path, const AssetHandle<Mesh>& mesh);
-    void CacheTexture(const std::wstring& path, const AssetHandle<Texture2D>& texture);
+    void CacheTexture(const std::string& path, const AssetHandle<Texture2D>& texture);
     // Level collision built from a cached mesh; invalidated with that mesh.
     std::shared_ptr<const StaticMeshCollider> FindCollider(const std::string& path);
     void CacheCollider(const std::string& path, std::shared_ptr<const StaticMeshCollider> collider);
@@ -49,7 +49,7 @@ private:
     ID3D11DeviceContext* m_context = nullptr;
     std::unordered_map<std::string, AssetHandle<Mesh>> m_meshes;
     std::unordered_map<std::string, std::filesystem::file_time_type> m_meshWriteTimes;
-    std::unordered_map<std::wstring, AssetHandle<Texture2D>> m_textures;
+    std::unordered_map<std::string, AssetHandle<Texture2D>> m_textures;
     std::unordered_map<std::string, std::shared_ptr<const StaticMeshCollider>> m_colliders;
     std::weak_ptr<Texture2D> m_defaultWhite;
     std::weak_ptr<Texture2D> m_defaultBlack;

@@ -10,12 +10,10 @@
 namespace SE {
 namespace {
 
-std::wstring Wide(const std::string& path) { return { path.begin(), path.end() }; }
-
 AssetHandle<Texture2D> FindTexture(AssetManager& assets, const std::string& path)
 {
     const std::string normalized = LevelDependencyPlan::NormalizePath(path);
-    return normalized.empty() ? AssetHandle<Texture2D>{} : assets.FindTexture(Wide(normalized));
+    return normalized.empty() ? AssetHandle<Texture2D>{} : assets.FindTexture(normalized);
 }
 
 void ResolveEnvironmentTextures(AssetManager& assets, PreparedLevel& prepared)
@@ -354,7 +352,7 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
     textureTasks.reserve(textures.size());
     for (const auto& dependency : textures)
     {
-        if (m_cache.textures.find(Wide(dependency.path)) == m_cache.textures.end())
+        if (m_cache.textures.find(dependency.path) == m_cache.textures.end())
             textureTasks.push_back(dependency);
         else
         {
@@ -384,7 +382,7 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
                 item.dependency = textureTasks[index];
                 try
                 {
-                    item.decoded = Texture2D::Decode(Wide(item.dependency.path).c_str(), item.source,
+                    item.decoded = Texture2D::Decode(item.dependency.path, item.source,
                         item.dependency.kind == LevelDependencyKind::Environment
                             ? TextureDecodeMode::Environment : TextureDecodeMode::Color, &item.error);
                 }
@@ -453,16 +451,16 @@ void LevelLoadOperation::PumpUploads(ID3D11Device* device, ID3D11DeviceContext* 
             m_status.currentAsset = cpu.dependency.path;
             if (cpu.decoded)
             {
-                auto texture = assets.FindTexture(Wide(cpu.dependency.path));
+                auto texture = assets.FindTexture(cpu.dependency.path);
                 if (!texture)
                 {
                     texture = std::make_shared<Texture2D>();
                     if (!texture->Upload(device, cpu.source)) texture.reset();
-                    else assets.CacheTexture(Wide(cpu.dependency.path), texture);
+                    else assets.CacheTexture(cpu.dependency.path, texture);
                 }
                 if (texture)
                 {
-                    m_readyTextures[Wide(cpu.dependency.path)] = texture;
+                    m_readyTextures[cpu.dependency.path] = texture;
                     m_prepared->textures.push_back(std::move(texture));
                 }
             }

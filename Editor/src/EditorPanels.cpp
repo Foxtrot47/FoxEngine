@@ -247,8 +247,7 @@ void LoadPresetIntoEmitter(SE::SceneRuntime& scene, int i, SE::ParticleSystem& p
     scene.particleEmitterDescs[i] = preset;
     if (!preset.texture.empty())
     {
-        std::wstring wtex(preset.texture.begin(), preset.texture.end());
-        ps.SetTexture(assets.FindTexture(wtex));
+        ps.SetTexture(assets.FindTexture(preset.texture));
     }
     if (oldMax != ps.config.maxParticles)
         ps.Init(device, shaders);

@@ -4,4 +4,9 @@ local Blink = fox.script {
     },
 }
 
+-- Comments are skipped: "Assets/scenes/placements.json"
+-- Both must be reported: they only work on Windows.
+Blink.wrong_case = "Assets/scenes/placements.json"
+Blink.backslashes = "Assets\\Scenes\\placements.json"
+
 return Blink

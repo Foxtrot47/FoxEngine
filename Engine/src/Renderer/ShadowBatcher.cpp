@@ -93,14 +93,14 @@ bool ShadowBatcher::CutoutMaterialKey::operator<(const CutoutMaterialKey& o) con
 
 bool ShadowBatcher::Init(ID3D11Device* device, ShaderLibrary& shaders)
 {
-    const ShaderPermutation* opaquePerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl");
+    const ShaderPermutation* opaquePerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl");
     if (!opaquePerm)
     {
         SE_LOG_ERROR("ShadowBatcher: ShadowDepth.hlsl failed");
         return false;
     }
     const ShaderPermutation* cutoutPerm = shaders.Get(
-        L"Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
+        "Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
     if (!cutoutPerm)
     {
         SE_LOG_ERROR("ShadowBatcher: ShadowDepth.hlsl (SHADOW_ALPHA_TEST=1) failed");

@@ -366,7 +366,7 @@ std::vector<std::string> SceneLoader::ScanSceneDirectory(const std::string& dire
     for (auto& entry : fs::directory_iterator(directory, ec))
     {
         if (entry.is_regular_file() && entry.path().extension() == ".json")
-            results.push_back(entry.path().string());
+            results.push_back(entry.path().generic_string());
     }
 
     std::sort(results.begin(), results.end());
@@ -384,7 +384,7 @@ std::vector<std::string> SceneLoader::ScanParticlePresetDirectory(const std::str
     for (auto& entry : fs::directory_iterator(directory, ec))
     {
         if (entry.is_regular_file() && entry.path().extension() == ".json")
-            results.push_back(entry.path().string());
+            results.push_back(entry.path().generic_string());
     }
 
     std::sort(results.begin(), results.end());

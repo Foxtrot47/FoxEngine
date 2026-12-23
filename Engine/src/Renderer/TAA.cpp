@@ -17,7 +17,7 @@ static float Halton(uint32_t index, uint32_t base)
 
 bool TAA::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t width, uint32_t height)
 {
-    m_perm = shaders.Get(L"Engine/Shaders/TAA.hlsl");
+    m_perm = shaders.Get("Engine/Shaders/TAA.hlsl");
     if (!m_perm) { SE_LOG_ERROR("TAA: failed to load shader"); return false; }
 
     if (!m_cb.Create(device))          return false;

@@ -12,7 +12,7 @@ using Microsoft::WRL::ComPtr;
 
 bool DecalRenderer::Init(ID3D11Device* device, ShaderLibrary& shaders)
 {
-    m_blit = shaders.Get(L"Engine/Shaders/DecalBlit.hlsl");
+    m_blit = shaders.Get("Engine/Shaders/DecalBlit.hlsl");
     if (!m_blit)
     {
         SE_LOG_ERROR("DecalRenderer: failed to compile DecalBlit.hlsl");

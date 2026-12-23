@@ -53,13 +53,13 @@ void AssetManager::CacheMesh(const std::string& path, const AssetHandle<Mesh>& m
     m_meshWriteTimes[path] = SourceWriteTime(path);
 }
 
-AssetHandle<Texture2D> AssetManager::FindTexture(const std::wstring& path)
+AssetHandle<Texture2D> AssetManager::FindTexture(const std::string& path)
 {
     auto it = m_textures.find(path);
     return it != m_textures.end() ? it->second : AssetHandle<Texture2D>{};
 }
 
-void AssetManager::CacheTexture(const std::wstring& path, const AssetHandle<Texture2D>& texture)
+void AssetManager::CacheTexture(const std::string& path, const AssetHandle<Texture2D>& texture)
 {
     if (texture) m_textures[path] = texture;
 }

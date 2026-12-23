@@ -1,7 +1,6 @@
 #include "Engine/Assets/MeshCache.h"
 #include "Engine/Core/Logger.h"
 
-#include <windows.h>
 #include <zstd.h>
 #include <assimp/version.h>
 
@@ -12,10 +11,17 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
+#include <random>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#include <cerrno>
+#include <sys/stat.h>
+#endif
 
 namespace SE {
 namespace {
@@ -56,7 +62,7 @@ struct DependencyRecord
 {
     StringRef path;
     uint64_t size;
-    int64_t writeTime; // file_time_type::time_since_epoch().count()
+    int64_t writeTime; // WriteTime(): 100 ns ticks since 1601
 };
 
 // One material texture: path, its UV transform (uv * scale + offset) and UV set.
@@ -135,33 +141,27 @@ void ReadSlot(const SlotRecord& record, TextureSlot& slot, std::string path)
 
 enum class ReadResult { Hit, Miss, Cancelled };
 
-struct FileHandle
-{
-    HANDLE handle;
-
-    explicit FileHandle(HANDLE h) : handle(h) {}
-    ~FileHandle() { Close(); }
-    FileHandle(const FileHandle&) = delete;
-    FileHandle& operator=(const FileHandle&) = delete;
-
-    bool Valid() const { return handle != INVALID_HANDLE_VALUE; }
-    void Close()
-    {
-        if (Valid()) CloseHandle(handle);
-        handle = INVALID_HANDLE_VALUE;
-    }
-};
-
 struct CCtxDeleter { void operator()(ZSTD_CCtx* context) const { ZSTD_freeCCtx(context); } };
 struct DCtxDeleter { void operator()(ZSTD_DCtx* context) const { ZSTD_freeDCtx(context); } };
 using CCtxPtr = std::unique_ptr<ZSTD_CCtx, CCtxDeleter>;
 using DCtxPtr = std::unique_ptr<ZSTD_DCtx, DCtxDeleter>;
 
-std::string Win32Error(const char* operation, const fs::path& path)
+// The same number on every platform, so a cooked entry copied along with its sources
+// stays fresh. Windows file times already count this way.
+int64_t WriteTime(const fs::directory_entry& file, std::error_code& ec)
 {
-    const DWORD code = GetLastError();
-    return std::string(operation) + " '" + path.generic_string() + "' failed (Win32 error " +
-           std::to_string(code) + ")";
+#ifdef _WIN32
+    return file.last_write_time(ec).time_since_epoch().count();
+#else
+    struct stat info {};
+    if (stat(file.path().c_str(), &info) != 0)
+    {
+        ec = { errno, std::generic_category() };
+        return 0;
+    }
+    constexpr int64_t k_secondsFrom1601To1970 = 11644473600;
+    return (info.st_mtim.tv_sec + k_secondsFrom1601To1970) * 10000000 + info.st_mtim.tv_nsec / 100;
+#endif
 }
 
 double MillisecondsSince(Clock::time_point start)
@@ -259,30 +259,9 @@ bool ParallelFor(size_t count, const MakeContext& makeContext, const Task& task)
     return !failed.load();
 }
 
-bool WriteAll(HANDLE file, const uint8_t* data, uint64_t bytes)
+bool ReadAll(std::istream& file, uint8_t* data, uint64_t bytes)
 {
-    while (bytes > 0)
-    {
-        const DWORD chunk = static_cast<DWORD>((std::min)(bytes, k_ioChunk));
-        DWORD written = 0;
-        if (!WriteFile(file, data, chunk, &written, nullptr) || written != chunk) return false;
-        data += chunk;
-        bytes -= chunk;
-    }
-    return true;
-}
-
-bool ReadAll(HANDLE file, uint8_t* data, uint64_t bytes)
-{
-    while (bytes > 0)
-    {
-        const DWORD chunk = static_cast<DWORD>((std::min)(bytes, k_ioChunk));
-        DWORD read = 0;
-        if (!ReadFile(file, data, chunk, &read, nullptr) || read != chunk) return false;
-        data += chunk;
-        bytes -= chunk;
-    }
-    return true;
+    return bytes == 0 || file.read(reinterpret_cast<char*>(data), static_cast<std::streamsize>(bytes)).good();
 }
 
 template <typename T>
@@ -354,7 +333,7 @@ bool WriteEntry(const std::string& entry, const std::string& key, const MeshSour
         DependencyRecord record {};
         record.path = addString(file);
         if (!ec) record.size = source.file_size(ec);
-        if (!ec) record.writeTime = source.last_write_time(ec).time_since_epoch().count();
+        if (!ec) record.writeTime = WriteTime(source, ec);
         if (ec)
         {
             error = "stat '" + file + "': " + ec.message();
@@ -467,28 +446,25 @@ bool WriteEntry(const std::string& entry, const std::string& key, const MeshSour
 
     // Write a uniquely named temp file, then atomically replace the entry so
     // concurrent readers never observe a partial file.
-    const fs::path tempPath(entryPath.native() + L"." + std::to_wstring(GetCurrentProcessId()) + L"_" +
-                            std::to_wstring(GetCurrentThreadId()) + L".tmp");
-    FileHandle file(CreateFileW(tempPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
-    if (!file.Valid())
+    std::random_device random;
+    const fs::path tempPath(entry + "." + std::to_string(random()) + "_" + std::to_string(random()) + ".tmp");
+    std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
+    file.write(reinterpret_cast<const char*>(meta.data()), static_cast<std::streamsize>(meta.size()));
+    file.write(reinterpret_cast<const char*>(payload.get()), static_cast<std::streamsize>(payloadBytes));
+    file.close();
+    std::error_code ec;
+    if (!file)
     {
-        error = Win32Error("create", tempPath);
+        error = "write '" + tempPath.generic_string() + "' failed";
+        fs::remove(tempPath, ec);
         return false;
     }
-    if (!WriteAll(file.handle, meta.data(), meta.size()) ||
-        !WriteAll(file.handle, payload.get(), payloadBytes))
+    // On Windows this fails while another process reads the entry; the next load retries.
+    fs::rename(tempPath, entryPath, ec);
+    if (ec)
     {
-        error = Win32Error("write", tempPath);
-        file.Close();
-        DeleteFileW(tempPath.c_str());
-        return false;
-    }
-    file.Close();
-    if (!MoveFileExW(tempPath.c_str(), entryPath.c_str(), MOVEFILE_REPLACE_EXISTING))
-    {
-        error = Win32Error("replace", entryPath);
-        DeleteFileW(tempPath.c_str());
+        error = "replace '" + entryPath.generic_string() + "': " + ec.message();
+        fs::remove(tempPath, ec);
         return false;
     }
     fileBytes = meta.size() + payloadBytes;
@@ -507,23 +483,18 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
         return ReadResult::Miss;
     };
 
-    FileHandle file(CreateFileW(fs::path(entry).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
-                                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
-                                nullptr));
-    if (!file.Valid())
+    std::ifstream file(fs::path(entry), std::ios::binary | std::ios::ate);
+    if (!file)
     {
-        const DWORD code = GetLastError();
-        if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) return ReadResult::Miss;
-        return miss("open failed (Win32 error " + std::to_string(code) + ")");
+        std::error_code ec;
+        return fs::exists(entry, ec) ? miss("open failed") : ReadResult::Miss;
     }
-
-    LARGE_INTEGER size {};
-    if (!GetFileSizeEx(file.handle, &size)) return miss("size query failed");
-    const uint64_t fileBytes = static_cast<uint64_t>(size.QuadPart);
+    const uint64_t fileBytes = static_cast<uint64_t>(file.tellg());
+    file.seekg(0);
     if (fileBytes < sizeof(FileHeader)) return miss("truncated header");
 
     FileHeader header;
-    if (!ReadAll(file.handle, reinterpret_cast<uint8_t*>(&header), sizeof(header))) return miss("read failed");
+    if (!ReadAll(file, reinterpret_cast<uint8_t*>(&header), sizeof(header))) return miss("read failed");
     if (std::memcmp(header.magic, k_magic, sizeof(k_magic)) != 0) return miss("bad magic");
     if (header.version != k_meshCacheVersion || header.blockSize != k_blockSize) return miss("format version");
     const std::array<uint32_t, 4> importerVersion = ImporterVersion(key);
@@ -542,7 +513,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
         return miss("size mismatch");
 
     std::vector<uint8_t> meta(static_cast<size_t>(metaBytes));
-    if (!ReadAll(file.handle, meta.data(), metaBytes)) return miss("read failed");
+    if (!ReadAll(file, meta.data(), metaBytes)) return miss("read failed");
     std::vector<DependencyRecord> dependencies(header.dependencyCount);
     std::vector<SubMeshRecord> subMeshes(header.subMeshCount);
     std::vector<uint32_t> storedSizes(blockCount);
@@ -615,8 +586,8 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
             }
             if (fresh)
             {
-                const auto writeTime = source.last_write_time(ec);
-                fresh = !ec && writeTime.time_since_epoch().count() == dependency.writeTime;
+                const int64_t writeTime = WriteTime(source, ec);
+                fresh = !ec && writeTime == dependency.writeTime;
             }
             if (!fresh) return miss("source changed: " + path);
         }
@@ -629,12 +600,12 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
     for (uint64_t done = 0; done < header.payloadBytes;)
     {
         const uint64_t chunk = (std::min)(k_ioChunk, header.payloadBytes - done);
-        if (!ReadAll(file.handle, payload.get() + done, chunk)) return miss("read failed");
+        if (!ReadAll(file, payload.get() + done, chunk)) return miss("read failed");
         done += chunk;
         if (progress && !progress(0.5f * static_cast<float>(done) / static_cast<float>(header.payloadBytes)))
             return ReadResult::Cancelled;
     }
-    file.Close();
+    file.close();
 
     *out = {};
     out->subMeshes.reserve(subMeshes.size());

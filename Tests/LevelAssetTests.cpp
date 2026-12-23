@@ -1845,12 +1845,12 @@ static void TestMaterialTexturePath()
 static void TestCpuTextureDecode()
 {
     SE::TextureSourceData png;
-    Require(SE::Texture2D::Decode(L"Assets/Particles/soft_circle.png", png),
+    Require(SE::Texture2D::Decode("Assets/Particles/soft_circle.png", png),
             "PNG CPU decode failed");
     Require(png.width > 0 && png.height > 0 && !png.subresources.empty(),
             "PNG decode returned no image data");
     SE::TextureSourceData dds;
-    Require(SE::Texture2D::Decode(L"Assets/Particles/soft_circle.dds", dds),
+    Require(SE::Texture2D::Decode("Assets/Particles/soft_circle.dds", dds),
             "DDS CPU decode failed");
     Require(dds.width > 0 && dds.height > 0 && !dds.subresources.empty(),
             "DDS decode returned no image data");
@@ -1931,9 +1931,9 @@ static void TestAssetCacheRetainsReleasedHandles()
             "mesh cache released its strong handle");
 
     auto texture = std::make_shared<SE::Texture2D>();
-    assets.CacheTexture(L"Assets/TestFixtures/texture.dds", texture);
+    assets.CacheTexture("Assets/TestFixtures/texture.dds", texture);
     texture.reset();
-    Require(assets.FindTexture(L"Assets/TestFixtures/texture.dds") != nullptr,
+    Require(assets.FindTexture("Assets/TestFixtures/texture.dds") != nullptr,
             "texture cache released its strong handle");
 
     const auto snapshot = assets.CaptureSnapshot();

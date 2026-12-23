@@ -979,10 +979,10 @@ bool ViewportRenderer::Init(ID3D11Device* device, SE::ShaderLibrary& shaders)
     Impl& m = *m_impl;
     m.ready  = false;
     m.device = device;
-    m.linePerm    = shaders.Get(L"Engine/Shaders/EditorLines.hlsl");
-    m.gridPerm    = shaders.Get(L"Engine/Shaders/EditorGrid.hlsl");
-    m.maskPerm    = shaders.Get(L"Engine/Shaders/EditorOutlineMask.hlsl");
-    m.outlinePerm = shaders.Get(L"Engine/Shaders/EditorOutline.hlsl");
+    m.linePerm    = shaders.Get("Engine/Shaders/EditorLines.hlsl");
+    m.gridPerm    = shaders.Get("Engine/Shaders/EditorGrid.hlsl");
+    m.maskPerm    = shaders.Get("Engine/Shaders/EditorOutlineMask.hlsl");
+    m.outlinePerm = shaders.Get("Engine/Shaders/EditorOutline.hlsl");
     if (!m.linePerm || !m.gridPerm || !m.maskPerm || !m.outlinePerm)
     {
         SE_LOG_ERROR("ViewportRenderer: editor viewport shaders failed to compile");

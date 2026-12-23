@@ -33,7 +33,7 @@ struct TextureSourceData
 class Texture2D
 {
 public:
-    static bool Decode(const wchar_t* path, TextureSourceData& output,
+    static bool Decode(const std::string& path, TextureSourceData& output,
                        TextureDecodeMode mode = TextureDecodeMode::Color,
                        std::string* error = nullptr);
     bool Upload(ID3D11Device* device, const TextureSourceData& source);

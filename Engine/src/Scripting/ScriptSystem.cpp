@@ -1111,7 +1111,7 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
             for (const auto& [key, value] : options.as<sol::table>())
             {
                 const std::string name = key.get_type() == sol::type::string ? key.as<std::string>() : std::string();
-                const auto readVec3 = [&](std::array<float, 3>& out) {
+                const auto readVec3 = [&, &value = value](std::array<float, 3>& out) {
                     if (!value.is<ScriptVec3>())
                         Raise("fox.world.spawn: options.%s must be a fox.Vec3", name.c_str());
                     out = { static_cast<float>(value.as<ScriptVec3>().x), static_cast<float>(value.as<ScriptVec3>().y),

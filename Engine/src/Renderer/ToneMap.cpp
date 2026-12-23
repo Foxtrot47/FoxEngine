@@ -58,15 +58,15 @@ float ToneMap::BeginFrame()
 
 bool ToneMap::Init(ID3D11Device* device, ShaderLibrary& shaders)
 {
-    m_perm = shaders.Get(L"Engine/Shaders/ToneMap.hlsl");
+    m_perm = shaders.Get("Engine/Shaders/ToneMap.hlsl");
     if (!m_perm) { SE_LOG_ERROR("ToneMap: failed to load shader"); return false; }
 
     if (!m_cb.Create(device))           return false;
     if (!m_quad.Init(device, shaders))  return false;
 
     // GPU auto-exposure resources (optional fallback if CS fails).
-    m_histCS  = shaders.GetCS(L"Engine/Shaders/AutoExposure.hlsl", "CS_Histogram");
-    m_adaptCS = shaders.GetCS(L"Engine/Shaders/AutoExposure.hlsl", "CS_Adapt");
+    m_histCS  = shaders.GetCS("Engine/Shaders/AutoExposure.hlsl", "CS_Histogram");
+    m_adaptCS = shaders.GetCS("Engine/Shaders/AutoExposure.hlsl", "CS_Adapt");
     if (m_histCS && m_adaptCS && m_autoCB.Create(device))
     {
         constexpr UINT kHistBins = 256;

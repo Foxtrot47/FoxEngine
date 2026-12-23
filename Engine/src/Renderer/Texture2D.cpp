@@ -1,5 +1,7 @@
 #include "Engine/Renderer/Texture2D.h"
 #include <DirectXTex.h>
+#include <cctype>
+#include <filesystem>
 #include <windows.h>
 #include <wincodec.h>
 
@@ -113,7 +115,7 @@ HRESULT LoadWICPerThread(const wchar_t* path, DirectX::TexMetadata& meta,
 
 } // namespace
 
-bool Texture2D::Decode(const wchar_t* path, TextureSourceData& output,
+bool Texture2D::Decode(const std::string& path, TextureSourceData& output,
                        TextureDecodeMode mode, std::string* error)
 {
     using namespace DirectX;
@@ -125,13 +127,16 @@ bool Texture2D::Decode(const wchar_t* path, TextureSourceData& output,
     } comScope { comResult };
     ScratchImage image;
     TexMetadata meta = {};
-    const std::wstring file(path ? path : L"");
-    const bool dds = file.size() >= 4 && _wcsicmp(file.c_str() + file.size() - 4, L".dds") == 0;
-    const bool hdr = file.size() >= 4 && _wcsicmp(file.c_str() + file.size() - 4, L".hdr") == 0;
+    const std::wstring file = std::filesystem::path(path).wstring();
+    std::string extension = std::filesystem::path(path).extension().string();
+    for (char& c : extension)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool dds = extension == ".dds";
+    const bool hdr = extension == ".hdr";
     HRESULT hr = E_FAIL;
-    if (dds)      hr = LoadFromDDSFile(path, DDS_FLAGS_NONE, &meta, image);
-    else if (hdr) hr = LoadFromHDRFile(path, &meta, image);
-    else          hr = LoadWICPerThread(path, meta, image);
+    if (dds)      hr = LoadFromDDSFile(file.c_str(), DDS_FLAGS_NONE, &meta, image);
+    else if (hdr) hr = LoadFromHDRFile(file.c_str(), &meta, image);
+    else          hr = LoadWICPerThread(file.c_str(), meta, image);
     if (FAILED(hr))
     {
         if (error) *error = "decode failed (HRESULT " + std::to_string(static_cast<unsigned>(hr)) + ")";

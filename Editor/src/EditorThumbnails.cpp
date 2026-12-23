@@ -1,6 +1,7 @@
 #include "EditorThumbnails.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <DirectXTex.h>
 
 namespace Editor {
@@ -8,8 +9,6 @@ namespace Editor {
 namespace {
 
 constexpr uint32_t k_thumbSize = 128;
-
-std::wstring Wide(const std::string& path) { return { path.begin(), path.end() }; }
 
 std::string LowerExt(const std::string& path)
 {
@@ -23,7 +22,7 @@ std::string LowerExt(const std::string& path)
 bool LoadImageFile(const std::string& path, DirectX::ScratchImage& loaded)
 {
     using namespace DirectX;
-    const std::wstring wide = Wide(path);
+    const std::wstring wide = std::filesystem::path(path).wstring();
     const std::string ext = LowerExt(path);
     HRESULT hr;
     if (ext == ".dds")

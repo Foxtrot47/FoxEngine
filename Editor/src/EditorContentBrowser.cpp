@@ -469,7 +469,7 @@ bool ContentBrowser::AddPresetEmitter(const std::string& path, const DirectX::XM
     SE::SceneRuntime::ApplyParticleDescToSystem(preset, ps);
     scene.particleEmitterDescs[index] = preset;
     if (!preset.texture.empty())
-        ps.SetTexture(assets.FindTexture(std::wstring(preset.texture.begin(), preset.texture.end())));
+        ps.SetTexture(assets.FindTexture(preset.texture));
     if (oldMax != ps.config.maxParticles)
         ps.Init(device, shaders);
 

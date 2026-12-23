@@ -19,10 +19,10 @@ bool VolumetricFog::Init(ID3D11Device* device, ShaderLibrary& shaders,
     if (!m_fogRT.Init(device, m_fogWidth, m_fogHeight, DXGI_FORMAT_R16G16B16A16_FLOAT))
         return false;
 
-    m_fogPerm = shaders.Get(L"Engine/Shaders/VolumetricFog.hlsl");
+    m_fogPerm = shaders.Get("Engine/Shaders/VolumetricFog.hlsl");
     if (!m_fogPerm) { SE_LOG_ERROR("VolumetricFog: failed to compile VolumetricFog.hlsl"); return false; }
 
-    m_upsamplePerm = shaders.Get(L"Engine/Shaders/VolumetricFogUpsample.hlsl");
+    m_upsamplePerm = shaders.Get("Engine/Shaders/VolumetricFogUpsample.hlsl");
     if (!m_upsamplePerm) { SE_LOG_ERROR("VolumetricFog: failed to compile VolumetricFogUpsample.hlsl"); return false; }
 
     if (!m_cb.Create(device)) return false;

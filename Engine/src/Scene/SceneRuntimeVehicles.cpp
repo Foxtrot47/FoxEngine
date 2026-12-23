@@ -329,16 +329,15 @@ constexpr const char* k_tireSkidTexture          = "Assets/Particles/tire_skid.d
 AssetHandle<Texture2D> LoadTextureByPath(AssetManager& assets, ID3D11Device* device, const char* path)
 {
     const std::string normalized = LevelDependencyPlan::NormalizePath(path);
-    const std::wstring wide(normalized.begin(), normalized.end());
-    if (auto cached = assets.FindTexture(wide))
+    if (auto cached = assets.FindTexture(normalized))
         return cached;
     TextureSourceData source;
-    if (!Texture2D::Decode(wide.c_str(), source))
+    if (!Texture2D::Decode(normalized, source))
         return {};
     auto texture = std::make_shared<Texture2D>();
     if (!texture->Upload(device, source))
         return {};
-    assets.CacheTexture(wide, texture);
+    assets.CacheTexture(normalized, texture);
     return texture;
 }
 

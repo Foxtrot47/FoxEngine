@@ -9,8 +9,6 @@
 namespace SE {
 namespace {
 
-std::wstring Wide(const std::string& path) { return { path.begin(), path.end() }; }
-
 } // namespace
 
 MeshAddOperation::~MeshAddOperation()
@@ -82,10 +80,10 @@ void MeshAddOperation::Prepare()
             if (m_cancelled.load()) return;
             const std::string path = MaterialTexturePath(m_meshSource.directory, raw);
             if (!seen.insert(path).second) return;
-            if (m_cache.textures.find(Wide(path)) != m_cache.textures.end()) return;
+            if (m_cache.textures.find(path) != m_cache.textures.end()) return;
             CpuTexture texture;
             texture.path = path;
-            texture.decoded = Texture2D::Decode(Wide(path).c_str(), texture.source);
+            texture.decoded = Texture2D::Decode(path, texture.source);
             if (!texture.decoded)
                 SE_LOG_WARN("MeshAdd: texture decode failed: %s", path.c_str());
             m_cpuTextures.push_back(std::move(texture));
@@ -124,10 +122,10 @@ void MeshAddOperation::PumpUploads(ID3D11Device* device, AssetManager& assets)
         {
             auto& cpu = m_cpuTextures[m_textureUploadIndex++];
             if (!cpu.decoded) continue;
-            if (assets.FindTexture(Wide(cpu.path))) continue;
+            if (assets.FindTexture(cpu.path)) continue;
             auto texture = std::make_shared<Texture2D>();
             if (texture->Upload(device, cpu.source))
-                assets.CacheTexture(Wide(cpu.path), texture);
+                assets.CacheTexture(cpu.path, texture);
             cpu.source = {};
         }
         else

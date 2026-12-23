@@ -10,8 +10,6 @@
 namespace SE {
 namespace {
 
-std::wstring Wide(const std::string& path) { return { path.begin(), path.end() }; }
-
 std::string Slashed(const std::string& raw)
 {
     std::string p = raw;
@@ -47,7 +45,7 @@ std::string BaseName(const std::string& raw)
 AssetHandle<Texture2D> FindCachedTexture(AssetManager& assets, const std::string& path)
 {
     const std::string normalized = LevelDependencyPlan::NormalizePath(path);
-    return normalized.empty() ? AssetHandle<Texture2D>{} : assets.FindTexture(Wide(normalized));
+    return normalized.empty() ? AssetHandle<Texture2D>{} : assets.FindTexture(normalized);
 }
 
 } // namespace
@@ -75,10 +73,10 @@ AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, ID3D11Device* device
     const std::string normalized = LevelDependencyPlan::NormalizePath(path);
     if (normalized.empty())
         return {};
-    if (auto cached = assets.FindTexture(Wide(normalized)))
+    if (auto cached = assets.FindTexture(normalized))
         return cached;
     TextureSourceData source;
-    if (!Texture2D::Decode(Wide(normalized).c_str(), source))
+    if (!Texture2D::Decode(normalized, source))
     {
         SE_LOG_WARN("texture '%s' could not be decoded", normalized.c_str());
         return {};
@@ -86,7 +84,7 @@ AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, ID3D11Device* device
     auto texture = std::make_shared<Texture2D>();
     if (!texture->Upload(device, source))
         return {};
-    assets.CacheTexture(Wide(normalized), texture);
+    assets.CacheTexture(normalized, texture);
     return texture;
 }
 

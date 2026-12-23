@@ -7,8 +7,8 @@ namespace SE {
 
 bool ProceduralSky::Init(ID3D11Device* device, ShaderLibrary& shaders)
 {
-    m_perm   = shaders.Get(L"Engine/Shaders/ProceduralSky.hlsl");
-    m_msPerm = shaders.Get(L"Engine/Shaders/ProceduralSky.hlsl", { { "FOX_SKY_MS_LUT", "1" } });
+    m_perm   = shaders.Get("Engine/Shaders/ProceduralSky.hlsl");
+    m_msPerm = shaders.Get("Engine/Shaders/ProceduralSky.hlsl", { { "FOX_SKY_MS_LUT", "1" } });
     if (!m_perm || !m_msPerm)
     {
         SE_LOG_ERROR("ProceduralSky: ProceduralSky.hlsl failed");

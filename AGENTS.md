@@ -25,6 +25,8 @@ export VCPKG_ROOT=path/to/vcpkg
 cmake --preset linux && cmake --build --preset linux && ctest --preset linux    # or linux-clang
 ```
 
+The `windows-clang` preset builds everything with clang-cl; run it from a Visual Studio developer prompt.
+
 New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` into `FoxEngine`, but you must re-run CMake configure for them to be picked up. Portable sources outside `Engine/src/Physics/` must be added to `CORE_SOURCES` in `Engine/CMakeLists.txt`, or they build on Windows only.
 
 **Shader/asset/script iteration**: Edit shaders in `Engine/Shaders/` or assets/scripts in the selected project's `Assets/` and re-run the exe; no rebuild needed. Lua scripts hot reload while FoxPlayer or editor Play mode runs. Only C++ changes require a build.
@@ -230,6 +232,7 @@ Gameplay loop: edit the script → `FoxProject check` → `FoxProject test` → 
 - **HLSL**: One file per shader. Entry points: `VS_Main` / `PS_Main` / `CS_Main`.
 - **Headers**: Public at `Engine/include/Engine/<Subsystem>/Name.h`, impl at `Engine/src/<Subsystem>/Name.cpp`.
 - **Lua**: `snake_case` functions, fields and script properties; `PascalCase` script classes and their files (`Assets/Scripts/Game/PlayerController.lua`); one class per file, returned from the module; tests in `<Name>_test.lua` beside it.
+- **Strings and paths**: every `std::string` is UTF-8 on both platforms (executables carry `Engine/Fox.exe.manifest`). Asset paths use `/` and the exact case on disk; `FoxProject check` reports the rest.
 - **Boundary**: Engine never includes Player, Editor or Tools headers; they include only `<Engine/...>`. Lua and sol2 stay inside `Engine/src/Scripting/`.
 
 ## Working Rules

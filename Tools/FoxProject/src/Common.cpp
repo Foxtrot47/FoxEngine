@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <system_error>
 #include "Engine/Core/Project.h"
@@ -263,6 +264,63 @@ bool IsRegularFile(const std::string& path)
 {
     std::error_code ec;
     return !path.empty() && fs::is_regular_file(path, ec);
+}
+
+std::string PathCaseError(const std::string& path)
+{
+    // Listing each directory once keeps this cheap for folders with many textures.
+    static std::map<std::string, std::vector<std::string>> listings;
+    std::string actual;
+    for (const fs::path& component : fs::path(path))
+    {
+        const auto [listing, added] = listings.try_emplace(actual);
+        if (added)
+        {
+            std::error_code ec;
+            for (fs::directory_iterator it(actual.empty() ? "." : actual, ec), end; !ec && it != end; it.increment(ec))
+                listing->second.push_back(it->path().filename().string());
+        }
+        const std::string name = component.string();
+        const std::vector<std::string>& names = listing->second;
+        auto found = std::find(names.begin(), names.end(), name);
+        if (found == names.end())
+            found = std::find_if(names.begin(), names.end(),
+                                 [&](const std::string& other) { return ToLower(other) == ToLower(name); });
+        if (found == names.end())
+            return {};
+        actual += (actual.empty() ? "" : "/") + *found;
+    }
+    return actual == path ? std::string()
+                          : "'" + path + "' is spelled '" + actual + "' on disk; Linux needs the exact case";
+}
+
+std::vector<std::string> AssetLiterals(const std::string& lua)
+{
+    std::vector<std::string> literals;
+    for (size_t i = 0; i < lua.size(); ++i)
+    {
+        if (lua.compare(i, 2, "--") == 0)
+        {
+            const bool block = lua.compare(i, 4, "--[[") == 0;
+            i = lua.find(block ? "]]" : "\n", i);
+            if (i == std::string::npos)
+                break;
+            continue;
+        }
+        const char quote = lua[i];
+        if (quote != '"' && quote != '\'')
+            continue;
+        std::string literal;
+        for (++i; i < lua.size() && lua[i] != quote && lua[i] != '\n'; ++i)
+        {
+            if (lua[i] == '\\' && i + 1 < lua.size())
+                ++i;
+            literal += lua[i];
+        }
+        if (StartsWith(literal, "Assets/") || StartsWith(literal, "Assets\\"))
+            literals.push_back(std::move(literal));
+    }
+    return literals;
 }
 
 std::vector<std::string> ListFilesRecursive(const std::string& directory)

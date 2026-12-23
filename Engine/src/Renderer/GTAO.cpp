@@ -12,7 +12,7 @@ namespace {
 const ShaderPermutation* GetPass(ShaderLibrary& shaders, const char* pass)
 {
     const ShaderPermutation* perm =
-        shaders.Get(L"Engine/Shaders/GTAO.hlsl", { { "GTAO_PASS", pass } });
+        shaders.Get("Engine/Shaders/GTAO.hlsl", { { "GTAO_PASS", pass } });
     if (!perm) SE_LOG_ERROR("GTAO: failed to compile GTAO.hlsl (pass %s)", pass);
     return perm;
 }

@@ -7,7 +7,7 @@ using namespace DirectX;
 
 bool ContactShadows::Init(ID3D11Device* device, ShaderLibrary& shaders)
 {
-    m_perm = shaders.Get(L"Engine/Shaders/ContactShadows.hlsl");
+    m_perm = shaders.Get("Engine/Shaders/ContactShadows.hlsl");
     if (!m_perm)
     {
         SE_LOG_ERROR("ContactShadows: failed to compile ContactShadows.hlsl");

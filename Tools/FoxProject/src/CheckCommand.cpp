@@ -10,6 +10,7 @@
 #include "Engine/Core/ProjectRoot.h"
 #include "Engine/Scene/ActorTypes.h"
 #include "Engine/Scene/LevelAssetLoader.h"
+#include "Engine/Scene/LevelDependencyPlan.h"
 #include "Engine/Scene/SceneLoader.h"
 #include "Engine/Scripting/ScriptSystem.h"
 
@@ -325,6 +326,53 @@ void CheckEntityBehaviour(const SceneCheck& scene, ScriptChecker& checker, Check
 
 } // namespace
 
+// Paths that work on Windows only: wrong case anywhere, backslashes in scripts (the
+// level loader normalizes them in scenes).
+void CheckPathSpelling(const SE::ProjectSettings& project, const std::vector<SceneCheck>& scenes, CheckReport& report)
+{
+    const auto check = [&report](const std::string& owner, const std::string& path) {
+        const std::string error = PathCaseError(NormalizePath(path));
+        if (error.empty())
+            return;
+        PrintDiagnostic(Severity::Error, owner, error);
+        ++report.errors;
+    };
+    for (const SE::ProjectAutoload& autoload : project.autoloads)
+        check(SE::Project::k_fileName, autoload.script);
+    for (const SceneCheck& scene : scenes)
+    {
+        check(SE::Project::k_fileName, scene.path);
+        for (const SE::LevelDependency& dependency : SE::LevelDependencyPlan::Build(scene.result.asset).dependencies)
+            check(scene.path, dependency.path);
+        std::set<std::string> scripts;
+        for (const SE::LevelEntityDefinition& entity : scene.result.asset.entities)
+        {
+            if (entity.actor)
+                scripts.insert(entity.actor->actorClass);
+            for (const SE::LevelScriptDefinition& script : entity.scripts)
+                scripts.insert(script.script);
+        }
+        for (const std::string& script : scripts)
+            check(scene.path, script);
+    }
+    for (const std::string& file : report.referencedFiles)
+        check(SE::Project::k_fileName, file);
+    for (const std::string& script : ListFilesRecursive(k_scriptsDirectory))
+    {
+        std::string lua;
+        if (!EndsWith(script, ".lua") || !ReadTextFile(script, lua))
+            continue;
+        for (const std::string& literal : AssetLiterals(lua))
+        {
+            check(script, literal);
+            if (literal.find('\\') == std::string::npos)
+                continue;
+            PrintDiagnostic(Severity::Error, script, "'" + literal + "' uses '\\'; write asset paths with '/'");
+            ++report.errors;
+        }
+    }
+}
+
 CheckReport RunCheck(ToolContext& context)
 {
     CheckReport report;
@@ -460,7 +508,10 @@ CheckReport RunCheck(ToolContext& context)
     report.referencedFiles.assign(referencedFiles.begin(), referencedFiles.end());
     scripts.Stop();
 
-    // (d) generated API reference
+    // (d) paths that would only work on Windows
+    CheckPathSpelling(project.project, scenes, report);
+
+    // (e) generated API reference
     const ApiStubState stubs = CheckApiStubs();
     if (stubs != ApiStubState::UpToDate)
     {

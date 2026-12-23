@@ -12,9 +12,9 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
 {
     m_resolution = resolution;
 
-    m_opaquePerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl");
+    m_opaquePerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl");
     if (!m_opaquePerm) { SE_LOG_ERROR("CSM: failed to compile ShadowDepth.hlsl"); return false; }
-    m_cutoutPerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
+    m_cutoutPerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
     if (!m_cutoutPerm) { SE_LOG_ERROR("CSM: failed to compile ShadowDepth.hlsl (cutout)"); return false; }
     // Texture2DArray: one D16_UNORM slice per cascade (4 x 2048^2 = 32 MiB, -33% VRAM
     // and -50% bandwidth/cascade vs 3 x 2048^2 D32_FLOAT).

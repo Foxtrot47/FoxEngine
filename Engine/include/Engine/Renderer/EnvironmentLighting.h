@@ -10,6 +10,16 @@
 
 namespace SE {
 
+struct EnvironmentParams
+{
+    float intensity       = 1.0f; // linear radiance scale
+    float rotationDegrees = 0.0f; // yaw about +Y
+    // How much the panorama is already scaled relative to true radiance (a
+    // procedural sky rendered pre-exposed); the maps keep it, consumers decode
+    // with 1 / GetStorageScale(). Not applied while filtering.
+    float storageScale    = 1.0f;
+};
+
 // Image-based lighting maps derived from an equirectangular HDR panorama: diffuse
 // irradiance (64x32, exact cosine convolution), GGX-prefiltered specular (512x256,
 // 9 mips, filtered importance sampling) and the split-sum BRDF LUT.
@@ -18,15 +28,7 @@ class EnvironmentLighting
 public:
     // Applied to the panorama while filtering; SkyboxRenderer applies the same values
     // so the visible sky and the lighting it produces always match.
-    struct Params
-    {
-        float intensity       = 1.0f; // linear radiance scale
-        float rotationDegrees = 0.0f; // yaw about +Y
-        // How much the panorama is already scaled relative to true radiance (a
-        // procedural sky rendered pre-exposed); the maps keep it, consumers decode
-        // with 1 / GetStorageScale(). Not applied while filtering.
-        float storageScale    = 1.0f;
-    };
+    using Params = EnvironmentParams;
 
     bool Init(ID3D11Device* device, ShaderLibrary& shaders);
     bool Build(ID3D11Device* device, ID3D11DeviceContext* ctx,
