@@ -5,7 +5,6 @@
 #include <wrl/client.h>
 #include <cstdint>
 #include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/ShadowMaterial.h"
@@ -16,7 +15,7 @@ static constexpr int CSM_NUM_CASCADES = 4;
 class CascadedShadowMap
 {
 public:
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t resolution = 2048);
+    bool Init(Rhi::Device& device, uint32_t resolution = 2048);
 
     // Compute cascade split distances and per-cascade light view-projection matrices.
     void Update(DirectX::XMFLOAT3 lightDir,
@@ -24,16 +23,13 @@ public:
                 DirectX::XMMATRIX cameraProj,
                 float cameraNear, float cameraFar);
 
-    // Render shadow depth for a single cascade.
-    void BeginCascade(ID3D11DeviceContext* ctx, int cascade);
-    // Culls and draws all shadow casters (instanced opaque depth-only, then cutout/billboard).
-    uint32_t DrawCasters(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
-                         const ShadowCasterList& casters);
-    void EndCascade(ID3D11DeviceContext* ctx);
+    // Culls and draws the casters into every cascade; outside render passes. Returns the
+    // number of draws.
+    uint32_t Render(Rhi::Device& device, ShadowBatcher& batcher, const ShadowCasterList& casters);
 
     // Lightweight single-cascade 512x512 sun shadow pass for reflection probe captures
     // (64x fewer pixels than 4x2048^2). Next main Update() leaves probe mode automatically.
-    uint32_t RenderProbeShadow(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+    uint32_t RenderProbeShadow(Rhi::Device& device, ShadowBatcher& batcher,
                                const ShadowCasterList& casters,
                                DirectX::XMFLOAT3 lightDir,
                                DirectX::XMMATRIX probeView, DirectX::XMMATRIX probeProj,
@@ -49,8 +45,9 @@ public:
 
     // Accessors for post-process passes (e.g. volumetric fog) that need to sample
     // the sun shadow outside the lit pass.
-    ID3D11ShaderResourceView* GetShadowSRV() const { return m_srv.Get(); }
-    ID3D11SamplerState*       GetShadowSampler() const { return m_shadowSampler.Get(); }
+    // The cascades in State::ShaderRead; empty (fully lit) if they were never rendered.
+    Rhi::TextureView          ReadCascades(Rhi::CommandList& commands);
+    const Rhi::SamplerPtr&    GetShadowSampler() const { return m_shadowSampler; }
     DirectX::XMMATRIX         GetCascadeVP(int i) const { return m_cascadeVP[i]; }
     float                     GetSplitFar(int i) const { return m_splits[i + 1]; }
     float                     GetTexelWorld(int i) const { return m_texelWorld[i]; }
@@ -76,10 +73,8 @@ private:
 
     uint32_t m_resolution = 2048;
     static constexpr uint32_t k_probeResolution = 512;
-    int      m_currentCascade = 0;
     bool     m_orthographic = false;
     bool     m_probeMode = false;
-    Frustum  m_cascadeFrustum; // of m_cascadeVP[m_currentCascade]
 
     DirectX::XMMATRIX m_cascadeVP[CSM_NUM_CASCADES] = {};
     float             m_splits[CSM_NUM_CASCADES + 1] = {};
@@ -91,24 +86,24 @@ private:
     float             m_probeFar = 120.0f;
     DirectX::XMFLOAT3 m_toLight = { 0.0f, 1.0f, 0.0f }; // normalised Update lightDir (toward the sun)
 
-    Microsoft::WRL::ComPtr<ID3D11Texture2D>           m_depthTex;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilView>    m_dsv[CSM_NUM_CASCADES];
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>  m_srv;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D>           m_probeDepthTex;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilView>    m_probeDSV;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>  m_probeSRV;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState>        m_shadowSampler;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState>     m_shadowRS;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState>     m_cutoutRS;
+    struct DepthArray
+    {
+        Rhi::TexturePtr           texture;
+        Rhi::State                state = Rhi::State::Undefined;
+        ID3D11ShaderResourceView* srv = nullptr; // kept by the texture
+    };
+    bool CreateDepth(Rhi::Device& device, DepthArray& depth, uint32_t size, uint32_t layers, const char* name);
+    static void Transition(Rhi::CommandList& commands, DepthArray& depth, Rhi::State state);
+    // Clears one layer and draws the casters into it.
+    uint32_t RenderLayer(Rhi::Device& device, const DepthArray& depth, uint32_t layer,
+                         ShadowBatcher& batcher, const ShadowCasterList& casters,
+                         DirectX::FXMMATRIX viewProj, float minCasterSize);
 
-    const ShaderPermutation* m_opaquePerm = nullptr;
-    const ShaderPermutation* m_cutoutPerm = nullptr;
-    ConstantBuffer<ShadowCBData> m_cb;
-    ConstantBuffer<CSMCBData>    m_csmCB;
-    D3D11_VIEWPORT          m_savedVP  = {};
-    ID3D11RenderTargetView* m_savedRTV = nullptr;
-    ID3D11DepthStencilView* m_savedDSV = nullptr;
-    ID3D11RasterizerState*  m_savedRS  = nullptr;
+    DepthArray      m_cascades; // D16, one layer per cascade
+    DepthArray      m_probe;    // D16, one layer
+    Rhi::SamplerPtr m_shadowSampler;
+    ShadowPipelines m_pipelines;
+    ConstantBuffer<CSMCBData> m_csmCB;
 };
 
 } // namespace SE

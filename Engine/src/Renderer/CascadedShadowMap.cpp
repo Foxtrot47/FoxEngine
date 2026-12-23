@@ -1,6 +1,6 @@
 #include "Engine/Renderer/CascadedShadowMap.h"
 #include "Engine/RHI/D3D11Interop.h"
-#include "Engine/Core/HResult.h"
+#include "Engine/Core/Logger.h"
 #include <cfloat>
 #include <cmath>
 #include <algorithm>
@@ -9,91 +9,55 @@ namespace SE {
 
 using namespace DirectX;
 
-bool CascadedShadowMap::Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t resolution)
+bool CascadedShadowMap::CreateDepth(Rhi::Device& device, DepthArray& depth, uint32_t size, uint32_t layers,
+                                    const char* name)
+{
+    Rhi::TextureDesc desc;
+    desc.width  = desc.height = size;
+    desc.layers = layers;
+    desc.format = Rhi::Format::D16_UNorm;
+    desc.usage  = Rhi::Usage::DepthStencil | Rhi::Usage::ShaderRead;
+    desc.name   = name;
+    depth = { device.CreateTexture(desc) };
+    if (!depth.texture)
+        return false;
+    Rhi::TextureView view(depth.texture);
+    view.type       = Rhi::ViewType::Texture2DArray;
+    view.layerCount = Rhi::k_all;
+    depth.srv = D3D11(device, view);
+    return depth.srv != nullptr;
+}
+
+bool CascadedShadowMap::Init(Rhi::Device& device, uint32_t resolution)
 {
     m_resolution = resolution;
 
-    m_opaquePerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl");
-    if (!m_opaquePerm) { SE_LOG_ERROR("CSM: failed to compile ShadowDepth.hlsl"); return false; }
-    m_cutoutPerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
-    if (!m_cutoutPerm) { SE_LOG_ERROR("CSM: failed to compile ShadowDepth.hlsl (cutout)"); return false; }
-    // Texture2DArray: one D16_UNORM slice per cascade (4 x 2048^2 = 32 MiB, -33% VRAM
-    // and -50% bandwidth/cascade vs 3 x 2048^2 D32_FLOAT).
-    D3D11_TEXTURE2D_DESC td = {};
-    td.Width      = resolution;
-    td.Height     = resolution;
-    td.MipLevels  = 1;
-    td.ArraySize  = CSM_NUM_CASCADES;
-    td.Format     = DXGI_FORMAT_R16_TYPELESS;
-    td.SampleDesc = { 1, 0 };
-    td.Usage      = D3D11_USAGE_DEFAULT;
-    td.BindFlags  = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-    SE_HR(D3D11(device)->CreateTexture2D(&td, nullptr, &m_depthTex));
-
-    // Per-cascade DSVs (one slice each)
-    for (int i = 0; i < CSM_NUM_CASCADES; ++i)
-    {
-        D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
-        dsvDesc.Format        = DXGI_FORMAT_D16_UNORM;
-        dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
-        dsvDesc.Texture2DArray.FirstArraySlice = (UINT)i;
-        dsvDesc.Texture2DArray.ArraySize       = 1;
-        SE_HR(D3D11(device)->CreateDepthStencilView(m_depthTex.Get(), &dsvDesc, &m_dsv[i]));
-    }
-
-    // SRV: whole array
-    D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-    srvDesc.Format                         = DXGI_FORMAT_R16_UNORM;
-    srvDesc.ViewDimension                  = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
-    srvDesc.Texture2DArray.MipLevels       = 1;
-    srvDesc.Texture2DArray.ArraySize       = CSM_NUM_CASCADES;
-    srvDesc.Texture2DArray.FirstArraySlice = 0;
-    SE_HR(D3D11(device)->CreateShaderResourceView(m_depthTex.Get(), &srvDesc, &m_srv));
-
-    // Lightweight 512x512 1-slice Texture2DArray for reflection probe captures (0.5 MiB).
-    D3D11_TEXTURE2D_DESC ptd = td;
-    ptd.Width     = k_probeResolution;
-    ptd.Height    = k_probeResolution;
-    ptd.ArraySize = 1;
-    SE_HR(D3D11(device)->CreateTexture2D(&ptd, nullptr, &m_probeDepthTex));
-    D3D11_DEPTH_STENCIL_VIEW_DESC pdsv = {};
-    pdsv.Format                         = DXGI_FORMAT_D16_UNORM;
-    pdsv.ViewDimension                  = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
-    pdsv.Texture2DArray.FirstArraySlice = 0;
-    pdsv.Texture2DArray.ArraySize       = 1;
-    SE_HR(D3D11(device)->CreateDepthStencilView(m_probeDepthTex.Get(), &pdsv, &m_probeDSV));
-    D3D11_SHADER_RESOURCE_VIEW_DESC psrv = srvDesc;
-    psrv.Texture2DArray.ArraySize = 1;
-    SE_HR(D3D11(device)->CreateShaderResourceView(m_probeDepthTex.Get(), &psrv, &m_probeSRV));
-
-    // PCF comparison sampler
-    D3D11_SAMPLER_DESC sd = {};
-    sd.Filter         = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;
-    sd.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
-    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
-    sd.BorderColor[0] = sd.BorderColor[1] = sd.BorderColor[2] = sd.BorderColor[3] = 1.0f;
-    sd.MaxLOD = D3D11_FLOAT32_MAX;
-    SE_HR(D3D11(device)->CreateSamplerState(&sd, &m_shadowSampler));
-
-    // Rasterizer states: DepthClipEnable=FALSE enables hardware depth pancaking (sunward
-    // casters ahead of minZ clamp to z=0 instead of clipping), keeping the ortho Z range tight.
-    // Moderate slope bias + receiver normal-offset replaces the old 4000 DepthBias.
-    D3D11_RASTERIZER_DESC rsDesc = {};
-    rsDesc.FillMode              = D3D11_FILL_SOLID;
-    rsDesc.CullMode              = D3D11_CULL_BACK;
-    rsDesc.DepthBias             = 0;
-    rsDesc.DepthBiasClamp        = 0.0f;
-    rsDesc.SlopeScaledDepthBias  = 1.25f;
-    rsDesc.DepthClipEnable       = FALSE;
-    SE_HR(D3D11(device)->CreateRasterizerState(&rsDesc, &m_shadowRS));
-
-    rsDesc.CullMode = D3D11_CULL_NONE;
-    SE_HR(D3D11(device)->CreateRasterizerState(&rsDesc, &m_cutoutRS));
-
-    if (!m_cb.Create(device))    return false;
-    if (!m_csmCB.Create(device)) return false;
+    // Without depth clipping, casters toward the sun ahead of minZ are pancaked onto z=0
+    // instead of clipped, which keeps the ortho Z range tight. Moderate slope bias +
+    // receiver normal-offset replaces the old 4000 DepthBias.
+    Rhi::RasterState raster;
+    raster.slopeScaledDepthBias = 1.25f;
+    raster.depthClip            = false;
+    // PCF comparison sampler, lit outside the map.
+    Rhi::SamplerDesc sampler;
+    sampler.addressU = sampler.addressV = Rhi::AddressMode::Border;
+    sampler.comparison  = true;
+    sampler.compare     = Rhi::Compare::LessEqual;
+    sampler.borderWhite = true;
+    m_shadowSampler = device.CreateSampler(sampler);
+    if (!m_shadowSampler || !m_pipelines.Create(device, Rhi::Format::D16_UNorm, raster, Rhi::Compare::Less) ||
+        !CreateDepth(device, m_cascades, resolution, CSM_NUM_CASCADES, "shadow cascades") ||
+        !CreateDepth(device, m_probe, k_probeResolution, 1, "probe shadow") || !m_csmCB.Create(device))
+        return false;
     SE_LOG_INFO("CSM: initialised %d cascades @ %ux%u (D16_UNORM)", CSM_NUM_CASCADES, resolution, resolution);
     return true;
+}
+
+void CascadedShadowMap::Transition(Rhi::CommandList& commands, DepthArray& depth, Rhi::State state)
+{
+    const Rhi::Barrier barrier = { depth.texture.get(), nullptr, depth.state, state };
+    commands.Barriers(&barrier, 1);
+    depth.state = state;
 }
 
 void CascadedShadowMap::Update(XMFLOAT3 lightDir,
@@ -215,68 +179,68 @@ void CascadedShadowMap::Update(XMFLOAT3 lightDir,
     }
 }
 
-void CascadedShadowMap::BeginCascade(ID3D11DeviceContext* ctx, int cascade)
+uint32_t CascadedShadowMap::RenderLayer(Rhi::Device& device, const DepthArray& depth, uint32_t layer,
+                                        ShadowBatcher& batcher, const ShadowCasterList& casters,
+                                        FXMMATRIX viewProj, float minCasterSize)
 {
-    m_currentCascade = cascade;
-    m_cascadeFrustum.ExtractFromVP(m_cascadeVP[cascade]);
-
-    if (cascade == 0)
-    {
-        // Unbind SRV slot 3 defensively before binding cascade DSVs.
-        Unbind(ctx);
-        UINT numVPs = 1;
-        ctx->RSGetViewports(&numVPs, &m_savedVP);
-        ctx->OMGetRenderTargets(1, &m_savedRTV, &m_savedDSV);
-        ctx->RSGetState(&m_savedRS);
-    }
-
-    D3D11_VIEWPORT vp = {};
-    vp.Width    = (float)m_resolution;
-    vp.Height   = (float)m_resolution;
-    vp.MaxDepth = 1.0f;
-    ctx->RSSetViewports(1, &vp);
-
-    ID3D11RenderTargetView* nullRTV = nullptr;
-    ctx->OMSetRenderTargets(1, &nullRTV, m_dsv[cascade].Get());
-    ctx->ClearDepthStencilView(m_dsv[cascade].Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
+    Rhi::RenderPassDesc pass;
+    pass.depth.view            = depth.texture;
+    pass.depth.view.firstLayer = layer;
+    pass.depth.load            = Rhi::LoadOp::Clear;
 
     ShadowCBData cb;
-    XMStoreFloat4x4(&cb.viewProj, m_cascadeVP[cascade]);
-    m_cb.Update(ctx, cb);
-    m_cb.BindVS(ctx, 0);
-}
-
-uint32_t CascadedShadowMap::DrawCasters(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
-                                        const ShadowCasterList& casters)
-{
+    XMStoreFloat4x4(&cb.viewProj, viewProj);
+    Frustum frustum;
+    frustum.ExtractFromVP(viewProj);
     ShadowPassConfig cfg;
-    cfg.opaqueVS = m_opaquePerm->vs.Get();
-    cfg.opaquePS = nullptr; // depth-only 2x fast-Z path for opaque casters
-    cfg.cutoutVS = m_cutoutPerm->vs.Get();
-    cfg.cutoutPS = m_cutoutPerm->ps.Get();
-    cfg.opaqueRS      = m_shadowRS.Get();
-    cfg.cutoutRS      = m_cutoutRS.Get();
+    cfg.pipelines     = &m_pipelines;
+    cfg.viewProj      = device.Constants(cb);
     cfg.facing        = { m_toLight.x, m_toLight.y, m_toLight.z, 0.0f };
     cfg.skipNearPlane = true; // pancaking clamps sunward casters to z=0 instead of clipping
-    cfg.minCasterSize = (m_currentCascade >= 1) ? (1.5f * m_texelWorld[m_currentCascade]) : 0.0f;
-    return batcher.DrawPass(ctx, casters, m_cascadeFrustum, cfg);
+    cfg.minCasterSize = minCasterSize;
+
+    Rhi::CommandList& commands = device.Commands();
+    commands.BeginRenderPass(pass);
+    const uint32_t draws = batcher.DrawPass(device, casters, frustum, cfg);
+    commands.EndRenderPass();
+    return draws;
 }
 
-void CascadedShadowMap::EndCascade(ID3D11DeviceContext* ctx)
+uint32_t CascadedShadowMap::Render(Rhi::Device& device, ShadowBatcher& batcher, const ShadowCasterList& casters)
 {
-    // Only restore on the last cascade
-    if (m_currentCascade == CSM_NUM_CASCADES - 1)
-    {
-        ctx->OMSetRenderTargets(1, &m_savedRTV, m_savedDSV);
-        ctx->RSSetViewports(1, &m_savedVP);
-        ctx->RSSetState(m_savedRS);
-        if (m_savedRTV) { m_savedRTV->Release(); m_savedRTV = nullptr; }
-        if (m_savedDSV) { m_savedDSV->Release(); m_savedDSV = nullptr; }
-        if (m_savedRS)  { m_savedRS->Release();  m_savedRS  = nullptr; }
-    }
+    Rhi::CommandList& commands = device.Commands();
+    Transition(commands, m_cascades, Rhi::State::DepthWrite);
+    uint32_t draws = 0;
+    for (uint32_t c = 0; c < CSM_NUM_CASCADES; ++c)
+        draws += RenderLayer(device, m_cascades, c, batcher, casters, m_cascadeVP[c],
+                             c >= 1 ? 1.5f * m_texelWorld[c] : 0.0f);
+    Transition(commands, m_cascades, Rhi::State::ShaderRead);
+    return draws;
 }
 
-uint32_t CascadedShadowMap::RenderProbeShadow(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+Rhi::TextureView CascadedShadowMap::ReadCascades(Rhi::CommandList& commands)
+{
+    if (m_cascades.state == Rhi::State::Undefined)
+    {
+        Transition(commands, m_cascades, Rhi::State::DepthWrite);
+        for (uint32_t c = 0; c < CSM_NUM_CASCADES; ++c)
+        {
+            Rhi::RenderPassDesc clear;
+            clear.depth.view            = m_cascades.texture;
+            clear.depth.view.firstLayer = c;
+            clear.depth.load            = Rhi::LoadOp::Clear;
+            commands.BeginRenderPass(clear);
+            commands.EndRenderPass();
+        }
+        Transition(commands, m_cascades, Rhi::State::ShaderRead);
+    }
+    Rhi::TextureView view(m_cascades.texture);
+    view.type       = Rhi::ViewType::Texture2DArray;
+    view.layerCount = Rhi::k_all;
+    return view;
+}
+
+uint32_t CascadedShadowMap::RenderProbeShadow(Rhi::Device& device, ShadowBatcher& batcher,
                                               const ShadowCasterList& casters,
                                               XMFLOAT3 lightDir,
                                               XMMATRIX probeView, XMMATRIX probeProj,
@@ -321,55 +285,16 @@ uint32_t CascadedShadowMap::RenderProbeShadow(ID3D11DeviceContext* ctx, ShadowBa
     m_probeTexelWorld = (2.0f * r) / static_cast<float>(k_probeResolution);
     m_probeDepthScale = 1.0f / (std::max)(maxZ - minZ, 1e-3f);
 
-    Unbind(ctx);
-    D3D11_VIEWPORT savedVP = {}; UINT numVPs = 1;
-    ID3D11RenderTargetView* savedRTV = nullptr;
-    ID3D11DepthStencilView* savedDSV = nullptr;
-    ID3D11RasterizerState*  savedRS  = nullptr;
-    ctx->RSGetViewports(&numVPs, &savedVP);
-    ctx->OMGetRenderTargets(1, &savedRTV, &savedDSV);
-    ctx->RSGetState(&savedRS);
-
-    D3D11_VIEWPORT vp = {};
-    vp.Width    = static_cast<float>(k_probeResolution);
-    vp.Height   = static_cast<float>(k_probeResolution);
-    vp.MaxDepth = 1.0f;
-    ctx->RSSetViewports(1, &vp);
-    ID3D11RenderTargetView* nullRTV = nullptr;
-    ctx->OMSetRenderTargets(1, &nullRTV, m_probeDSV.Get());
-    ctx->ClearDepthStencilView(m_probeDSV.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-
-    ShadowCBData cb;
-    XMStoreFloat4x4(&cb.viewProj, m_probeVP);
-    m_cb.Update(ctx, cb);
-    m_cb.BindVS(ctx, 0);
-
-    Frustum frustum;
-    frustum.ExtractFromVP(m_probeVP);
-    ShadowPassConfig cfg;
-    cfg.opaqueVS      = m_opaquePerm->vs.Get();
-    cfg.opaquePS      = nullptr;
-    cfg.cutoutVS      = m_cutoutPerm->vs.Get();
-    cfg.cutoutPS      = m_cutoutPerm->ps.Get();
-    cfg.opaqueRS      = m_shadowRS.Get();
-    cfg.cutoutRS      = m_cutoutRS.Get();
-    cfg.facing        = { m_toLight.x, m_toLight.y, m_toLight.z, 0.0f };
-    cfg.skipNearPlane = true;
-    cfg.minCasterSize = 1.5f * m_probeTexelWorld;
-    const uint32_t draws = batcher.DrawPass(ctx, casters, frustum, cfg);
-
-    ctx->OMSetRenderTargets(1, &savedRTV, savedDSV);
-    ctx->RSSetViewports(1, &savedVP);
-    ctx->RSSetState(savedRS);
-    if (savedRTV) savedRTV->Release();
-    if (savedDSV) savedDSV->Release();
-    if (savedRS)  savedRS->Release();
+    Transition(device.Commands(), m_probe, Rhi::State::DepthWrite);
+    const uint32_t draws = RenderLayer(device, m_probe, 0, batcher, casters, m_probeVP, 1.5f * m_probeTexelWorld);
+    Transition(device.Commands(), m_probe, Rhi::State::ShaderRead);
     return draws;
 }
 
 void CascadedShadowMap::BindForLitPass(ID3D11DeviceContext* ctx, bool temporalActive)
 {
     CSMCBData data = {};
+    auto* sampler = static_cast<ID3D11SamplerState*>(m_shadowSampler->Native());
     if (m_probeMode)
     {
         for (int i = 0; i < CSM_NUM_CASCADES; ++i)
@@ -386,9 +311,9 @@ void CascadedShadowMap::BindForLitPass(ID3D11DeviceContext* ctx, bool temporalAc
 
         m_csmCB.Update(ctx, data);
         m_csmCB.BindPS(ctx, 6);
-        ID3D11ShaderResourceView* srv = m_probeSRV.Get();
+        ID3D11ShaderResourceView* srv = m_probe.srv;
         ctx->PSSetShaderResources(3, 1, &srv);
-        ctx->PSSetSamplers(1, 1, m_shadowSampler.GetAddressOf());
+        ctx->PSSetSamplers(1, 1, &sampler);
         return;
     }
 
@@ -412,9 +337,9 @@ void CascadedShadowMap::BindForLitPass(ID3D11DeviceContext* ctx, bool temporalAc
     m_csmCB.BindPS(ctx, 6);
 
     // Bind shadow array and sampler
-    ID3D11ShaderResourceView* srv = m_srv.Get();
+    ID3D11ShaderResourceView* srv = m_cascades.srv;
     ctx->PSSetShaderResources(3, 1, &srv);
-    ctx->PSSetSamplers(1, 1, m_shadowSampler.GetAddressOf());
+    ctx->PSSetSamplers(1, 1, &sampler);
 }
 
 void CascadedShadowMap::Unbind(ID3D11DeviceContext* ctx)

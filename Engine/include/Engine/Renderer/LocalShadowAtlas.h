@@ -4,10 +4,8 @@
 #include <DirectXMath.h>
 #include <wrl/client.h>
 #include <cstdint>
-#include "Engine/Renderer/ConstantBuffer.h"
 #include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/LightEnvironment.h"
-#include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/ShadowMaterial.h"
 #include "Engine/Renderer/SpotLight.h"
@@ -24,8 +22,7 @@ public:
     static constexpr uint32_t k_defaultResolution = 2048;
     static constexpr uint32_t k_maxTiles          = 64; // up to 8 spot + up to 8 point lights x 6 faces
 
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t resolution = k_defaultResolution);
-    void Shutdown();
+    bool Init(Rhi::Device& device, uint32_t resolution = k_defaultResolution);
 
     // Clears cached tile signatures (call when a new scene loads).
     void InvalidateCache();
@@ -35,8 +32,8 @@ public:
     // Allocates tiles for active shadow-casting local lights, renders dirty or dynamic tiles
     // into the Reversed-Z depth atlas, and uploads the tile table SRV.
     // cameraFrustum: optional view frustum for culling off-screen point lights (nullptr = keep all).
-    // Returns the number of DrawIndexedInstanced calls issued.
-    uint32_t Render(ID3D11DeviceContext* ctx,
+    // Outside render passes. Returns the number of draws.
+    uint32_t Render(Rhi::Device& device,
                     ShadowBatcher& batcher,
                     const ShadowCasterList& casters,
                     const LightEnvironment& lights,
@@ -70,8 +67,9 @@ public:
     {
         return (index >= 0 && index < SpotLight::k_maxSpotLights) ? m_spotViewProjs[index] : DirectX::XMMatrixIdentity();
     }
-    ID3D11ShaderResourceView* GetAtlasSRV() const { return m_atlasSRV.Get(); }
-    ID3D11SamplerState*      GetComparisonSampler() const { return m_cmpSampler.Get(); }
+    // The atlas in State::ShaderRead; empty (far) if no tile was ever rendered.
+    Rhi::TextureView         ReadAtlas(Rhi::CommandList& commands);
+    const Rhi::SamplerPtr&   GetComparisonSampler() const { return m_cmpSampler; }
     uint32_t                 GetLastRenderedTiles() const { return m_lastRenderedTiles; }
     uint32_t                 GetLastCachedTiles() const { return m_lastCachedTiles; }
 
@@ -101,7 +99,9 @@ private:
         bool     valid      = false;
     };
 
-    void ClearTileDepth(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t size);
+    void Transition(Rhi::CommandList& commands, Rhi::State state);
+    // Render pass on the whole atlas that keeps the other tiles.
+    void BeginAtlasPass(Rhi::CommandList& commands);
     bool IsTileCachedAndClean(uint32_t x, uint32_t y, uint32_t size,
                               uint64_t lightHash, uint64_t staticHash,
                               bool hasDynamic);
@@ -112,23 +112,16 @@ private:
 
     uint32_t m_resolution = k_defaultResolution;
 
-    Microsoft::WRL::ComPtr<ID3D11Texture2D>           m_atlasTex;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilView>    m_dsv;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>  m_atlasSRV;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState>        m_cmpSampler;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState>     m_opaqueRS;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState>     m_cutoutRS;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState>     m_clearRS;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState>   m_reversedZDS;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState>   m_clearDS;
+    Rhi::TexturePtr           m_atlas;
+    Rhi::State                m_atlasState = Rhi::State::Undefined;
+    ID3D11ShaderResourceView* m_atlasSRV = nullptr; // kept by m_atlas
+    Rhi::SamplerPtr           m_cmpSampler;
+    ShadowPipelines           m_pipelines;
+    Rhi::PipelinePtr          m_clearTile;
 
+    // The native lit pass reads the tile table (t6).
     Microsoft::WRL::ComPtr<ID3D11Buffer>              m_tileBuffer;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>  m_tileSRV;
-
-    const ShaderPermutation*     m_opaquePerm = nullptr;
-    const ShaderPermutation*     m_cutoutPerm = nullptr;
-    const ShaderPermutation*     m_clearPerm  = nullptr;
-    ConstantBuffer<ShadowCBData> m_cb;
 
     int               m_pointShadowTiles[8 * 6] = {};
     int               m_spotShadowTiles[SpotLight::k_maxSpotLights] = { -1, -1, -1, -1, -1, -1, -1, -1 };

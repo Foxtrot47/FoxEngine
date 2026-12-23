@@ -36,19 +36,7 @@ cbuffer FogCB : register(b0)
     float PreExposure; float EnvDecode; float2 _pad4; // in-scatter output scale; 1 / sky map storage scale
 };
 
-struct VSOutput
-{
-    float4 pos : SV_POSITION;
-    float2 uv  : TEXCOORD0;
-};
-
-VSOutput VS_Main(float2 pos : POSITION, float2 uv : TEXCOORD0)
-{
-    VSOutput o;
-    o.pos = float4(pos, 0.0f, 1.0f);
-    o.uv  = uv;
-    return o;
-}
+#include "Fullscreen.hlsli"
 
 // Game-friendly forward scattering. A physically raw HG lobe gets extremely bright
 // near the sun and reads as white sheets instead of atmospheric haze.

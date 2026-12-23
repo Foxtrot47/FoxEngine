@@ -1,12 +1,9 @@
 #include "Engine/Renderer/ShadowBatcher.h"
-#include "Engine/RHI/D3D11Interop.h"
-#include "Engine/Core/HResult.h"
+#include "Engine/Renderer/Texture2D.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstring>
 #include <functional>
-#include <iterator>
 #include <tuple>
 
 namespace SE {
@@ -49,27 +46,6 @@ void BuildUnitSphere(float radius, int rings, int segs,
     }
 }
 
-// Position-only opaque shadow input layout: slot 0 = 12 B position, slot 2 = per-instance world matrix.
-constexpr D3D11_INPUT_ELEMENT_DESC k_opaqueShadowInputLayout[] = {
-    { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0,  0, D3D11_INPUT_PER_VERTEX_DATA,   0 },
-    { "WORLD",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 2,  0, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-    { "WORLD",    1, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 16, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-    { "WORLD",    2, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 32, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-    { "WORLD",    3, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 48, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-};
-
-// Cutout / billboard shadow input layout: slot 0 = position, slot 1 = MeshVertexAttrs (UV0..2), slot 2 = WORLD0..3.
-constexpr D3D11_INPUT_ELEMENT_DESC k_cutoutShadowInputLayout[] = {
-    { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0,  0,                                               D3D11_INPUT_PER_VERTEX_DATA,   0 },
-    { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       1, static_cast<UINT>(offsetof(MeshVertexAttrs, u)),  D3D11_INPUT_PER_VERTEX_DATA,   0 },
-    { "TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT,       1, static_cast<UINT>(offsetof(MeshVertexAttrs, u1)), D3D11_INPUT_PER_VERTEX_DATA,   0 },
-    { "TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT,       1, static_cast<UINT>(offsetof(MeshVertexAttrs, u2)), D3D11_INPUT_PER_VERTEX_DATA,   0 },
-    { "WORLD",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 2,  0,                                               D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-    { "WORLD",    1, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 16,                                               D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-    { "WORLD",    2, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 32,                                               D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-    { "WORLD",    3, DXGI_FORMAT_R32G32B32A32_FLOAT, 2, 48,                                               D3D11_INPUT_PER_INSTANCE_DATA, 1 },
-};
-
 } // namespace
 
 bool ShadowBatcher::CutoutMaterialKey::operator==(const CutoutMaterialKey& o) const
@@ -87,46 +63,47 @@ bool ShadowBatcher::CutoutMaterialKey::operator<(const CutoutMaterialKey& o) con
 {
     if (alphaTest != o.alphaTest) return alphaTest < o.alphaTest;
     if (billboard != o.billboard) return billboard < o.billboard;
-    if (albedo != o.albedo) return std::less<ID3D11ShaderResourceView*>()(albedo, o.albedo);
+    if (albedo != o.albedo) return std::less<const Texture2D*>()(albedo, o.albedo);
     return std::tie(uvSet, alphaCutoff, uvScale[0], uvScale[1], uvOffset[0], uvOffset[1]) <
            std::tie(o.uvSet, o.alphaCutoff, o.uvScale[0], o.uvScale[1], o.uvOffset[0], o.uvOffset[1]);
 }
 
-bool ShadowBatcher::Init(Rhi::Device& device, ShaderLibrary& shaders)
+bool ShadowPipelines::Create(Rhi::Device& device, Rhi::Format depthFormat, Rhi::RasterState raster, Rhi::Compare compare)
 {
-    const ShaderPermutation* opaquePerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl");
-    if (!opaquePerm)
-    {
-        SE_LOG_ERROR("ShadowBatcher: ShadowDepth.hlsl failed");
-        return false;
-    }
-    const ShaderPermutation* cutoutPerm = shaders.Get(
-        "Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
-    if (!cutoutPerm)
-    {
-        SE_LOG_ERROR("ShadowBatcher: ShadowDepth.hlsl (SHADOW_ALPHA_TEST=1) failed");
-        return false;
-    }
+    using Rhi::Format;
+    const char* shader = "Engine/Shaders/ShadowDepth.hlsl";
+    // Stream 0: positions, 1: MeshVertexAttrs, 2: world matrix per instance.
+    Rhi::GraphicsPipelineDesc desc;
+    desc.streams    = { { sizeof(MeshVertexPos) }, { sizeof(MeshVertexAttrs) }, { sizeof(XMFLOAT4X4), true } };
+    desc.attributes = { { "POSITION", 0, Format::RGB32_Float, 0, 0 },
+                        { "WORLD", 0, Format::RGBA32_Float, 0, 2 },  { "WORLD", 1, Format::RGBA32_Float, 16, 2 },
+                        { "WORLD", 2, Format::RGBA32_Float, 32, 2 }, { "WORLD", 3, Format::RGBA32_Float, 48, 2 } };
+    desc.raster      = raster;
+    desc.depth       = { true, true, compare };
+    desc.depthFormat = depthFormat;
+    desc.name        = "shadow opaque";
+    desc.vertex      = { shader, "VS_Main", {} };
+    desc.raster.cull = Rhi::Cull::Back;
+    opaque = device.CreatePipeline(desc);
 
-    SE_HR(D3D11(device)->CreateInputLayout(
-        k_opaqueShadowInputLayout, static_cast<UINT>(std::size(k_opaqueShadowInputLayout)),
-        opaquePerm->vsBlob->GetBufferPointer(), opaquePerm->vsBlob->GetBufferSize(),
-        m_opaqueLayout.GetAddressOf()));
+    desc.name           = "shadow billboard";
+    desc.vertex.defines = { { "SHADOW_ALPHA_TEST", "1" } };
+    desc.raster.cull    = Rhi::Cull::None;
+    desc.attributes.push_back({ "TEXCOORD", 0, Format::RG32_Float, static_cast<uint32_t>(offsetof(MeshVertexAttrs, u)), 1 });
+    desc.attributes.push_back({ "TEXCOORD", 1, Format::RG32_Float, static_cast<uint32_t>(offsetof(MeshVertexAttrs, u1)), 1 });
+    desc.attributes.push_back({ "TEXCOORD", 2, Format::RG32_Float, static_cast<uint32_t>(offsetof(MeshVertexAttrs, u2)), 1 });
+    billboard = device.CreatePipeline(desc);
 
-    SE_HR(D3D11(device)->CreateInputLayout(
-        k_cutoutShadowInputLayout, static_cast<UINT>(std::size(k_cutoutShadowInputLayout)),
-        cutoutPerm->vsBlob->GetBufferPointer(), cutoutPerm->vsBlob->GetBufferSize(),
-        m_cutoutLayout.GetAddressOf()));
+    desc.name  = "shadow cutout";
+    desc.pixel = { shader, "PS_Main", desc.vertex.defines };
+    cutout = device.CreatePipeline(desc);
+    return opaque && cutout && billboard;
+}
 
-    D3D11_SAMPLER_DESC sd = {};
-    sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    sd.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
-    sd.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
-    sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-    sd.MaxLOD   = D3D11_FLOAT32_MAX;
-    SE_HR(D3D11(device)->CreateSamplerState(&sd, m_alphaSampler.GetAddressOf()));
-
-    if (!m_materialCB.Create(device))
+bool ShadowBatcher::Init(Rhi::Device& device)
+{
+    m_alphaSampler = device.CreateSampler({});
+    if (!m_alphaSampler)
         return false;
 
     std::vector<MeshVertex> verts;
@@ -140,71 +117,7 @@ bool ShadowBatcher::Init(Rhi::Device& device, ShaderLibrary& shaders)
     return true;
 }
 
-void ShadowBatcher::Shutdown()
-{
-    m_instanceVB.Reset();
-    m_instanceCapacity = 0;
-    m_instanceCursor   = 0;
-    m_alphaSampler.Reset();
-    m_cutoutLayout.Reset();
-    m_opaqueLayout.Reset();
-}
-
-bool ShadowBatcher::UploadInstances(ID3D11DeviceContext* ctx, uint32_t& outBaseInstance)
-{
-    const uint32_t needed = static_cast<uint32_t>(m_instances.size());
-    if (needed == 0)
-    {
-        outBaseInstance = 0;
-        return true;
-    }
-
-    if (needed > m_instanceCapacity)
-    {
-        // Reserve room for several shadow passes so NO_OVERWRITE sub-allocation avoids stalls.
-        uint32_t capacity = (std::max)(m_instanceCapacity, 1024u);
-        while (capacity < needed * 2u)
-            capacity *= 2;
-
-        Microsoft::WRL::ComPtr<ID3D11Device> device;
-        ctx->GetDevice(device.GetAddressOf());
-
-        D3D11_BUFFER_DESC bd = {};
-        bd.ByteWidth      = capacity * static_cast<uint32_t>(sizeof(XMFLOAT4X4));
-        bd.Usage          = D3D11_USAGE_DYNAMIC;
-        bd.BindFlags      = D3D11_BIND_VERTEX_BUFFER;
-        bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-
-        m_instanceVB.Reset();
-        m_instanceCapacity = 0;
-        m_instanceCursor   = 0;
-        if (FAILED(device->CreateBuffer(&bd, nullptr, m_instanceVB.GetAddressOf())))
-        {
-            SE_LOG_ERROR("ShadowBatcher: instance VB (%u instances) creation failed", capacity);
-            return false;
-        }
-        m_instanceCapacity = capacity;
-    }
-
-    const bool discard = (m_instanceCursor == 0 || m_instanceCursor + needed > m_instanceCapacity);
-    if (discard)
-        m_instanceCursor = 0;
-
-    D3D11_MAPPED_SUBRESOURCE mapped = {};
-    const D3D11_MAP mapType = discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
-    if (FAILED(ctx->Map(m_instanceVB.Get(), 0, mapType, 0, &mapped)))
-        return false;
-
-    auto* dst = reinterpret_cast<XMFLOAT4X4*>(mapped.pData) + m_instanceCursor;
-    std::memcpy(dst, m_instances.data(), needed * sizeof(XMFLOAT4X4));
-    ctx->Unmap(m_instanceVB.Get(), 0);
-
-    outBaseInstance = m_instanceCursor;
-    m_instanceCursor += needed;
-    return true;
-}
-
-uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
+uint32_t ShadowBatcher::DrawPass(Rhi::Device& device,
                                  const ShadowCasterList& casters,
                                  const Frustum& frustum,
                                  const ShadowPassConfig& cfg)
@@ -365,103 +278,64 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
         i = j;
     }
 
-    uint32_t baseInstance = 0;
-    if (!UploadInstances(ctx, baseInstance))
-        return 0;
-
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    const UINT stride = sizeof(XMFLOAT4X4);
-    const UINT offset = 0;
-    ctx->IASetVertexBuffers(2, 1, m_instanceVB.GetAddressOf(), &stride, &offset);
-
+    Rhi::CommandList& commands = device.Commands();
+    const Rhi::BufferSlice instances =
+        device.Upload(m_instances.data(), m_instances.size() * sizeof(XMFLOAT4X4), Rhi::Usage::Vertex);
     uint32_t draws = 0;
 
-    // 1. Opaque pass: position-only 12 B/vert stream 0, PS = nullptr (2x hardware Z-only),
-    //    CULL_BACK, no per-submesh CB updates or SRV binds.
     if (!m_opaqueGroups.empty() || sphereCount > 0)
     {
-        ctx->IASetInputLayout(m_opaqueLayout.Get());
-        ctx->RSSetState(cfg.opaqueRS);
-        ctx->VSSetShader(cfg.opaqueVS, nullptr, 0);
-        ctx->PSSetShader(cfg.opaquePS, nullptr, 0);
-
+        commands.SetPipeline(cfg.pipelines->opaque);
+        commands.SetPassBindings(Rhi::Bindings().Constants(0, cfg.viewProj));
+        commands.SetVertexBuffer(2, instances);
         for (const OpaqueGroup& group : m_opaqueGroups)
         {
-            group.mesh->DrawSubMeshPositionOnlyInstanced(ctx, group.subMesh, group.count,
-                                                         baseInstance + group.firstInstance);
+            group.mesh->DrawSubMesh(commands, group.subMesh, group.count, group.firstInstance, /*positionOnly=*/true);
             ++draws;
         }
         if (sphereCount > 0)
         {
-            m_sphereVB.BindPositionOnly(ctx);
-            m_sphereIB.Bind(ctx);
-            ctx->DrawIndexedInstanced(m_sphereIB.GetCount(), sphereCount, 0, 0,
-                                      baseInstance + sphereFirstInstance);
+            commands.SetVertexBuffer(0, m_sphereVB.pos.Slice());
+            commands.SetIndexBuffer(m_sphereIB.Slice(), Rhi::Format::R32_UInt);
+            commands.DrawIndexed(m_sphereIB.GetCount(), sphereCount, 0, 0, sphereFirstInstance);
             ++draws;
         }
     }
 
-    // 2. Cutout / billboard pass: slot 0 pos + slot 1 attrs (UV0..2), CULL_NONE, alpha-test PS
-    //    bound only when alphaTest is true; cutout VS always bound so billboards read TexCoord2.
-    if (!m_cutoutGroups.empty())
+    const CutoutMaterialKey* bound = nullptr;
+    for (const CutoutGroup& group : m_cutoutGroups)
     {
-        ctx->IASetInputLayout(m_cutoutLayout.Get());
-        ctx->RSSetState(cfg.cutoutRS);
-        ctx->VSSetShader(cfg.cutoutVS, nullptr, 0);
-        ctx->PSSetSamplers(0, 1, m_alphaSampler.GetAddressOf());
-
-        int boundAlphaTest = -1;
-        ID3D11ShaderResourceView* boundAlbedo = nullptr;
-        bool haveBoundMat = false;
-        CutoutMaterialKey boundMat = {};
-
-        for (const CutoutGroup& group : m_cutoutGroups)
+        if (!bound || bound->alphaTest != group.mat.alphaTest)
         {
-            const int wantAlphaTest = group.mat.alphaTest ? 1 : 0;
-            if (wantAlphaTest != boundAlphaTest)
-            {
-                ctx->PSSetShader(group.mat.alphaTest ? cfg.cutoutPS : cfg.opaquePS, nullptr, 0);
-                boundAlphaTest = wantAlphaTest;
-            }
-            if (!haveBoundMat || !(group.mat == boundMat))
-            {
-                ShadowMaterialCBData matCB = {};
-                matCB.alphaCutoff = group.mat.alphaCutoff;
-                matCB.billboard   = group.mat.billboard ? 1.0f : 0.0f;
-                matCB.uvSet       = static_cast<float>(group.mat.uvSet);
-                matCB.facing[0]   = cfg.facing.x;
-                matCB.facing[1]   = cfg.facing.y;
-                matCB.facing[2]   = cfg.facing.z;
-                matCB.facing[3]   = cfg.facing.w;
-                matCB.albedoST[0] = group.mat.uvScale[0];
-                matCB.albedoST[1] = group.mat.uvScale[1];
-                matCB.albedoST[2] = group.mat.uvOffset[0];
-                matCB.albedoST[3] = group.mat.uvOffset[1];
-                m_materialCB.Update(ctx, matCB);
-                m_materialCB.BindVS(ctx, 1);
-                if (group.mat.alphaTest)
-                    m_materialCB.BindPS(ctx, 1);
-                boundMat = group.mat;
-                haveBoundMat = true;
-            }
-            if (group.mat.alphaTest && group.mat.albedo != boundAlbedo)
-            {
-                ctx->PSSetShaderResources(0, 1, &group.mat.albedo);
-                boundAlbedo = group.mat.albedo;
-            }
-            group.mesh->DrawSubMeshInstanced(ctx, group.subMesh, group.count,
-                                             baseInstance + group.firstInstance);
-            ++draws;
+            commands.SetPipeline(group.mat.alphaTest ? cfg.pipelines->cutout : cfg.pipelines->billboard);
+            commands.SetPassBindings(Rhi::Bindings().Constants(0, cfg.viewProj).Sampler(0, m_alphaSampler));
+            commands.SetVertexBuffer(2, instances);
+            bound = nullptr;
         }
+        if (!bound || !(*bound == group.mat))
+        {
+            ShadowMaterialCBData material = {};
+            material.alphaCutoff = group.mat.alphaCutoff;
+            material.billboard   = group.mat.billboard ? 1.0f : 0.0f;
+            material.uvSet       = static_cast<float>(group.mat.uvSet);
+            material.facing[0]   = cfg.facing.x;
+            material.facing[1]   = cfg.facing.y;
+            material.facing[2]   = cfg.facing.z;
+            material.facing[3]   = cfg.facing.w;
+            material.albedoST[0] = group.mat.uvScale[0];
+            material.albedoST[1] = group.mat.uvScale[1];
+            material.albedoST[2] = group.mat.uvOffset[0];
+            material.albedoST[3] = group.mat.uvOffset[1];
+            Rhi::Bindings bindings;
+            bindings.Constants(1, device.Constants(material));
+            if (group.mat.alphaTest)
+                bindings.Texture(0, group.mat.albedo->View());
+            commands.SetBindings(bindings);
+            bound = &group.mat;
+        }
+        group.mesh->DrawSubMesh(commands, group.subMesh, group.count, group.firstInstance, /*positionOnly=*/false);
+        ++draws;
     }
-
-    // Unbind slot-2 instance VB and PS t0 so subsequent passes see clean state.
-    ID3D11Buffer* nullVB = nullptr;
-    const UINT zero = 0;
-    ctx->IASetVertexBuffers(2, 1, &nullVB, &zero, &zero);
-    ID3D11ShaderResourceView* nullSRV = nullptr;
-    ctx->PSSetShaderResources(0, 1, &nullSRV);
-
     return draws;
 }
 

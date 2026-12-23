@@ -1,15 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
 #include <cstdint>
-#include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/RenderTarget.h"
-
-using Microsoft::WRL::ComPtr;
 
 namespace SE {
 
@@ -20,26 +13,23 @@ namespace SE {
 class VolumetricFog
 {
 public:
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders,
-              uint32_t width, uint32_t height);
-    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
-    void Shutdown();
+    bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
+    bool Resize(Rhi::Device& device, uint32_t width, uint32_t height);
 
     // Ray-marches fog and composites it into hdrRT.
-    //   depthSRV      – readable scene depth (R32_FLOAT view of the HDR depth)
-    //   csmSRV        – cascade shadow-map array SRV
-    //   csmSampler    – comparison sampler for the cascade array
-    //   skySRV        – sky panorama used as low-frequency IBL for fog ambient
+    //   cascades      – cascade shadow-map array and its comparison sampler
+    //   sky           – irradiance map used as low-frequency IBL for fog ambient
+    //   spotShadow    – local shadow atlas and its comparison sampler
+    // All textures are in State::ShaderRead.
     //   cascadeVP[4]  – per-cascade light view-projection matrices
     //   splitFar[4]   – far view-space Z of cascades 0..3
-    void Apply(ID3D11DeviceContext* ctx,
+    void Apply(Rhi::Device& device,
                RenderTarget& hdrRT,
-               ID3D11ShaderResourceView* depthSRV,
-               ID3D11ShaderResourceView* csmSRV,
-               ID3D11SamplerState* csmSampler,
-               ID3D11ShaderResourceView* skySRV,
-               ID3D11ShaderResourceView* spotShadowSRV,
-               ID3D11SamplerState* spotShadowSampler,
+               const Rhi::TextureView& cascades,
+               const Rhi::SamplerPtr& cascadeSampler,
+               const Rhi::TextureView& sky,
+               const Rhi::TextureView& spotShadow,
+               const Rhi::SamplerPtr& spotShadowSampler,
                DirectX::XMFLOAT4 spotAtlasRect,
                DirectX::XMMATRIX view,
                DirectX::XMMATRIX proj,
@@ -112,19 +102,11 @@ private:
     };
 
     RenderTarget               m_fogRT;   // half-res: RGB=in-scatter, A=transmittance
-    const ShaderPermutation*   m_fogPerm      = nullptr;
-    const ShaderPermutation*   m_upsamplePerm = nullptr;
-    ConstantBuffer<FogCBData>  m_cb;
-    ConstantBuffer<UpsampleCBData> m_upsampleCB;
-    FullscreenQuad             m_quad;
-    ComPtr<ID3D11SamplerState> m_pointSampler;
-    ComPtr<ID3D11SamplerState> m_skySampler;
-    ComPtr<ID3D11BlendState>   m_compositeBlend;
-    uint32_t                   m_width  = 0;   // full output resolution
-    uint32_t                   m_height = 0;
-    uint32_t                   m_fogWidth  = 0; // half-res march resolution
-    uint32_t                   m_fogHeight = 0;
-    float                      m_noiseTime = 0.0f;
+    Rhi::PipelinePtr m_march;
+    Rhi::PipelinePtr m_upsample;
+    Rhi::SamplerPtr  m_pointSampler;
+    Rhi::SamplerPtr  m_skySampler;
+    float            m_noiseTime = 0.0f;
 };
 
 } // namespace SE

@@ -672,9 +672,9 @@ private:
 
     // Render phases
     void GatherShadowCasters();
-    void RenderShadowMaps(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view,
+    void RenderShadowMaps(DirectX::XMMATRIX view,
                           DirectX::XMMATRIX proj, float nearZ, float farZ);
-    void RenderLocalShadowMaps(ID3D11DeviceContext* ctx, const Frustum* cameraFrustum,
+    void RenderLocalShadowMaps(const Frustum* cameraFrustum,
                                DirectX::XMFLOAT3 cameraPos);
     void RenderPlanarReflection(ID3D11DeviceContext* ctx,
                                 ID3D11ShaderResourceView* irradianceSRV,
@@ -708,7 +708,7 @@ private:
     void RecordPrevTransforms();
     void RenderDebugShapes(ID3D11DeviceContext* ctx);
     void RenderParticles(ID3D11DeviceContext* ctx);
-    void UpdateEnvironmentLighting(ID3D11DeviceContext* ctx, bool forceRebuild, bool markProbesDirty);
+    void UpdateEnvironmentLighting(bool forceRebuild, bool markProbesDirty);
     void GetActiveDirectionalLight(DirectX::XMFLOAT3& outDir, DirectX::XMFLOAT3& outColor) const;
     // Sets skybox.{sunDir,sunColor,moonDir,moonColor,showDiscs} from the current sun
     // position, independent of GetActiveDirectionalLight's sun/moon handoff (both

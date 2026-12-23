@@ -26,19 +26,7 @@ cbuffer ProceduralSkyCB : register(b0)
 Texture2D    g_msLut  : register(t0); // multiple-scattering transfer (not bound while building it)
 SamplerState g_linear : register(s1); // s0 is FullscreenQuad's point sampler
 
-struct VSOutput
-{
-    float4 pos : SV_POSITION;
-    float2 uv  : TEXCOORD0;
-};
-
-VSOutput VS_Main(float2 pos : POSITION, float2 uv : TEXCOORD0)
-{
-    VSOutput o;
-    o.pos = float4(pos, 0.0f, 1.0f);
-    o.uv  = uv;
-    return o;
-}
+#include "Fullscreen.hlsli"
 
 static const float PI = 3.14159265359f;
 

@@ -1,13 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
+#include <cstdint>
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/RenderTarget.h"
-#include "Engine/Renderer/ShaderLibrary.h"
 
 namespace SE {
 
@@ -31,14 +26,13 @@ public:
     // Its solid angle (0.26 deg radius): the disc's true luminance is irradiance / this.
     static constexpr float k_moonSolidAngle = 6.4e-5f;
 
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device);
 
     // Re-renders the equirectangular HDR sky (rebuilding the multiple-scattering
-    // LUT first when turbidity changed) and regenerates its mip chain. Restores the
-    // previously bound render target and viewport on return. sunPower is the
+    // LUT first when turbidity changed) and regenerates its mip chain; outside render passes. sunPower is the
     // directional light's intensity and moonIrradiance the moon's (both already
     // multiplied by the storage scale the texture is rendered at).
-    void Render(ID3D11DeviceContext* ctx,
+    void Render(Rhi::Device& device,
                 const DirectX::XMFLOAT3& sunDir,
                 float turbidity,
                 float sunPower,
@@ -54,6 +48,8 @@ public:
     static DirectX::XMFLOAT3 ComputeSunTransmittance(const DirectX::XMFLOAT3& sunDir,
                                                      float turbidity = 1.0f);
 
+    // The panorama, in State::ShaderRead after Render.
+    const Rhi::TexturePtr&    GetPanorama() const { return m_target.GetTexture(); }
     ID3D11ShaderResourceView* GetSRV() const { return m_target.GetSRV(); }
 
 private:
@@ -73,14 +69,12 @@ private:
     };
     static_assert(sizeof(CBData) == 64, "ProceduralSky::CBData must match ProceduralSky.hlsl");
 
-    const ShaderPermutation* m_perm = nullptr;
-    const ShaderPermutation* m_msPerm = nullptr; // FOX_SKY_MS_LUT=1
-    ConstantBuffer<CBData>   m_cb;
-    FullscreenQuad           m_quad;
-    RenderTarget             m_target;
-    RenderTarget             m_msLut;   // 32x32 multiple-scattering transfer (RGBA32F)
-    float                    m_msLutTurbidity = -1.0f; // turbidity m_msLut was built for
-    Microsoft::WRL::ComPtr<ID3D11SamplerState> m_sampler;
+    Rhi::PipelinePtr m_sky;
+    Rhi::PipelinePtr m_multipleScattering; // FOX_SKY_MS_LUT=1
+    Rhi::SamplerPtr  m_sampler;
+    RenderTarget     m_target;
+    RenderTarget     m_msLut;                  // 32x32 multiple-scattering transfer (RGBA32F)
+    float            m_msLutTurbidity = -1.0f; // turbidity m_msLut was built for
 };
 
 } // namespace SE

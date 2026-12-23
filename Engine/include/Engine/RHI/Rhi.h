@@ -190,6 +190,8 @@ class Sampler : Counted
 {
 public:
     virtual ~Sampler() = default;
+    // ID3D11SamplerState*, or VkSampler.
+    virtual void* Native() const = 0;
 };
 using SamplerPtr = std::shared_ptr<Sampler>;
 

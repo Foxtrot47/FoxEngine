@@ -141,6 +141,7 @@ public:
 class D3D11Sampler final : public Sampler
 {
 public:
+    void* Native() const override { return state.Get(); }
     ComPtr<ID3D11SamplerState> state;
 };
 

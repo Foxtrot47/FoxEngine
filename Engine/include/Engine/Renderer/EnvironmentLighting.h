@@ -1,13 +1,7 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
-#include <vector>
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
-#include "Engine/Renderer/ShaderLibrary.h"
+#include <array>
+#include "Engine/RHI/D3D11Interop.h"
 
 namespace SE {
 
@@ -31,14 +25,15 @@ public:
     // so the visible sky and the lighting it produces always match.
     using Params = EnvironmentParams;
 
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
-    bool Build(Rhi::Device& device, ID3D11DeviceContext* ctx,
-               ID3D11ShaderResourceView* panorama, const Params& params = {});
+    bool Init(Rhi::Device& device);
+    // An empty panorama clears the maps. Outside render passes, like every filter below.
+    bool Build(Rhi::Device& device, const Rhi::TextureView& panorama, const Params& params = {});
     void Clear();
 
-    ID3D11ShaderResourceView* GetIrradianceSRV() const { return m_irradianceSRV.Get(); }
-    ID3D11ShaderResourceView* GetSpecularSRV() const { return m_specularSRV.Get(); }
-    ID3D11ShaderResourceView* GetBRDFLutSRV() const { return m_brdfLutSRV.Get(); }
+    // Null until built.
+    const Rhi::TexturePtr& GetIrradiance() const { return m_irradiance; }
+    const Rhi::TexturePtr& GetSpecular() const { return m_specular; }
+    const Rhi::TexturePtr& GetBRDFLut() const { return m_brdfLut; }
     float GetStorageScale() const { return m_storageScale; }
 
     // Mean of the irradiance map over the sphere (irradiance / PI, the radiance a
@@ -52,20 +47,16 @@ public:
     }
     // Reads the newest finished average-irradiance copy without stalling; with
     // wait, blocks on the newest queued copy (level load). Call once per frame.
-    void PollAverageIrradiance(ID3D11DeviceContext* ctx, bool wait = false);
+    void PollAverageIrradiance(Rhi::Device& device, bool wait = false);
 
-    // GGX-prefilters an equirectangular source into mipRTVs[0..mipCount-1] of a
-    // width x height target (mip m at roughness m / (mipCount - 1); mip 0 is the
-    // source box-filtered to the target size). Leaves the last mip bound; callers
-    // restore their own render targets.
-    void FilterSpecular(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* source,
-                        const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>* mipRTVs,
-                        uint32_t width, uint32_t height, uint32_t mipCount,
+    // GGX-prefilters an equirectangular source into every mip of one layer of `target`
+    // (mip m at roughness m / (mipCount - 1); mip 0 is the source box-filtered to the
+    // target size). Replaces the layer and leaves it in State::ShaderRead.
+    void FilterSpecular(Rhi::Device& device, const Rhi::TextureView& source, Rhi::Texture& target, uint32_t layer = 0,
                         const Params& params = {});
     // Diffuse irradiance / PI of an equirectangular source (needs a mip chain down to
-    // <= 128 texels wide for speed) into a width x height equirect target.
-    void FilterIrradiance(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* source,
-                          ID3D11RenderTargetView* rtv, uint32_t width, uint32_t height,
+    // <= 128 texels wide for speed) into one layer of a single-mip equirect target.
+    void FilterIrradiance(Rhi::Device& device, const Rhi::TextureView& source, Rhi::Texture& target, uint32_t layer = 0,
                           const Params& params = {});
 
 private:
@@ -83,41 +74,25 @@ private:
     static_assert(sizeof(FilterCB) == 32, "FilterCB must match EnvironmentFilter.hlsl");
 
     static FilterCB MakeCB(const Params& params, float sourceMips);
-    bool CreateFilteredTarget(Rhi::Device& device, uint32_t width, uint32_t height,
-                              uint32_t mipLevels,
-                              Microsoft::WRL::ComPtr<ID3D11Texture2D>& texture,
-                              Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& srv,
-                              std::vector<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>>& rtvs);
-    bool CreateBRDFLut(Rhi::Device& device);
-    void DrawFilter(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
-                    uint32_t width, uint32_t height,
-                    ID3D11ShaderResourceView* source, const FilterCB& data);
-    void QueueAverageReadback(Rhi::Device& device, ID3D11DeviceContext* ctx);
+    void DrawFilter(Rhi::Device& device, const Rhi::PipelinePtr& pipeline, const Rhi::TextureView& source,
+                    const Rhi::TextureView& target, const FilterCB& data);
+    void QueueAverageReadback(Rhi::Device& device);
 
-    const ShaderPermutation* m_filterPerm = nullptr;
-    FullscreenQuad m_quad;
-    ConstantBuffer<FilterCB> m_cb;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState> m_sampler;
-    bool m_brdfLutReady = false;
+    Rhi::PipelinePtr m_filter;
+    Rhi::PipelinePtr m_brdfFilter; // the same shader for the LUT's format
+    Rhi::SamplerPtr  m_sampler;
+    Rhi::TexturePtr  m_irradiance;
+    Rhi::TexturePtr  m_specular;
+    Rhi::TexturePtr  m_brdfLut;
 
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_irradianceTexture;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_irradianceSRV;
-    std::vector<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>> m_irradianceRTVs;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_specularTexture;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_specularSRV;
-    std::vector<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>> m_specularRTVs;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_brdfLutTexture;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_brdfLutSRV;
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> m_brdfLutRTV;
-    // Average-irradiance readback ring; a slot holds a copy while its sequence
-    // number is newer than m_avgReadSeq.
-    static constexpr uint32_t k_avgSlots = 3;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_avgStaging[k_avgSlots];
-    uint64_t m_avgSlotSeq[k_avgSlots] = {};
-    float    m_avgSlotScale[k_avgSlots] = { 1.0f, 1.0f, 1.0f };
-    uint64_t m_avgNextSeq = 1;
-    uint64_t m_avgReadSeq = 0;
-    uint32_t m_avgWriteIdx = 0;
+    // Copies of the irradiance map on their way back, oldest first. When all are waiting
+    // for the GPU, the oldest is given up.
+    struct AverageReadback
+    {
+        Rhi::ReadbackPtr data;
+        float            storageScale = 1.0f;
+    };
+    std::array<AverageReadback, 3> m_readbacks;
     DirectX::XMFLOAT3 m_averageIrradiance = { 0.0f, 0.0f, 0.0f };
     float m_storageScale = 1.0f;
 };

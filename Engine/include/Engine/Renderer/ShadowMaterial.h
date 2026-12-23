@@ -1,5 +1,4 @@
 #pragma once
-#include <d3d11.h>
 #include <DirectXMath.h>
 #include <cstdint>
 #include <vector>
@@ -9,10 +8,12 @@
 
 namespace SE {
 
+class Texture2D;
+
 // Per-submesh inputs for the shadow passes.
 struct ShadowSubMesh
 {
-    ID3D11ShaderResourceView* albedo = nullptr;
+    const Texture2D* albedo = nullptr; // kept alive by the material
     float   alphaCutoff = 0.0f; // 0 = opaque (no alpha test)
     uint8_t uvSet = 0;          // 0..2 mesh UV sets, 3 = world X/Z planar
     float   uvScale[2]  = { 1.0f, 1.0f };

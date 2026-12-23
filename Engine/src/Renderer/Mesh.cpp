@@ -561,4 +561,17 @@ void Mesh::DrawSubMeshPositionOnlyInstanced(ID3D11DeviceContext* ctx, uint32_t i
     ctx->DrawIndexedInstanced(sm.ib.GetCount(), instanceCount, 0, 0, startInstance);
 }
 
+void Mesh::DrawSubMesh(Rhi::CommandList& commands, uint32_t index, uint32_t instanceCount, uint32_t firstInstance,
+                       bool positionOnly) const
+{
+    const SubMesh& sm = m_subMeshes[index];
+    if (sm.drawIndexCount == 0)
+        return;
+    commands.SetVertexBuffer(0, sm.vb.pos.Slice());
+    if (!positionOnly)
+        commands.SetVertexBuffer(1, sm.vb.attr.Slice());
+    commands.SetIndexBuffer(sm.ib.Slice(), Rhi::Format::R32_UInt);
+    commands.DrawIndexed(sm.drawIndexCount, instanceCount, 0, 0, firstInstance);
+}
+
 } // namespace SE

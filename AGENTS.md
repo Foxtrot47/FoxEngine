@@ -69,7 +69,7 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | `LightEnvironment` | Directional + point light state (b1, b2 cbuffers) |
 | `CascadedShadowMap` | Stabilized 4-cascade `D16_UNORM` directional CSM (bounding-sphere texel snap, pancaking, `512²` probe-capture mode) |
 | `LocalShadowAtlas` | Unified `2048²` `D32_FLOAT` Reversed-Z local shadow atlas (spot + up to 8 point lights, hardware PCF, frustum culling, static tile caching) |
-| `ShadowBatcher` | Shared instanced shadow draw executor (position-only `PS = nullptr` fast-Z opaque vs cutout/billboard, `MAP_WRITE_NO_OVERWRITE` ring, far small-caster cull) |
+| `ShadowBatcher` | Shared instanced shadow draw executor (position-only `PS = nullptr` fast-Z opaque vs cutout/billboard, instances from the per-frame upload ring, far small-caster cull) |
 | `ContactShadows` | Near-field screen-space contact shadows ray-marched along `LightDir`, scaled by RT1 direct-sun fraction (project `graphics.shadows.contactShadows`, Lua `fox.graphics.contact_shadows`) |
 | `SpotLight` | Spot light cone/attenuation parameters (b5; shadow tile in `LocalShadowAtlas`) |
 | `VolumetricFog` | Single-scattering fog, god rays, IBL ambient |

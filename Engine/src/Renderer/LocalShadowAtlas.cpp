@@ -66,75 +66,42 @@ bool LocalShadowAtlas::HasAnyCaster(const LightEnvironment& lights,
     return false;
 }
 
-bool LocalShadowAtlas::Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t resolution)
+bool LocalShadowAtlas::Init(Rhi::Device& device, uint32_t resolution)
 {
+    using Rhi::Format;
     m_resolution = resolution;
 
-    m_opaquePerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl");
-    if (!m_opaquePerm) { SE_LOG_ERROR("LocalShadowAtlas: ShadowDepth.hlsl failed"); return false; }
-    m_cutoutPerm = shaders.Get("Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
-    if (!m_cutoutPerm) { SE_LOG_ERROR("LocalShadowAtlas: ShadowDepth.hlsl (cutout) failed"); return false; }
-    m_clearPerm = shaders.Get("Engine/Shaders/DepthClear.hlsl");
-    if (!m_clearPerm) { SE_LOG_ERROR("LocalShadowAtlas: DepthClear.hlsl failed"); return false; }
+    // Reversed-Z gives uniform precision down to nearZ=0.1 m.
+    Rhi::TextureDesc desc;
+    desc.width  = desc.height = resolution;
+    desc.format = Format::D32_Float;
+    desc.usage  = Rhi::Usage::DepthStencil | Rhi::Usage::ShaderRead;
+    desc.name   = "local shadow atlas";
+    m_atlas = device.CreateTexture(desc);
+    m_atlasState = Rhi::State::Undefined;
 
-    // Single D32_FLOAT depth atlas (Reversed-Z gives uniform precision down to nearZ=0.1 m).
-    D3D11_TEXTURE2D_DESC td = {};
-    td.Width      = resolution;
-    td.Height     = resolution;
-    td.MipLevels  = 1;
-    td.ArraySize  = 1;
-    td.Format     = DXGI_FORMAT_R32_TYPELESS;
-    td.SampleDesc = { 1, 0 };
-    td.Usage      = D3D11_USAGE_DEFAULT;
-    td.BindFlags  = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-    SE_HR(D3D11(device)->CreateTexture2D(&td, nullptr, m_atlasTex.GetAddressOf()));
+    // Reversed-Z hardware PCF: near=1, far=0 -> receiver lit iff dref >= stored; far outside.
+    Rhi::SamplerDesc sampler;
+    sampler.addressU = sampler.addressV = Rhi::AddressMode::Border;
+    sampler.comparison = true;
+    sampler.compare    = Rhi::Compare::GreaterEqual;
+    m_cmpSampler = device.CreateSampler(sampler);
 
-    D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
-    dsvDesc.Format        = DXGI_FORMAT_D32_FLOAT;
-    dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
-    SE_HR(D3D11(device)->CreateDepthStencilView(m_atlasTex.Get(), &dsvDesc, m_dsv.GetAddressOf()));
-
-    D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-    srvDesc.Format              = DXGI_FORMAT_R32_FLOAT;
-    srvDesc.ViewDimension       = D3D11_SRV_DIMENSION_TEXTURE2D;
-    srvDesc.Texture2D.MipLevels = 1;
-    SE_HR(D3D11(device)->CreateShaderResourceView(m_atlasTex.Get(), &srvDesc, m_atlasSRV.GetAddressOf()));
-
-    // Reversed-Z hardware PCF comparison sampler: near=1, far=0 -> receiver lit iff dref >= stored.
-    D3D11_SAMPLER_DESC sd = {};
-    sd.Filter         = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;
-    sd.ComparisonFunc = D3D11_COMPARISON_GREATER_EQUAL;
-    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
-    sd.BorderColor[0] = sd.BorderColor[1] = sd.BorderColor[2] = sd.BorderColor[3] = 0.0f;
-    sd.MaxLOD = D3D11_FLOAT32_MAX;
-    SE_HR(D3D11(device)->CreateSamplerState(&sd, m_cmpSampler.GetAddressOf()));
-
-    // Reversed-Z rasterizers: negative SlopeScaledDepthBias pushes caster depth toward 0 (far).
-    D3D11_RASTERIZER_DESC rs = {};
-    rs.FillMode             = D3D11_FILL_SOLID;
-    rs.CullMode             = D3D11_CULL_BACK;
-    rs.DepthBias            = 0;
-    rs.SlopeScaledDepthBias = -1.5f;
-    rs.DepthClipEnable      = TRUE;
-    SE_HR(D3D11(device)->CreateRasterizerState(&rs, m_opaqueRS.GetAddressOf()));
-
-    rs.CullMode = D3D11_CULL_NONE;
-    SE_HR(D3D11(device)->CreateRasterizerState(&rs, m_cutoutRS.GetAddressOf()));
-
-    D3D11_RASTERIZER_DESC clearRs = {};
-    clearRs.FillMode        = D3D11_FILL_SOLID;
-    clearRs.CullMode        = D3D11_CULL_NONE;
-    clearRs.DepthClipEnable = FALSE;
-    SE_HR(D3D11(device)->CreateRasterizerState(&clearRs, m_clearRS.GetAddressOf()));
-
-    D3D11_DEPTH_STENCIL_DESC ds = {};
-    ds.DepthEnable    = TRUE;
-    ds.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
-    ds.DepthFunc      = D3D11_COMPARISON_GREATER_EQUAL;
-    SE_HR(D3D11(device)->CreateDepthStencilState(&ds, m_reversedZDS.GetAddressOf()));
-
-    ds.DepthFunc = D3D11_COMPARISON_ALWAYS;
-    SE_HR(D3D11(device)->CreateDepthStencilState(&ds, m_clearDS.GetAddressOf()));
+    // The negative slope bias pushes caster depth toward 0 (far).
+    Rhi::RasterState raster;
+    raster.slopeScaledDepthBias = -1.5f;
+    Rhi::GraphicsPipelineDesc clear;
+    clear.vertex           = { "Engine/Shaders/DepthClear.hlsl", "VS_Main", {} };
+    clear.raster.cull      = Rhi::Cull::None;
+    clear.raster.depthClip = false;
+    clear.depth            = { true, true, Rhi::Compare::Always };
+    clear.depthFormat      = Format::D32_Float;
+    clear.name             = "clear shadow tile";
+    m_clearTile = device.CreatePipeline(clear);
+    if (!m_atlas || !m_cmpSampler || !m_clearTile ||
+        !m_pipelines.Create(device, Format::D32_Float, raster, Rhi::Compare::GreaterEqual))
+        return false;
+    m_atlasSRV = D3D11(device, Rhi::TextureView(m_atlas));
 
     // Dynamic StructuredBuffer for up to k_maxTiles tile descriptors (t6).
     D3D11_BUFFER_DESC bd = {};
@@ -153,30 +120,9 @@ bool LocalShadowAtlas::Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_
     bufSrv.Buffer.NumElements  = k_maxTiles;
     SE_HR(D3D11(device)->CreateShaderResourceView(m_tileBuffer.Get(), &bufSrv, m_tileSRV.GetAddressOf()));
 
-    if (!m_cb.Create(device)) return false;
-
     InvalidateCache();
     SE_LOG_INFO("LocalShadowAtlas: initialised %ux%u D32_FLOAT Reversed-Z atlas", resolution, resolution);
     return true;
-}
-
-void LocalShadowAtlas::Shutdown()
-{
-    m_cache.clear();
-    m_tileSRV.Reset();
-    m_tileBuffer.Reset();
-    m_clearDS.Reset();
-    m_reversedZDS.Reset();
-    m_clearRS.Reset();
-    m_cutoutRS.Reset();
-    m_opaqueRS.Reset();
-    m_cmpSampler.Reset();
-    m_atlasSRV.Reset();
-    m_dsv.Reset();
-    m_atlasTex.Reset();
-    m_opaquePerm = nullptr;
-    m_cutoutPerm = nullptr;
-    m_clearPerm  = nullptr;
 }
 
 void LocalShadowAtlas::InvalidateCache()
@@ -198,23 +144,32 @@ void LocalShadowAtlas::ResetFrameState()
     m_lastCachedTiles   = 0;
 }
 
-void LocalShadowAtlas::ClearTileDepth(ID3D11DeviceContext* ctx, uint32_t x, uint32_t y, uint32_t size)
+void LocalShadowAtlas::Transition(Rhi::CommandList& commands, Rhi::State state)
 {
-    D3D11_VIEWPORT vp = {};
-    vp.TopLeftX = static_cast<float>(x);
-    vp.TopLeftY = static_cast<float>(y);
-    vp.Width    = static_cast<float>(size);
-    vp.Height   = static_cast<float>(size);
-    vp.MinDepth = 0.0f;
-    vp.MaxDepth = 1.0f;
-    ctx->RSSetViewports(1, &vp);
-    ctx->RSSetState(m_clearRS.Get());
-    ctx->OMSetDepthStencilState(m_clearDS.Get(), 0);
-    ctx->IASetInputLayout(nullptr);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx->VSSetShader(m_clearPerm->vs.Get(), nullptr, 0);
-    ctx->PSSetShader(nullptr, nullptr, 0);
-    ctx->Draw(3, 0);
+    const Rhi::Barrier barrier = { m_atlas.get(), nullptr, m_atlasState, state };
+    commands.Barriers(&barrier, 1);
+    m_atlasState = state;
+}
+
+void LocalShadowAtlas::BeginAtlasPass(Rhi::CommandList& commands)
+{
+    Rhi::RenderPassDesc pass;
+    pass.depth.view  = m_atlas;
+    pass.depth.load  = m_atlasState == Rhi::State::Undefined ? Rhi::LoadOp::Clear : Rhi::LoadOp::Load;
+    pass.depth.clear = 0.0f;
+    Transition(commands, Rhi::State::DepthWrite);
+    commands.BeginRenderPass(pass);
+}
+
+Rhi::TextureView LocalShadowAtlas::ReadAtlas(Rhi::CommandList& commands)
+{
+    if (m_atlasState == Rhi::State::Undefined)
+    {
+        BeginAtlasPass(commands);
+        commands.EndRenderPass();
+        Transition(commands, Rhi::State::ShaderRead);
+    }
+    return m_atlas;
 }
 
 bool LocalShadowAtlas::IsTileCachedAndClean(uint32_t x, uint32_t y, uint32_t size,
@@ -251,7 +206,7 @@ void LocalShadowAtlas::RecordTileCache(uint32_t x, uint32_t y, uint32_t size,
     m_cache.push_back({ x, y, size, lightHash, staticHash, hasDynamic, true });
 }
 
-uint32_t LocalShadowAtlas::Render(ID3D11DeviceContext* ctx,
+uint32_t LocalShadowAtlas::Render(Rhi::Device& device,
                                   ShadowBatcher& batcher,
                                   const ShadowCasterList& casters,
                                   const LightEnvironment& lights,
@@ -486,7 +441,9 @@ uint32_t LocalShadowAtlas::Render(ID3D11DeviceContext* ctx,
     }
 
     // Upload tile buffer once.
+    Rhi::CommandList& commands = device.Commands();
     {
+        auto* ctx = static_cast<ID3D11DeviceContext*>(commands.Native());
         D3D11_MAPPED_SUBRESOURCE mapped = {};
         if (SUCCEEDED(ctx->Map(m_tileBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
         {
@@ -521,80 +478,41 @@ uint32_t LocalShadowAtlas::Render(ID3D11DeviceContext* ctx,
     if (!anyDirty)
         return 0;
 
-    // Unbind SRVs t5/t6 before binding atlas DSV (zero SRV/DSV hazards).
-    Unbind(ctx);
-
-    // Save pipeline state once across all dirty tiles.
-    D3D11_VIEWPORT savedVP = {};
-    UINT numVPs = 1;
-    ID3D11RenderTargetView*  savedRTV = nullptr;
-    ID3D11DepthStencilView*  savedDSV = nullptr;
-    ID3D11RasterizerState*   savedRS  = nullptr;
-    ID3D11DepthStencilState* savedDS  = nullptr;
-    UINT savedStencilRef = 0;
-    ctx->RSGetViewports(&numVPs, &savedVP);
-    ctx->OMGetRenderTargets(1, &savedRTV, &savedDSV);
-    ctx->RSGetState(&savedRS);
-    ctx->OMGetDepthStencilState(&savedDS, &savedStencilRef);
-
-    ID3D11RenderTargetView* nullRTV = nullptr;
-    ctx->OMSetRenderTargets(1, &nullRTV, m_dsv.Get());
-
+    BeginAtlasPass(commands);
     uint32_t draws = 0;
     for (size_t i = 0; i < plan.size(); ++i)
     {
         if (!tileDirty[i])
             continue;
         const PlannedTile& t = plan[i];
-        ClearTileDepth(ctx, t.x, t.y, t.size);
-
-        D3D11_VIEWPORT vp = {};
-        vp.TopLeftX = static_cast<float>(t.x);
-        vp.TopLeftY = static_cast<float>(t.y);
-        vp.Width    = static_cast<float>(t.size);
-        vp.Height   = static_cast<float>(t.size);
-        vp.MinDepth = 0.0f;
-        vp.MaxDepth = 1.0f;
-        ctx->RSSetViewports(1, &vp);
-        ctx->OMSetDepthStencilState(m_reversedZDS.Get(), 0);
+        const float size = static_cast<float>(t.size);
+        commands.SetViewport({ static_cast<float>(t.x), static_cast<float>(t.y), size, size, 0.0f, 1.0f });
+        commands.SetScissor({ static_cast<int32_t>(t.x), static_cast<int32_t>(t.y), t.size, t.size });
+        commands.SetPipeline(m_clearTile);
+        commands.Draw(3);
 
         ShadowCBData cb;
         XMStoreFloat4x4(&cb.viewProj, t.viewProj);
-        m_cb.Update(ctx, cb);
-        m_cb.BindVS(ctx, 0);
-
         ShadowPassConfig cfg;
-        cfg.opaqueVS = m_opaquePerm->vs.Get();
-        cfg.opaquePS = nullptr; // 2x hardware Z-only fast path!
-        cfg.cutoutVS = m_cutoutPerm->vs.Get();
-        cfg.cutoutPS = m_cutoutPerm->ps.Get();
-        cfg.opaqueRS = m_opaqueRS.Get();
-        cfg.cutoutRS = m_cutoutRS.Get();
-        cfg.facing   = { t.lightPos.x, t.lightPos.y, t.lightPos.z, 1.0f };
-        draws += batcher.DrawPass(ctx, casters, tileFrustums[i], cfg);
+        cfg.pipelines = &m_pipelines;
+        cfg.viewProj  = device.Constants(cb);
+        cfg.facing    = { t.lightPos.x, t.lightPos.y, t.lightPos.z, 1.0f };
+        draws += batcher.DrawPass(device, casters, tileFrustums[i], cfg);
 
         RecordTileCache(t.x, t.y, t.size, t.lightHash, staticHash, tileHasDyn[i] != 0);
         ++m_lastRenderedTiles;
     }
-
-    // Restore pipeline state.
-    ctx->OMSetRenderTargets(1, &savedRTV, savedDSV);
-    ctx->RSSetViewports(1, &savedVP);
-    ctx->RSSetState(savedRS);
-    ctx->OMSetDepthStencilState(savedDS, savedStencilRef);
-    if (savedRTV) savedRTV->Release();
-    if (savedDSV) savedDSV->Release();
-    if (savedRS)  savedRS->Release();
-    if (savedDS)  savedDS->Release();
-
+    commands.EndRenderPass();
+    Transition(commands, Rhi::State::ShaderRead);
     return draws;
 }
 
 void LocalShadowAtlas::BindForLitPass(ID3D11DeviceContext* ctx)
 {
-    ID3D11ShaderResourceView* srvs[2] = { m_atlasSRV.Get(), m_tileSRV.Get() };
+    ID3D11ShaderResourceView* srvs[2] = { m_atlasSRV, m_tileSRV.Get() };
     ctx->PSSetShaderResources(5, 2, srvs);
-    ctx->PSSetSamplers(2, 1, m_cmpSampler.GetAddressOf());
+    auto* sampler = static_cast<ID3D11SamplerState*>(m_cmpSampler->Native());
+    ctx->PSSetSamplers(2, 1, &sampler);
 }
 
 void LocalShadowAtlas::Unbind(ID3D11DeviceContext* ctx)

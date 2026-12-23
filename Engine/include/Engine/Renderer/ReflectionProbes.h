@@ -6,9 +6,7 @@
 #include <cstdint>
 #include <vector>
 #include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
 #include "Engine/Renderer/RenderTarget.h"
-#include "Engine/Renderer/ShaderLibrary.h"
 
 namespace SE {
 
@@ -37,7 +35,7 @@ public:
     static constexpr uint32_t k_irradWidth = 64;
     static constexpr uint32_t k_irradHeight = 32;
 
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device);
 
     // Replaces the probe set; only the first k_maxReflectionProbes are kept (warns).
     void SetProbes(const std::vector<Probe>& probes);
@@ -48,8 +46,8 @@ public:
     // order) with the shared depth buffer, both cleared, and a k_faceSize viewport.
     void BeginFace(ID3D11DeviceContext* ctx, int face);
     // Converts the captured cube to equirect and prefilters it into slice `probe`.
-    // Leaves no render target bound.
-    void ResolveProbe(ID3D11DeviceContext* ctx, uint32_t probe, EnvironmentLighting& environment);
+    // Outside render passes.
+    void ResolveProbe(Rhi::Device& device, uint32_t probe, EnvironmentLighting& environment);
 
     // ReflectionProbeCB (b9) + probe array (t28). withProbes = false binds a zero
     // probe count, so capture passes sample only the global environment.
@@ -68,25 +66,21 @@ private:
 
     std::vector<Probe> m_probes;
 
-    Microsoft::WRL::ComPtr<ID3D11Texture2D>          m_cubeTex;
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView>   m_cubeRTV[6];
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_cubeSRV;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D>          m_depthTex; // shared D32_FLOAT, cleared per face
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilView>   m_dsv;
+    Rhi::TexturePtr m_cube;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> m_cubeRTV[6];
+    RenderTarget    m_depth;      // its depth is shared by the faces, cleared per face
+    RenderTarget    m_equirectRT; // k_width x k_height, full mip chain (filter source)
 
-    RenderTarget m_equirectRT; // k_width x k_height, full mip chain (filter source)
+    // One layer per probe.
+    Rhi::TexturePtr           m_specular;
+    Rhi::TexturePtr           m_irradiance;
+    bool                      m_arraysReadable = false; // brought into State::ShaderRead
+    ID3D11ShaderResourceView* m_specularSRV   = nullptr; // of m_specular, which keeps it
+    ID3D11ShaderResourceView* m_irradianceSRV = nullptr;
 
-    Microsoft::WRL::ComPtr<ID3D11Texture2D>          m_arrayTex;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_arraySRV;
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView>   m_arrayRTVs[k_maxReflectionProbes][k_mipCount];
-    Microsoft::WRL::ComPtr<ID3D11Texture2D>          m_irradianceTex;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_irradianceSRV;
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView>   m_irradianceRTVs[k_maxReflectionProbes];
-
-    const ShaderPermutation*                   m_toEquirectPerm = nullptr;
-    FullscreenQuad                             m_quad;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState> m_linearClamp;
-    ConstantBuffer<ProbeCBData>                m_cb;
+    Rhi::PipelinePtr            m_toEquirect;
+    Rhi::SamplerPtr             m_linearClamp;
+    ConstantBuffer<ProbeCBData> m_cb;
 };
 
 } // namespace SE

@@ -1,34 +1,21 @@
 #include "Engine/Renderer/ProceduralSky.h"
-#include "Engine/RHI/D3D11Interop.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Renderer/Fullscreen.h"
 #include <algorithm>
 #include <cmath>
 
 namespace SE {
 
-bool ProceduralSky::Init(Rhi::Device& device, ShaderLibrary& shaders)
+bool ProceduralSky::Init(Rhi::Device& device)
 {
-    m_perm   = shaders.Get("Engine/Shaders/ProceduralSky.hlsl");
-    m_msPerm = shaders.Get("Engine/Shaders/ProceduralSky.hlsl", { { "FOX_SKY_MS_LUT", "1" } });
-    if (!m_perm || !m_msPerm)
-    {
-        SE_LOG_ERROR("ProceduralSky: ProceduralSky.hlsl failed");
-        return false;
-    }
-    if (!m_cb.Create(device) || !m_quad.Init(device, shaders))
-        return false;
-    if (!m_target.Init(device, k_width, k_height, Rhi::Format::RGBA16_Float,
-                       /*withDepth=*/false, /*generateMips=*/true))
-        return false;
-    if (!m_msLut.Init(device, k_msLutSize, k_msLutSize, Rhi::Format::RGBA32_Float))
-        return false;
+    const char* shader = "Engine/Shaders/ProceduralSky.hlsl";
+    m_sky = CreateFullscreenPipeline(device, shader, {}, Rhi::Format::RGBA16_Float);
+    m_multipleScattering = CreateFullscreenPipeline(device, shader, { { "FOX_SKY_MS_LUT", "1" } }, Rhi::Format::RGBA32_Float);
+    m_sampler = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Clamp,
+                                             Rhi::AddressMode::Clamp });
     m_msLutTurbidity = -1.0f;
-
-    D3D11_SAMPLER_DESC sd = {};
-    sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.MaxLOD   = D3D11_FLOAT32_MAX;
-    return SUCCEEDED(D3D11(device)->CreateSamplerState(&sd, &m_sampler));
+    return m_sky && m_multipleScattering && m_sampler &&
+           m_target.Init(device, k_width, k_height, Rhi::Format::RGBA16_Float, /*withDepth=*/false, /*generateMips=*/true) &&
+           m_msLut.Init(device, k_msLutSize, k_msLutSize, Rhi::Format::RGBA32_Float);
 }
 
 DirectX::XMFLOAT3 ProceduralSky::ComputeMoonDirection(const DirectX::XMFLOAT3& sunDir)
@@ -102,7 +89,7 @@ DirectX::XMFLOAT3 ProceduralSky::ComputeSunTransmittance(const DirectX::XMFLOAT3
     };
 }
 
-void ProceduralSky::Render(ID3D11DeviceContext* ctx,
+void ProceduralSky::Render(Rhi::Device& device,
                            const DirectX::XMFLOAT3& sunDir,
                            float turbidity,
                            float sunPower,
@@ -124,45 +111,20 @@ void ProceduralSky::Render(ID3D11DeviceContext* ctx,
     cb.sunPower       = (std::max)(0.0f, sunPower);
     cb.moonIrradiance = (std::max)(0.0f, moonIrradiance);
 
-    ID3D11RenderTargetView* savedRTV = nullptr;
-    ID3D11DepthStencilView* savedDSV = nullptr;
-    D3D11_VIEWPORT savedVP = {};
-    UINT vpCount = 1;
-    ctx->OMGetRenderTargets(1, &savedRTV, &savedDSV);
-    ctx->RSGetViewports(&vpCount, &savedVP);
-
-    // Pass 1: multiple-scattering LUT. It depends only on turbidity (ground albedo
-    // is constant), so sun steps reuse it.
-    ID3D11ShaderResourceView* nullSRV = nullptr;
-    ctx->PSSetShaderResources(0, 1, &nullSRV);
+    Rhi::CommandList& commands = device.Commands();
+    const Rhi::BufferSlice constants = device.Constants(cb);
+    // The multiple-scattering LUT depends only on turbidity (ground albedo is constant), so
+    // sun steps reuse it.
     if (cb.turbidity != m_msLutTurbidity)
     {
-        m_cb.Update(ctx, cb);
-        m_cb.BindPS(ctx, 0);
-        m_msLut.Begin(ctx);
-        m_quad.Draw(ctx, m_msPerm);
-        m_msLut.End(ctx);
+        DrawFullscreen(commands, m_multipleScattering, m_msLut, Rhi::Bindings().Constants(0, constants));
         m_msLutTurbidity = cb.turbidity;
     }
-
-    ID3D11ShaderResourceView* lutSRV = m_msLut.GetSRV();
-    ctx->PSSetShaderResources(0, 1, &lutSRV);
-    ctx->PSSetSamplers(1, 1, m_sampler.GetAddressOf());
-
-    // Pass 2: the sky itself; sun/moon discs are drawn separately, in screen
-    // space, by SkyboxRenderer.
-    m_target.Begin(ctx);
-    m_cb.Update(ctx, cb);
-    m_cb.BindPS(ctx, 0);
-    m_quad.Draw(ctx, m_perm);
-    m_target.End(ctx);
-    m_target.GenerateMips(ctx);
-    ctx->PSSetShaderResources(0, 1, &nullSRV);
-
-    ctx->OMSetRenderTargets(1, &savedRTV, savedDSV);
-    if (vpCount > 0) ctx->RSSetViewports(1, &savedVP);
-    if (savedRTV) savedRTV->Release();
-    if (savedDSV) savedDSV->Release();
+    m_msLut.To(commands, Rhi::State::ShaderRead);
+    // The sky itself; sun and moon discs are drawn separately, in screen space, by SkyboxRenderer.
+    DrawFullscreen(commands, m_sky, m_target,
+                   Rhi::Bindings().Constants(0, constants).Texture(0, m_msLut.GetTexture()).Sampler(1, m_sampler));
+    m_target.GenerateMips(commands);
 }
 
 } // namespace SE

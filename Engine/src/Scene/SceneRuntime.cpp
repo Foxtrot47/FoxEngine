@@ -170,7 +170,7 @@ std::vector<ShadowSubMesh> SceneRuntime::BuildShadowSubMeshes(
             material.albedo && material.albedo->HasAlpha())
         {
             const ForwardPipeline::SlotTransform& slot = material.slots[ForwardPipeline::SlotAlbedo];
-            subMesh.albedo      = material.albedo->GetSRV();
+            subMesh.albedo      = material.albedo.get();
             subMesh.alphaCutoff = material.alphaCutoff;
             subMesh.uvSet       = slot.uvSet;
             subMesh.uvScale[0]  = slot.scale[0];
@@ -202,15 +202,15 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     Rhi::Device& device = renderer.GetRhi();
 
     if (!skybox.Init(device, renderer.GetStateCache(), shaders)) return false;
-    if (!proceduralSky.Init(device, shaders)) return false;
+    if (!proceduralSky.Init(device)) return false;
     if (!m_mirrorRenderer.Init(device, renderer.GetStateCache(), shaders)) return false;
-    if (!environmentLighting.Init(device, shaders)) return false;
+    if (!environmentLighting.Init(device)) return false;
     if (!lights.Init(device))                return false;
     if (!pipeline.Init(device, assets, shaders)) return false;
     if (!decalRenderer.Init(device, shaders)) return false;
     pipeline.SetDecals(&decalRenderer);
-    if (!m_shadowBatcher.Init(device, shaders)) return false;
-    if (!shadowMap.Init(device, shaders, 2048)) return false;
+    if (!m_shadowBatcher.Init(device)) return false;
+    if (!shadowMap.Init(device, 2048)) return false;
 
     // Forward HDR render target with readable depth for screen-space effects.
     if (!m_forwardHDR_RT.Init(device, width, height, Rhi::Format::RGBA16_Float,
@@ -223,15 +223,15 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
 
     if (!toneMap.Init(device)) return false;
 
-    if (!localShadowAtlas.Init(device, shaders, LocalShadowAtlas::k_defaultResolution)) return false;
+    if (!localShadowAtlas.Init(device)) return false;
     if (!contactShadows.Init(device)) return false;
 
     if (!bloom.Init(device, width, height)) return false;
     if (!m_motionBlur.Init(device, width, height)) return false;
-    if (!m_reflectionProbes.Init(device, shaders)) return false;
+    if (!m_reflectionProbes.Init(device)) return false;
     if (!ssao.Init(device, width, height)) return false;
     if (!gtao.Init(device, width, height)) return false;
-    if (!volFog.Init(device, shaders, width, height)) return false;
+    if (!volFog.Init(device, width, height)) return false;
     if (!fxaa.Init(device)) return false;
 
     // Velocity buffer (UV-space motion vectors) + TAA
@@ -258,8 +258,6 @@ void SceneRuntime::Shutdown()
     // Voices must go before the base engine shuts the audio device down.
     for (const auto& instance : vehicles)
         instance->sound.reset();
-    m_shadowBatcher.Shutdown();
-    localShadowAtlas.Shutdown();
 }
 
 // --- Async scene loading -----------------------------------------------------
@@ -793,7 +791,7 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
         if (diagnostic.severity == LevelDiagnosticSeverity::Warning)
             SE_LOG_WARN("%s: %s: %s", scenePath.c_str(), diagnostic.path.c_str(), diagnostic.message.c_str());
     ApplySceneSettings(desc);
-    UpdateEnvironmentLighting(m_renderer->GetContext(), /*forceRebuild=*/true, /*markProbesDirty=*/true);
+    UpdateEnvironmentLighting(/*forceRebuild=*/true, /*markProbesDirty=*/true);
     SetupPlanarReflection(device);
 
     currentScenePath = scenePath;
@@ -1620,7 +1618,7 @@ void SceneRuntime::Render(float aspect)
         }
     }
 
-    UpdateEnvironmentLighting(ctx, /*forceRebuild=*/false, /*markProbesDirty=*/false);
+    UpdateEnvironmentLighting(/*forceRebuild=*/false, /*markProbesDirty=*/false);
     // Everything below renders pre-exposed; stored radiance (IBL maps, the procedural
     // panorama, probes) is decoded by its own storage scale.
     pipeline.SetRadianceScales(m_preExposure, 1.0f / environmentLighting.GetStorageScale());
@@ -1628,15 +1626,16 @@ void SceneRuntime::Render(float aspect)
     skybox.selfLitScale  = ToneMap::SelfLitScale(m_preExposure, 0.0f);
     skybox.preExposure   = m_preExposure;
     UpdateSkyDiscs();
-    environmentLighting.PollAverageIrradiance(ctx, m_deterministic);
+    environmentLighting.PollAverageIrradiance(m_renderer->GetRhi(), m_deterministic);
     if (!m_reflectionProbeDescs.empty() && m_probePreExposure > 0.0f &&
         std::fabs(std::log2(m_preExposure / m_probePreExposure)) > 5.0f)
         m_probesDirty = true; // stored at a pre-exposure too far from this frame's
 
     ID3D11ShaderResourceView* fallbackEnvironment = m_assets->GetDefaultBlack()->GetSRV();
-    ID3D11ShaderResourceView* irradianceSRV = environmentLighting.GetIrradianceSRV();
-    ID3D11ShaderResourceView* specularSRV = environmentLighting.GetSpecularSRV();
-    ID3D11ShaderResourceView* brdfLutSRV = environmentLighting.GetBRDFLutSRV();
+    Rhi::Device& device = m_renderer->GetRhi();
+    ID3D11ShaderResourceView* irradianceSRV = D3D11(device, environmentLighting.GetIrradiance());
+    ID3D11ShaderResourceView* specularSRV = D3D11(device, environmentLighting.GetSpecular());
+    ID3D11ShaderResourceView* brdfLutSRV = D3D11(device, environmentLighting.GetBRDFLut());
     if (!irradianceSRV) irradianceSRV = fallbackEnvironment;
     if (!specularSRV) specularSRV = fallbackEnvironment;
     if (!brdfLutSRV) brdfLutSRV = fallbackEnvironment;
@@ -1669,10 +1668,9 @@ void SceneRuntime::Render(float aspect)
             localShadowAtlas.ResetFrameState();
         if (needSun || needLocal)
         {
-            m_shadowBatcher.BeginFrame();
             GatherShadowCasters();
             if (needSun)
-                RenderShadowMaps(ctx, m_cachedView, m_cachedProjNoJitter, camera->nearZ, camera->farZ);
+                RenderShadowMaps(m_cachedView, m_cachedProjNoJitter, camera->nearZ, camera->farZ);
             if (needLocal)
             {
                 // Skip main-camera culling when planar reflections or active vehicle mirrors
@@ -1687,7 +1685,7 @@ void SceneRuntime::Render(float aspect)
                 Frustum camFrustum;
                 if (!hasSecondaryView)
                     camFrustum.ExtractFromVP(m_cachedView * m_cachedProjNoJitter);
-                RenderLocalShadowMaps(ctx, hasSecondaryView ? nullptr : &camFrustum, camera->eye);
+                RenderLocalShadowMaps(hasSecondaryView ? nullptr : &camFrustum, camera->eye);
             }
         }
     }
@@ -1862,7 +1860,7 @@ void SceneRuntime::GatherShadowCasters()
 
 // Cascaded sun shadows fitted to one view (the camera, or a probe cube face);
 // the level shadow distance clamps the far plane.
-void SceneRuntime::RenderShadowMaps(ID3D11DeviceContext* ctx, XMMATRIX view, XMMATRIX proj,
+void SceneRuntime::RenderShadowMaps(XMMATRIX view, XMMATRIX proj,
                                     float nearZ, float farZ)
 {
     if (!lights.sunEnabled && !debugShadow)
@@ -1874,12 +1872,8 @@ void SceneRuntime::RenderShadowMaps(ID3D11DeviceContext* ctx, XMMATRIX view, XMM
     const float shadowFar = m_shadowDistance > 0.0f
         ? (std::min)(farZ, m_shadowDistance) : (std::min)(farZ, k_defaultShadowDistance);
     shadowMap.Update(lightDir, view, proj, nearZ, shadowFar);
-    for (int c = 0; c < CSM_NUM_CASCADES; ++c)
-    {
-        shadowMap.BeginCascade(ctx, c);
-        m_shadowDrawCalls += shadowMap.DrawCasters(ctx, m_shadowBatcher, m_shadowCasters);
-        shadowMap.EndCascade(ctx);
-    }
+    const RhiSection section(m_renderer->GetRhi());
+    m_shadowDrawCalls += shadowMap.Render(m_renderer->GetRhi(), m_shadowBatcher, m_shadowCasters);
 }
 
 int SceneRuntime::GatherActiveSpotLights(SpotLight* outLights, int maxCount) const
@@ -1923,13 +1917,14 @@ int SceneRuntime::GatherActiveSpotLights(SpotLight* outLights, int maxCount) con
 }
 
 // Unified Reversed-Z local shadow atlas (spot + up to 8 point lights, static tile cached).
-void SceneRuntime::RenderLocalShadowMaps(ID3D11DeviceContext* ctx, const Frustum* cameraFrustum,
+void SceneRuntime::RenderLocalShadowMaps(const Frustum* cameraFrustum,
                                          XMFLOAT3 cameraPos)
 {
     SpotLight activeSpots[SpotLight::k_maxSpotLights];
     const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
+    const RhiSection section(m_renderer->GetRhi());
     m_shadowDrawCalls += localShadowAtlas.Render(
-        ctx, m_shadowBatcher, m_shadowCasters, lights, lightCastsShadow,
+        m_renderer->GetRhi(), m_shadowBatcher, m_shadowCasters, lights, lightCastsShadow,
         pointShadowBias, activeSpots, activeSpotCount, cameraFrustum, cameraPos);
 }
 
@@ -2399,8 +2394,7 @@ void SceneRuntime::UpdateSkyDiscs()
     skybox.skyTurbidity = skyTurbidity;
 }
 
-void SceneRuntime::UpdateEnvironmentLighting(ID3D11DeviceContext* ctx,
-                                             bool forceRebuild,
+void SceneRuntime::UpdateEnvironmentLighting(bool forceRebuild,
                                              bool markProbesDirty)
 {
     const bool isProcedural = (skyMode == SceneDescriptor::SkyMode::Procedural);
@@ -2427,15 +2421,16 @@ void SceneRuntime::UpdateEnvironmentLighting(ID3D11DeviceContext* ctx,
         return;
 
     Rhi::Device& device = m_renderer->GetRhi();
+    const RhiSection section(device);
     skybox.useRotation = !isProcedural;
 
     if (isProcedural)
     {
         m_skyStorageScale = m_preExposure;
-        proceduralSky.Render(ctx, SunDirection(lights.elevDeg, lights.azimDeg), skyTurbidity,
+        proceduralSky.Render(device, SunDirection(lights.elevDeg, lights.azimDeg), skyTurbidity,
                              skySunPower * m_skyStorageScale, skyMoonIrradiance * m_skyStorageScale);
         skybox.SetPanorama(proceduralSky.GetSRV());
-        if (!environmentLighting.Build(device, ctx, proceduralSky.GetSRV(),
+        if (!environmentLighting.Build(device, proceduralSky.GetPanorama(),
                                        { skybox.intensity, 0.0f, m_skyStorageScale }))
             SE_LOG_WARN("Environment lighting generation failed for procedural sky");
     }
@@ -2443,13 +2438,12 @@ void SceneRuntime::UpdateEnvironmentLighting(ID3D11DeviceContext* ctx,
     {
         m_skyStorageScale = 1.0f;
         skybox.SetPanorama(environmentTexture ? environmentTexture->GetSrgbSRV() : nullptr);
-        if (!environmentLighting.Build(device, ctx,
-                                       iblTexture ? iblTexture->GetSrgbSRV() : nullptr,
+        if (!environmentLighting.Build(device, iblTexture ? iblTexture->SrgbView() : Rhi::TextureView(),
                                        { skybox.intensity, skybox.rotationDegrees }))
             SE_LOG_WARN("Environment lighting generation failed; using neutral fallback");
     }
     if (forceRebuild)
-        environmentLighting.PollAverageIrradiance(ctx, /*wait=*/true);
+        environmentLighting.PollAverageIrradiance(m_renderer->GetRhi(), /*wait=*/true);
 
     m_builtSkyMode      = skyMode;
     m_builtSkyIntensity = skybox.intensity;
@@ -2504,16 +2498,15 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
     pipeline.SetCutoutDither(0, 0.0f);
     const bool savedShowDiscs = skybox.showDiscs;
     skybox.showDiscs = false;
-    m_reflectionProbes.Bind(ctx, false);
-    m_shadowBatcher.BeginFrame();
     GatherShadowCasters();
     {
         SpotLight activeSpots[SpotLight::k_maxSpotLights];
         const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
         if (LocalShadowAtlas::HasAnyCaster(lights, lightCastsShadow, activeSpots, activeSpotCount))
-            RenderLocalShadowMaps(ctx, nullptr, camera->eye);
+            RenderLocalShadowMaps(nullptr, camera->eye);
     }
 
+    Rhi::Device& device = m_renderer->GetRhi();
     constexpr float nearZ = 0.1f;
     const float farZ = camera->farZ;
     const float probeShadowFar = (std::min)(farZ, m_shadowDistance > 0.0f ? m_shadowDistance : 150.0f);
@@ -2527,19 +2520,24 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
         {
             const XMMATRIX view = LocalShadowAtlas::FaceView(eye, face);
             if (lights.sunEnabled)
-                shadowMap.RenderProbeShadow(ctx, m_shadowBatcher, m_shadowCasters,
+            {
+                const RhiSection section(device);
+                shadowMap.RenderProbeShadow(device, m_shadowBatcher, m_shadowCasters,
                                             activeDir, view, proj, nearZ, probeShadowFar);
+            }
+            m_reflectionProbes.Bind(ctx, false);
             m_reflectionProbes.BeginFace(ctx, face);
             RenderSceneToTarget(ctx, view, proj, eye, irradianceSRV, specularSRV, brdfLutSRV, false);
         }
-        m_reflectionProbes.ResolveProbe(ctx, p, environmentLighting);
+        const RhiSection section(device);
+        m_reflectionProbes.ResolveProbe(device, p, environmentLighting);
     }
     ctx->RSSetState(nullptr);
     pipeline.viewShading = savedShading;
     skybox.showDiscs = savedShowDiscs;
     // The capture used this frame's environment; wait for its average so the
     // radiance scale starts at 1 even after a jump in time of day.
-    environmentLighting.PollAverageIrradiance(ctx, /*wait=*/true);
+    environmentLighting.PollAverageIrradiance(m_renderer->GetRhi(), /*wait=*/true);
     m_probeSkyLuminance = environmentLighting.GetAverageIrradianceLuminance();
     m_probePreExposure  = m_preExposure;
     SE_LOG_INFO("Captured %u reflection probe(s)", count);
@@ -2649,7 +2647,6 @@ void SceneRuntime::RenderParticles(ID3D11DeviceContext* ctx)
 
 void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
 {
-    ID3D11DeviceContext* ctx = m_renderer->GetContext();
     Rhi::Device& device = m_renderer->GetRhi();
     Rhi::CommandList& commands = device.Commands();
     m_outputWidth  = output.texture->Desc().width;
@@ -2672,13 +2669,9 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
 
     RenderTarget& hdrRT = m_forwardHDR_RT;
 
-    // The scene passes before this and the fog below still draw natively.
-    const auto fromNative = [&] {
-        ctx->OMSetRenderTargets(0, nullptr, nullptr);
-        commands.InvalidateState();
-        hdrRT.AfterNative(commands);
-    };
-    fromNative();
+    // The scene passes before this still draw natively.
+    const RhiSection section(device);
+    hdrRT.AfterNative(commands);
     m_normalRT.AfterNative(commands);
     m_velocityRT.AfterNative(commands);
 
@@ -2712,7 +2705,6 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
     if (volFog.enabled && litView && !camera->orthographic)
     {
         Rhi::GpuScope scope(commands, "fog");
-        commands.InvalidateState();
         XMFLOAT3 lightDir, lightColor;
         GetActiveDirectionalLight(lightDir, lightColor);
         XMMATRIX cascadeVP[4] = { shadowMap.GetCascadeVP(0),
@@ -2727,12 +2719,11 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
         XMFLOAT3 spotColor = { volSpot.color.x * volSpot.intensity,
                                volSpot.color.y * volSpot.intensity,
                                volSpot.color.z * volSpot.intensity };
-        ID3D11ShaderResourceView* fogSkySRV = environmentLighting.GetIrradianceSRV();
-        if (!fogSkySRV) fogSkySRV = m_assets->GetDefaultBlack()->GetSRV();
-        volFog.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(),
-                     shadowMap.GetShadowSRV(), shadowMap.GetShadowSampler(),
-                     fogSkySRV,
-                     localShadowAtlas.GetAtlasSRV(), localShadowAtlas.GetComparisonSampler(),
+        const Rhi::TexturePtr& irradiance = environmentLighting.GetIrradiance();
+        volFog.Apply(device, hdrRT,
+                     shadowMap.ReadCascades(commands), shadowMap.GetShadowSampler(),
+                     irradiance ? Rhi::TextureView(irradiance) : m_assets->GetDefaultBlack()->View(),
+                     localShadowAtlas.ReadAtlas(commands), localShadowAtlas.GetComparisonSampler(),
                      localShadowAtlas.GetSpotTileUVRect(),
                      m_cachedView, m_cachedProj, camera->eye,
                      lightDir, lightColor,
@@ -2743,7 +2734,6 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
                      volSpot.shadowBias, volSpot.volumetricIntensity,
                      activeSpotCount > 0 ? 1 : 0, localShadowAtlas.GetSpotViewProj(),
                      cascadeVP, splitFar, frameDt);
-        fromNative();
     }
 
     UpdateFsrLifetime(rw, rh, w, h);
@@ -2803,7 +2793,6 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
             toneMap.Apply(device, outRT, output);
         }
     }
-    commands.InvalidateState(); // ImGui and the editor's helpers draw natively next
 }
 
 const std::vector<Rhi::Device::ScopeTiming>& SceneRuntime::GetGpuTimings() const

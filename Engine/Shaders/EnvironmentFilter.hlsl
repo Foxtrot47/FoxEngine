@@ -24,15 +24,7 @@ cbuffer FilterCB : register(b0)
     float OutputWidth;
 };
 
-struct VSOutput { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
-
-VSOutput VS_Main(float2 pos : POSITION, float2 uv : TEXCOORD0)
-{
-    VSOutput o;
-    o.pos = float4(pos, 0.0, 1.0);
-    o.uv = uv;
-    return o;
-}
+#include "Fullscreen.hlsli"
 
 static const float PI = 3.14159265359;
 

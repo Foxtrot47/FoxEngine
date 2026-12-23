@@ -202,9 +202,12 @@ public:
     // Draws instanceCount instances of the submesh (both streams: slot 0 pos + slot 1 attrs).
     void DrawSubMeshInstanced(ID3D11DeviceContext* ctx, uint32_t index, uint32_t instanceCount,
                               uint32_t startInstance = 0) const;
-    // Draws instanceCount instances binding ONLY Stream 0 (12 B/vert position-only for opaque shadows).
+    // The same with positions only, for the editor's outline mask.
     void DrawSubMeshPositionOnlyInstanced(ID3D11DeviceContext* ctx, uint32_t index,
                                           uint32_t instanceCount, uint32_t startInstance = 0) const;
+    // Streams 0 and 1, or only the 12-byte positions of stream 0 (opaque shadows).
+    void DrawSubMesh(Rhi::CommandList& commands, uint32_t index, uint32_t instanceCount, uint32_t firstInstance,
+                     bool positionOnly) const;
 
     uint32_t         GetSubMeshCount() const { return static_cast<uint32_t>(m_subMeshes.size()); }
     const SubMeshInfo& GetSubMeshInfo(uint32_t index) const { return m_subMeshes[index].info; }
