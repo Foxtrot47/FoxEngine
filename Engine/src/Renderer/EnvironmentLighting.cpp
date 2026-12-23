@@ -12,11 +12,8 @@ bool EnvironmentLighting::Init(Rhi::Device& device)
     const char* shader = "Engine/Shaders/EnvironmentFilter.hlsl";
     m_filter     = CreateFullscreenPipeline(device, shader, {}, Rhi::Format::RGBA16_Float);
     m_brdfFilter = CreateFullscreenPipeline(device, shader, {}, Rhi::Format::RG16_Float);
-    Rhi::SamplerDesc sampler;
-    sampler.filter    = sampler.mipFilter = Rhi::Filter::Point;
-    sampler.addressU  = sampler.addressV = Rhi::AddressMode::Clamp;
-    sampler.maxLod    = 0.0f;
-    m_sampler    = device.CreateSampler(sampler);
+    m_sampler    = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Wrap,
+                                       Rhi::AddressMode::Clamp });
     return m_filter && m_brdfFilter && m_sampler;
 }
 
