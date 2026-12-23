@@ -188,14 +188,13 @@ SceneRuntime::~SceneRuntime()
 }
 
 bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager& assets,
-                        InputManager& input, AudioDevice& audio, HWND hwnd, uint32_t width, uint32_t height)
+                        InputManager& input, AudioDevice& audio, uint32_t width, uint32_t height)
 {
     m_renderer = &renderer;
     m_shaders  = &shaders;
     m_assets   = &assets;
     m_input    = &input;
     m_audio    = &audio;
-    m_hwnd     = hwnd;
     m_outputWidth  = width;
     m_outputHeight = height;
 

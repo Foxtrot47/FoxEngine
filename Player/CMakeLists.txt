@@ -4,7 +4,7 @@ file(GLOB_RECURSE PLAYER_SOURCES "src/*.cpp")
 # `FoxProject publish` copies it next to the game content as <ProjectName>.exe.
 add_executable(Player WIN32 ${PLAYER_SOURCES})
 
-target_link_libraries(Player PRIVATE FoxEngine shell32)
+target_link_libraries(Player PRIVATE FoxEngine)
 
 fox_compile_options(Player)
 

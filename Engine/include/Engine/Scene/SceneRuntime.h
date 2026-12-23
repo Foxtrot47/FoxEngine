@@ -1,5 +1,4 @@
 #pragma once
-#include <windows.h>
 #include <array>
 #include <DirectXMath.h>
 #include <functional>
@@ -124,7 +123,7 @@ public:
     ~SceneRuntime();
 
     bool Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager& assets,
-              InputManager& input, AudioDevice& audio, HWND hwnd, uint32_t width, uint32_t height);
+              InputManager& input, AudioDevice& audio, uint32_t width, uint32_t height);
 
     // Joins the async load worker. Call before the D3D device is released.
     void Shutdown();
@@ -735,7 +734,6 @@ private:
     DirectX::XMFLOAT3 m_listenerPosition = {};
     DirectX::XMFLOAT3 m_listenerVelocity = {}; // smoothed camera velocity, for Doppler
     bool           m_listenerValid = false;
-    HWND           m_hwnd     = nullptr;
 
     // Display-resolution output size (window or editor viewport).
     uint32_t m_outputWidth  = 0;

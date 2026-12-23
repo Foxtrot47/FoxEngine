@@ -1,8 +1,8 @@
 #include "Engine/Core/Window.h"
+#include "Engine/Core/Logger.h"
+#include <SDL3/SDL.h>
 
 namespace SE {
-
-static const wchar_t* k_ClassName = L"FoxEngineWnd";
 
 Window::~Window()
 {
@@ -11,147 +11,106 @@ Window::~Window()
 
 bool Window::Open(const WindowDesc& desc)
 {
+    // Mouse-look follows the system pointer speed.
+    SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "1");
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
+    {
+        SE_LOG_ERROR("SDL_Init failed: %s", SDL_GetError());
+        return false;
+    }
     m_quitRequested = false;
     m_width  = desc.width;
     m_height = desc.height;
-
-    HINSTANCE hInst = GetModuleHandleW(nullptr);
-
-    WNDCLASSEXW wc   = {};
-    wc.cbSize        = sizeof(wc);
-    wc.style         = CS_HREDRAW | CS_VREDRAW;
-    wc.lpfnWndProc   = WndProc;
-    wc.hInstance     = hInst;
-    wc.hCursor       = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOWFRAME);
-    wc.lpszClassName = k_ClassName;
-    RegisterClassExW(&wc);
-
-    // Calculate window size so the client area matches the requested resolution.
-    RECT rc = { 0, 0, static_cast<LONG>(m_width), static_cast<LONG>(m_height) };
-    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-
-    m_hwnd = CreateWindowExW(
-        0,
-        k_ClassName,
-        desc.title.c_str(),
-        WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT,
-        rc.right - rc.left, rc.bottom - rc.top,
-        nullptr, nullptr, hInst, this);  // lpParam = this for WndProc retrieval
-
-    if (!m_hwnd)
+    m_window = SDL_CreateWindow(desc.title.c_str(), static_cast<int>(desc.width), static_cast<int>(desc.height),
+                                SDL_WINDOW_RESIZABLE);
+    if (!m_window)
+    {
+        SE_LOG_ERROR("SDL_CreateWindow failed: %s", SDL_GetError());
+        SDL_Quit();
         return false;
-
-    ShowWindow(m_hwnd, SW_SHOWDEFAULT);
-    UpdateWindow(m_hwnd);
+    }
     return true;
 }
 
 void Window::Close()
 {
-    if (m_hwnd)
-    {
-        DestroyWindow(m_hwnd);
-        m_hwnd = nullptr;
-    }
-    UnregisterClassW(k_ClassName, GetModuleHandleW(nullptr));
+    if (!m_window)
+        return;
+    SDL_DestroyWindow(m_window);
+    m_window = nullptr;
+    SDL_Quit();
 }
 
 bool Window::PumpMessages()
 {
-    MSG msg = {};
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
+    SDL_Event event;
+    while (SDL_PollEvent(&event))
     {
-        if (msg.message == WM_QUIT)
-        {
-            m_quitRequested = true;
-            return false;
-        }
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+        if (m_eventHook)
+            m_eventHook(event);
+        HandleEvent(event);
     }
-    return true;
+    return !m_quitRequested;
+}
+
+void Window::HandleEvent(const SDL_Event& event)
+{
+    switch (event.type)
+    {
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        // A minimized window reports no size; keep rendering at the last one.
+        if (event.window.data1 > 0 && event.window.data2 > 0)
+        {
+            m_width     = static_cast<uint32_t>(event.window.data1);
+            m_height    = static_cast<uint32_t>(event.window.data2);
+            m_sizeDirty = true;
+        }
+        break;
+    case SDL_EVENT_KEY_DOWN:
+        if (event.key.key == SDLK_F11 && !event.key.repeat)
+            ToggleFullscreen();
+        break;
+    // The last window closing also queues QUIT; both mean the same here.
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+    case SDL_EVENT_QUIT:
+        if (m_interceptClose)
+            m_closeRequested = true;
+        else
+            m_quitRequested = true;
+        break;
+    default:
+        break;
+    }
+}
+
+void Window::RequestClose()
+{
+    SDL_Event event = {};
+    event.type = SDL_EVENT_QUIT;
+    SDL_PushEvent(&event);
+}
+
+void Window::SetTitle(const std::string& title)
+{
+    SDL_SetWindowTitle(m_window, title.c_str());
 }
 
 void Window::ToggleFullscreen()
 {
-    if (!m_isFullscreen)
-    {
-        GetWindowRect(m_hwnd, &m_windowedRect);
-        m_windowedStyle = GetWindowLongW(m_hwnd, GWL_STYLE);
-
-        HMONITOR hMon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO mi = { sizeof(mi) };
-        GetMonitorInfoW(hMon, &mi);
-
-        SetWindowLongW(m_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-        SetWindowPos(m_hwnd, HWND_TOP,
-            mi.rcMonitor.left, mi.rcMonitor.top,
-            mi.rcMonitor.right  - mi.rcMonitor.left,
-            mi.rcMonitor.bottom - mi.rcMonitor.top,
-            SWP_FRAMECHANGED);
-
-        m_isFullscreen = true;
-    }
+    if (SDL_SetWindowFullscreen(m_window, !m_isFullscreen))
+        m_isFullscreen = !m_isFullscreen;
     else
-    {
-        SetWindowLongW(m_hwnd, GWL_STYLE, m_windowedStyle);
-        SetWindowPos(m_hwnd, nullptr,
-            m_windowedRect.left, m_windowedRect.top,
-            m_windowedRect.right  - m_windowedRect.left,
-            m_windowedRect.bottom - m_windowedRect.top,
-            SWP_FRAMECHANGED | SWP_NOZORDER);
-
-        m_isFullscreen = false;
-    }
+        SE_LOG_WARN("Could not change fullscreen mode: %s", SDL_GetError());
 }
 
-LRESULT CALLBACK Window::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+void* Window::GetNativeHandle() const
 {
-    if (msg == WM_NCCREATE)
-    {
-        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
-    }
+    return SDL_GetPointerProperty(SDL_GetWindowProperties(m_window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+}
 
-    Window* self = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    if (self && self->m_inputHook)
-        self->m_inputHook(hwnd, msg, wp, lp);
-    if (self && self->m_msgHook)
-        if (self->m_msgHook(hwnd, msg, wp, lp)) return true;
-
-    switch (msg)
-    {
-    case WM_SIZE:
-        if (self && wp != SIZE_MINIMIZED)
-        {
-            self->m_width     = LOWORD(lp);
-            self->m_height    = HIWORD(lp);
-            self->m_sizeDirty = true;
-        }
-        return 0;
-
-    case WM_KEYDOWN:
-        if (wp == VK_F11 && self)
-            self->ToggleFullscreen();
-        return 0;
-
-    case WM_DESTROY:
-        if (self) self->m_quitRequested = true;
-        PostQuitMessage(0);
-        return 0;
-
-    case WM_CLOSE:
-        if (self && self->m_interceptClose)
-        {
-            self->m_closeRequested = true;
-            return 0;
-        }
-        DestroyWindow(hwnd);
-        return 0;
-    }
-    return DefWindowProcW(hwnd, msg, wp, lp);
+bool Window::HasFocus() const
+{
+    return m_window && SDL_GetKeyboardFocus() == m_window;
 }
 
 } // namespace SE

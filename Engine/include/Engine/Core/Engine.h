@@ -35,7 +35,7 @@ public:
 
     // Leading part of the window title. The run loop appends frame timings
     // unless SetTitleStats(false) (published games keep a clean title).
-    void SetTitleBase(const std::wstring& base);
+    void SetTitleBase(const std::string& base);
     void SetTitleStats(bool enabled);
 
 protected:
@@ -49,7 +49,7 @@ protected:
     virtual void OnPrePresent() {}
 
 private:
-    std::wstring m_titleBase = L"FoxEngine";
+    std::string m_titleBase = "FoxEngine";
     bool m_titleStats = true;
     Window        m_window;
     Clock         m_clock;

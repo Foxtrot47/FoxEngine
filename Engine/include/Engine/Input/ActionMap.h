@@ -11,7 +11,7 @@ class InputManager;
 class ActionMap
 {
 public:
-    // Bind a virtual-key code to a named action.
+    // Bind a Key code to a named action.
     void Bind(const std::string& action, int vk);
     // Bind a gamepad button mask (SE::GamepadButton::*) to a named action.
     void BindGamepad(const std::string& action, uint16_t buttonMask, uint32_t padIndex = 0);

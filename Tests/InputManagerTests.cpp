@@ -1,6 +1,6 @@
 #include "Engine/Input/ActionMap.h"
 #include "Engine/Input/InputManager.h"
-#include <Xinput.h>
+#include <SDL3/SDL.h>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -96,7 +96,7 @@ void TestIdleDriftDoesNotStealActivePad()
     raw[0] = IdlePad();
     raw[1] = IdlePad();
     // Simulate minor constant stick drift (~0.05 normalized past deadzone) on pad 0.
-    raw[0].leftX = static_cast<int16_t>(XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE + 1200);
+    raw[0].leftX = 7849 + 1200;
 
     input.UpdateGamepads(raw);
     Require(input.GetActiveGamepadIndex() == 0, "initial active pad is 0");
@@ -139,14 +139,138 @@ void TestNormalizationBoundsAndActionMap()
             "action map still fires on pad 1 alongside active pad axes");
 }
 
+SDL_Event KeyEvent(SDL_Scancode scancode, SDL_Keycode key, bool down)
+{
+    SDL_Event event = {};
+    event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    event.key.scancode = scancode;
+    event.key.key = key;
+    event.key.down = down;
+    return event;
+}
+
+void TestKeyboardEvents()
+{
+    SE::InputManager input;
+    input.HandleEvent(KeyEvent(SDL_SCANCODE_Q, SDLK_A, true)); // the A key of a French keyboard
+    Require(input.IsKeyDown('A') && input.IsKeyPressed('A') && !input.IsKeyDown('Q'), "letters follow the layout");
+    input.HandleEvent(KeyEvent(SDL_SCANCODE_W, 0x446, true)); // Cyrillic layout: no Latin letter
+    Require(input.IsKeyDown('W'), "letters fall back to their position");
+    input.HandleEvent(KeyEvent(SDL_SCANCODE_M, SDLK_COMMA, true)); // French again
+    Require(!input.IsKeyDown('M'), "punctuation on a letter's position is not that letter");
+    input.HandleEvent(KeyEvent(SDL_SCANCODE_RSHIFT, SDLK_RSHIFT, true));
+    input.HandleEvent(KeyEvent(SDL_SCANCODE_KP_7, SDLK_KP_7, true));
+    input.HandleEvent(KeyEvent(SDL_SCANCODE_F12, SDLK_F12, true));
+    Require(input.IsKeyDown(SE::Key::Shift) && input.IsKeyDown(SE::Key::Numpad7) && input.IsKeyDown(SE::Key::F12),
+            "named keys map to their codes");
+
+    input.NewFrame();
+    input.HandleEvent(KeyEvent(SDL_SCANCODE_Q, SDLK_A, true)); // auto-repeat
+    Require(input.IsKeyDown('A') && !input.IsKeyPressed('A'), "repeat is not a new press");
+    SDL_Event focus = {};
+    focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    input.HandleEvent(focus);
+    Require(!input.IsKeyDown('A') && input.IsKeyReleased('A') && !input.HasFocus(), "losing focus releases keys");
+}
+
+void TestMouseEvents()
+{
+    SE::InputManager input;
+    SDL_Event motion = {};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = 120.0f;
+    motion.motion.y = 80.0f;
+    motion.motion.xrel = 0.6f;
+    motion.motion.yrel = -2.0f;
+    input.HandleEvent(motion);
+    Require(input.GetMouseX() == 120 && input.GetMouseY() == 80, "mouse position");
+    Require(input.GetMouseDeltaX() == 0 && input.GetMouseDeltaY() == -2, "mouse delta truncates");
+    input.NewFrame();
+    input.HandleEvent(motion);
+    Require(input.GetMouseDeltaX() == 1, "fractions of a pixel carry over frames");
+
+    input.NewFrame();
+    input.SetVirtualCapture(true);
+    input.SetCursorCaptured(true);
+    input.InjectMouseDelta(5, 0);
+    input.HandleEvent(motion);
+    Require(input.GetMouseDeltaX() == 5 && input.GetMouseDeltaY() == 0, "agent input ignores the real mouse");
+    input.SetVirtualCapture(false);
+
+    SDL_Event button = {};
+    button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    button.button.button = SDL_BUTTON_RIGHT;
+    button.button.down = true;
+    input.HandleEvent(button);
+    Require(input.IsKeyPressed(SE::Key::MouseRight) && !input.IsKeyDown(SE::Key::MouseMiddle), "mouse button");
+    SDL_Event wheel = {};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel.wheel.integer_y = -3;
+    input.HandleEvent(wheel);
+    Require(input.GetMouseWheelDelta() == -3, "wheel notches");
+}
+
+// A virtual SDL gamepad goes through the same path as a real one.
+void TestSdlGamepad()
+{
+    Require(SDL_Init(SDL_INIT_GAMEPAD), "SDL_Init");
+    // Pads plugged into this machine take slots too; follow the virtual one.
+    SE::InputManager input;
+    const auto pump = [&input] {
+        SDL_UpdateJoysticks();
+        SDL_Event event;
+        while (SDL_PollEvent(&event))
+            input.HandleEvent(event);
+        input.NewFrame();
+    };
+    pump();
+    uint32_t slot = 0;
+    while (slot < SE::k_MaxGamepads && input.GetGamepad(slot).connected)
+        ++slot;
+    Require(slot < SE::k_MaxGamepads, "a free gamepad slot");
+
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+    Require(id != 0, "SDL_AttachVirtualJoystick");
+    pump();
+    Require(input.GetGamepad(slot).connected, "plugged-in pad takes the first free slot");
+
+    SDL_Joystick* joystick = SDL_OpenJoystick(id);
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTY, SDL_JOYSTICK_AXIS_MIN); // pushed forward
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTX, SDL_JOYSTICK_AXIS_MAX);
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN); // released
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MAX);
+    SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true);
+    pump();
+    const SE::GamepadState& pad = input.GetGamepad(slot);
+    Require(Near(pad.leftY, 1.0f) && Near(pad.rightX, 1.0f) && Near(pad.leftX, 0.0f), "stick directions");
+    Require(Near(pad.rightTrigger, 1.0f) && Near(pad.leftTrigger, 0.0f), "trigger range");
+    Require(pad.buttonsHeld == (SE::GamepadButton::A | SE::GamepadButton::LeftShoulder), "button mapping");
+
+    SDL_CloseJoystick(joystick);
+    SDL_DetachVirtualJoystick(id);
+    pump();
+    Require(!input.GetGamepad(slot).connected, "unplugged pad frees its slot");
+    input.Shutdown();
+    SDL_Quit();
+}
+
 } // namespace
 
-int main()
+int main(int, char**)
 {
     TestFallbackWhenSlotZeroDisconnected();
     TestSwitchBetweenTwoConnectedControllers();
     TestIdleDriftDoesNotStealActivePad();
     TestNormalizationBoundsAndActionMap();
+    TestKeyboardEvents();
+    TestMouseEvents();
+    TestSdlGamepad();
     std::puts("InputManagerTests: all passed");
     return 0;
 }

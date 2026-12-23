@@ -1,37 +1,42 @@
 #pragma once
-#include <windows.h>
 #include <cstdint>
+#include <functional>
 #include <string>
+
+struct SDL_Window;
+union SDL_Event;
 
 namespace SE {
 
 struct WindowDesc
 {
-    std::wstring title  = L"FoxEngine";
-    uint32_t     width  = 1280;
-    uint32_t     height = 720;
+    std::string title  = "FoxEngine";
+    uint32_t    width  = 1280;
+    uint32_t    height = 720;
 };
 
-// Optional per-message hook — return non-zero to consume the message.
-using MsgHookFn = LRESULT(*)(HWND, UINT, WPARAM, LPARAM);
-
+// The application window (SDL3). Also owns SDL's video and gamepad subsystems.
 class Window
 {
 public:
     Window() = default;
     ~Window();
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
 
     bool Open(const WindowDesc& desc);
     void Close();
 
-    // Returns false when the OS has posted WM_QUIT (user closed window).
+    // Handles pending events. Returns false once the window was asked to close.
     bool PumpMessages();
 
-    void SetMessageHook(MsgHookFn fn) { m_msgHook   = fn; }
-    void SetInputHook  (MsgHookFn fn) { m_inputHook = fn; }
+    // Sees every event before the window does.
+    void SetEventHook(std::function<void(const SDL_Event&)> hook) { m_eventHook = std::move(hook); }
 
-    // When enabled, WM_CLOSE is latched for ConsumeCloseRequest() instead of
-    // destroying the window, so the app can confirm first (unsaved changes).
+    // Same as the user clicking the close button; handled by the next PumpMessages.
+    void RequestClose();
+    // When enabled, a close request is latched for ConsumeCloseRequest() instead of
+    // ending the run loop, so the app can confirm first (unsaved changes).
     void SetCloseInterception(bool enabled) { m_interceptClose = enabled; }
     bool ConsumeCloseRequest()
     {
@@ -40,34 +45,36 @@ public:
         return requested;
     }
 
+    void SetTitle(const std::string& title);
+    // Borderless desktop fullscreen; also bound to F11.
     void ToggleFullscreen();
 
-    HWND     GetHandle()      const { return m_hwnd; }
-    uint32_t GetWidth()       const { return m_width; }
-    uint32_t GetHeight()      const { return m_height; }
-    bool     IsOpen()         const { return m_hwnd != nullptr; }
-    bool     IsQuitRequested() const { return m_quitRequested; }
-    bool     IsFullscreen()   const { return m_isFullscreen; }
+    SDL_Window* GetSDL()          const { return m_window; }
+    // HWND, for the D3D11 swap chain.
+    void*       GetNativeHandle() const;
+    uint32_t    GetWidth()        const { return m_width; }
+    uint32_t    GetHeight()       const { return m_height; }
+    bool        IsOpen()          const { return m_window != nullptr; }
+    bool        HasFocus()        const;
+    bool        IsQuitRequested() const { return m_quitRequested; }
+    bool        IsFullscreen()    const { return m_isFullscreen; }
 
-    bool     IsSizeDirty()    const { return m_sizeDirty; }
-    void     ClearSizeDirty()       { m_sizeDirty = false; }
+    bool        IsSizeDirty()     const { return m_sizeDirty; }
+    void        ClearSizeDirty()        { m_sizeDirty = false; }
 
 private:
-    static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    void HandleEvent(const SDL_Event& event);
 
-    HWND      m_hwnd         = nullptr;
-    uint32_t  m_width        = 0;
-    uint32_t  m_height       = 0;
-    MsgHookFn m_msgHook      = nullptr;
-    MsgHookFn m_inputHook    = nullptr;
+    SDL_Window* m_window = nullptr;
+    uint32_t    m_width  = 0;
+    uint32_t    m_height = 0;
+    std::function<void(const SDL_Event&)> m_eventHook;
 
-    bool      m_isFullscreen = false;
-    bool      m_sizeDirty    = false;
-    bool      m_quitRequested = false;
-    bool      m_interceptClose = false;
-    bool      m_closeRequested = false;
-    RECT      m_windowedRect = {};
-    DWORD     m_windowedStyle= 0;
+    bool m_isFullscreen   = false;
+    bool m_sizeDirty      = false;
+    bool m_quitRequested  = false;
+    bool m_interceptClose = false;
+    bool m_closeRequested = false;
 };
 
 } // namespace SE

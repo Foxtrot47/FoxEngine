@@ -4,7 +4,7 @@
   "dependencies": [
     { "name": "assimp", "platform": "windows" },
     { "name": "cgltf", "platform": "windows" },
-    { "name": "imgui", "features": ["dx11-binding", "win32-binding", "docking-experimental", "freetype"], "platform": "windows" },
+    { "name": "imgui", "features": ["dx11-binding", "sdl3-binding", "docking-experimental", "freetype"], "platform": "windows" },
     "directxmath",
     { "name": "imguizmo", "platform": "windows" },
     { "name": "directxtex", "platform": "windows" },
@@ -12,6 +12,7 @@
     { "name": "lua", "platform": "windows" },
     { "name": "mikktspace", "platform": "windows" },
     "nlohmann-json",
+    { "name": "sdl3", "platform": "windows" },
     { "name": "shader-slang", "platform": "windows" },
     { "name": "sol2", "platform": "windows" },
     { "name": "spirv-tools", "platform": "windows" },

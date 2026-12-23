@@ -1,5 +1,5 @@
-#include <windows.h>
-#include <shellapi.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include <DirectXMath.h>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -73,7 +73,7 @@ public:
         m_console.Attach();
         // Keep editor dock layout separate from the player's imgui.ini.
         ImGui::GetIO().IniFilename = "editor.ini";
-        SetTitleBase(L"FoxEditor");
+        SetTitleBase("FoxEditor");
         Editor::ApplyTheme();
         // Read from editor.ini by the first ImGui frame.
         m_preferences.Register(m_editorCam, m_gizmoSettings, m_viewOptions, m_panels, m_recentScenes);
@@ -81,7 +81,6 @@ public:
         GetWindow().SetCloseInterception(true);
 
         if (!m_scene.Init(GetRenderer(), GetShaders(), GetAssets(), GetInput(), GetAudio(),
-                          GetWindow().GetHandle(),
                           GetWindow().GetWidth(), GetWindow().GetHeight()))
             return false;
         // Before the first scene load, which applies them.
@@ -258,7 +257,7 @@ private:
         const bool blocked = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
             ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || m_marqueeActive;
         if (blocked && !ImGuizmo::IsUsing()) m_editorCam.CancelDrag();
-        m_editorCam.Update(dt, GetInput(), *m_scene.camera, GetWindow().GetHandle(),
+        m_editorCam.Update(dt, GetInput(), *m_scene.camera,
             m_viewportHovered && !blocked, m_viewportSize.y);
         CheckViewportCameraCut();
         const float sceneDt = m_viewOptions.realtime ? dt : 0.0f;
@@ -281,13 +280,10 @@ private:
         const float height = m_imageMax.y - m_imageMin.y;
         m_scripts.SetViewRect({ m_imageMin.x, m_imageMin.y, width, height });
         m_scripts.SetInputFocus(m_gameFocused || (m_mcp && m_mcp->AgentHasInputFocus()));
-        const ImVec2 origin = ImGui::GetMainViewport()->Pos; // ImGui -> client coords
-        RECT capture;
-        capture.left   = static_cast<LONG>(m_imageMin.x - origin.x);
-        capture.top    = static_cast<LONG>(m_imageMin.y - origin.y);
-        capture.right  = static_cast<LONG>(m_imageMax.x - origin.x);
-        capture.bottom = static_cast<LONG>(m_imageMax.y - origin.y);
-        GetInput().SetCaptureRect(capture);
+        // A captured cursor stands still, maybe over the Play button that started the
+        // game: keep ImGui's pointer on the image so clicks belong to the game.
+        if (m_gameFocused && GetInput().IsCursorCaptured())
+            ImGui::GetIO().AddMousePosEvent(m_imageMin.x + width * 0.5f, m_imageMin.y + height * 0.5f);
         m_scripts.Simulate(dt);
         m_playSimulated = true;
     }
@@ -493,7 +489,7 @@ private:
     {
         if (m_playState != PlayState::Playing)
             return;
-        if (GetForegroundWindow() != GetWindow().GetHandle())
+        if (!GetWindow().HasFocus())
         {
             if (m_gameFocused || GetInput().IsCursorCaptured())
                 ReleaseGameFocus();
@@ -625,7 +621,7 @@ private:
         if (action == SceneAction::Exit)
         {
             GetWindow().SetCloseInterception(false);
-            PostMessageW(GetWindow().GetHandle(), WM_CLOSE, 0, 0);
+            GetWindow().RequestClose();
         }
     }
 
@@ -698,11 +694,11 @@ private:
     void UpdateWindowTitle()
     {
         m_sceneFileName = FileName(m_scene.currentScenePath);
-        std::wstring title = L"FoxEditor - " + std::wstring(m_sceneFileName.begin(), m_sceneFileName.end());
+        std::string title = "FoxEditor - " + m_sceneFileName;
         if (m_sceneDirty)
-            title += L"*";
+            title += "*";
         if (IsPlaySession())
-            title += L" [Playing]";
+            title += " [Playing]";
         SetTitleBase(title);
     }
 
@@ -1359,7 +1355,7 @@ private:
         return m_scene.HasScene() && !m_scene.IsLoading() &&
             !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
-            !m_editorCam.IsNavigating() && !GetInput().IsKeyDown(VK_RBUTTON) &&
+            !m_editorCam.IsNavigating() && !GetInput().IsKeyDown(SE::Key::MouseRight) &&
             !Editor::IsGizmoDragging() && !m_marqueeActive;
     }
 
@@ -1375,7 +1371,7 @@ private:
         {
             // Editing is off while playing; only view toggles remain.
             if (m_viewportHovered && !io.KeyCtrl && !io.KeyAlt &&
-                input.IsKeyPressed(VK_F11))
+                input.IsKeyPressed(SE::Key::F11))
                 m_viewOptions.immersive = !m_viewOptions.immersive;
             return;
         }
@@ -1397,12 +1393,12 @@ private:
     {
         const ImGuiIO& io = ImGui::GetIO();
         auto& input = GetInput();
-        if (io.KeyShift && input.IsKeyPressed(VK_F1))
+        if (io.KeyShift && input.IsKeyPressed(SE::Key::F1))
             ReleaseGameFocus();
         // Outside the game, F5 must not fire while typing or in a modal prompt.
         const bool editorBusy = io.WantTextInput ||
             ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-        if (input.IsKeyPressed(VK_F5) && (m_gameFocused || !editorBusy))
+        if (input.IsKeyPressed(SE::Key::F5) && (m_gameFocused || !editorBusy))
             m_togglePlayRequested = true;
     }
 
@@ -1431,11 +1427,11 @@ private:
 
     void HandleEditKeys(SE::InputManager& input)
     {
-        if (input.IsKeyPressed(VK_DELETE)) Editor::DeleteSelection(m_scene, m_selection, m_undo);
-        if (input.IsKeyPressed(VK_F2)) Editor::RequestRenameSelection(m_scene, m_selection.Primary());
-        if (input.IsKeyPressed(VK_ESCAPE)) m_selection.Clear();
+        if (input.IsKeyPressed(SE::Key::Delete)) Editor::DeleteSelection(m_scene, m_selection, m_undo);
+        if (input.IsKeyPressed(SE::Key::F2)) Editor::RequestRenameSelection(m_scene, m_selection.Primary());
+        if (input.IsKeyPressed(SE::Key::Escape)) m_selection.Clear();
         if (input.IsKeyPressed('H')) Editor::HideSelection(m_scene, m_selection);
-        if (input.IsKeyPressed(VK_END)) Editor::SnapSelectionToFloor(m_scene, m_selection, m_undo);
+        if (input.IsKeyPressed(SE::Key::End)) Editor::SnapSelectionToFloor(m_scene, m_selection, m_undo);
         if (input.IsKeyPressed('F')) FocusSelection();
     }
 
@@ -1445,10 +1441,10 @@ private:
         if (input.IsKeyPressed('W')) m_gizmoOp = Editor::GizmoOp::Translate;
         if (input.IsKeyPressed('E')) m_gizmoOp = Editor::GizmoOp::Rotate;
         if (input.IsKeyPressed('R')) m_gizmoOp = Editor::GizmoOp::Scale;
-        if (input.IsKeyPressed(VK_SPACE))
+        if (input.IsKeyPressed(SE::Key::Space))
             m_gizmoOp = static_cast<Editor::GizmoOp>(static_cast<int>(m_gizmoOp) % 3 + 1);
         if (input.IsKeyPressed('G')) m_viewOptions.gameView = !m_viewOptions.gameView;
-        if (input.IsKeyPressed(VK_F11)) m_viewOptions.immersive = !m_viewOptions.immersive;
+        if (input.IsKeyPressed(SE::Key::F11)) m_viewOptions.immersive = !m_viewOptions.immersive;
     }
 
     // Unreal view shortcuts. Shift chooses the opposite orthographic side.
@@ -1515,10 +1511,8 @@ private:
 
     void BuildDefaultLayout(ImGuiID dockspaceId, bool force)
     {
-        FILE* f = nullptr;
-        fopen_s(&f, "editor.ini", "r");
-        const bool hasIni = (f != nullptr);
-        if (f) fclose(f);
+        std::error_code ec;
+        const bool hasIni = std::filesystem::exists("editor.ini", ec);
         if (hasIni && !force)
             return;
 
@@ -1671,7 +1665,7 @@ private:
     void DrawViewportOverlays(ImVec2 imageMin, ImVec2 imageMax)
     {
         const ImGuiIO& io = ImGui::GetIO();
-        const bool navigating = m_editorCam.IsNavigating() || GetInput().IsKeyDown(VK_RBUTTON);
+        const bool navigating = m_editorCam.IsNavigating() || GetInput().IsKeyDown(SE::Key::MouseRight);
         Editor::ViewportIconHit icons;
         bool gizmoBusy = false;
         if (!m_viewOptions.gameView)
@@ -1899,31 +1893,21 @@ private:
 
 namespace {
 
-std::string NarrowPath(const wchar_t* text)
-{
-    const int length = WideCharToMultiByte(CP_ACP, 0, text, -1, nullptr, 0, nullptr, nullptr);
-    if (length <= 1) return {};
-    std::string narrow(static_cast<size_t>(length), '\0');
-    WideCharToMultiByte(CP_ACP, 0, text, -1, narrow.data(), length, nullptr, nullptr);
-    narrow.pop_back();
-    return narrow;
-}
-
 void ShowFatalError(const std::string& message)
 {
-    MessageBoxA(nullptr, message.c_str(), "FoxEditor", MB_OK | MB_ICONERROR);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FoxEditor", message.c_str(), nullptr);
 }
 
 constexpr const char* k_usage =
     "--project <dir-or-project.json> --scene <path> --mcp-port <port> --no-mcp";
 
 // 1..65535, or 0 when text is not such an integer.
-uint16_t ParsePort(const std::wstring& text)
+uint16_t ParsePort(const std::string& text)
 {
     if (text.empty() || text.size() > 5 ||
-        !std::all_of(text.begin(), text.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; }))
+        !std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; }))
         return 0;
-    const unsigned long value = std::wcstoul(text.c_str(), nullptr, 10);
+    const unsigned long value = std::strtoul(text.c_str(), nullptr, 10);
     return value >= 1 && value <= 65535 ? static_cast<uint16_t>(value) : 0;
 }
 
@@ -1937,45 +1921,38 @@ struct LaunchOptions
     bool mcp = true;
 };
 
-LaunchOptions ParseCommandLine()
+LaunchOptions ParseCommandLine(int argc, char** argv)
 {
     LaunchOptions options;
-    int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv)
-    {
-        options.error = "Could not parse the command line.";
-        return options;
-    }
     for (int i = 1; i < argc; ++i)
     {
-        const std::wstring arg = argv[i];
-        if (arg == L"--project" || arg == L"--scene")
+        const std::string arg = argv[i];
+        if (arg == "--project" || arg == "--scene")
         {
-            if (i + 1 >= argc || argv[i + 1][0] == L'\0' ||
-                std::wstring(argv[i + 1]).rfind(L"--", 0) == 0)
+            if (i + 1 >= argc || argv[i + 1][0] == '\0' ||
+                std::string(argv[i + 1]).rfind("--", 0) == 0)
             {
-                options.error = "Expected a path after " + NarrowPath(arg.c_str()) + ".";
+                options.error = "Expected a path after " + arg + ".";
                 break;
             }
-            if (arg == L"--project") options.project = argv[++i];
-            else options.scene = NarrowPath(argv[++i]);
+            if (arg == "--project") options.project = argv[++i];
+            else options.scene = argv[++i];
         }
-        else if (arg.rfind(L"--project=", 0) == 0)
+        else if (arg.rfind("--project=", 0) == 0)
         {
             options.project = arg.substr(10);
             if (options.project.empty()) options.error = "Expected a path after --project=.";
         }
-        else if (arg.rfind(L"--scene=", 0) == 0)
+        else if (arg.rfind("--scene=", 0) == 0)
         {
-            options.scene = NarrowPath(arg.c_str() + 8);
+            options.scene = arg.substr(8);
             if (options.scene.empty()) options.error = "Expected a path after --scene=.";
         }
-        else if (arg == L"--mcp-port" || arg.rfind(L"--mcp-port=", 0) == 0)
+        else if (arg == "--mcp-port" || arg.rfind("--mcp-port=", 0) == 0)
         {
-            const bool inlineValue = arg != L"--mcp-port";
-            const std::wstring value = inlineValue ? arg.substr(11)
-                                     : (i + 1 < argc ? std::wstring(argv[++i]) : std::wstring());
+            const bool inlineValue = arg != "--mcp-port";
+            const std::string value = inlineValue ? arg.substr(11)
+                                     : (i + 1 < argc ? std::string(argv[++i]) : std::string());
             options.mcpPort = ParsePort(value);
             if (options.mcpPort == 0)
             {
@@ -1983,13 +1960,12 @@ LaunchOptions ParseCommandLine()
                 break;
             }
         }
-        else if (arg == L"--no-mcp")
+        else if (arg == "--no-mcp")
             options.mcp = false;
         else
-            options.warnings.push_back("ignoring command-line argument '" + NarrowPath(arg.c_str()) +
+            options.warnings.push_back("ignoring command-line argument '" + arg +
                                        "' (usage: " + k_usage + ")");
     }
-    LocalFree(argv);
     if (!options.scene.empty() && options.scene.find_first_of("\\/") == std::string::npos)
         options.scene = "Assets/Scenes/" + options.scene;
     return options;
@@ -1997,9 +1973,9 @@ LaunchOptions ParseCommandLine()
 
 } // namespace
 
-int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
+int main(int argc, char** argv)
 {
-    const LaunchOptions options = ParseCommandLine();
+    const LaunchOptions options = ParseCommandLine(argc, argv);
     if (!options.error.empty())
     {
         ShowFatalError(options.error + "\nUsage: " + k_usage);
@@ -2023,7 +1999,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     }
 
     SE::WindowDesc desc;
-    desc.title  = L"FoxEditor";
+    desc.title  = "FoxEditor";
     desc.width  = 1600;
     desc.height = 900;
 

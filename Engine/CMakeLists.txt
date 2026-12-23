@@ -79,6 +79,7 @@ find_package(zstd CONFIG REQUIRED)
 find_package(Lua REQUIRED)
 find_package(sol2 CONFIG REQUIRED)
 find_package(mikktspace CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED)
 find_package(slang CONFIG REQUIRED)
 find_path(CGLTF_INCLUDE_DIR cgltf.h REQUIRED)
 
@@ -91,6 +92,7 @@ target_link_libraries(FoxEngine PUBLIC
     dxguid.lib
     assimp::assimp
     imgui::imgui
+    SDL3::SDL3
     Microsoft::DirectXTex
     ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64.lib
     ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_backend_dx11_x64.lib

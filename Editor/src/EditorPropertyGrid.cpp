@@ -3,16 +3,10 @@
 #include "EditorIcons.h"
 #include "EditorWidgets.h"
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <shobjidl.h>
+#include <SDL3/SDL.h>
 #include <imgui_internal.h>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cfloat>
 #include <cmath>
@@ -20,7 +14,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <system_error>
-#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -119,19 +112,6 @@ bool MatchesExtensions(const std::string& path, const std::vector<std::string>& 
     return false;
 }
 
-std::wstring Utf8ToWide(const std::string& utf8)
-{
-    if (utf8.empty())
-        return {};
-    const int len = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
-    if (len <= 1)
-        return {};
-    std::wstring wide(static_cast<size_t>(len), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, wide.data(), len);
-    wide.pop_back();
-    return wide;
-}
-
 void ScanAssetsDirectory(std::vector<std::string>& out)
 {
     out.clear();
@@ -148,10 +128,10 @@ void ScanAssetsDirectory(std::vector<std::string>& out)
     std::sort(out.begin(), out.end());
 }
 
-std::string ToProjectRelativePath(const std::wstring& selectedWide, const fs::path& projectRoot)
+std::string ToProjectRelativePath(const std::string& selected, const fs::path& projectRoot)
 {
     std::error_code ec;
-    const fs::path selectedPath(selectedWide);
+    const fs::path selectedPath(selected);
     const fs::path canonRoot = fs::weakly_canonical(projectRoot, ec);
     if (ec)
         return NormalizeGeneric(selectedPath.generic_u8string());
@@ -168,8 +148,8 @@ std::string ToProjectRelativePath(const std::wstring& selectedWide, const fs::pa
     return NormalizeGeneric(canonSelected.generic_u8string());
 }
 
-// Opens the Windows Explorer Open File dialog on a dedicated STA thread so
-// callers on the engine's MTA thread stay COM-compatible and CWD-safe.
+// Shows the system's open-file dialog and waits for it. SDL answers from any thread while
+// events are pumped, so the callback only fills the result.
 std::string BrowseFileDialog(const std::string& currentPath, const std::vector<std::string>& extensions)
 {
     std::error_code ec;
@@ -184,119 +164,38 @@ std::string BrowseFileDialog(const std::string& currentPath, const std::vector<s
         const fs::path assetsDir = "Assets";
         dir = fs::is_directory(assetsDir, ec) ? assetsDir : cwd;
     }
-    const std::wstring initialDirW = dir.empty() ? std::wstring() : fs::absolute(dir, ec).wstring();
-    const std::wstring initialFileW = fs::is_regular_file(current, ec)
-        ? current.filename().wstring() : std::wstring();
+    const std::string start = fs::absolute(fs::is_regular_file(current, ec) ? current : dir, ec).string();
 
-    std::wstring patternW;
+    // "gltf;glb". Dialogs filter by extension only, so "vehicle.json" lists every .json.
+    std::string pattern;
     for (const std::string& ext : extensions)
+        if (!ext.empty())
+            pattern += (pattern.empty() ? "" : ";") + ext.substr(ext.rfind('.') + 1);
+    const SDL_DialogFileFilter filters[] = { { "Matching Files", pattern.c_str() }, { "All Files", "*" } };
+    const int skip = pattern.empty() ? 1 : 0;
+
+    struct Answer
     {
-        if (ext.empty())
-            continue;
-        if (!patternW.empty())
-            patternW += L';';
-        if (ext.front() == '.')
-            patternW += L'*';
-        patternW += Utf8ToWide(ext);
-    }
-
-    const HWND owner = GetActiveWindow();
-    const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    std::wstring pickedW;
-
-    auto runDialog = [&]() {
-        const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        IFileOpenDialog* dialog = nullptr;
-        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-                                       IID_PPV_ARGS(&dialog))))
-        {
-            DWORD opts = 0;
-            if (SUCCEEDED(dialog->GetOptions(&opts)))
-                dialog->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST |
-                                   FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
-            COMDLG_FILTERSPEC specs[2] = {};
-            UINT specCount = 0;
-            if (!patternW.empty())
-            {
-                specs[specCount++] = { L"Matching Files", patternW.c_str() };
-                specs[specCount++] = { L"All Files (*.*)", L"*.*" };
-            }
-            else
-            {
-                specs[specCount++] = { L"All Files (*.*)", L"*.*" };
-            }
-            dialog->SetFileTypes(specCount, specs);
-            dialog->SetFileTypeIndex(1);
-
-            if (!initialDirW.empty())
-            {
-                IShellItem* folder = nullptr;
-                if (SUCCEEDED(SHCreateItemFromParsingName(initialDirW.c_str(), nullptr,
-                                                         IID_PPV_ARGS(&folder))))
-                {
-                    dialog->SetFolder(folder);
-                    folder->Release();
-                }
-            }
-            if (!initialFileW.empty())
-                dialog->SetFileName(initialFileW.c_str());
-
-            if (SUCCEEDED(dialog->Show(owner)))
-            {
-                IShellItem* item = nullptr;
-                if (SUCCEEDED(dialog->GetResult(&item)))
-                {
-                    PWSTR rawPath = nullptr;
-                    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &rawPath)) && rawPath)
-                    {
-                        pickedW = rawPath;
-                        CoTaskMemFree(rawPath);
-                    }
-                    item->Release();
-                }
-            }
-            dialog->Release();
-        }
-        if (SUCCEEDED(com))
-            CoUninitialize();
-        if (done)
-            SetEvent(done);
-    };
-
-    if (done)
+        std::string       path;
+        std::atomic<bool> done{ false };
+    } answer;
+    SDL_ShowOpenFileDialog(
+        [](void* userdata, const char* const* files, int) {
+            Answer& result = *static_cast<Answer*>(userdata);
+            if (files && *files)
+                result.path = *files;
+            result.done = true;
+        },
+        &answer, SDL_GetKeyboardFocus(), filters + skip, 2 - skip, start.c_str(), false);
+    while (!answer.done)
     {
-        std::thread worker(runDialog);
-        for (;;)
-        {
-            const DWORD wait = MsgWaitForMultipleObjects(1, &done, FALSE, INFINITE, QS_ALLINPUT);
-            if (wait == WAIT_OBJECT_0)
-                break;
-            MSG msg;
-            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
-            {
-                if (msg.message == WM_QUIT)
-                {
-                    PostQuitMessage(static_cast<int>(msg.wParam));
-                    WaitForSingleObject(done, INFINITE);
-                    break;
-                }
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            if (WaitForSingleObject(done, 0) == WAIT_OBJECT_0)
-                break;
-        }
-        worker.join();
-        CloseHandle(done);
-    }
-    else
-    {
-        runDialog();
+        SDL_PumpEvents();
+        SDL_Delay(10);
     }
 
     if (!cwd.empty())
         fs::current_path(cwd, ec);
-    return pickedW.empty() ? std::string() : ToProjectRelativePath(pickedW, cwd);
+    return answer.path.empty() ? std::string() : ToProjectRelativePath(answer.path, cwd);
 }
 
 bool Pass(const char* text)

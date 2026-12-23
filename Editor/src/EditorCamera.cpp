@@ -10,29 +10,10 @@ namespace {
 constexpr float k_minDistance = 0.05f;
 constexpr float k_maxDistance = 100000.0f;
 
-void WarpToCenter(HWND hwnd, SE::InputManager* input = nullptr)
-{
-    RECT r; GetClientRect(hwnd, &r);
-    POINT c = { (r.right - r.left) / 2, (r.bottom - r.top) / 2 };
-    if (input) input->IgnoreMouseMoveAt(c.x, c.y);
-    ClientToScreen(hwnd, &c);
-    SetCursorPos(c.x, c.y);
-}
-
-void PollWarpDelta(HWND hwnd, SE::InputManager& input, bool& skip, float& dx, float& dy)
-{
-    RECT r; GetClientRect(hwnd, &r);
-    POINT p; GetCursorPos(&p); ScreenToClient(hwnd, &p);
-    dx = skip ? 0.0f : static_cast<float>(p.x - (r.right - r.left) / 2);
-    dy = skip ? 0.0f : static_cast<float>(p.y - (r.bottom - r.top) / 2);
-    skip = false;
-    WarpToCenter(hwnd, &input);
-}
-
 bool PressedMouse(SE::InputManager& input)
 {
-    return input.IsKeyPressed(VK_LBUTTON) || input.IsKeyPressed(VK_RBUTTON) ||
-           input.IsKeyPressed(VK_MBUTTON);
+    return input.IsKeyPressed(SE::Key::MouseLeft) || input.IsKeyPressed(SE::Key::MouseRight) ||
+           input.IsKeyPressed(SE::Key::MouseMiddle);
 }
 
 float Axis(SE::InputManager& input, int positive, int negative)
@@ -43,11 +24,9 @@ float Axis(SE::InputManager& input, int positive, int negative)
 
 void EditorCamera::CancelDrag()
 {
-    if (m_drag == DragMode::Fly)
-    {
-        ShowCursor(TRUE);
-        SetCursorPos(m_cursorBeforeFly.x, m_cursorBeforeFly.y);
-    }
+    if (m_flyInput)
+        m_flyInput->SetCursorCaptured(false); // the cursor reappears where the drag began
+    m_flyInput = nullptr;
     m_drag = DragMode::None;
 }
 
@@ -139,21 +118,21 @@ void EditorCamera::WriteCamera(SE::CameraComponent& cam) const
 
 EditorCamera::DragMode EditorCamera::PickDrag(SE::InputManager& input, bool ortho) const
 {
-    const bool left = input.IsKeyDown(VK_LBUTTON);
-    const bool right = input.IsKeyDown(VK_RBUTTON);
+    const bool left = input.IsKeyDown(SE::Key::MouseLeft);
+    const bool right = input.IsKeyDown(SE::Key::MouseRight);
     if (left && right) return ortho ? DragMode::Dolly : DragMode::Pan;
-    if (input.IsKeyDown(VK_MBUTTON)) return DragMode::Pan;
+    if (input.IsKeyDown(SE::Key::MouseMiddle)) return DragMode::Pan;
     return PickSingleButtonDrag(input, ortho);
 }
 
 EditorCamera::DragMode EditorCamera::PickSingleButtonDrag(SE::InputManager& input, bool ortho) const
 {
-    const bool left = input.IsKeyDown(VK_LBUTTON);
-    const bool right = input.IsKeyDown(VK_RBUTTON);
-    const bool alt = input.IsKeyDown(VK_MENU);
+    const bool left = input.IsKeyDown(SE::Key::MouseLeft);
+    const bool right = input.IsKeyDown(SE::Key::MouseRight);
+    const bool alt = input.IsKeyDown(SE::Key::Alt);
     // Ctrl+Alt+LMB is the perspective marquee selection and a plain LMB drag
     // in orthographic views is the ortho marquee: neither navigates.
-    if (left && alt && input.IsKeyDown(VK_CONTROL)) return DragMode::None;
+    if (left && alt && input.IsKeyDown(SE::Key::Ctrl)) return DragMode::None;
     if (alt)
     {
         if (left) return DragMode::Orbit;
@@ -164,21 +143,19 @@ EditorCamera::DragMode EditorCamera::PickSingleButtonDrag(SE::InputManager& inpu
     return DragMode::None;
 }
 
-void EditorCamera::SetDragMode(DragMode mode, HWND hwnd)
+void EditorCamera::SetDragMode(DragMode mode, SE::InputManager& input)
 {
     if (mode == m_drag) return;
     CancelDrag();
     m_drag = mode;
     if (mode != DragMode::Fly) return;
-    GetCursorPos(&m_cursorBeforeFly);
-    ShowCursor(FALSE);
-    m_skipFirstWarp = true;
-    WarpToCenter(hwnd);
+    m_flyInput = &input;
+    input.SetCursorCaptured(true);
 }
 
-void EditorCamera::UpdateDragMode(SE::InputManager& input, HWND hwnd, bool hovered, bool ortho)
+void EditorCamera::UpdateDragMode(SE::InputManager& input, bool hovered, bool ortho)
 {
-    if (GetForegroundWindow() != hwnd)
+    if (!input.HasFocus())
     {
         CancelDrag();
         return;
@@ -186,28 +163,21 @@ void EditorCamera::UpdateDragMode(SE::InputManager& input, HWND hwnd, bool hover
     if (!IsNavigating() && !(hovered && PressedMouse(input))) return;
     // Re-evaluate chords during a drag; adding/removing LMB from RMB must
     // switch pan/zoom immediately, not wait for every button to be released.
-    const DragMode next = PickDrag(input, ortho);
-    const bool leavingFly = m_drag == DragMode::Fly && next != DragMode::Fly;
-    SetDragMode(next, hwnd);
-    if (leavingFly)
-    {
-        POINT cursor; GetCursorPos(&cursor); ScreenToClient(hwnd, &cursor);
-        input.IgnoreMouseMoveAt(cursor.x, cursor.y);
-    }
+    SetDragMode(PickDrag(input, ortho), input);
 }
 
 void EditorCamera::Update(float dt, SE::InputManager& input, SE::CameraComponent& cam,
-                          HWND hwnd, bool hovered, float viewportHeight)
+                          bool hovered, float viewportHeight)
 {
     const DragMode previous = m_drag;
-    UpdateDragMode(input, hwnd, hovered, cam.orthographic);
+    UpdateDragMode(input, hovered, cam.orthographic);
     // Movement accumulated before a press belongs to cursor positioning, not
     // navigation. Also discard the transition frame when changing mouse chords.
     const float dx = previous == m_drag ? static_cast<float>(input.GetMouseDeltaX()) : 0.0f;
     const float dy = previous == m_drag ? static_cast<float>(input.GetMouseDeltaY()) : 0.0f;
     switch (m_drag)
     {
-    case DragMode::Fly: UpdateFly(dt, input, hwnd, cam); break;
+    case DragMode::Fly: UpdateFly(dx, dy, dt, input, cam); break;
     case DragMode::Walk: UpdateWalk(dx, dy); break;
     case DragMode::Orbit: UpdateOrbit(dx, dy); break;
     case DragMode::Dolly: Zoom((dx - dy) * 0.03f, cam); break;
@@ -221,20 +191,18 @@ void EditorCamera::Update(float dt, SE::InputManager& input, SE::CameraComponent
 
 void EditorCamera::MoveFly(float dt, SE::InputManager& input)
 {
-    float forward = Axis(input, 'W', 'S') + Axis(input, VK_UP, VK_DOWN) + Axis(input, VK_NUMPAD8, VK_NUMPAD2);
-    float right = Axis(input, 'D', 'A') + Axis(input, VK_RIGHT, VK_LEFT) + Axis(input, VK_NUMPAD6, VK_NUMPAD4);
-    float up = Axis(input, 'E', 'Q') + Axis(input, VK_PRIOR, VK_NEXT) + Axis(input, VK_NUMPAD9, VK_NUMPAD7);
+    float forward = Axis(input, 'W', 'S') + Axis(input, SE::Key::Up, SE::Key::Down) + Axis(input, SE::Key::Numpad8, SE::Key::Numpad2);
+    float right = Axis(input, 'D', 'A') + Axis(input, SE::Key::Right, SE::Key::Left) + Axis(input, SE::Key::Numpad6, SE::Key::Numpad4);
+    float up = Axis(input, 'E', 'Q') + Axis(input, SE::Key::PageUp, SE::Key::PageDown) + Axis(input, SE::Key::Numpad9, SE::Key::Numpad7);
     const XMVECTOR movement = Forward() * std::clamp(forward, -1.0f, 1.0f) +
         Right() * std::clamp(right, -1.0f, 1.0f) + XMVectorSet(0, 1, 0, 0) * std::clamp(up, -1.0f, 1.0f) +
         Up() * Axis(input, 'R', 'F');
-    const float speed = moveSpeed * (input.IsKeyDown(VK_SHIFT) ? 3.0f : 1.0f);
+    const float speed = moveSpeed * (input.IsKeyDown(SE::Key::Shift) ? 3.0f : 1.0f);
     XMStoreFloat3(&m_eye, XMLoadFloat3(&m_eye) + movement * speed * dt);
 }
 
-void EditorCamera::UpdateFly(float dt, SE::InputManager& input, HWND hwnd, SE::CameraComponent& cam)
+void EditorCamera::UpdateFly(float dx, float dy, float dt, SE::InputManager& input, SE::CameraComponent& cam)
 {
-    float dx, dy;
-    PollWarpDelta(hwnd, input, m_skipFirstWarp, dx, dy);
     m_yawDeg += dx * sensitivity;
     m_pitchDeg = std::clamp(m_pitchDeg - dy * sensitivity, -89.0f, 89.0f);
     moveSpeed = std::clamp(moveSpeed * powf(1.2f, static_cast<float>(input.GetMouseWheelDelta())), 0.2f, 400.0f);

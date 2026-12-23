@@ -8,8 +8,7 @@
 #include "Engine/Scene/SceneRuntime.h"
 #include "Engine/Scene/SceneSaver.h"
 
-#include <windows.h>
-#include <shellapi.h>
+#include <SDL3/SDL.h>
 #include <imgui.h>
 #include <algorithm>
 #include <cctype>
@@ -46,17 +45,9 @@ void OpenInShell(const std::string& path)
 {
     std::error_code ec;
     const std::string absolute = std::filesystem::absolute(path, ec).string();
-    const std::string& target = ec ? path : absolute;
-    const int length = MultiByteToWideChar(CP_UTF8, 0, target.c_str(), -1, nullptr, 0);
-    if (length <= 0)
-        return;
-    std::wstring wide(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, target.c_str(), -1, wide.data(), length);
-    const HINSTANCE result = ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr,
-                                           SW_SHOWNORMAL);
-    if (reinterpret_cast<INT_PTR>(result) <= 32)
-        SE_LOG_ERROR("Could not open '%s' (ShellExecute error %d)", path.c_str(),
-                     static_cast<int>(reinterpret_cast<INT_PTR>(result)));
+    // Plain paths work too: they reach the system's default-application handler unchanged.
+    if (!SDL_OpenURL(ec ? path.c_str() : absolute.c_str()))
+        SE_LOG_ERROR("Could not open '%s': %s", path.c_str(), SDL_GetError());
 }
 
 // --- JSON value helpers ------------------------------------------------------

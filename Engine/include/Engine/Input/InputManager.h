@@ -1,8 +1,12 @@
 #pragma once
-#include <windows.h>
 #include <array>
 #include <cstdint>
 #include "Engine/Input/GamepadState.h"
+#include "Engine/Input/Key.h"
+
+struct SDL_Gamepad;
+struct SDL_Window;
+union SDL_Event;
 
 namespace SE {
 
@@ -11,15 +15,18 @@ static constexpr uint32_t k_MaxGamepads = 4;
 class InputManager
 {
 public:
-    bool Init(HWND hwnd);
+    void Init(SDL_Window* window);
+    void Shutdown();
+    // Every event of the application window, before NewFrame's next reset.
+    void HandleEvent(const SDL_Event& event);
     void NewFrame();   // call once per frame before OnUpdate — resets one-shot states
 
-    // Keyboard — use Win32 virtual-key codes (VK_W, 'A', VK_SPACE, etc.)
-    bool IsKeyDown    (int vk) const;
-    bool IsKeyPressed (int vk) const;
-    bool IsKeyReleased(int vk) const;
+    // Keyboard and mouse buttons — Key codes (Key::Space, 'W', Key::MouseLeft)
+    bool IsKeyDown    (int key) const;
+    bool IsKeyPressed (int key) const;
+    bool IsKeyReleased(int key) const;
 
-    // Mouse — deltas accumulated since last NewFrame (WM_MOUSEMOVE based)
+    // Mouse — deltas accumulated since last NewFrame (raw motion while captured)
     int32_t GetMouseDeltaX()    const { return m_mouseDX; }
     int32_t GetMouseDeltaY()    const { return m_mouseDY; }
     int32_t GetMouseWheelDelta()const { return m_mouseWheel; }
@@ -33,39 +40,29 @@ public:
     void UpdateGamepads(const std::array<GamepadRawInput, k_MaxGamepads>& raw);
     void SetRumble(uint32_t index, float leftMotor, float rightMotor);
 
-    // Call before SetCursorPos so the resulting WM_MOUSEMOVE doesn't count as input delta.
-    void IgnoreMouseMoveAt(int32_t clientX, int32_t clientY);
+    bool HasFocus() const { return m_focused; }
 
-    // Mouse-look capture: hides the cursor, confines it to the capture rect
-    // and re-centres it every NewFrame, so mouse deltas stay unbounded.
-    // Released automatically when the window loses focus.
+    // Mouse-look capture: hides the cursor and holds it in place, so mouse deltas
+    // stay unbounded. Released automatically when the window loses focus.
     void SetCursorCaptured(bool captured);
     bool IsCursorCaptured() const { return m_cursorCaptured; }
-    // Client-space rect the captured cursor is confined to (the editor passes
-    // its viewport image). An empty rect means the whole client area.
-    void SetCaptureRect(const RECT& clientRect) { m_captureRect = clientRect; }
-
-    // Agent-driven input (editor MCP). InjectKey takes a Win32 VK (keys and
-    // mouse buttons) and produces the same pressed/released edges as messages.
-    void InjectKey(int vk, bool down);
+    // Agent-driven input (editor MCP). InjectKey takes a Key code (keys and
+    // mouse buttons) and produces the same pressed/released edges as events.
+    void InjectKey(int key, bool down);
     void InjectMouseDelta(int32_t dx, int32_t dy);
     // While enabled, cursor capture is tracked (IsCursorCaptured) but never
-    // hides, clips or warps the OS cursor, and NewFrame takes no delta from it.
+    // hides or holds the OS cursor.
     void SetVirtualCapture(bool enabled);
-
-    // Passed to Window::SetInputHook
-    static LRESULT WndProcHandler(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
 private:
     void PollGamepads();
-    RECT CaptureClientRect() const;
-    void RecentreCapturedCursor();
     void ReleaseAllKeys();
 
-    HWND    m_hwnd = nullptr;
+    SDL_Window*  m_window = nullptr;
+    SDL_Gamepad* m_pads[k_MaxGamepads] = {};
+    bool    m_focused        = true;
     bool    m_cursorCaptured = false;
     bool    m_virtualCapture = false;
-    RECT    m_captureRect    = {};
 
     bool    m_keyDown    [256] = {};
     bool    m_keyPressed [256] = {};
@@ -76,11 +73,9 @@ private:
     int32_t m_mouseWheel  = 0;
     int32_t m_mouseAbsX   = 0;
     int32_t m_mouseAbsY   = 0;
-    bool    m_mouseHasPos = false;
-
-    bool    m_ignorePending = false;
-    int32_t m_ignoreX       = 0;
-    int32_t m_ignoreY       = 0;
+    // Motion events carry fractions of a pixel; the remainder moves to the next one.
+    float   m_mouseFractionX = 0.0f;
+    float   m_mouseFractionY = 0.0f;
 
     GamepadState m_gamepads[k_MaxGamepads];
     uint16_t     m_prevButtons[k_MaxGamepads] = {};

@@ -6,8 +6,8 @@
 
 namespace SE {
 
-// One named input source: a Win32 virtual-key code (keyboard keys and mouse
-// buttons, as InputManager reports them) or an XInput gamepad button mask.
+// One named input source: a Key code (keyboard keys and mouse
+// buttons, as InputManager reports them) or a GamepadButton mask.
 struct KeyCode
 {
     enum class Device : uint8_t { Keyboard, Gamepad };

@@ -6,8 +6,8 @@
 // Usage: FoxPlayer.exe [--project <dir-or-project.json>] [--scene <path>]
 //        FoxPlayer.exe [--project <...>] --capture <spec.json> [--capture-out <dir>]
 
-#include <windows.h>
-#include <shellapi.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include <imgui.h>
 #include <algorithm>
 #include <cstdio>
@@ -24,28 +24,6 @@
 
 namespace {
 
-std::wstring Widen(const std::string& text)
-{
-    if (text.empty())
-        return {};
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    std::wstring wide(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), length);
-    return wide;
-}
-
-// Command-line paths, in the code page the engine's narrow file APIs use.
-std::string NarrowPath(const wchar_t* text)
-{
-    const int length = WideCharToMultiByte(CP_ACP, 0, text, -1, nullptr, 0, nullptr, nullptr);
-    if (length <= 1)
-        return {};
-    std::string narrow(static_cast<size_t>(length), '\0');
-    WideCharToMultiByte(CP_ACP, 0, text, -1, narrow.data(), length, nullptr, nullptr);
-    narrow.pop_back(); // terminator
-    return narrow;
-}
-
 std::string FileName(const std::string& path)
 {
     const size_t slash = path.find_last_of("\\/");
@@ -54,7 +32,7 @@ std::string FileName(const std::string& path)
 
 void ShowFatalError(const std::string& message)
 {
-    MessageBoxW(nullptr, Widen(message).c_str(), L"FoxPlayer", MB_OK | MB_ICONERROR);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FoxPlayer", message.c_str(), nullptr);
 }
 
 struct LaunchOptions
@@ -68,48 +46,40 @@ struct LaunchOptions
 };
 
 // Unknown arguments are warnings: launchers may pass their own.
-LaunchOptions ParseCommandLine()
+LaunchOptions ParseCommandLine(int argc, char** argv)
 {
     LaunchOptions options;
-    int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv)
-    {
-        options.error = "Could not parse the command line.";
-        return options;
-    }
     for (int i = 1; i < argc; ++i)
     {
-        const std::wstring arg = argv[i];
-        if (arg == L"--project" || arg == L"--scene" || arg == L"--capture" || arg == L"--capture-out")
+        const std::string arg = argv[i];
+        if (arg == "--project" || arg == "--scene" || arg == "--capture" || arg == "--capture-out")
         {
-            if (i + 1 >= argc || argv[i + 1][0] == L'\0' ||
-                std::wstring(argv[i + 1]).rfind(L"--", 0) == 0)
+            if (i + 1 >= argc || argv[i + 1][0] == '\0' ||
+                std::string(argv[i + 1]).rfind("--", 0) == 0)
             {
-                options.error = "Expected a path after " + NarrowPath(arg.c_str()) + ".";
+                options.error = "Expected a path after " + arg + ".";
                 break;
             }
-            if (arg == L"--project") options.project = argv[++i];
+            if (arg == "--project") options.project = argv[++i];
             // The project becomes the working directory later: resolve against the shell's now.
-            else if (arg == L"--capture") options.capture = std::filesystem::absolute(argv[++i]);
-            else if (arg == L"--capture-out") options.captureOut = std::filesystem::absolute(argv[++i]);
-            else options.scene = NarrowPath(argv[++i]);
+            else if (arg == "--capture") options.capture = std::filesystem::absolute(argv[++i]);
+            else if (arg == "--capture-out") options.captureOut = std::filesystem::absolute(argv[++i]);
+            else options.scene = argv[++i];
         }
-        else if (arg.rfind(L"--project=", 0) == 0)
+        else if (arg.rfind("--project=", 0) == 0)
         {
             options.project = arg.substr(10);
             if (options.project.empty()) options.error = "Expected a path after --project=.";
         }
-        else if (arg.rfind(L"--scene=", 0) == 0)
+        else if (arg.rfind("--scene=", 0) == 0)
         {
-            options.scene = NarrowPath(arg.c_str() + 8);
+            options.scene = arg.substr(8);
             if (options.scene.empty()) options.error = "Expected a path after --scene=.";
         }
         else
-            options.warnings.push_back("ignoring command-line argument '" + NarrowPath(arg.c_str()) +
+            options.warnings.push_back("ignoring command-line argument '" + arg +
                                        "' (usage: --project <dir-or-project.json> --scene <path>)");
     }
-    LocalFree(argv);
     if (!options.scene.empty() && options.scene.find_first_of("\\/") == std::string::npos)
         options.scene = "Assets/Scenes/" + options.scene;
     return options;
@@ -144,12 +114,11 @@ public:
         // Development runs show frame timings in the title; published games do not.
         SetTitleStats(!project.published && !capture);
         GetShaders().hotReload = !project.published && !capture;
-        SetTitleBase(Widen(m_title));
+        SetTitleBase(m_title);
         if (project.window.fullscreen && !capture)
             GetWindow().ToggleFullscreen();
 
         if (!m_scene.Init(GetRenderer(), GetShaders(), GetAssets(), GetInput(), GetAudio(),
-                          GetWindow().GetHandle(),
                           GetWindow().GetWidth(), GetWindow().GetHeight()))
             return false;
 
@@ -164,9 +133,9 @@ public:
         host.inputActions = project.inputActions;
         host.scenes       = SE::Project::SceneList(project);
         // Posted, so it is safe inside a script callback.
-        host.requestQuit  = [this]() { PostMessageW(GetWindow().GetHandle(), WM_CLOSE, 0, 0); };
+        host.requestQuit  = [this]() { GetWindow().RequestClose(); };
         host.setTitle     = [this](const std::string& title) {
-            SetTitleBase(Widen(title.empty() ? m_title : title));
+            SetTitleBase(title.empty() ? m_title : title);
         };
         if (!m_scripts.Start(host, project.autoloads))
             return false;
@@ -222,7 +191,7 @@ protected:
 
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         m_scripts.SetViewRect({ viewport->Pos.x, viewport->Pos.y, viewport->Size.x, viewport->Size.y });
-        m_scripts.SetInputFocus(!m_capture && GetForegroundWindow() == GetWindow().GetHandle());
+        m_scripts.SetInputFocus(!m_capture && GetWindow().HasFocus());
         if (m_capture)
         {
             const std::string setup = m_capture->DueSetupScript();
@@ -262,7 +231,7 @@ protected:
     void OnPrePresent() override
     {
         if (m_capture && !m_capture->AfterFrame(GetRenderer(), m_scene))
-            PostMessageW(GetWindow().GetHandle(), WM_CLOSE, 0, 0);
+            GetWindow().RequestClose();
     }
 
 private:
@@ -274,8 +243,8 @@ private:
             m_scene.sceneLoadError.clear();
             m_scene.RequestSceneLoad(m_startupScene);
         }
-        if (GetInput().IsKeyPressed(VK_ESCAPE))
-            PostMessageW(GetWindow().GetHandle(), WM_CLOSE, 0, 0);
+        if (GetInput().IsKeyPressed(SE::Key::Escape))
+            GetWindow().RequestClose();
     }
 
     void DrawLoadingUI()
@@ -355,9 +324,9 @@ private:
     CaptureSession*   m_capture = nullptr;
 };
 
-int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
+int main(int argc, char** argv)
 {
-    const LaunchOptions options = ParseCommandLine();
+    const LaunchOptions options = ParseCommandLine(argc, argv);
     if (!options.error.empty())
     {
         ShowFatalError(options.error + "\nUsage: --project <dir-or-project.json> --scene <path>");
@@ -422,7 +391,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     }
 
     SE::WindowDesc desc;
-    desc.title  = Widen(project.window.title.empty() ? project.name : project.window.title);
+    desc.title  = project.window.title.empty() ? project.name : project.window.title;
     desc.width  = capturing ? capture.Width() : project.window.width;
     desc.height = capturing ? capture.Height() : project.window.height;
 

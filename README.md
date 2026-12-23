@@ -34,7 +34,7 @@ A from-scratch DirectX 11 rendering engine built on Windows with C++17. Features
 ### Engine Systems
 - **Scene Management** — Asynchronous dependency preparation for JSON scenes, with objects + particles + lights
 - **Physics** — AABB/Sphere/OBB narrowphase, rigidbody dynamics, collision response, raycasting, character controller
-- **Input** — Win32 raw input, XInput gamepad
+- **Input** — keyboard, mouse and gamepads through SDL3
 - **Asset Pipeline** — Concurrent CPU preparation, main-thread D3D11 uploads, in-memory caching, DDS/WIC texture loading, and Assimp mesh import
 - **Lighting** — Directional + point + spot lights, all with shadow support
 - **Scripting**: Lua 5.4 script components and autoloads with lifecycle callbacks, coroutines, hot reload, editor Play mode, headless unit tests, and a generated LuaLS API reference
@@ -109,7 +109,8 @@ The API reference, `Engine/Scripts/types/fox.lua`, is engine-owned and generated
 | Library | Purpose |
 |---------|---------|
 | assimp | Mesh import (FBX, glTF, OBJ) |
-| imgui | Debug UI (DX11 + Win32 backend) |
+| imgui | Debug UI (DX11 + SDL3 backend) |
+| sdl3 | Window, input, gamepads, system dialogs |
 | directxtex | DDS/HDR texture loading, BC compression |
 | nlohmann-json | Scene descriptor serialization |
 | lua | Scripting runtime (Lua 5.4) |

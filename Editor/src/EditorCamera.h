@@ -1,5 +1,4 @@
 #pragma once
-#include <windows.h>
 #include <DirectXMath.h>
 
 namespace SE { class InputManager; struct CameraComponent; }
@@ -21,7 +20,7 @@ public:
     void FocusOn(const DirectX::XMFLOAT3& center, float radius,
                  SE::CameraComponent& cam, float aspect);
     void Update(float dt, SE::InputManager& input, SE::CameraComponent& cam,
-                HWND hwnd, bool viewportHovered, float viewportHeight);
+                bool viewportHovered, float viewportHeight);
     void CancelDrag();
 
     // View-plane motion and zoom are independent of platform input so their
@@ -36,9 +35,9 @@ private:
     enum class DragMode { None, Fly, Walk, Orbit, Dolly, Pan };
     DragMode PickDrag(SE::InputManager& input, bool orthographic) const;
     DragMode PickSingleButtonDrag(SE::InputManager& input, bool orthographic) const;
-    void UpdateDragMode(SE::InputManager& input, HWND hwnd, bool hovered, bool ortho);
-    void SetDragMode(DragMode mode, HWND hwnd);
-    void UpdateFly(float dt, SE::InputManager& input, HWND hwnd, SE::CameraComponent& cam);
+    void UpdateDragMode(SE::InputManager& input, bool hovered, bool ortho);
+    void SetDragMode(DragMode mode, SE::InputManager& input);
+    void UpdateFly(float dx, float dy, float dt, SE::InputManager& input, SE::CameraComponent& cam);
     void MoveFly(float dt, SE::InputManager& input);
     void UpdateOrbit(float dx, float dy);
     void UpdateWalk(float dx, float dy);
@@ -52,8 +51,7 @@ private:
     float m_pitchDeg = 0.0f;
     bool m_haveOrthoExtent = false;
     DragMode m_drag = DragMode::None;
-    bool m_skipFirstWarp = false;
-    POINT m_cursorBeforeFly = {};
+    SE::InputManager* m_flyInput = nullptr; // set while flying holds the cursor
     ViewMode m_viewMode = ViewMode::Perspective;
 };
 

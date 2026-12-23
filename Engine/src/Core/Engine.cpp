@@ -1,4 +1,6 @@
 #include "Engine/Core/Engine.h"
+#include <cstdio>
+#include <SDL3/SDL_events.h>
 
 namespace SE {
 
@@ -13,7 +15,7 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
         return false;
     }
 
-    if (!m_renderer.Initialize(m_window.GetHandle(),
+    if (!m_renderer.Initialize(static_cast<HWND>(m_window.GetNativeHandle()),
                                 m_window.GetWidth(),
                                 m_window.GetHeight()))
     {
@@ -24,8 +26,7 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
     m_assets.Init(m_renderer.GetDevice(), m_renderer.GetContext());
     m_shaders.Init(m_renderer.GetDevice());
 
-    m_window.SetMessageHook(ImGuiLayer::WndProcHandler);
-    if (!m_imgui.Init(m_window.GetHandle(),
+    if (!m_imgui.Init(m_window.GetSDL(),
                       m_renderer.GetDevice(),
                       m_renderer.GetContext()))
     {
@@ -33,12 +34,13 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
         return false;
     }
 
-    m_window.SetInputHook(InputManager::WndProcHandler);
-    if (!m_input.Init(m_window.GetHandle()))
-    {
-        SE_LOG_FATAL("Failed to initialise InputManager");
-        return false;
-    }
+    m_input.Init(m_window.GetSDL());
+    m_window.SetEventHook([this](const SDL_Event& event) {
+        m_input.HandleEvent(event);
+        // While captured the cursor stands still, so ImGui must not see it move.
+        if (event.type != SDL_EVENT_MOUSE_MOTION || !m_input.IsCursorCaptured())
+            ImGuiLayer::HandleEvent(event);
+    });
 
     m_audio.Init(); // optional: without an output device the game runs silent
 
@@ -81,12 +83,10 @@ void Engine::Run()
         {
             if (m_titleStats)
             {
-                wchar_t title[256];
-                swprintf_s(title, L"%s  |  %.1f fps  |  %.2f ms",
-                           m_titleBase.c_str(),
-                           m_clock.GetFPS(),
-                           m_clock.GetDeltaTime() * 1000.0f);
-                SetWindowTextW(m_window.GetHandle(), title);
+                char stats[64];
+                std::snprintf(stats, sizeof(stats), "  |  %.1f fps  |  %.2f ms", m_clock.GetFPS(),
+                              m_clock.GetDeltaTime() * 1000.0f);
+                m_window.SetTitle(m_titleBase + stats);
             }
             fpsTimer = 0.0f;
         }
@@ -96,24 +96,26 @@ void Engine::Run()
                 m_clock.GetFrameCount(), m_clock.GetTotalTime());
 }
 
-void Engine::SetTitleBase(const std::wstring& base)
+void Engine::SetTitleBase(const std::string& base)
 {
     m_titleBase = base;
     // With stats on, the run loop shows the new base within a second.
     if (!m_titleStats && m_window.IsOpen())
-        SetWindowTextW(m_window.GetHandle(), m_titleBase.c_str());
+        m_window.SetTitle(m_titleBase);
 }
 
 void Engine::SetTitleStats(bool enabled)
 {
     m_titleStats = enabled;
     if (m_window.IsOpen())
-        SetWindowTextW(m_window.GetHandle(), m_titleBase.c_str());
+        m_window.SetTitle(m_titleBase);
 }
 
 void Engine::Shutdown()
 {
     m_audio.Shutdown();
+    m_window.SetEventHook(nullptr);
+    m_input.Shutdown();
     m_imgui.Shutdown();
     m_renderer.Shutdown();
     m_window.Close();
