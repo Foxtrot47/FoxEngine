@@ -21,6 +21,8 @@ namespace GamepadButton {
     inline constexpr uint16_t Y             = 0x8000;
 }
 
+enum class GamepadAxis : uint16_t { LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger };
+
 struct GamepadRawInput
 {
     bool     connected    = false;
@@ -44,6 +46,18 @@ struct GamepadState
     float leftTrigger  = 0.0f;  // [0, 1]
     float rightTrigger = 0.0f;
 
+    float GetAxis(GamepadAxis axis) const
+    {
+        switch (axis)
+        {
+        case GamepadAxis::LeftX:       return leftX;
+        case GamepadAxis::LeftY:       return leftY;
+        case GamepadAxis::RightX:      return rightX;
+        case GamepadAxis::RightY:      return rightY;
+        case GamepadAxis::LeftTrigger: return leftTrigger;
+        default:                       return rightTrigger;
+        }
+    }
     bool IsButtonDown    (uint16_t mask) const { return connected && (buttonsHeld     & mask) != 0; }
     bool IsButtonPressed (uint16_t mask) const { return connected && (buttonsPressed  & mask) != 0; }
     bool IsButtonReleased(uint16_t mask) const { return connected && (buttonsReleased & mask) != 0; }

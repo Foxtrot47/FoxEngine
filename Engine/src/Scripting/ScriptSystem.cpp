@@ -1346,28 +1346,6 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
 
     // --- Session ---------------------------------------------------------------------
 
-    void BindActions()
-    {
-        for (const auto& [action, keys] : m_ctx.host.inputActions)
-        {
-            m_ctx.actionNames.insert(action);
-            for (const std::string& name : keys)
-            {
-                KeyCode code;
-                if (!ParseKeyName(name, code))
-                {
-                    SE_LOG_WARN("Input action '%s': unknown key '%s'", action.c_str(), name.c_str());
-                    continue;
-                }
-                if (code.device == KeyCode::Device::Gamepad)
-                    for (uint32_t pad = 0; pad < k_MaxGamepads; ++pad)
-                        m_ctx.actions.BindGamepad(action, code.code, pad);
-                else
-                    m_ctx.actions.Bind(action, code.code);
-            }
-        }
-    }
-
     // No file, process or bytecode access: scripts reach the engine only
     // through fox.*.
     void Sandbox()
@@ -1485,7 +1463,7 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         m_ctx = ScriptContext{};
         m_ctx.host = host;
         m_ctx.instances = this;
-        BindActions();
+        m_ctx.actions.SetActions(m_ctx.host.inputActions, m_ctx.host.inputSets);
         m_errorCount = 0;
         m_readyGeneration = 0;
         m_nextReloadPoll = 0.0;

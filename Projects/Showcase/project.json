@@ -22,24 +22,24 @@
     }
   ],
   "input": {
-    "move_forward": ["W", "Up"],
-    "move_back": ["S", "Down"],
-    "move_left": ["A", "Left"],
-    "move_right": ["D", "Right"],
-    "move_up": ["E"],
-    "move_down": ["Q"],
+    "move": {
+      "x": { "positive": ["D", "Right", "Gamepad.LeftX"], "negative": ["A", "Left"] },
+      "y": { "positive": ["W", "Up", "Gamepad.LeftY"], "negative": ["S", "Down"] }
+    },
+    "move_vertical": { "positive": ["E"], "negative": ["Q"] },
+    "look_stick": { "x": ["Gamepad.RightX"], "y": ["Gamepad.RightY"] },
     "sprint": ["Shift", "Gamepad.LeftThumb"],
     "jump": ["Space", "Gamepad.A"],
     "look": ["MouseRight"],
     "toggle_walk": ["Tab", "Gamepad.Y"],
+    "fire": ["MouseLeft", "Gamepad.RightShoulder", "Gamepad.RightTrigger"],
     "pause": ["Escape", "Gamepad.Start"],
-    "fire": ["MouseLeft", "Gamepad.RightShoulder"],
     "day_night": ["N"],
     "reset": ["R", "Gamepad.Back"],
-    "drive_throttle": ["W", "Up"],
-    "drive_brake": ["S", "Down"],
-    "drive_left": ["A", "Left"],
-    "drive_right": ["D", "Right"],
+    "drive_throttle": ["W", "Up", "Gamepad.RightTrigger"],
+    "drive_brake": ["S", "Down", "Gamepad.LeftTrigger"],
+    "drive_steer": { "positive": ["D", "Right", "Gamepad.LeftX"], "negative": ["A", "Left"] },
+    "drive_orbit": { "x": ["Gamepad.RightX"], "y": ["Gamepad.RightY"] },
     "drive_handbrake": ["Space", "Gamepad.A"],
     "drive_toggle_auto": ["M", "Gamepad.X"],
     "drive_shift_up": ["E", "Gamepad.RightShoulder"],
@@ -48,6 +48,12 @@
     "drive_abs": ["B"],
     "drive_headlights": ["L"],
     "drive_camera": ["C", "Gamepad.RightThumb"]
+  },
+  "inputSets": {
+    "on_foot": ["move", "move_vertical", "look_stick", "sprint", "jump", "look", "toggle_walk", "fire"],
+    "driving": ["drive_throttle", "drive_brake", "drive_steer", "drive_orbit", "drive_handbrake", "drive_toggle_auto",
+                "drive_shift_up", "drive_shift_down", "drive_tc", "drive_abs", "drive_headlights", "drive_camera"],
+    "menu": []
   },
   "window": {
     "width": 1280,

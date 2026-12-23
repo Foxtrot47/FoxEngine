@@ -401,6 +401,7 @@ private:
         host.published    = false;
         host.hotReload    = true;
         host.inputActions = project.inputActions;
+        host.inputSets = project.inputSets;
         host.scenes       = SE::Project::SceneList(project);
         // Never stop inside a script callback: the request is handled next frame.
         host.requestQuit  = [this]() { m_quitRequested = true; };

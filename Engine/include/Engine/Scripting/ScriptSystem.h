@@ -7,6 +7,7 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "Engine/Core/Project.h"
+#include "Engine/Input/InputAction.h"
 #include "Engine/Scene/ActorTypes.h"
 
 namespace SE {
@@ -31,9 +32,9 @@ struct ScriptHost
     bool published = false;   // fox.app.is_published()
     bool hotReload = false;   // poll loaded files and patch changed modules
 
-    // Input actions for fox.input.action_*: action name -> key names
-    // ("W", "MouseRight", "Gamepad.Start").
-    std::vector<std::pair<std::string, std::vector<std::string>>> inputActions;
+    // project.json "input" and "inputSets".
+    std::vector<InputAction> inputActions;
+    std::vector<InputActionSet> inputSets;
 
     // fox.scene.list(): the project's scenes (Project::SceneList).
     std::vector<std::string> scenes;

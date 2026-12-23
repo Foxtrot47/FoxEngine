@@ -40,14 +40,6 @@ function CameraMath.right(yaw)
     return vec3(math.cos(y), 0, -math.sin(y))
 end
 
--- -1, 0 or 1 from two held buttons.
-function CameraMath.axis(positive, negative)
-    local value = 0
-    if positive then value = value + 1 end
-    if negative then value = value - 1 end
-    return value
-end
-
 -- Free-fly displacement for one frame. Forward follows the full look
 -- direction; like the old controller, diagonals are not normalised.
 function CameraMath.fly_delta(yaw, pitch, forward_axis, right_axis, up_axis, speed, dt)

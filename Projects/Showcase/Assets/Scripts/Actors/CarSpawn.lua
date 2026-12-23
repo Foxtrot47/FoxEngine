@@ -5,7 +5,7 @@
 -- controls_camera below). The car itself is runtime state: it is not saved
 -- with the level and disappears when the scene reloads.
 --
--- Controls: drive_throttle/drive_brake pedals, drive_left/drive_right steer,
+-- Controls: drive_throttle/drive_brake pedals, drive_steer steers,
 -- drive_handbrake drifts, drive_shift_up/down shifts (forces manual), reset
 -- returns to the spawn, drive_toggle_auto toggles the gearbox, drive_tc and
 -- drive_abs toggle the driver aids (the speed-sensitive steering lock is off by
@@ -54,6 +54,7 @@ local CarSpawn = fox.actor {
 -- Game/PlayerController.lua leaves the camera alone while an actor whose class
 -- sets this exists.
 CarSpawn.controls_camera = true
+CarSpawn.action_set = "driving"
 
 -- Pure helpers (covered by CarSpawn_test.lua) -------------------------------
 
@@ -178,17 +179,6 @@ local function stick_curve(value)
     return (value < 0 and -1 or 1) * math.abs(value) ^ 1.5
 end
 
-local function key_steer()
-    local keys = 0
-    if fox.input.action_down("drive_left") then keys = keys - 1 end
-    if fox.input.action_down("drive_right") then keys = keys + 1 end
-    return keys
-end
-
-local function pedal_value(trigger, action)
-    return math.max(trigger, fox.input.action_down(action) and 1 or 0)
-end
-
 function CarSpawn:on_start()
     local transform = self.transform
     self.spawn_position = transform.world_position
@@ -211,10 +201,9 @@ function CarSpawn:on_update(dt)
     end
 
     self:handle_driver_actions(car)
-    local pad = fox.input.gamepad()
-    local throttle = pedal_value(pad.right_trigger, "drive_throttle")
-    local brake = pedal_value(pad.left_trigger, "drive_brake")
-    self:update_steering(car, pad, dt)
+    local throttle = fox.input.action_value("drive_throttle")
+    local brake = fox.input.action_value("drive_brake")
+    self:update_steering(car, dt)
     throttle, brake = self:resolve_reverse(car, throttle, brake, dt)
     car:set_input(throttle, brake, self.steer,
                   fox.input.action_down("drive_handbrake") and 1 or 0)
@@ -263,14 +252,12 @@ end
 
 -- Progressive stick curve, plus with steering_assist reduced lock with speed
 -- (a thumbstick has no force feedback to find the grip limit).
-function CarSpawn:update_steering(car, pad, dt)
-    local stick = stick_curve(pad.left_x)
-    local keys = key_steer()
-    local using_stick = math.abs(stick) > math.abs(keys) * 0.5
+function CarSpawn:update_steering(car, dt)
+    local input, using_stick = fox.input.action_value("drive_steer")
     local lock = self.steering_assist
         and 1 / (1 + math.max(math.abs(car.speed) - k_steerFullLockSpeed, 0) / k_steerRefSpeed)
         or 1
-    local target = (using_stick and stick or keys) * lock
+    local target = (using_stick and stick_curve(input) or input) * lock
     local stiffness = using_stick and k_steerStiffnessPad or k_steerStiffnessKeys
     self.steer = self.steer + (target - self.steer) * (1 - math.exp(-dt * stiffness))
 end
@@ -357,12 +344,12 @@ function CarSpawn:update_trackside_camera(car, spec)
 end
 
 function CarSpawn:update_chase_camera(dt, car)
-    local pad = fox.input.gamepad()
+    local orbit_x, orbit_y = fox.input.action_vector("drive_orbit")
     -- The right stick's direction picks the viewing direction around the car
     -- (right = right side, down = behind); released, the view returns forward.
     local target = 0
-    if pad.right_x * pad.right_x + pad.right_y * pad.right_y > 0.25 * 0.25 then
-        target = math.deg(math.atan(pad.right_x, pad.right_y))
+    if orbit_x * orbit_x + orbit_y * orbit_y > 0.25 * 0.25 then
+        target = math.deg(math.atan(orbit_x, orbit_y))
     end
     local delta = (target - self.orbit_yaw + 180) % 360 - 180  -- shortest way round
     self.orbit_yaw = (self.orbit_yaw + delta * (1 - math.exp(-dt * 10)) + 180) % 360 - 180

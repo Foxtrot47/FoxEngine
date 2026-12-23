@@ -543,6 +543,37 @@ static void TestGraphicsSettingsRoundTrip()
 }
 
 // Bad `graphics` values are reported with the project.json location and never applied.
+static void TestInputActionParsing()
+{
+    const auto parse = [](const char* text) { return SE::Project::Parse(json::parse(text), "project.json"); };
+    const auto fails = [&](const char* text, const char* where) {
+        const auto errors = parse(text).errors;
+        return errors.size() == 1 && errors[0].find(where) != std::string::npos;
+    };
+
+    const SE::ProjectLoadResult good = parse(R"({ "name": "I",
+        "input": { "jump": ["Space", "Gamepad.A"], "pause": "Escape",
+                   "steer": { "positive": ["D", "Gamepad.LeftX"], "negative": "A" },
+                   "look": { "x": "Gamepad.RightX", "y": { "positive": "Up", "negative": "Down" } } },
+        "inputSets": { "driving": ["steer"], "menu": [] } })");
+    Require(good.Succeeded(), "every binding form must parse");
+    const auto& actions = good.project.inputActions; // in name order
+    Require(actions.size() == 4 && actions[0].name == "jump" && actions[0].x.positive.size() == 2 &&
+            !actions[0].vector, "a key list is a one-value action");
+    Require(actions[1].vector && actions[1].x.positive[0].device == SE::KeyCode::Device::GamepadAxis &&
+            actions[1].y.negative.size() == 1, "x and y make a vector action");
+    Require(actions[3].x.positive.size() == 2 && actions[3].x.negative.size() == 1, "signed action");
+    Require(good.project.inputSets.size() == 2 && good.project.inputSets[0].actions.size() == 1, "action sets");
+
+    Require(fails(R"({ "name": "I", "input": { "a": ["Spcae"] } })", "input.a[1]"), "unknown key name");
+    Require(fails(R"({ "name": "I", "input": { "a": { "negative": "A" } } })", "input.a"), "missing positive");
+    Require(fails(R"({ "name": "I", "input": { "a": { "x": "A" } } })", "input.a"), "missing y");
+    Require(fails(R"({ "name": "I", "input": { "a": { "positive": "A", "axis": "B" } } })", "input.a.axis"),
+            "unknown binding key");
+    Require(fails(R"({ "name": "I", "input": { "a": "A" }, "inputSets": { "s": ["b"] } })", "inputSets.s[1]"),
+            "a set naming an undeclared action");
+}
+
 static void TestGraphicsSettingsErrors()
 {
     const auto errorsOf = [](json graphics) {
@@ -2400,6 +2431,7 @@ static void RunTests()
     TestSaveRoundTrip();
     TestSaverFloatPrecision();
     TestGraphicsSettingsRoundTrip();
+    TestInputActionParsing();
     TestGraphicsSettingsErrors();
     TestSaveGraphicsKeepsProjectFile();
     TestReflectionProbeSchema();

@@ -1,68 +1,127 @@
 #include "Engine/Input/ActionMap.h"
 #include "Engine/Input/InputManager.h"
+#include <algorithm>
+#include <cmath>
+#include <utility>
 
 namespace SE {
 
-void ActionMap::Bind(const std::string& action, int vk)
+namespace {
+
+struct Reading
 {
-    m_actions[action].keys.push_back(vk);
+    float axis     = 0.0f; // the axis pushed furthest
+    bool  down     = false;
+    bool  pressed  = false;
+    bool  released = false;
+};
+
+Reading Read(const InputManager& input, const std::vector<KeyCode>& codes)
+{
+    Reading out;
+    for (const KeyCode& code : codes)
+    {
+        if (code.device == KeyCode::Device::GamepadAxis)
+        {
+            const float value = input.GetActiveGamepad().GetAxis(static_cast<GamepadAxis>(code.code));
+            if (std::fabs(value) > std::fabs(out.axis))
+                out.axis = value;
+        }
+        else if (code.device == KeyCode::Device::Keyboard)
+        {
+            out.down     |= input.IsKeyDown(code.code);
+            out.pressed  |= input.IsKeyPressed(code.code);
+            out.released |= input.IsKeyReleased(code.code);
+        }
+        else
+            for (uint32_t pad = 0; pad < k_MaxGamepads; ++pad)
+            {
+                const GamepadState& state = input.GetGamepad(pad);
+                out.down     |= state.IsButtonDown(code.code);
+                out.pressed  |= state.IsButtonPressed(code.code);
+                out.released |= state.IsButtonReleased(code.code);
+            }
+    }
+    return out;
 }
 
-void ActionMap::BindGamepad(const std::string& action, uint16_t buttonMask, uint32_t padIndex)
+} // namespace
+
+void ActionMap::SetActions(std::vector<InputAction> actions, std::vector<InputActionSet> sets)
 {
-    m_actions[action].gpads.push_back({ padIndex, buttonMask });
+    m_actions.clear();
+    m_sets.clear();
+    m_activeSet.clear();
+    for (InputAction& action : actions)
+    {
+        std::string name = action.name;
+        m_actions[std::move(name)].action = std::move(action);
+    }
+    for (const InputActionSet& set : sets)
+    {
+        m_sets.push_back(set.name);
+        for (const std::string& action : set.actions)
+            if (const auto it = m_actions.find(action); it != m_actions.end())
+                it->second.sets.push_back(set.name);
+    }
 }
 
-void ActionMap::Unbind(const std::string& action)
+bool ActionMap::SetActiveSet(const std::string& name)
 {
-    m_actions.erase(action);
+    if (!name.empty() && std::find(m_sets.begin(), m_sets.end(), name) == m_sets.end())
+        return false;
+    m_activeSet = name;
+    return true;
 }
 
 void ActionMap::Update(const InputManager& input)
 {
-    for (auto& [name, state] : m_actions)
+    for (auto& [name, entry] : m_actions)
     {
-        bool anyHeld     = false;
-        bool anyPressed  = false;
-        bool anyReleased = false;
-
-        for (int vk : state.keys)
+        State next;
+        float axes[2] = {};
+        float values[2] = {};
+        for (int i = 0; i < (entry.action.vector ? 2 : 1); ++i)
         {
-            if (input.IsKeyDown    (vk)) anyHeld     = true;
-            if (input.IsKeyPressed (vk)) anyPressed  = true;
-            if (input.IsKeyReleased(vk)) anyReleased = true;
+            const InputAxis& axis = i == 0 ? entry.action.x : entry.action.y;
+            const Reading positive = Read(input, axis.positive);
+            const Reading negative = Read(input, axis.negative);
+            axes[i] = std::clamp(positive.axis - negative.axis, -1.0f, 1.0f);
+            // Held keys override sticks, so a drifting stick cannot bend them.
+            const bool keys = positive.down || negative.down;
+            values[i] = keys ? static_cast<float>(positive.down) - static_cast<float>(negative.down) : axes[i];
+            next.analog   |= !keys && axes[i] != 0.0f;
+            next.held     |= keys;
+            next.pressed  |= positive.pressed || negative.pressed;
+            next.released |= positive.released || negative.released;
         }
+        next.x = values[0];
+        next.y = values[1];
 
-        for (const auto& gb : state.gpads)
-        {
-            const auto& gp = input.GetGamepad(gb.padIndex);
-            if (gp.IsButtonDown    (gb.mask)) anyHeld     = true;
-            if (gp.IsButtonPressed (gb.mask)) anyPressed  = true;
-            if (gp.IsButtonReleased(gb.mask)) anyReleased = true;
-        }
+        // Tracked while the action's set is inactive too: a trigger held across a set
+        // change is not a new press.
+        const bool pushed    = std::hypot(axes[0], axes[1]) > k_pressThreshold;
+        const bool wasPushed = std::exchange(entry.pushed, pushed);
+        next.held     |= pushed;
+        next.pressed  |= pushed && !wasPushed;
+        next.released |= wasPushed && !pushed;
 
-        state.held     = anyHeld;
-        state.pressed  = anyPressed;
-        state.released = anyReleased;
+        const bool active = entry.sets.empty() || m_activeSet.empty() ||
+                            std::find(entry.sets.begin(), entry.sets.end(), m_activeSet) != entry.sets.end();
+        entry.state = active ? next : State{};
     }
 }
 
-bool ActionMap::IsHeld    (const std::string& action) const
+const InputAction* ActionMap::Find(const std::string& action) const
 {
-    auto it = m_actions.find(action);
-    return it != m_actions.end() && it->second.held;
+    const auto it = m_actions.find(action);
+    return it != m_actions.end() ? &it->second.action : nullptr;
 }
 
-bool ActionMap::IsPressed (const std::string& action) const
+const ActionMap::State* ActionMap::GetState(const std::string& action) const
 {
-    auto it = m_actions.find(action);
-    return it != m_actions.end() && it->second.pressed;
-}
-
-bool ActionMap::IsReleased(const std::string& action) const
-{
-    auto it = m_actions.find(action);
-    return it != m_actions.end() && it->second.released;
+    const auto it = m_actions.find(action);
+    return it != m_actions.end() ? &it->second.state : nullptr;
 }
 
 } // namespace SE

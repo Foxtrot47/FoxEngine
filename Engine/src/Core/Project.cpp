@@ -137,43 +137,115 @@ struct Parser
         }
     }
 
+    // "W" or ["W", "Gamepad.LeftY"].
+    void Keys(const json& value, const std::string& where, std::vector<KeyCode>& out)
+    {
+        const json list = value.is_string() ? json::array({ value }) : value;
+        if (!list.is_array() || list.empty())
+        {
+            Error(where, "expected a key name or a non-empty array of key names");
+            return;
+        }
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            const std::string entryWhere = where + "[" + std::to_string(i + 1) + "]";
+            std::string name;
+            if (!String(list[i], entryWhere, name))
+                continue;
+            KeyCode code;
+            if (ParseKeyName(name, code))
+                out.push_back(code);
+            else
+                Error(entryWhere, "unknown key name '" + name + "' (see fox.Key and fox.InputAxis in "
+                                  "Engine/Scripts/types/fox.lua)");
+        }
+    }
+
+    // Keys for the positive direction, or { "positive": keys, "negative": keys }.
+    void Axis(const json& value, const std::string& where, InputAxis& out)
+    {
+        if (!value.is_object())
+        {
+            Keys(value, where, out.positive);
+            return;
+        }
+        for (const auto& [key, field] : value.items())
+        {
+            if (key == "positive")
+                Keys(field, where + ".positive", out.positive);
+            else if (key == "negative")
+                Keys(field, where + ".negative", out.negative);
+            else
+                Error(where + "." + key, "unknown key (allowed: positive, negative)");
+        }
+        if (!value.contains("positive"))
+            Error(where, "expected \"positive\" (and optionally \"negative\")");
+    }
+
     void Input(const json& value)
     {
         if (!value.is_object())
         {
-            Error("input", "expected an object of action -> key names");
+            Error("input", "expected an object of action -> bindings");
             return;
         }
-        for (const auto& [action, keys] : value.items())
+        for (const auto& [name, binding] : value.items())
         {
-            const std::string where = "input." + action;
-            if (action.empty())
+            const std::string where = "input." + name;
+            if (name.empty())
             {
                 Error("input", "action names must not be empty");
                 continue;
             }
-            std::vector<std::string> names;
-            const json list = keys.is_string() ? json::array({ keys }) : keys;
-            if (!list.is_array() || list.empty())
+            InputAction action;
+            action.name   = name;
+            action.vector = binding.is_object() && (binding.contains("x") || binding.contains("y"));
+            if (!action.vector)
+                Axis(binding, where, action.x);
+            else
+                for (const auto& [key, field] : binding.items())
+                {
+                    if (key == "x" || key == "y")
+                        Axis(field, where + "." + key, key == "x" ? action.x : action.y);
+                    else
+                        Error(where + "." + key, "unknown key (allowed: x, y)");
+                }
+            if (action.vector && (!binding.contains("x") || !binding.contains("y")))
+                Error(where, "a vector action needs both \"x\" and \"y\"");
+            result.project.inputActions.push_back(std::move(action));
+        }
+    }
+
+    // { "driving": ["drive_steer", ...] }; runs after Input.
+    void InputSets(const json& value)
+    {
+        if (!value.is_object())
+        {
+            Error("inputSets", "expected an object of set name -> action names");
+            return;
+        }
+        for (const auto& [name, actions] : value.items())
+        {
+            const std::string where = "inputSets." + name;
+            if (!actions.is_array())
             {
-                Error(where, "expected a key name or a non-empty array of key names");
+                Error(where, "expected an array of action names");
                 continue;
             }
-            for (size_t i = 0; i < list.size(); ++i)
+            InputActionSet set;
+            set.name = name;
+            for (size_t i = 0; i < actions.size(); ++i)
             {
-                std::string name;
-                if (!String(list[i], where + "[" + std::to_string(i + 1) + "]", name))
+                const std::string entryWhere = where + "[" + std::to_string(i + 1) + "]";
+                std::string action;
+                if (!String(actions[i], entryWhere, action))
                     continue;
-                KeyCode code;
-                if (!ParseKeyName(name, code))
-                {
-                    Error(where + "[" + std::to_string(i + 1) + "]",
-                          "unknown key name '" + name + "' (see fox.Key in Engine/Scripts/types/fox.lua)");
-                    continue;
-                }
-                names.push_back(std::move(name));
+                const auto& known = result.project.inputActions;
+                if (std::none_of(known.begin(), known.end(), [&](const InputAction& a) { return a.name == action; }))
+                    Error(entryWhere, "'" + action + "' is not an action in \"input\"");
+                set.actions.push_back(std::move(action));
             }
-            result.project.inputActions.emplace_back(action, std::move(names));
+            result.project.inputSets.push_back(std::move(set));
         }
     }
 
@@ -244,6 +316,8 @@ struct Parser
                 Autoloads(value, key);
             else if (key == "input")
                 Input(value);
+            else if (key == "inputSets")
+                continue; // needs every action first
             else if (key == "window")
                 Window(value);
             else if (key == "graphics")
@@ -256,8 +330,10 @@ struct Parser
                     project.published = value.get<bool>();
             }
             else
-                Error(key, "unknown key (allowed: name, startupScene, scenes, autoload, input, window, graphics, published)");
+                Error(key, "unknown key (allowed: name, startupScene, scenes, autoload, input, inputSets, window, graphics, published)");
         }
+        if (root.contains("inputSets"))
+            InputSets(root["inputSets"]);
         if (project.window.title.empty())
             project.window.title = project.name;
     }

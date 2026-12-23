@@ -12,6 +12,7 @@ namespace {
 struct KeyTable
 {
     std::vector<std::string> names;
+    std::vector<std::string> axes;
     std::unordered_map<std::string, KeyCode> byLowerName;
 
     void Add(std::string name, KeyCode::Device device, uint16_t code)
@@ -20,10 +21,11 @@ struct KeyTable
         for (char& c : lower)
             c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         byLowerName.emplace(std::move(lower), KeyCode{ device, code });
-        names.push_back(std::move(name));
+        (device == KeyCode::Device::GamepadAxis ? axes : names).push_back(std::move(name));
     }
     void AddKey(std::string name, int code) { Add(std::move(name), KeyCode::Device::Keyboard, static_cast<uint16_t>(code)); }
     void Pad(std::string name, uint16_t mask) { Add("Gamepad." + std::move(name), KeyCode::Device::Gamepad, mask); }
+    void Axis(std::string name, GamepadAxis axis) { Add("Gamepad." + std::move(name), KeyCode::Device::GamepadAxis, static_cast<uint16_t>(axis)); }
 };
 
 const KeyTable& Table()
@@ -92,6 +94,12 @@ const KeyTable& Table()
         t.Pad("DpadDown", GamepadButton::DpadDown);
         t.Pad("DpadLeft", GamepadButton::DpadLeft);
         t.Pad("DpadRight", GamepadButton::DpadRight);
+        t.Axis("LeftX", GamepadAxis::LeftX);
+        t.Axis("LeftY", GamepadAxis::LeftY);
+        t.Axis("RightX", GamepadAxis::RightX);
+        t.Axis("RightY", GamepadAxis::RightY);
+        t.Axis("LeftTrigger", GamepadAxis::LeftTrigger);
+        t.Axis("RightTrigger", GamepadAxis::RightTrigger);
         return t;
     }();
     return table;
@@ -115,6 +123,23 @@ bool ParseKeyName(std::string_view name, KeyCode& out)
 const std::vector<std::string>& AllKeyNames()
 {
     return Table().names;
+}
+
+const std::vector<std::string>& AllAxisNames()
+{
+    return Table().axes;
+}
+
+std::string KeyName(const KeyCode& code)
+{
+    for (const auto* names : { &Table().names, &Table().axes })
+        for (const std::string& name : *names)
+        {
+            KeyCode other;
+            if (ParseKeyName(name, other) && other.device == code.device && other.code == code.code)
+                return name;
+        }
+    return {};
 }
 
 } // namespace SE

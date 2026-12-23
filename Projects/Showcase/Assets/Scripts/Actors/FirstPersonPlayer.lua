@@ -4,7 +4,7 @@
 -- it owns fox.camera and fox.character, and Game/PlayerController.lua stands
 -- down (see controls_camera below).
 --
--- Controls: move_* walk, sprint runs, jump jumps, fire shoots (hold for
+-- Controls: move walks, sprint runs, jump jumps, fire shoots (hold for
 -- automatic fire), reset reloads the level. Mouse looks; a gamepad uses the
 -- left stick to walk, the right stick to look and the right trigger to fire.
 --
@@ -75,6 +75,7 @@ local FirstPersonPlayer = fox.actor {
 -- Game/PlayerController.lua leaves the camera alone while an actor whose class
 -- sets this exists.
 FirstPersonPlayer.controls_camera = true
+FirstPersonPlayer.action_set = "on_foot"
 
 -- Pure helpers (covered by FirstPersonPlayer_test.lua) ------------------------
 
@@ -198,23 +199,14 @@ function FirstPersonPlayer:update_look(dt)
     end
     self.yaw, self.pitch = CameraMath.apply_look(self.yaw, self.pitch, dx, dy, self.look_sensitivity)
 
-    local pad = fox.input.gamepad()
-    if pad.connected then
-        local turn = self.gamepad_look_speed * dt
-        self.yaw = self.yaw + pad.right_x * turn
-        self.pitch = CameraMath.clamp_pitch(self.pitch + pad.right_y * turn)
-    end
+    local stick_x, stick_y = fox.input.action_vector("look_stick")
+    local turn = self.gamepad_look_speed * dt
+    self.yaw = self.yaw + stick_x * turn
+    self.pitch = CameraMath.clamp_pitch(self.pitch + stick_y * turn)
 end
 
 function FirstPersonPlayer:update_move(dt)
-    local forward = CameraMath.axis(fox.input.action_down("move_forward"), fox.input.action_down("move_back"))
-    local right = CameraMath.axis(fox.input.action_down("move_right"), fox.input.action_down("move_left"))
-    local pad = fox.input.gamepad()
-    if pad.connected then
-        forward = forward + pad.left_y
-        right = right + pad.left_x
-    end
-
+    local right, forward = fox.input.action_vector("move")
     local speed = self.walk_speed
     if fox.input.action_down("sprint") then
         speed = speed * self.sprint_multiplier
@@ -233,10 +225,6 @@ end
 
 function FirstPersonPlayer:update_fire(dt)
     local trigger = fox.input.action_down("fire")
-    local pad = fox.input.gamepad()
-    if pad.connected and pad.right_trigger > 0.5 then
-        trigger = true
-    end
     local shots
     shots, self.cooldown = FirstPersonPlayer.fire_step(self.cooldown, dt, 1 / self.fire_rate, trigger)
     for _ = 1, shots do

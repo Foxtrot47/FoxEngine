@@ -50,7 +50,8 @@ end
 function PauseMenu:on_scene_loaded(scene)
     self.scene_ready = true
     self.scenes = fox.scene.list()
-    self:set_paused(false)
+    self.paused = false -- without set_paused: the new scene chose its own action set
+    fox.time.scale = 1
     fox.window.set_title(fox.app.project_name() .. " - " .. scene.name)
 end
 
@@ -62,6 +63,13 @@ function PauseMenu:on_disable()
 end
 
 function PauseMenu:set_paused(paused)
+    -- Game actions stay quiet behind the menu; the previous set returns with the game.
+    if paused and not self.paused then
+        self.game_actions = fox.input.action_set()
+        fox.input.set_action_set("menu")
+    elseif self.paused and not paused then
+        fox.input.set_action_set(self.game_actions)
+    end
     self.paused = paused
     fox.time.scale = paused and 0 or 1
     if paused then

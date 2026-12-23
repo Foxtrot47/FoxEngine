@@ -113,12 +113,100 @@ void TestIdleDriftDoesNotStealActivePad()
     }
 }
 
+SE::KeyCode Code(const char* name)
+{
+    SE::KeyCode code;
+    Require(SE::ParseKeyName(name, code), name);
+    Require(SE::KeyName(code) == name, "KeyName inverts ParseKeyName");
+    return code;
+}
+
+void TestAnalogActionsAndSets()
+{
+    SE::InputAction steer, move, throttle, pause;
+    steer.name = "steer";
+    steer.x = { { Code("D"), Code("Gamepad.LeftX") }, { Code("A") } };
+    move.name = "move";
+    move.vector = true;
+    move.x = steer.x;
+    move.y = { { Code("W"), Code("Gamepad.LeftY") }, { Code("S") } };
+    throttle.name = "throttle";
+    throttle.x.positive = { Code("Up"), Code("Gamepad.RightTrigger") };
+    pause.name = "pause";
+    pause.x.positive = { Code("Escape") };
+    SE::ActionMap actions;
+    actions.SetActions({ steer, move, throttle, pause },
+                       { { "driving", { "steer", "throttle" } }, { "on_foot", { "move" } } });
+
+    SE::InputManager input;
+    RawPads raw{};
+    raw[0] = IdlePad();
+    const auto update = [&] {
+        input.UpdateGamepads(raw);
+        actions.Update(input);
+    };
+    const auto& steerState = *actions.GetState("steer");
+    const auto& throttleState = *actions.GetState("throttle");
+
+    raw[0].leftX = INT16_MIN;
+    raw[0].rightTrigger = 100;
+    update();
+    Require(Near(steerState.x, -1.0f) && steerState.analog && steerState.held, "a stick drives both directions");
+    Require(throttleState.x > 0.2f && throttleState.x < 0.4f && !throttleState.held, "a light trigger is not a press");
+    raw[0].rightTrigger = 255;
+    update();
+    Require(throttleState.pressed && throttleState.held, "a trigger presses half way");
+    update();
+    Require(!throttleState.pressed && throttleState.held, "holding a trigger presses once");
+    raw[0].rightTrigger = 0;
+    update();
+    Require(throttleState.released && !throttleState.held && throttleState.x == 0.0f, "letting go releases");
+
+    raw[0].leftX = 12000;
+    input.InjectKey('A', true);
+    update();
+    Require(Near(steerState.x, -1.0f) && !steerState.analog, "held keys override a stick");
+    raw[0].leftX = 0;
+    update();
+    input.InjectKey('D', true);
+    input.InjectKey('W', true);
+    update();
+    Require(Near(steerState.x, 0.0f), "opposite keys cancel");
+    Require(Near(actions.GetState("move")->y, 1.0f) && Near(actions.GetState("move")->x, 0.0f), "vector axes");
+
+    Require(!actions.SetActiveSet("flying"), "unknown sets are refused");
+    Require(actions.SetActiveSet("driving"), "known set");
+    // Moving forward on W: a nudged stick is neither a new press nor a release.
+    input.NewFrame();
+    raw[0].leftX = 10000;
+    update();
+    Require(actions.SetActiveSet(""), "an empty name activates everything");
+    update();
+    Require(actions.GetState("move")->held && !actions.GetState("move")->pressed &&
+            !actions.GetState("move")->released, "nudging a stick is no edge");
+    raw[0].leftX = 0;
+    raw[0].rightTrigger = 255;
+    actions.SetActiveSet("on_foot");
+    update();
+    actions.SetActiveSet("driving");
+    update();
+    Require(throttleState.held && !throttleState.pressed, "a trigger held across a set change is no press");
+    input.InjectKey('D', false);
+    input.InjectKey(SE::Key::Escape, true);
+    update();
+    Require(Near(steerState.x, -1.0f), "actions of the active set work");
+    Require(actions.GetState("move")->y == 0.0f && !actions.GetState("move")->held, "other sets are neutral");
+    Require(actions.GetState("pause")->held, "actions in no set always work");
+}
+
 void TestNormalizationBoundsAndActionMap()
 {
     SE::InputManager input;
     SE::ActionMap actions;
-    for (uint32_t pad = 0; pad < SE::k_MaxGamepads; ++pad)
-        actions.BindGamepad("shift_up", SE::GamepadButton::RightShoulder, pad);
+    SE::InputAction shift;
+    shift.name = "shift_up";
+    shift.x.positive = { Code("Gamepad.RightShoulder") };
+    actions.SetActions({ shift }, {});
 
     RawPads raw{};
     raw[0] = IdlePad();
@@ -135,7 +223,7 @@ void TestNormalizationBoundsAndActionMap()
     Require(Near(input.GetActiveGamepad().leftX, -1.0f), "INT16_MIN clamps cleanly to -1.0");
     Require(Near(input.GetActiveGamepad().rightX, 1.0f), "INT16_MAX normalizes to 1.0");
     Require(Near(input.GetActiveGamepad().leftTrigger, 1.0f), "255 trigger normalizes to 1.0");
-    Require(actions.IsPressed("shift_up") && actions.IsHeld("shift_up"),
+    Require(actions.GetState("shift_up")->pressed && actions.GetState("shift_up")->held,
             "action map still fires on pad 1 alongside active pad axes");
 }
 
@@ -268,6 +356,7 @@ int main(int, char**)
     TestSwitchBetweenTwoConnectedControllers();
     TestIdleDriftDoesNotStealActivePad();
     TestNormalizationBoundsAndActionMap();
+    TestAnalogActionsAndSets();
     TestKeyboardEvents();
     TestMouseEvents();
     TestSdlGamepad();

@@ -15,6 +15,8 @@ KeyCode ParseKey(const std::string& name)
     KeyCode code;
     if (!ParseKeyName(name, code))
         Raise("unknown key '%s' (see fox.Key in Engine/Scripts/types/fox.lua)", name.c_str());
+    if (code.device == KeyCode::Device::GamepadAxis)
+        Raise("'%s' is an axis: bind it to an action, or read fox.input.gamepad()", name.c_str());
     return code;
 }
 
@@ -75,15 +77,19 @@ bool KeyState(const ScriptContext& ctx, const std::string& name, Edge edge)
                                  : input->IsKeyReleased(key.code);
 }
 
+// Neutral without focus.
+ActionMap::State ReadAction(const ScriptContext& ctx, const std::string& action)
+{
+    const ActionMap::State* state = ctx.actions.GetState(action);
+    if (!state)
+        Raise("unknown input action '%s' (actions are declared in project.json \"input\")", action.c_str());
+    return FocusedInput(ctx) ? *state : ActionMap::State{};
+}
+
 bool ActionState(const ScriptContext& ctx, const std::string& action, Edge edge)
 {
-    if (!ctx.actionNames.count(action))
-        Raise("unknown input action '%s' (actions are declared in project.json \"input\")", action.c_str());
-    if (!FocusedInput(ctx))
-        return false;
-    return edge == Edge::Down    ? ctx.actions.IsHeld(action)
-         : edge == Edge::Pressed ? ctx.actions.IsPressed(action)
-                                 : ctx.actions.IsReleased(action);
+    const ActionMap::State state = ReadAction(ctx, action);
+    return edge == Edge::Down ? state.held : edge == Edge::Pressed ? state.pressed : state.released;
 }
 
 } // namespace
@@ -101,6 +107,12 @@ void BindInput(ScriptApi& api, ScriptContext& ctx)
     api.DocAlias("fox.Key",
         "Key, mouse button or gamepad button name (matching ignores case).\n"
         "Gamepad.* names match any connected pad.", std::move(keys));
+    std::vector<std::string> axes;
+    for (const std::string& name : AllAxisNames())
+        axes.push_back("\"" + name + "\"");
+    api.DocAlias("fox.InputAxis",
+        "Stick or trigger name for project.json \"input\" bindings: sticks -1..1 (up and\n"
+        "right positive), triggers 0..1, read from the active pad.", std::move(axes));
     api.DocAlias("fox.GamepadButton", "Gamepad button name for fox.input.gamepad_down/pressed.",
                  std::move(buttons));
 
@@ -125,12 +137,44 @@ void BindInput(ScriptApi& api, ScriptContext& ctx)
         .Function("key_released", "(key: fox.Key) -> boolean", "True on the frame the key went up.",
                   [&ctx](const std::string& key) { return KeyState(ctx, key, Edge::Released); })
         .Function("action_down", "(action: string) -> boolean",
-                  "True while any key bound to the project.json action is held.",
+                  "True while any input bound to the project.json action is held; sticks and\n"
+                  "triggers count from half way.",
                   [&ctx](const std::string& action) { return ActionState(ctx, action, Edge::Down); })
         .Function("action_pressed", "(action: string) -> boolean", "True on the frame the action started.",
                   [&ctx](const std::string& action) { return ActionState(ctx, action, Edge::Pressed); })
         .Function("action_released", "(action: string) -> boolean", "True on the frame the action ended.",
                   [&ctx](const std::string& action) { return ActionState(ctx, action, Edge::Released); })
+        .Function("action_value", "(action: string) -> number, boolean",
+                  "The action's value: 0 or 1 for keys, -1..1 with a \"negative\" direction or a\n"
+                  "stick. The second result is true when a stick or trigger set it.",
+                  [&ctx](const std::string& action) {
+                      const ActionMap::State state = ReadAction(ctx, action);
+                      if (ctx.actions.Find(action)->vector)
+                          Raise("input action '%s' is a vector: use fox.input.action_vector", action.c_str());
+                      return std::make_tuple(static_cast<double>(state.x), state.analog);
+                  })
+        .Function("action_vector", "(action: string) -> number, number",
+                  "Both axes of an action declared with \"x\" and \"y\", each -1..1.",
+                  [&ctx](const std::string& action) {
+                      const ActionMap::State state = ReadAction(ctx, action);
+                      if (!ctx.actions.Find(action)->vector)
+                          Raise("input action '%s' has one value: use fox.input.action_value", action.c_str());
+                      return std::make_tuple(static_cast<double>(state.x), static_cast<double>(state.y));
+                  })
+        .Function("set_action_set", "(name?: string) -> nil",
+                  "Activates one of project.json's \"inputSets\". Actions that belong to other sets\n"
+                  "read as neutral until their set is active; actions in no set always work. nil\n"
+                  "(the start of a session) activates every action.",
+                  [&ctx](sol::optional<std::string> name) {
+                      if ((name && name->empty()) || !ctx.actions.SetActiveSet(name.value_or("")))
+                          Raise("unknown action set '%s' (sets are declared in project.json \"inputSets\")",
+                                name->c_str());
+                  })
+        .Function("action_set", "() -> string?", "The active action set, nil when every action is active.",
+                  [&ctx]() -> sol::optional<std::string> {
+                      const std::string& name = ctx.actions.GetActiveSet();
+                      return name.empty() ? sol::nullopt : sol::optional<std::string>(name);
+                  })
         .Function("mouse_delta", "() -> number, number", "Mouse movement in pixels this frame (x right, y down).",
                   [&ctx] {
                       const InputManager* input = FocusedInput(ctx);

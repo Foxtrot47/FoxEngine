@@ -593,7 +593,7 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
         Spec("play_input", false,
              "Feed keyboard/mouse input to the game for a number of frames: keys held (fox.Key "
              "names such as W, Space, MouseLeft), actions (project.json input names, first "
-             "keyboard/mouse binding) and a per-frame mouse delta. The real cursor is not moved. "
+             "keyboard/mouse binding; signed and vector actions need their keys) and a per-frame mouse delta. The real cursor is not moved. "
              "fox.ui (ImGui) does not see injected input.",
              R"({"keys":{"type":"array","items":{"type":"string"}},
                  "actions":{"type":"array","items":{"type":"string"}},
@@ -2090,7 +2090,7 @@ McpTools::Outcome McpTools::PlayInputTool(const CallPtr& call, const json& args)
         SE::KeyCode key;
         if (!SE::ParseKeyName(name, key))
             return Fail("unknown key '" + name + "'");
-        if (key.device == SE::KeyCode::Device::Gamepad)
+        if (key.device != SE::KeyCode::Device::Keyboard)
             return Fail("gamepad input injection is not supported");
         addKey(key, name);
     }
@@ -2100,21 +2100,22 @@ McpTools::Outcome McpTools::PlayInputTool(const CallPtr& call, const json& args)
         for (const std::string& action : actions)
         {
             const auto it = std::find_if(project.inputActions.begin(), project.inputActions.end(),
-                                         [&](const auto& a) { return a.first == action; });
+                                         [&](const auto& a) { return a.name == action; });
             if (it == project.inputActions.end())
             {
                 std::vector<std::string> declared;
                 for (const auto& a : project.inputActions)
-                    declared.push_back(a.first);
+                    declared.push_back(a.name);
                 return Fail("unknown action '" + action + "' (declared: " + JoinList(declared) + ")");
             }
             bool bound = false;
-            for (const std::string& name : it->second)
+            if (it->vector || !it->x.negative.empty())
+                return Fail("action '" + action + "' has directions; pass the keys to hold in 'keys'");
+            for (const SE::KeyCode& key : it->x.positive)
             {
-                SE::KeyCode key;
-                if (SE::ParseKeyName(name, key) && key.device == SE::KeyCode::Device::Keyboard)
+                if (key.device == SE::KeyCode::Device::Keyboard)
                 {
-                    addKey(key, name);
+                    addKey(key, SE::KeyName(key));
                     bound = true;
                     break;
                 }

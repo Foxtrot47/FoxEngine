@@ -1,13 +1,14 @@
 -- Free-fly and walking camera, ported from the old CameraController.
 --
--- Free-fly: move_* actions (WASD, E/Q up/down), sprint multiplies the speed,
+-- Free-fly: move and move_vertical (WASD, E/Q up/down), sprint multiplies the speed,
 -- hold look (right mouse) to capture the cursor and turn. toggle_walk (Tab)
 -- switches to walking: the character is placed under the camera eye, walks
--- with move_*, jumps with jump and the cursor stays captured for mouse look.
+-- with move, jumps with jump and the cursor stays captured for mouse look.
 -- Input is ignored while the game is paused (fox.time.scale == 0, set by
 -- Game/PauseMenu.lua). Levels with their own player (an actor whose class sets
 -- controls_camera = true, e.g. Actors/FirstPersonPlayer.lua) take over: this
--- script stands down until that actor is gone.
+-- script stands down until that actor is gone. It also activates the input action
+-- set: the pawn class's action_set, else "on_foot".
 
 local CameraMath = require("Game.CameraMath")
 
@@ -56,6 +57,7 @@ function PlayerController:on_scene_loaded(scene)
     self.pitch = CameraMath.clamp_pitch(fox.camera.pitch)
     self:set_mode("fly")
     self.pawn = find_pawn()
+    fox.input.set_action_set(self.pawn and self.pawn.action_set or "on_foot")
 end
 
 function PlayerController:on_disable()
@@ -93,19 +95,20 @@ function PlayerController:on_update(dt)
     if not self.scene_ready or fox.scene.is_loading() then
         return
     end
+    if fox.time.scale <= 0 then
+        -- Paused: the menu owns the cursor and action set; look capture restarts on resume.
+        self.looking = false
+        return
+    end
     if self.pawn ~= nil then
         if self.pawn.entity:is_valid() then
             return
         end
         self.pawn = nil
+        fox.input.set_action_set("on_foot")
         self.yaw = fox.camera.yaw
         self.pitch = CameraMath.clamp_pitch(fox.camera.pitch)
         self:set_mode("fly")
-    end
-    if fox.time.scale <= 0 then
-        -- Paused: the menu owns the cursor; look capture restarts on resume.
-        self.looking = false
-        return
     end
 
     if fox.input.action_pressed("toggle_walk") then
@@ -141,9 +144,8 @@ function PlayerController:update_fly(dt)
         self:apply_mouse_look()
     end
 
-    local forward = CameraMath.axis(fox.input.action_down("move_forward"), fox.input.action_down("move_back"))
-    local right = CameraMath.axis(fox.input.action_down("move_right"), fox.input.action_down("move_left"))
-    local up = CameraMath.axis(fox.input.action_down("move_up"), fox.input.action_down("move_down"))
+    local right, forward = fox.input.action_vector("move")
+    local up = fox.input.action_value("move_vertical")
     if forward ~= 0 or right ~= 0 or up ~= 0 then
         local speed = self.fly_speed
         if fox.input.action_down("sprint") then
@@ -164,8 +166,7 @@ function PlayerController:update_walk(dt)
         self:apply_mouse_look()
     end
 
-    local forward = CameraMath.axis(fox.input.action_down("move_forward"), fox.input.action_down("move_back"))
-    local right = CameraMath.axis(fox.input.action_down("move_right"), fox.input.action_down("move_left"))
+    local right, forward = fox.input.action_vector("move")
     if fox.input.action_pressed("jump") then
         fox.character.jump()
     end

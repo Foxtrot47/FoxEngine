@@ -60,7 +60,6 @@ struct ScriptContext
     // fox.input
     bool inputFocus = true;
     ActionMap actions;
-    std::unordered_set<std::string> actionNames;
 
     // fox.scene: bumped whenever the scene changes, invalidating entity handles.
     uint32_t sceneGeneration = 1;

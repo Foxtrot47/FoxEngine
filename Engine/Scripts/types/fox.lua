@@ -437,6 +437,16 @@ function fox.Vec3.is(value) end
 ---| "Gamepad.DpadLeft"
 ---| "Gamepad.DpadRight"
 
+---Stick or trigger name for project.json "input" bindings: sticks -1..1 (up and
+---right positive), triggers 0..1, read from the active pad.
+---@alias fox.InputAxis
+---| "Gamepad.LeftX"
+---| "Gamepad.LeftY"
+---| "Gamepad.RightX"
+---| "Gamepad.RightY"
+---| "Gamepad.LeftTrigger"
+---| "Gamepad.RightTrigger"
+
 ---Gamepad button name for fox.input.gamepad_down/pressed.
 ---@alias fox.GamepadButton
 ---| "A"
@@ -484,7 +494,8 @@ function fox.input.key_pressed(key) end
 ---@return boolean
 function fox.input.key_released(key) end
 
----True while any key bound to the project.json action is held.
+---True while any input bound to the project.json action is held; sticks and
+---triggers count from half way.
 ---@param action string
 ---@return boolean
 function fox.input.action_down(action) end
@@ -498,6 +509,30 @@ function fox.input.action_pressed(action) end
 ---@param action string
 ---@return boolean
 function fox.input.action_released(action) end
+
+---The action's value: 0 or 1 for keys, -1..1 with a "negative" direction or a
+---stick. The second result is true when a stick or trigger set it.
+---@param action string
+---@return number
+---@return boolean
+function fox.input.action_value(action) end
+
+---Both axes of an action declared with "x" and "y", each -1..1.
+---@param action string
+---@return number
+---@return number
+function fox.input.action_vector(action) end
+
+---Activates one of project.json's "inputSets". Actions that belong to other sets
+---read as neutral until their set is active; actions in no set always work. nil
+---(the start of a session) activates every action.
+---@param name? string
+---@return nil
+function fox.input.set_action_set(name) end
+
+---The active action set, nil when every action is active.
+---@return string?
+function fox.input.action_set() end
 
 ---Mouse movement in pixels this frame (x right, y down).
 ---@return number

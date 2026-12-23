@@ -53,13 +53,6 @@ test.case("flat_forward ignores pitch", function()
     test.expect_near(CameraMath.flat_forward(180), vec3(0, 0, -1), EPS)
 end)
 
-test.case("axis combines two buttons", function()
-    test.expect_eq(CameraMath.axis(true, false), 1)
-    test.expect_eq(CameraMath.axis(false, true), -1)
-    test.expect_eq(CameraMath.axis(true, true), 0)
-    test.expect_eq(CameraMath.axis(false, false), 0)
-end)
-
 test.case("fly_delta moves along the look direction", function()
     local d = CameraMath.fly_delta(0, 90, 1, 0, 0, 20, 0.5)
     test.expect_near(d, vec3(0, 10, 0), 1e-6)

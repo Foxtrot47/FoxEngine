@@ -131,6 +131,7 @@ public:
         // Development runs pick up saved scripts while playing.
         host.hotReload    = !project.published && !capture;
         host.inputActions = project.inputActions;
+        host.inputSets = project.inputSets;
         host.scenes       = SE::Project::SceneList(project);
         // Posted, so it is safe inside a script callback.
         host.requestQuit  = [this]() { GetWindow().RequestClose(); };

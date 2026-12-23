@@ -2,7 +2,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <cstdint>
+#include "Engine/Input/InputAction.h"
 
 namespace SE {
 
@@ -11,32 +11,45 @@ class InputManager;
 class ActionMap
 {
 public:
-    // Bind a Key code to a named action.
-    void Bind(const std::string& action, int vk);
-    // Bind a gamepad button mask (SE::GamepadButton::*) to a named action.
-    void BindGamepad(const std::string& action, uint16_t buttonMask, uint32_t padIndex = 0);
-    void Unbind(const std::string& action);
+    // How far an axis must be pushed to count as pressed.
+    static constexpr float k_pressThreshold = 0.5f;
 
-    // Evaluate all actions against the current InputManager state.
-    void Update(const InputManager& input);
-
-    bool IsHeld    (const std::string& action) const;
-    bool IsPressed (const std::string& action) const;
-    bool IsReleased(const std::string& action) const;
-
-private:
-    struct GpadBinding { uint32_t padIndex; uint16_t mask; };
-
-    struct ActionState
+    struct State
     {
-        std::vector<int>        keys;
-        std::vector<GpadBinding> gpads;
-        bool held     = false;
-        bool pressed  = false;
-        bool released = false;
+        float x        = 0.0f; // -1..1
+        float y        = 0.0f; // vector actions only
+        bool  analog   = false; // the value comes from a stick or trigger
+        bool  held     = false;
+        bool  pressed  = false;
+        bool  released = false;
     };
 
-    std::unordered_map<std::string, ActionState> m_actions;
+    void SetActions(std::vector<InputAction> actions, std::vector<InputActionSet> sets);
+
+    // Actions that belong to sets work only while one of those sets is active; actions
+    // in no set always work. An empty name activates everything. False: unknown set.
+    bool SetActiveSet(const std::string& name);
+    const std::string& GetActiveSet() const { return m_activeSet; }
+
+    // Evaluates every action: buttons of any pad, axes of the active pad.
+    void Update(const InputManager& input);
+
+    // nullptr for unknown actions.
+    const InputAction* Find(const std::string& action) const;
+    const State*       GetState(const std::string& action) const;
+
+private:
+    struct Entry
+    {
+        InputAction              action;
+        std::vector<std::string> sets;
+        State                    state;
+        bool                     pushed = false; // an axis is past k_pressThreshold
+    };
+
+    std::unordered_map<std::string, Entry> m_actions;
+    std::vector<std::string>               m_sets;
+    std::string                            m_activeSet;
 };
 
 } // namespace SE

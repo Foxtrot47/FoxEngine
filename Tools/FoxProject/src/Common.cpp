@@ -227,6 +227,7 @@ bool StartHeadlessScripts(SE::ScriptSystem& scripts, const SE::ProjectSettings& 
     SE::ScriptHost host;
     host.projectName = project.name;
     host.inputActions = project.inputActions;
+    host.inputSets = project.inputSets;
     host.scenes = SE::Project::SceneList(project);
     host.hotReload = false;
     if (scripts.Start(host))

@@ -5,6 +5,7 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "Engine/Core/GraphicsSettings.h"
+#include "Engine/Input/InputAction.h"
 
 namespace SE {
 
@@ -31,8 +32,8 @@ struct ProjectSettings
     std::string startupScene;                 // project-relative scene path
     std::vector<std::string> scenes;          // published scenes; empty: every scene in Assets/Scenes
     std::vector<ProjectAutoload> autoloads;   // instantiated in order at startup
-    // Input actions for fox.input.action_*: action -> key names ("W", "Gamepad.A").
-    std::vector<std::pair<std::string, std::vector<std::string>>> inputActions;
+    std::vector<InputAction> inputActions;    // for fox.input.action_*
+    std::vector<InputActionSet> inputSets;    // for fox.input.set_action_set
     ProjectWindowSettings window;
     GraphicsSettings graphics;                // project-wide rendering settings (shadows, post-processing, anti-aliasing)
     bool published = false;                   // set by `FoxProject publish`
