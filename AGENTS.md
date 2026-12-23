@@ -48,6 +48,7 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 - **Editor/**: `FoxEditor.exe` level editor with Play mode, Console, script property editing and an MCP server on `127.0.0.1:47800/mcp` (`.mcp.json`; inspect, edit, screenshot, play and drive input from an agent; `--mcp-port`/`--no-mcp`; see `Editor/README.md`).
 - **Tools/FoxProject/**: Headless project CLI: API stubs, Lua tests, validation, REPL, scaffolding, publish (see Scripting).
 - **Engine/Shaders/** — HLSL files loaded directly from source at runtime via `D3DCompileFromFile`.
+- **Engine RHI** (`Engine/RHI/Rhi.h`, `namespace SE::Rhi`): the rendering interface the renderer is moving to, shaped after Vulkan (pipelines, explicit barriers, pass + draw bindings; slots listed in neither read as zero). The D3D11 backend (`Engine/src/RHI/D3D11/`) needs no barriers itself, so with `DeviceDesc::debug` it checks declared resource states and counts violations in `ValidationMessages()`. `RhiTests` covers it.
 - **Engine/Scripts/**: Lua runtime prelude (`fox/runtime.lua`) and the generated LuaLS API reference (`types/fox.lua`).
 - **Projects/Showcase/**: Canonical sample game: `project.json`, `Assets/` (including game scripts/tests), and ignored `Cache/`.
 - **Tests/Fixtures/**: Test-only scenes and importer assets, isolated from game content. LevelAssetTests runs sample-content checks in `FOX_DEFAULT_PROJECT`, then importer/async checks in the fixture directory.

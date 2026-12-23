@@ -1,0 +1,612 @@
+#include "Engine/RHI/Rhi.h"
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+
+using namespace SE::Rhi;
+
+namespace {
+
+constexpr uint32_t k_size = 8;
+
+void Require(bool value, const char* message)
+{
+    if (value) return;
+    std::fprintf(stderr, "FAIL: %s\n", message);
+    std::exit(1);
+}
+
+struct Float4 { float r, g, b, a; };
+struct Pixel { uint8_t r, g, b, a; };
+
+bool Near(Pixel p, int r, int g, int b, int a, int tolerance = 1)
+{
+    return std::abs(p.r - r) <= tolerance && std::abs(p.g - g) <= tolerance && std::abs(p.b - b) <= tolerance &&
+           std::abs(p.a - a) <= tolerance;
+}
+
+ShaderDesc Shader(const char* entry) { return { "Tests/Shaders/RhiTest.hlsl", entry, {} }; }
+
+class Fixture
+{
+public:
+    explicit Fixture(Device& d) : device(d), commands(d.Commands())
+    {
+        TextureDesc desc;
+        desc.width = desc.height = k_size;
+        desc.format = Format::RGBA8_UNorm;
+        desc.usage = Usage::RenderTarget | Usage::ShaderRead | Usage::CopySource;
+        desc.name = "target";
+        target = device.CreateTexture(desc);
+        Require(target != nullptr, "render target");
+    }
+
+    PipelinePtr Fullscreen(const char* pixel, const BlendState& blend = {}, Format format = Format::RGBA8_UNorm)
+    {
+        GraphicsPipelineDesc desc;
+        desc.vertex = Shader("VS_Main");
+        desc.pixel = Shader(pixel);
+        desc.raster.cull = Cull::None;
+        desc.blend[0] = blend;
+        desc.colorFormats[0] = format;
+        desc.name = pixel;
+        PipelinePtr pipeline = device.CreatePipeline(desc);
+        Require(pipeline != nullptr, pixel);
+        return pipeline;
+    }
+
+    void Move(Texture& texture, State before, State after)
+    {
+        const Barrier barrier = { &texture, nullptr, before, after };
+        commands.Barriers(&barrier, 1);
+    }
+
+    void Move(Buffer& buffer, State before, State after)
+    {
+        const Barrier barrier = { nullptr, &buffer, before, after };
+        commands.Barriers(&barrier, 1);
+    }
+
+    void Begin(LoadOp load = LoadOp::Clear)
+    {
+        Move(*target, State::Undefined, State::RenderTarget);
+        RenderPassDesc pass;
+        pass.colors.Add({ target, load, { 0, 0, 0, 0 } });
+        commands.BeginRenderPass(pass);
+    }
+
+    void End()
+    {
+        commands.EndRenderPass();
+        Move(*target, State::RenderTarget, State::CopySource);
+    }
+
+    // Reads one texel of a texture in State::CopySource.
+    template <class T>
+    T ReadTexel(Texture& texture, uint32_t x = 0, uint32_t y = 0, uint32_t mip = 0, uint32_t layer = 0)
+    {
+        const ReadbackPtr readback = commands.ReadTexture(texture, mip, layer);
+        device.Submit();
+        const auto* bytes = static_cast<const uint8_t*>(readback->Data(true));
+        Require(bytes != nullptr, "readback");
+        T value;
+        std::memcpy(&value, bytes + y * readback->RowPitch() + x * sizeof(T), sizeof(T));
+        return value;
+    }
+
+    Pixel Read(uint32_t x, uint32_t y) { return ReadTexel<Pixel>(*target, x, y); }
+
+    Device&      device;
+    CommandList& commands;
+    TexturePtr   target;
+};
+
+void TestConstantsAndRing(Fixture& f)
+{
+    const PipelinePtr pipeline = f.Fullscreen("PS_Constant");
+    f.Begin();
+    f.commands.SetPipeline(pipeline);
+    // 20,000 slices of 256 bytes overflow several pages; the first must keep its contents.
+    const BufferSlice first = f.device.Constants(Float4{ 1, 0.5f, 0, 1 });
+    for (int i = 0; i < 20000; ++i)
+        f.device.Constants(Float4{ 0, 0, 1, 1 });
+    f.commands.SetScissor({ 0, 0, k_size / 2, k_size });
+    f.commands.SetBindings(Bindings().Constants(1, first));
+    f.commands.Draw(3);
+    f.commands.SetScissor({ k_size / 2, 0, k_size / 2, k_size });
+    f.commands.SetBindings(Bindings().Constants(1, f.device.Constants(Float4{ 0, 1, 0, 1 })));
+    f.commands.Draw(3);
+    f.End();
+    Require(Near(f.Read(1, 1), 255, 128, 0, 255), "the first slice survives a full ring");
+    Require(Near(f.Read(6, 6), 0, 255, 0, 255), "a later slice and the scissor apply");
+}
+
+void TestNullSlots(Fixture& f)
+{
+    // Fill slot 5 in one draw; the next draw does not list it, so it must read zero.
+    const Pixel white[1] = { { 255, 255, 255, 255 } };
+    TextureDesc desc;
+    desc.format = Format::RGBA8_UNorm;
+    const TexturePtr image = f.device.CreateTexture(desc, { { white, 4, 4 } });
+    const Float4 colors[2] = { { 0, 0, 0, 0 }, { 1, 0, 0, 0 } };
+    const BufferSlice slice = f.device.Upload(colors, sizeof(colors), Usage::ShaderRead, sizeof(Float4));
+    const PipelinePtr pipeline = f.Fullscreen("PS_Null");
+    f.Begin();
+    f.commands.SetPipeline(pipeline);
+    f.commands.SetBindings(Bindings().Buffer(3, slice).Texture(5, image));
+    f.commands.Draw(3);
+    f.End();
+    Require(Near(f.Read(3, 3), 255, 255, 0, 255), "structured slice and texture are read");
+    f.Begin();
+    f.commands.SetPipeline(pipeline);
+    f.commands.SetBindings(Bindings().Buffer(3, slice));
+    f.commands.Draw(3);
+    f.End();
+    Require(Near(f.Read(3, 3), 255, 0, 0, 255), "a slot missing from the bindings reads zero");
+}
+
+void TestPassBindings(Fixture& f)
+{
+    const PipelinePtr pipeline = f.Fullscreen("PS_Constant");
+    f.Begin();
+    f.commands.SetPipeline(pipeline);
+    f.commands.SetPassBindings(Bindings().Constants(1, f.device.Constants(Float4{ 1, 0, 0, 1 })));
+    f.commands.SetScissor({ 0, 0, 2, k_size }); // no SetBindings: the pass bindings are enough
+    f.commands.Draw(3);
+    f.commands.SetScissor({ 2, 0, 2, k_size });
+    f.commands.SetBindings(Bindings().Constants(1, f.device.Constants(Float4{ 0, 1, 0, 1 })));
+    f.commands.Draw(3);
+    f.commands.SetScissor({ 4, 0, 4, k_size });
+    f.commands.SetBindings({});
+    f.commands.Draw(3);
+    f.End();
+    Require(Near(f.Read(1, 0), 255, 0, 0, 255), "pass bindings reach a draw");
+    Require(Near(f.Read(3, 0), 0, 255, 0, 255), "a draw's own bindings override them");
+    Require(Near(f.Read(5, 0), 255, 0, 0, 255), "and only for that draw");
+    f.Begin();
+    f.commands.SetPipeline(pipeline);
+    f.commands.Draw(3);
+    f.End();
+    Require(Near(f.Read(0, 0), 0, 0, 0, 0), "a new pass starts without the old bindings");
+}
+
+SamplerPtr PointClamp(Fixture& f)
+{
+    SamplerDesc sampler;
+    sampler.filter = sampler.mipFilter = Filter::Point;
+    sampler.addressU = sampler.addressV = AddressMode::Clamp;
+    return f.device.CreateSampler(sampler);
+}
+
+void TestTextureViews(Fixture& f)
+{
+    // One layer, two mips; the view picks mip 1 and decodes it as sRGB.
+    const Pixel zero[4] = {};
+    const Pixel grey[1] = { { 188, 188, 188, 255 } };
+    TextureDesc desc;
+    desc.width = desc.height = 2;
+    desc.mipLevels = 2;
+    desc.format = Format::RGBA8_UNorm;
+    const TexturePtr image = f.device.CreateTexture(desc, { { zero, 8, 16 }, { grey, 4, 4 } });
+    TextureView view = image;
+    view.firstMip = view.mipCount = 1;
+    view.format = Format::RGBA8_UNorm_sRGB;
+    f.Begin();
+    f.commands.SetPipeline(f.Fullscreen("PS_Image"));
+    f.commands.SetBindings(Bindings().Texture(0, view).Sampler(2, PointClamp(f)));
+    f.commands.Draw(3);
+    f.End();
+    Require(Near(f.Read(0, 0), 128, 128, 128, 255, 2), "sRGB view of one mip decodes to linear");
+
+    // Six layers: render into one, then read it as an array slice and as a cube face.
+    desc = {};
+    desc.width = desc.height = 4;
+    desc.layers = 6;
+    desc.mipLevels = 2;
+    desc.cube = true;
+    desc.format = Format::RGBA16_Float;
+    desc.usage = Usage::RenderTarget | Usage::ShaderRead | Usage::CopySource;
+    const TexturePtr cube = f.device.CreateTexture(desc);
+    f.Move(*cube, State::Undefined, State::RenderTarget);
+    const PipelinePtr constant = f.Fullscreen("PS_Constant", {}, Format::RGBA16_Float);
+    for (uint32_t face = 0; face < 6; ++face)
+    {
+        TextureView target = cube;
+        target.firstLayer = face;
+        target.firstMip = 1;
+        RenderPassDesc pass;
+        pass.colors.Add({ target, LoadOp::Discard, {} });
+        f.commands.BeginRenderPass(pass);
+        f.commands.SetPipeline(constant);
+        f.commands.SetBindings(Bindings().Constants(1, f.device.Constants(Float4{ face * 0.1f, 0, 0, 1 })));
+        f.commands.Draw(3);
+        f.commands.EndRenderPass();
+    }
+    f.Move(*cube, State::RenderTarget, State::ShaderRead);
+    TextureView array = cube, face = cube;
+    array.type = ViewType::Texture2DArray;
+    face.type = ViewType::Cube;
+    array.firstMip = face.firstMip = 1;
+    array.layerCount = face.layerCount = k_all;
+    f.Begin();
+    f.commands.SetPipeline(f.Fullscreen("PS_ArrayAndCube"));
+    f.commands.SetBindings(Bindings().Texture(6, array).Texture(7, face).Sampler(2, PointClamp(f)));
+    f.commands.Draw(3);
+    f.End();
+    // Layer 3 of the array; +Z is cube face 4.
+    Require(Near(f.Read(0, 0), 77, 102, 0, 255), "rendered layers read back as an array and as a cube");
+}
+
+void TestDepth(Fixture& f)
+{
+    TextureDesc desc;
+    desc.width = desc.height = k_size;
+    desc.format = Format::D32_Float;
+    desc.usage = Usage::DepthStencil | Usage::ShaderRead | Usage::CopySource;
+    desc.name = "depth";
+    const TexturePtr depth = f.device.CreateTexture(desc);
+    GraphicsPipelineDesc pipeline;
+    pipeline.vertex = Shader("VS_Main");
+    pipeline.raster.cull = Cull::None;
+    pipeline.depth = { true, true, Compare::Greater }; // reversed Z
+    pipeline.depthFormat = Format::D32_Float;
+    const PipelinePtr depthOnly = f.device.CreatePipeline(pipeline);
+    Require(depthOnly != nullptr, "a pipeline without a pixel shader");
+    f.Move(*depth, State::Undefined, State::DepthWrite);
+    RenderPassDesc pass;
+    pass.depth.view = depth;
+    pass.depth.load = LoadOp::Clear;
+    pass.depth.clear = 0.0f;
+    f.commands.BeginRenderPass(pass);
+    f.commands.SetPipeline(depthOnly);
+    f.commands.SetBindings({});
+    f.commands.Draw(3);
+    f.commands.EndRenderPass();
+    f.Move(*depth, State::DepthWrite, State::CopySource);
+    Require(f.ReadTexel<float>(*depth) == 0.25f, "depth-only pass writes depth");
+    f.Move(*depth, State::CopySource, State::DepthRead);
+
+    // The same depth buffer tested, sampled and compared in one pass.
+    SamplerDesc shadow;
+    shadow.comparison = true;
+    shadow.compare = Compare::GreaterEqual;
+    shadow.addressU = shadow.addressV = AddressMode::Border;
+    GraphicsPipelineDesc sampled;
+    sampled.vertex = Shader("VS_Main");
+    sampled.pixel = Shader("PS_Depth");
+    sampled.raster.cull = Cull::None;
+    sampled.depth = { true, false, Compare::Equal };
+    sampled.colorFormats[0] = Format::RGBA8_UNorm;
+    sampled.depthFormat = Format::D32_Float;
+    f.Move(*f.target, State::Undefined, State::RenderTarget);
+    RenderPassDesc both;
+    both.colors.Add({ f.target, LoadOp::Clear, {} });
+    both.depth.view = depth;
+    both.depth.readOnly = true;
+    f.commands.BeginRenderPass(both);
+    f.commands.SetPipeline(f.device.CreatePipeline(sampled));
+    f.commands.SetBindings(Bindings().Texture(0, depth).Sampler(2, PointClamp(f)).Sampler(3, f.device.CreateSampler(shadow)));
+    f.commands.Draw(3);
+    f.End();
+    // Red: the depth; green: 0.5 >= 0.25 passes; blue: outside, the black border passes too.
+    Require(Near(f.Read(4, 4), 64, 255, 255, 255), "read-only depth is tested, sampled and compared together");
+}
+
+void TestTargetsAndStorageTexture(Fixture& f)
+{
+    // Two targets with their own blending, then a compute pass over the first.
+    TextureDesc desc;
+    desc.width = desc.height = 2;
+    desc.format = Format::RGBA16_Float;
+    desc.usage = Usage::RenderTarget | Usage::ShaderRead | Usage::CopySource;
+    const TexturePtr a = f.device.CreateTexture(desc), b = f.device.CreateTexture(desc);
+    desc.format = Format::R32_Float;
+    desc.usage = Usage::Storage | Usage::CopySource;
+    const TexturePtr sum = f.device.CreateTexture(desc);
+    GraphicsPipelineDesc pipeline;
+    pipeline.vertex = Shader("VS_Main");
+    pipeline.pixel = Shader("PS_Two");
+    pipeline.raster.cull = Cull::None;
+    pipeline.blend[1].enable = true;
+    pipeline.blend[1].dstColor = BlendFactor::One;
+    pipeline.colorFormats[0] = pipeline.colorFormats[1] = Format::RGBA16_Float;
+    f.Move(*a, State::Undefined, State::RenderTarget);
+    f.Move(*b, State::Undefined, State::RenderTarget);
+    RenderPassDesc pass;
+    pass.colors.Add({ a, LoadOp::Clear, { 9, 9, 9, 9 } });
+    pass.colors.Add({ b, LoadOp::Clear, { 0.5f, 0, 0, 0 } });
+    f.commands.BeginRenderPass(pass);
+    f.commands.SetPipeline(f.device.CreatePipeline(pipeline));
+    f.commands.SetBindings({});
+    f.commands.Draw(3);
+    f.commands.EndRenderPass();
+    f.Move(*a, State::RenderTarget, State::ShaderRead);
+    f.Move(*b, State::RenderTarget, State::ShaderRead);
+    f.Move(*sum, State::Undefined, State::Storage);
+    f.commands.SetPipeline(f.device.CreatePipeline(ComputePipelineDesc{ Shader("CS_Sum"), "sum" }));
+    f.commands.SetBindings(Bindings().Texture(0, a).Texture(5, b).StorageTexture(2, sum));
+    f.commands.Dispatch(2, 2, 1);
+    f.Move(*sum, State::Storage, State::CopySource);
+    // Target 0 is replaced (1), target 1 adds 2 to its clear colour (2.5).
+    Require(f.ReadTexel<float>(*sum, 1, 1) == 3.5f, "two targets blend separately and compute writes a texture");
+}
+
+void TestComputeAndIndirect(Fixture& f)
+{
+    const uint32_t input[4] = { 1, 2, 3, 4 };
+    const BufferPtr raw = f.device.CreateBuffer({ sizeof(input), 0, Usage::ShaderRead, "input" }, input);
+    const BufferPtr output = f.device.CreateBuffer({ 16, 4, Usage::Storage | Usage::CopySource, "output" });
+    const BufferPtr args = f.device.CreateBuffer({ 20, 0, Usage::Storage | Usage::Indirect, "args" });
+    f.commands.ClearStorageBuffer(*args, 0);
+    f.commands.ClearStorageBuffer(*output, 77);
+    f.Move(*args, State::Storage, State::Storage);
+    f.Move(*output, State::Storage, State::Storage);
+    const PipelinePtr compute = f.device.CreatePipeline(ComputePipelineDesc{ Shader("CS_Main"), "compute" });
+    Require(compute != nullptr, "compute pipeline");
+    f.commands.SetPipeline(compute);
+    f.commands.SetBindings(Bindings()
+                               .Constants(1, f.device.Constants(Float4{ 5, 0, 0, 0 }))
+                               .Buffer(4, { raw.get(), 0, 16 })
+                               .StorageBuffer(0, { output.get(), 0, 16 })
+                               .StorageBuffer(1, { args.get(), 0, 20 }));
+    f.commands.Dispatch(3, 1, 1);
+    const Barrier barriers[] = { { nullptr, output.get(), State::Storage, State::CopySource },
+                                 { nullptr, args.get(), State::Storage, State::Indirect } };
+    f.commands.Barriers(barriers, 2);
+    const ReadbackPtr readback = f.commands.ReadBuffer({ output.get(), 4, 12 });
+    f.device.Submit();
+    uint32_t values[3] = {};
+    std::memcpy(values, readback->Data(true), sizeof(values));
+    Require(values[0] == 9 && values[1] == 11 && values[2] == 77, "compute writes, untouched elements keep the clear");
+
+    // Per-vertex corners and a per-instance colour, drawn with the arguments the shader wrote.
+    const float corners[] = { -1, -1, -1, 1, 1, 1, 1, -1 };
+    const uint16_t indices[] = { 9, 0, 1, 2, 0, 2, 3 }; // the slice skips the first
+    const Float4 tint = { 0, 0, 1, 1 };
+    GraphicsPipelineDesc desc;
+    desc.vertex = Shader("VS_Mesh");
+    desc.pixel = Shader("PS_Tint");
+    desc.attributes = { { "POSITION", 0, Format::RG32_Float, 0, 0 }, { "COLOR", 0, Format::RGBA32_Float, 0, 1 } };
+    desc.streams = { { 8, false }, { sizeof(Float4), true } };
+    desc.colorFormats[0] = Format::RGBA8_UNorm;
+    const PipelinePtr mesh = f.device.CreatePipeline(desc);
+    Require(mesh != nullptr, "mesh pipeline");
+    f.Begin();
+    f.commands.SetPipeline(mesh);
+    f.commands.SetBindings({});
+    f.commands.SetVertexBuffer(0, f.device.Upload(corners, sizeof(corners), Usage::Vertex));
+    f.commands.SetVertexBuffer(1, f.device.Upload(&tint, sizeof(tint), Usage::Vertex));
+    BufferSlice indexSlice = f.device.Upload(indices, sizeof(indices), Usage::Index);
+    indexSlice.offset += 2;
+    indexSlice.size -= 2;
+    f.commands.SetIndexBuffer(indexSlice, Format::R16_UInt);
+    f.commands.DrawIndexedIndirect(*args, 0);
+    f.End();
+    Require(Near(f.Read(0, 0), 0, 0, 255, 255) && Near(f.Read(7, 7), 0, 0, 255, 255), "indirect instanced draw");
+}
+
+void TestBlendAndMips(Fixture& f)
+{
+    BlendState additive;
+    additive.enable = true;
+    additive.srcColor = additive.dstColor = BlendFactor::One;
+    additive.writeMask = 0x3; // red and green
+    const PipelinePtr pipeline = f.Fullscreen("PS_Constant", additive);
+    f.Begin();
+    f.commands.SetPipeline(pipeline);
+    f.commands.SetBindings(Bindings().Constants(1, f.device.Constants(Float4{ 0.25f, 0, 1, 1 })));
+    f.commands.Draw(3);
+    f.commands.Draw(3);
+    f.End();
+    Require(Near(f.Read(2, 2), 128, 0, 0, 0), "blending adds and the write mask holds back blue and alpha");
+
+    TextureDesc desc;
+    desc.width = desc.height = 2;
+    desc.mipLevels = 2;
+    desc.format = Format::RGBA8_UNorm;
+    desc.usage = Usage::RenderTarget | Usage::ShaderRead | Usage::CopySource;
+    const Pixel checker[4] = { { 255, 0, 0, 255 }, { 0, 0, 0, 255 }, { 0, 0, 0, 255 }, { 255, 0, 0, 255 } };
+    const TexturePtr mipped = f.device.CreateTexture(desc, { { checker, 8, 16 } }); // mip 0 only
+    f.commands.GenerateMips(*mipped, State::ShaderRead);
+    f.Move(*mipped, State::ShaderRead, State::CopySource);
+    Require(Near(f.ReadTexel<Pixel>(*mipped, 0, 0, 1), 128, 0, 0, 255), "mips average the level above");
+}
+
+void TestCopies(Fixture& f)
+{
+    const uint32_t values[4] = { 10, 20, 30, 40 };
+    const BufferPtr buffer = f.device.CreateBuffer({ 16, 0, Usage::CopySource | Usage::CopyDest | Usage::Vertex, "copied" }, values);
+    const uint32_t changed = 99;
+    f.Move(*buffer, State::VertexIndex, State::CopyDest);
+    f.commands.CopyBuffer(*buffer, 8, f.device.Upload(&changed, 4, Usage::CopySource));
+    f.Move(*buffer, State::CopyDest, State::CopySource);
+    const ReadbackPtr readback = f.commands.ReadBuffer({ buffer.get(), 0, 16 });
+    f.device.Submit();
+    uint32_t result[4] = {};
+    const void* data = nullptr;
+    for (int i = 0; i < 100000 && !data; ++i)
+        data = readback->Data(); // without waiting
+    Require(data != nullptr, "a readback becomes ready on its own");
+    std::memcpy(result, data, sizeof(result));
+    Require(result[1] == 20 && result[2] == 99 && result[3] == 40, "a copy changes only its range");
+
+    // Structured slices of different strides start at whole elements and at aligned offsets.
+    struct Float3 { float x, y, z; };
+    const Float3 three = {};
+    const Float4 four = {};
+    f.device.Upload(&three, sizeof(three), Usage::ShaderRead, sizeof(three));
+    const BufferSlice slice = f.device.Upload(&three, sizeof(three), Usage::ShaderRead, sizeof(three));
+    f.device.Upload(&four, sizeof(four), Usage::ShaderRead, sizeof(four));
+    Require(slice.offset % sizeof(Float3) == 0 && slice.offset % k_sliceAlignment == 0, "slice alignment");
+}
+
+void TestLifetime(Fixture& f)
+{
+    // The texture goes away while the draw that reads it is still being recorded.
+    const Pixel green[1] = { { 0, 255, 0, 255 } };
+    TextureDesc desc;
+    desc.format = Format::RGBA8_UNorm;
+    f.Begin();
+    {
+        const TexturePtr temporary = f.device.CreateTexture(desc, { { green, 4, 4 } });
+        const PipelinePtr pipeline = f.Fullscreen("PS_Image");
+        f.commands.SetPipeline(pipeline);
+        f.commands.SetBindings(Bindings().Texture(0, temporary).Sampler(2, PointClamp(f)));
+        f.commands.Draw(3);
+    }
+    f.End();
+    Require(Near(f.Read(2, 2), 0, 255, 0, 255), "a draw outlives the resources it used");
+
+    // Pass bindings stay usable after their owners are gone and a draw overrode them.
+    const PipelinePtr image = f.Fullscreen("PS_Image");
+    const Pixel blue[1] = { { 0, 0, 255, 255 } };
+    const TexturePtr other = f.device.CreateTexture(desc, { { blue, 4, 4 } });
+    f.Begin();
+    f.commands.SetPipeline(image);
+    {
+        const TexturePtr temporary = f.device.CreateTexture(desc, { { green, 4, 4 } });
+        f.commands.SetPassBindings(Bindings().Texture(0, temporary).Sampler(2, PointClamp(f)));
+    }
+    f.commands.SetBindings(Bindings().Texture(0, other));
+    f.commands.Draw(3);
+    f.commands.SetBindings({});
+    f.commands.Draw(3);
+    f.End();
+    Require(Near(f.Read(2, 2), 0, 255, 0, 255), "pass bindings outlive the resources they name");
+}
+
+void TestNativeInterop(Fixture& f)
+{
+    Require(f.device.GetApi() == Api::D3D11 && f.device.Native() && f.target->Native(), "native handles");
+    const PipelinePtr pipeline = f.Fullscreen("PS_Constant");
+    const BufferSlice blue = f.device.Constants(Float4{ 0, 0, 1, 1 });
+    f.Begin();
+    f.commands.SetPipeline(pipeline);
+    f.commands.SetBindings(Bindings().Constants(1, blue));
+    Require(f.commands.Native() != nullptr, "native command list");
+    f.commands.InvalidateState(); // as after ImGui draws into the open pass
+    f.commands.SetPipeline(pipeline);
+    f.commands.SetBindings(Bindings().Constants(1, blue));
+    f.commands.Draw(3);
+    f.End();
+    Require(Near(f.Read(3, 3), 0, 0, 255, 255), "the render pass survives outside code");
+}
+
+void TestShaderReload(Fixture& f)
+{
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "fox_rhi_reload.hlsl";
+    const auto write = [&](const char* color) {
+        std::ofstream(file) << "float4 VS_Main(uint id : SV_VertexID) : SV_Position { float2 uv = float2((id << 1) & 2, id & 2);"
+                               " return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); }\n"
+                               "float4 PS_Main() : SV_Target { return " << color << "; }\n";
+        static int seconds = 0; // file systems may not tell two quick writes apart
+        fs::last_write_time(file, fs::file_time_type::clock::now() + std::chrono::seconds(++seconds));
+    };
+    write("float4(1, 0, 0, 1)");
+    GraphicsPipelineDesc desc;
+    desc.vertex = { file.string(), "VS_Main", {} };
+    desc.pixel = { file.string(), "PS_Main", {} };
+    desc.raster.cull = Cull::None;
+    desc.colorFormats[0] = Format::RGBA8_UNorm;
+    const PipelinePtr pipeline = f.device.CreatePipeline(desc);
+    Require(pipeline != nullptr, "pipeline from an absolute path");
+    GraphicsPipelineDesc sibling = desc; // shares both shaders
+    sibling.blend[0].writeMask = 0x7;
+    const PipelinePtr other = f.device.CreatePipeline(sibling);
+    const auto draw = [&](const PipelinePtr& pipeline) {
+        f.Begin();
+        f.commands.SetPipeline(pipeline);
+        f.commands.SetBindings({});
+        f.commands.Draw(3);
+        f.End();
+        return f.Read(0, 0);
+    };
+    Require(Near(draw(pipeline), 255, 0, 0, 255), "before the reload");
+    write("float4(0, 0, 1, 1)");
+    f.device.PollShaderReload(1.0f);
+    Require(Near(draw(pipeline), 0, 0, 255, 255), "an edited shader reloads in place");
+    Require(Near(draw(other), 0, 0, 255, 0), "in every pipeline that uses it");
+    write("not hlsl");
+    f.device.PollShaderReload(1.0f);
+    Require(Near(draw(pipeline), 0, 0, 255, 255), "a broken edit keeps the last good shader");
+    write("float4(0, 1, 0, 1)");
+    f.device.PollShaderReload(1.0f);
+    Require(Near(draw(pipeline), 0, 255, 0, 255), "and the fixed one loads");
+    fs::remove(file);
+}
+
+void TestErrors(Fixture& f)
+{
+    Require(!f.device.CreatePipeline(ComputePipelineDesc{ Shader("CS_DoesNotExist"), "missing" }), "a missing entry point is reported");
+    TextureDesc desc;
+    desc.mipLevels = 2;
+    desc.width = desc.height = 2;
+    desc.format = Format::RGBA8_UNorm;
+    const Pixel one[4] = {};
+    Require(!f.device.CreateTexture(desc, { { one, 8, 16 }, { one, 8, 16 }, { one, 8, 16 } }), "a wrong amount of data is rejected");
+    Require(ToSrgb(Format::BC7_UNorm) == Format::BC7_UNorm_sRGB && ToLinear(Format::BC7_UNorm_sRGB) == Format::BC7_UNorm &&
+                ToSrgb(Format::R32_Float) == Format::R32_Float,
+            "sRGB pairs");
+}
+
+} // namespace
+
+int main()
+{
+    DeviceDesc desc;
+    desc.debug = true;
+    const std::unique_ptr<Device> device = CreateD3D11Device(desc);
+    if (!device)
+    {
+        std::puts("RhiTests skipped: no D3D11 device");
+        return 0;
+    }
+    Fixture fixture(*device);
+    for (int frame = 0; frame < 6; ++frame) // later frames reuse the upload pages and collect timings
+    {
+        Require(device->BeginFrame(), "a device without a window always has a frame");
+        fixture.commands.BeginScope("draws");
+        TestConstantsAndRing(fixture);
+        TestPassBindings(fixture);
+        TestNullSlots(fixture);
+        TestTextureViews(fixture);
+        TestDepth(fixture);
+        TestTargetsAndStorageTexture(fixture);
+        fixture.commands.BeginScope("compute");
+        TestComputeAndIndirect(fixture);
+        fixture.commands.EndScope();
+        TestBlendAndMips(fixture);
+        TestCopies(fixture);
+        TestLifetime(fixture);
+        TestNativeInterop(fixture);
+        fixture.commands.EndScope();
+        device->EndFrame();
+        device->WaitIdle();
+    }
+    const auto& timings = device->GpuTimings();
+    Require(timings.size() == 2 && timings[0].name == "draws" && timings[1].name == "compute", "scopes are named in order");
+    Require(timings[1].ms > 0.0f && timings[0].ms > timings[1].ms && device->GpuFrameMs() >= timings[0].ms * 0.99f,
+            "nested scopes are timed");
+    Require(!device->AdapterName().empty() && !device->BackBuffer(), "adapter name; no back buffer without a window");
+    TestShaderReload(fixture);
+    TestErrors(fixture);
+    device->WaitIdle();
+    const int messages = device->ValidationMessages();
+    if (messages < 0)
+        std::puts("RhiTests: no validation layer");
+    Require(messages <= 0, "the validation layer has no complaints");
+
+    // The backend itself must notice a missing barrier, which D3D11 would let pass.
+    fixture.commands.ReadTexture(*device->CreateTexture(fixture.target->Desc()));
+    Require(device->ValidationMessages() == 1, "a use in the wrong state is reported");
+    std::puts("(the message above is expected)");
+    TestErrors(fixture);
+    device->WaitIdle();
+    std::puts("RhiTests passed");
+    return 0;
+}

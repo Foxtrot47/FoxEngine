@@ -139,6 +139,12 @@ if(BUILD_TESTING AND WIN32)
     fox_compile_options(VehicleSoundTests)
     add_test(NAME VehicleSoundTests COMMAND VehicleSoundTests)
 
+    add_executable(RhiTests Tests/RhiTests.cpp)
+    target_link_libraries(RhiTests PRIVATE FoxEngine)
+    fox_compile_options(RhiTests)
+    add_test(NAME RhiTests COMMAND RhiTests)
+    set_tests_properties(RhiTests PROPERTIES SKIP_REGULAR_EXPRESSION "RhiTests skipped")
+
     add_executable(MirrorTests Tests/MirrorTests.cpp)
     target_link_libraries(MirrorTests PRIVATE FoxEngine)
     fox_compile_options(MirrorTests)
