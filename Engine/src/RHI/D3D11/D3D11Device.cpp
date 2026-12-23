@@ -1346,7 +1346,7 @@ public:
 
     bool BeginFrame() override
     {
-        if (m_window && ((SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED) || !m_backBuffer))
+        if (m_window && !m_backBuffer) // a failed resize; a minimized D3D11 window can still be drawn to
             return false;
         for (auto& [key, ring] : m_rings)
         {

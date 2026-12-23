@@ -103,11 +103,6 @@ void Window::ToggleFullscreen()
         SE_LOG_WARN("Could not change fullscreen mode: %s", SDL_GetError());
 }
 
-void* Window::GetNativeHandle() const
-{
-    return SDL_GetPointerProperty(SDL_GetWindowProperties(m_window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
-}
-
 bool Window::HasFocus() const
 {
     return m_window && SDL_GetKeyboardFocus() == m_window;

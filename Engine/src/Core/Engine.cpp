@@ -1,5 +1,7 @@
 #include "Engine/Core/Engine.h"
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <SDL3/SDL_events.h>
 
 namespace SE {
@@ -15,9 +17,7 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
         return false;
     }
 
-    if (!m_renderer.Initialize(static_cast<HWND>(m_window.GetNativeHandle()),
-                                m_window.GetWidth(),
-                                m_window.GetHeight()))
+    if (!m_renderer.Initialize(m_window.GetSDL(), m_window.GetWidth(), m_window.GetHeight()))
     {
         SE_LOG_FATAL("Failed to initialise renderer");
         return false;
@@ -69,7 +69,11 @@ void Engine::Run()
         m_clock.Tick();
         m_shaders.PollHotReload(m_clock.GetDeltaTime());
 
-        m_renderer.BeginFrame(0.1f, 0.15f, 0.25f);
+        if (!m_renderer.BeginFrame(0.1f, 0.15f, 0.25f))
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
         m_imgui.BeginFrame(m_window.GetWidth(), m_window.GetHeight());
         OnUpdate();
         if (m_window.IsQuitRequested()) break;

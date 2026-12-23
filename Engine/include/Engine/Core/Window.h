@@ -50,8 +50,6 @@ public:
     void ToggleFullscreen();
 
     SDL_Window* GetSDL()          const { return m_window; }
-    // HWND, for the D3D11 swap chain.
-    void*       GetNativeHandle() const;
     uint32_t    GetWidth()        const { return m_width; }
     uint32_t    GetHeight()       const { return m_height; }
     bool        IsOpen()          const { return m_window != nullptr; }
