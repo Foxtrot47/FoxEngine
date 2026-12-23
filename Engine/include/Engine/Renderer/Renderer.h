@@ -17,7 +17,7 @@ public:
     // ToneMap dithers at one k_displayMaxCode step. 8 bits on purpose: windowed SDR
     // desktop composition is 8-bit, so a 10-bit chain dithered at 1/1023 bands again
     // when DWM truncates it, while 8 bits dithered at 1/255 is band-free everywhere.
-    static constexpr DXGI_FORMAT k_displayFormat  = DXGI_FORMAT_R8G8B8A8_UNORM;
+    static constexpr Rhi::Format k_displayFormat  = Rhi::Format::RGBA8_UNorm;
     static constexpr float       k_displayMaxCode = 255.0f;
 
     bool Initialize(SDL_Window* window, uint32_t width, uint32_t height);
@@ -42,7 +42,7 @@ public:
     ID3D11Device*        GetDevice()  const { return static_cast<ID3D11Device*>(m_rhi->Native()); }
     ID3D11DeviceContext* GetContext() const { return static_cast<ID3D11DeviceContext*>(m_rhi->Commands().Native()); }
     // Swap-chain back buffer (k_displayFormat); valid only before Present.
-    ID3D11Texture2D*     GetBackBuffer() const { return static_cast<ID3D11Texture2D*>(m_rhi->BackBuffer()->Native()); }
+    ID3D11Texture2D*     GetBackBuffer() const { return m_rhi->BackBuffer() ? static_cast<ID3D11Texture2D*>(m_rhi->BackBuffer()->Native()) : nullptr; }
     RenderStateCache&    GetStateCache()    { return m_stateCache; }
 
 private:

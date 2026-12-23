@@ -17,10 +17,9 @@ std::filesystem::file_time_type SourceWriteTime(const std::string& path)
 
 } // namespace
 
-void AssetManager::Init(Rhi::Device& device, ID3D11DeviceContext* ctx)
+void AssetManager::Init(Rhi::Device& device)
 {
     m_device  = &device;
-    m_context = ctx;
     SE_LOG_INFO("AssetManager initialised");
 }
 
@@ -102,7 +101,7 @@ AssetHandle<Texture2D> AssetManager::GetDefaultWhite()
     if (auto h = m_defaultWhite.lock()) return h;
     auto tex = std::make_shared<Texture2D>();
     uint8_t px[4] = { 255, 255, 255, 255 };
-    tex->CreateFromMemory(*m_device, m_context, px, 1, 1);
+    tex->CreateFromMemory(*m_device, px, 1, 1);
     m_defaultWhite = tex;
     return tex;
 }
@@ -112,7 +111,7 @@ AssetHandle<Texture2D> AssetManager::GetDefaultBlack()
     if (auto h = m_defaultBlack.lock()) return h;
     auto tex = std::make_shared<Texture2D>();
     uint8_t px[4] = { 0, 0, 0, 255 };
-    tex->CreateFromMemory(*m_device, m_context, px, 1, 1);
+    tex->CreateFromMemory(*m_device, px, 1, 1);
     m_defaultBlack = tex;
     return tex;
 }
@@ -122,7 +121,7 @@ AssetHandle<Texture2D> AssetManager::GetDefaultNormal()
     if (auto h = m_defaultNormal.lock()) return h;
     auto tex = std::make_shared<Texture2D>();
     uint8_t px[4] = { 128, 128, 255, 255 };
-    tex->CreateFromMemory(*m_device, m_context, px, 1, 1);
+    tex->CreateFromMemory(*m_device, px, 1, 1);
     m_defaultNormal = tex;
     return tex;
 }

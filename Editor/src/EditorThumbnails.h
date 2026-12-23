@@ -30,7 +30,7 @@ public:
     // Returns the thumbnail SRV, or nullptr while it loads or when decoding
     // failed. The first call for a path queues it on the worker thread.
     ID3D11ShaderResourceView* Get(const std::string& path);
-    void Update(SE::Rhi::Device& device, ID3D11DeviceContext* ctx);
+    void Update(SE::Rhi::Device& device);
 
 private:
     struct CpuThumb

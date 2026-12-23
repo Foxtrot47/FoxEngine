@@ -26,7 +26,7 @@ struct AssetCacheSnapshot
 class AssetManager
 {
 public:
-    void Init(Rhi::Device& device, ID3D11DeviceContext* ctx);
+    void Init(Rhi::Device& device);
 
     AssetHandle<Mesh>      FindMesh  (const std::string&  path);
     AssetHandle<Texture2D> FindTexture(const std::string& path);
@@ -47,7 +47,6 @@ public:
 
 private:
     Rhi::Device*         m_device  = nullptr;
-    ID3D11DeviceContext* m_context = nullptr;
     std::unordered_map<std::string, AssetHandle<Mesh>> m_meshes;
     std::unordered_map<std::string, std::filesystem::file_time_type> m_meshWriteTimes;
     std::unordered_map<std::string, AssetHandle<Texture2D>> m_textures;

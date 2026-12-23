@@ -106,10 +106,10 @@ bool GTAO::CreateTargets(Rhi::Device& device, uint32_t width, uint32_t height)
     }
 
     // Float: the raw estimate is linear and may exceed 1 until it has been accumulated.
-    return m_aoA.Init(device, width, height, DXGI_FORMAT_R16_FLOAT) &&
-           m_aoB.Init(device, width, height, DXGI_FORMAT_R16_FLOAT) &&
-           m_history[0].Init(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT) &&
-           m_history[1].Init(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    return m_aoA.Init(device, width, height, Rhi::Format::R16_Float) &&
+           m_aoB.Init(device, width, height, Rhi::Format::R16_Float) &&
+           m_history[0].Init(device, width, height, Rhi::Format::RGBA16_Float) &&
+           m_history[1].Init(device, width, height, Rhi::Format::RGBA16_Float);
 }
 
 void GTAO::ReleaseTargets()

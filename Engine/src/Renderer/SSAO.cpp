@@ -86,9 +86,9 @@ bool SSAO::Init(Rhi::Device& device, ShaderLibrary& shaders,
     m_height = height;
 
     // Single-channel AO render targets (R8_UNORM is sufficient)
-    if (!m_aoRT.Init(device, width, height, DXGI_FORMAT_R8_UNORM))
+    if (!m_aoRT.Init(device, width, height, Rhi::Format::R8_UNorm))
         return false;
-    if (!m_blurRT.Init(device, width, height, DXGI_FORMAT_R8_UNORM))
+    if (!m_blurRT.Init(device, width, height, Rhi::Format::R8_UNorm))
         return false;
 
     m_ssaoPerm = shaders.Get("Engine/Shaders/SSAO.hlsl");
@@ -147,8 +147,8 @@ void SSAO::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
     m_height = height;
     m_aoRT.Shutdown();
     m_blurRT.Shutdown();
-    m_aoRT.Init(device, width, height, DXGI_FORMAT_R8_UNORM);
-    m_blurRT.Init(device, width, height, DXGI_FORMAT_R8_UNORM);
+    m_aoRT.Init(device, width, height, Rhi::Format::R8_UNorm);
+    m_blurRT.Init(device, width, height, Rhi::Format::R8_UNorm);
 }
 
 void SSAO::Shutdown()

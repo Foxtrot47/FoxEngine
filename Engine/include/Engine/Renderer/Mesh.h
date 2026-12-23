@@ -53,7 +53,7 @@ struct SplitMeshVB
 
     bool Create(Rhi::Device& device, const MeshVertex* verts, size_t count);
     bool CreateDynamic(Rhi::Device& device, size_t maxVertices);
-    void Update(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
+    void Update(Rhi::Device& device, const MeshVertexPos* positions,
                 const MeshVertexAttrs* attrs, size_t count);
     void Bind(ID3D11DeviceContext* ctx) const;
     void BindPositionOnly(ID3D11DeviceContext* ctx) const;
@@ -194,7 +194,7 @@ public:
     static std::string SourceDirectory(const std::string& path);
     bool Upload(Rhi::Device& device, MeshSourceData&& source);
     bool CreateDynamicQuadMesh(Rhi::Device& device, uint32_t maxQuads, const SubMeshInfo& info);
-    void UpdateDynamicSubMesh(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
+    void UpdateDynamicSubMesh(Rhi::Device& device, const MeshVertexPos* positions,
                               const MeshVertexAttrs* attrs, uint32_t vertexCount,
                               uint32_t activeIndexCount, const AABB& bounds);
     void Draw(ID3D11DeviceContext* ctx) const;

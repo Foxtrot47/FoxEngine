@@ -11,6 +11,7 @@
 #include "Engine/Assets/ImageFile.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/Renderer.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Scene/SceneRuntime.h"
 
 using json = nlohmann::json;
@@ -258,7 +259,7 @@ bool CaptureSession::WriteShot(SE::Renderer& renderer, SE::SceneRuntime& scene)
     const bool written =
         Check(SE::SavePng((m_output / (name + ".png")).string(), image.pixels, m_width, m_height, image.rowPitch)
                   ? S_OK : E_FAIL, "writing the PNG", error) &&
-        Check(CaptureTexture(renderer.GetDevice(), renderer.GetContext(), scene.GetSceneColor().GetTexture(), hdr),
+        Check(CaptureTexture(renderer.GetDevice(), renderer.GetContext(), SE::D3D11(scene.GetSceneColor().GetTexture()), hdr),
               "reading the HDR image", error) &&
         Check(SaveToDDSFile(*hdr.GetImage(0, 0, 0), DDS_FLAGS_NONE,
                             (m_output / (name + ".dds")).c_str()), "writing the DDS", error);

@@ -273,7 +273,7 @@ When a pass needs to both read and write the same RT (e.g. GTAO apply), use a mu
 
 ### GPU Particle System
 - **Compute shaders** for emit/update/reset — fully GPU-driven, no CPU readback
-- **Structured buffers**: particle pool (80 bytes), instance output (64 bytes, includes velocity), dead list, counters
+- **Structured buffers**: particle pool (80 bytes), instance output (56 bytes, includes velocity), dead list, counters
 - **Indirect draw** — GPU writes draw args, CPU never reads alive count
 - **Flipbook atlas** — configurable columns/rows/frameCount/speed for animated sprites
 - **Two shader modes**: 0 = textured billboard (flipbook), 1 = ember glow (procedural)

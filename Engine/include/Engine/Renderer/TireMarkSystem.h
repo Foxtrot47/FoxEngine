@@ -41,7 +41,7 @@ public:
     void UpdateWheel(TrailState& trail, const WheelTelemetry& wt, float tireWidth);
 
     // Uploads any newly appended ribbon quads to the GPU vertex buffers.
-    void Flush(ID3D11DeviceContext* ctx);
+    void Flush(Rhi::Device& device);
 
     // Submits the active skidmark ribbon mesh to the forward pipeline's mesh decal pass.
     void Submit(ForwardPipeline& pipeline) const;

@@ -432,17 +432,17 @@ bool SplitMeshVB::Create(Rhi::Device& device, const MeshVertex* verts, size_t co
 
 bool SplitMeshVB::CreateDynamic(Rhi::Device& device, size_t maxVertices)
 {
-    return pos.CreateDynamic(device, static_cast<uint32_t>(maxVertices * sizeof(MeshVertexPos)),
+    return pos.Create(device, nullptr, static_cast<uint32_t>(maxVertices * sizeof(MeshVertexPos)),
                              sizeof(MeshVertexPos)) &&
-           attr.CreateDynamic(device, static_cast<uint32_t>(maxVertices * sizeof(MeshVertexAttrs)),
+           attr.Create(device, nullptr, static_cast<uint32_t>(maxVertices * sizeof(MeshVertexAttrs)),
                               sizeof(MeshVertexAttrs));
 }
 
-void SplitMeshVB::Update(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
+void SplitMeshVB::Update(Rhi::Device& device, const MeshVertexPos* positions,
                          const MeshVertexAttrs* attrs, size_t count)
 {
-    pos.Update(ctx, positions, static_cast<uint32_t>(count * sizeof(MeshVertexPos)));
-    attr.Update(ctx, attrs, static_cast<uint32_t>(count * sizeof(MeshVertexAttrs)));
+    pos.Update(device, positions, static_cast<uint32_t>(count * sizeof(MeshVertexPos)));
+    attr.Update(device, attrs, static_cast<uint32_t>(count * sizeof(MeshVertexAttrs)));
 }
 
 void SplitMeshVB::Bind(ID3D11DeviceContext* ctx) const
@@ -507,7 +507,7 @@ bool Mesh::CreateDynamicQuadMesh(Rhi::Device& device, uint32_t maxQuads, const S
     return true;
 }
 
-void Mesh::UpdateDynamicSubMesh(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
+void Mesh::UpdateDynamicSubMesh(Rhi::Device& device, const MeshVertexPos* positions,
                                 const MeshVertexAttrs* attrs, uint32_t vertexCount,
                                 uint32_t activeIndexCount, const AABB& bounds)
 {
@@ -515,7 +515,7 @@ void Mesh::UpdateDynamicSubMesh(ID3D11DeviceContext* ctx, const MeshVertexPos* p
         return;
     SubMesh& sm = m_subMeshes[0];
     if (vertexCount > 0)
-        sm.vb.Update(ctx, positions, attrs, vertexCount);
+        sm.vb.Update(device, positions, attrs, vertexCount);
     sm.drawIndexCount = (std::min)(activeIndexCount, sm.ib.GetCount());
     sm.bounds = bounds;
     m_bounds = bounds;

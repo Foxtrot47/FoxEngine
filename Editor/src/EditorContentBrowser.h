@@ -37,7 +37,7 @@ public:
     // mode) blocks adding meshes to the scene. Tiles are drag sources of
     // k_assetPayload.
     void Draw(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-              SE::AssetManager& assets, SE::Rhi::Device& device, ID3D11DeviceContext* ctx,
+              SE::AssetManager& assets, SE::Rhi::Device& device,
               const DirectX::XMFLOAT3& spawnPos, bool readOnly);
 
     // Viewport drop of a dragged asset tile at a world position: meshes are

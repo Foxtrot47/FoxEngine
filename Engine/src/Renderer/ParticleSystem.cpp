@@ -92,11 +92,11 @@ bool ParticleSystem::Init(Rhi::Device& device, ShaderLibrary& shaders, int maxPa
     // Instance buffer for rendering — StructuredBuffer read by VS via SRV
     {
         D3D11_BUFFER_DESC bd = {};
-        bd.ByteWidth = maxParticles * 64;
+        bd.ByteWidth = maxParticles * 56;
         bd.Usage = D3D11_USAGE_DEFAULT;
         bd.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
         bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        bd.StructureByteStride = 64;
+        bd.StructureByteStride = 56; // InstanceData in Particle.hlsl
         if (FAILED(D3D11(device)->CreateBuffer(&bd, nullptr, &m_instanceBuffer))) return false;
 
         D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};

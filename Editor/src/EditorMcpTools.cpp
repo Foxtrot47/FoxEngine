@@ -15,6 +15,7 @@
 #include "Engine/Input/InputManager.h"
 #include "Engine/Input/KeyNames.h"
 #include "Engine/Renderer/Renderer.h"
+#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Renderer/RenderTarget.h"
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Scene/SceneLoader.h"
@@ -308,6 +309,8 @@ bool CaptureTexturePng(ID3D11Device* device, ID3D11DeviceContext* context,
         error = HrText("CaptureTexture", hr);
         return false;
     }
+    if (captured.GetMetadata().format == DXGI_FORMAT_R8G8B8A8_TYPELESS)
+        captured.OverrideFormat(DXGI_FORMAT_R8G8B8A8_UNORM);
     const Image* image = captured.GetImage(0, 0, 0);
     ScratchImage converted;
     if (image->format != DXGI_FORMAT_R8G8B8A8_UNORM)
@@ -747,7 +750,7 @@ void McpTools::ServeCaptures(bool viewportPhase)
             continue;
         }
         SE::Renderer& renderer = *m_access.renderer;
-        ID3D11Texture2D* texture = viewportPhase ? m_access.viewportRT->GetTexture()
+        ID3D11Texture2D* texture = viewportPhase ? SE::D3D11(m_access.viewportRT->GetTexture())
                                                  : renderer.GetBackBuffer();
         RECT crop = {};
         const bool cropped = capture.target == "viewport_ui";

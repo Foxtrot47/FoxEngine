@@ -775,13 +775,12 @@ private:
                 FocusSelection();
         }
         if (m_panels.details)
-            Editor::DrawDetailsPanel(m_scene, m_selection, m_undo, GetAssets(),
+            Editor::DrawDetailsPanel(m_scene, m_selection, m_undo, m_propertyUndo, GetAssets(),
                                      GetRenderer().GetRhi(), GetShaders(),
                                      m_scriptCatalog, playing);
         if (m_panels.contentBrowser)
             m_contentBrowser.Draw(m_scene, m_selection, m_undo, GetAssets(),
-                                  GetRenderer().GetRhi(), GetRenderer().GetContext(),
-                                  SpawnPosition(), playing);
+                                  GetRenderer().GetRhi(), SpawnPosition(), playing);
         if (m_panels.console)
         {
             // A layout saved before the Console existed has no entry for it: dock
@@ -1822,6 +1821,7 @@ private:
     // Declared first so it is destroyed last: everything else may still log.
     Editor::Console       m_console;
     SE::SceneRuntime      m_scene;
+    Editor::PropertyUndoTracker m_propertyUndo;
     // The play session references m_scene, so it is declared (and destroyed) after it.
     SE::ScriptSystem      m_scripts;
     Editor::ScriptCatalog m_scriptCatalog;
@@ -2011,7 +2011,10 @@ int main(int argc, char** argv)
     for (const std::string& warning : options.warnings)
         SE_LOG_WARN("%s", warning.c_str());
     if (!app.Setup(scenePath, options.mcp ? options.mcpPort : uint16_t(0), loaded.project.graphics))
+    {
+        app.Shutdown();
         return 1;
+    }
     app.Run();
     app.Shutdown();
     return 0;

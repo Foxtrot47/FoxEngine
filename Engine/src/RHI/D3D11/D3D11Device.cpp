@@ -113,6 +113,7 @@ class D3D11Buffer final : public Buffer
 {
 public:
     explicit D3D11Buffer(const BufferDesc& desc) : Buffer(desc) {}
+    void* Native() const override { return buffer.Get(); }
 
     ComPtr<ID3D11Buffer> buffer;
     std::optional<State> state; // as declared by barriers; none for upload pages, which need no barriers
@@ -969,6 +970,13 @@ public:
         m_context->PSSetSamplers(0, k_maxSamplerSlots, none.samplers);
         m_context->CSSetSamplers(0, k_maxSamplerSlots, none.samplers);
         m_context->CSSetUnorderedAccessViews(0, k_maxStorageSlots, none.storage, nullptr);
+        m_context->VSSetShader(nullptr, nullptr, 0);
+        m_context->PSSetShader(nullptr, nullptr, 0);
+        m_context->CSSetShader(nullptr, nullptr, 0);
+        m_context->IASetInputLayout(nullptr);
+        m_context->RSSetState(nullptr); // the default has no scissor test, unlike our pipelines
+        m_context->OMSetDepthStencilState(nullptr, 0);
+        m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
         Forget();
     }
 
@@ -1154,6 +1162,10 @@ public:
 
     ~D3D11Device() override
     {
+        m_rings.clear();
+        m_backBuffer.reset();
+        if (Counted::Live() > 0)
+            SE_LOG_ERROR("RHI: %d resource(s) outlive the device", Counted::Live());
         if (m_context)
             m_context->ClearState();
     }

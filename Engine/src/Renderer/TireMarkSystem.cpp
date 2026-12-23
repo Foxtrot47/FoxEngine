@@ -206,14 +206,14 @@ void TireMarkSystem::AppendQuad(const XMFLOAT3& p0L, const XMFLOAT3& p0R,
     m_dirty = true;
 }
 
-void TireMarkSystem::Flush(ID3D11DeviceContext* ctx)
+void TireMarkSystem::Flush(Rhi::Device& device)
 {
     if (!m_ready || !m_dirty)
         return;
     m_dirty = false;
     if (m_count == 0)
     {
-        m_mesh.UpdateDynamicSubMesh(ctx, nullptr, nullptr, 0, 0, AABB{});
+        m_mesh.UpdateDynamicSubMesh(device, nullptr, nullptr, 0, 0, AABB{});
         return;
     }
     const uint32_t vertCount = m_count * 4;
@@ -230,7 +230,7 @@ void TireMarkSystem::Flush(ID3D11DeviceContext* ctx)
         bounds.max.y = (std::max)(bounds.max.y, p.y);
         bounds.max.z = (std::max)(bounds.max.z, p.z);
     }
-    m_mesh.UpdateDynamicSubMesh(ctx, m_positions.data(), m_attrs.data(),
+    m_mesh.UpdateDynamicSubMesh(device, m_positions.data(), m_attrs.data(),
                                 vertCount, m_count * 6, bounds);
 }
 

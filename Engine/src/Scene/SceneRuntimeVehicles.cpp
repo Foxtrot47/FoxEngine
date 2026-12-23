@@ -514,8 +514,8 @@ void SceneRuntime::PumpVehicleSpawn()
             std::lround(width * mirror.desc.size.y / mirror.desc.size.x)));
         // Mipmapped: the image is usually larger than the mirror on screen, and plain
         // bilinear sampling of a minified image makes its edges crawl as the car moves.
-        if (!mirror.image.Init(m_renderer->GetRhi(), width, height, DXGI_FORMAT_R16G16B16A16_FLOAT,
-                               /*withDepth=*/true, /*depthReadable=*/false, /*generateMips=*/true))
+        if (!mirror.image.Init(m_renderer->GetRhi(), width, height, Rhi::Format::RGBA16_Float,
+                               /*withDepth=*/true, /*generateMips=*/true))
             SE_LOG_WARN("Vehicle %s: mirror '%s' has no image target; it stays a plain surface",
                         pending.desc.name.c_str(), mirror.desc.name.c_str());
     }
@@ -665,7 +665,7 @@ void SceneRuntime::UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt)
     }
 }
 
-void SceneRuntime::UpdateVehicleTireMarks(ID3D11DeviceContext* ctx)
+void SceneRuntime::UpdateVehicleTireMarks()
 {
     for (const auto& instance : vehicles)
     {
@@ -674,7 +674,7 @@ void SceneRuntime::UpdateVehicleTireMarks(ID3D11DeviceContext* ctx)
         for (int w = 0; w < VehicleDesc::WheelCount; ++w)
             tireMarks.UpdateWheel(instance->tireMarkTrails[w], tm.wheels[w], desc.wheels[w].radius * 0.95f);
     }
-    tireMarks.Flush(ctx);
+    tireMarks.Flush(m_renderer->GetRhi());
 }
 
 void SceneRuntime::UpdateAudio(float frameDt)

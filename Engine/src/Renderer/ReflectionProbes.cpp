@@ -59,8 +59,8 @@ bool ReflectionProbes::Init(Rhi::Device& device, ShaderLibrary& shaders)
         FAILED(D3D11(device)->CreateDepthStencilView(m_depthTex.Get(), nullptr, &m_dsv)))
         return false;
 
-    if (!m_equirectRT.Init(device, k_width, k_height, DXGI_FORMAT_R16G16B16A16_FLOAT,
-                           /*withDepth=*/false, /*depthReadable=*/false, /*generateMips=*/true))
+    if (!m_equirectRT.Init(device, k_width, k_height, Rhi::Format::RGBA16_Float,
+                           /*withDepth=*/false, /*generateMips=*/true))
         return false;
 
     // Prefiltered probe array: one slice per probe, RTV per slice and mip.

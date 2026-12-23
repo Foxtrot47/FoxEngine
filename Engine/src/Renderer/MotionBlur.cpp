@@ -136,7 +136,7 @@ void MotionBlur::Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneHDR,
     ID3D11RenderTargetView* nullRTV = nullptr;
     ctx->OMSetRenderTargets(1, &nullRTV, nullptr);
 
-    ctx->CopyResource(sceneHDR.GetTexture(), m_blurRT.GetTexture());
+    ctx->CopyResource(D3D11(sceneHDR.GetTexture()), D3D11(m_blurRT.GetTexture()));
 }
 
 void MotionBlur::initRTs(Rhi::Device& device, uint32_t w, uint32_t h)
@@ -146,9 +146,9 @@ void MotionBlur::initRTs(Rhi::Device& device, uint32_t w, uint32_t h)
     const uint32_t tileW = (std::max)(1u, (safeW + k_tileSize - 1u) / k_tileSize);
     const uint32_t tileH = (std::max)(1u, (safeH + k_tileSize - 1u) / k_tileSize);
 
-    m_tileMaxRT.Init(device, tileW, tileH, DXGI_FORMAT_R16G16_FLOAT);
-    m_neighborMaxRT.Init(device, tileW, tileH, DXGI_FORMAT_R16G16_FLOAT);
-    m_blurRT.Init(device, safeW, safeH, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    m_tileMaxRT.Init(device, tileW, tileH, Rhi::Format::RG16_Float);
+    m_neighborMaxRT.Init(device, tileW, tileH, Rhi::Format::RG16_Float);
+    m_blurRT.Init(device, safeW, safeH, Rhi::Format::RGBA16_Float);
 }
 
 void MotionBlur::shutdownRTs()

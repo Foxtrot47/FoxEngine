@@ -824,7 +824,7 @@ private:
     // Brake state and lamp visibility of every vehicle for this frame.
     void UpdateVehicleLamps();
     void UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt);
-    void UpdateVehicleTireMarks(ID3D11DeviceContext* ctx);
+    void UpdateVehicleTireMarks();
 
     // Body + wheel meshes import on MeshAddOperation workers while the vehicle
     // id is already handed to scripts.

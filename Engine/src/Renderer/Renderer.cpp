@@ -27,7 +27,6 @@ void Renderer::Resize(uint32_t width, uint32_t height)
 
     m_rtv.Reset(); // the swap chain cannot resize while anything holds its buffers
     m_rhi->Resize(width, height);
-    BindBackBuffer(GetContext());
     SE_LOG_INFO("Renderer resized — %ux%u", width, height);
 }
 
@@ -56,6 +55,8 @@ bool Renderer::BeginFrame(float r, float g, float b, float a)
 
 void Renderer::BindBackBuffer(ID3D11DeviceContext* ctx)
 {
+    if (!m_rhi->BackBuffer())
+        return;
     if (!m_rtv)
         SE_HR(GetDevice()->CreateRenderTargetView(GetBackBuffer(), nullptr, &m_rtv));
     ID3D11RenderTargetView* rtv = m_rtv.Get();
@@ -74,6 +75,9 @@ void Renderer::Present()
     const Rhi::Barrier toPresent = { m_rhi->BackBuffer(), nullptr, Rhi::State::RenderTarget, Rhi::State::Present };
     m_rhi->Commands().Barriers(&toPresent, 1);
     m_rhi->EndFrame();
+#ifdef SE_DEBUG
+    m_rhi->ValidationMessages(); // logs what the debug layer and the state checks found
+#endif
 }
 
 } // namespace SE

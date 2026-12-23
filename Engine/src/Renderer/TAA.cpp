@@ -38,8 +38,8 @@ void TAA::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
     m_resolveRT.Shutdown();
     m_historyRT.Shutdown();
-    m_resolveRT.Init(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT);
-    m_historyRT.Init(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    m_resolveRT.Init(device, width, height, Rhi::Format::RGBA16_Float);
+    m_historyRT.Init(device, width, height, Rhi::Format::RGBA16_Float);
     m_historyValid = false;
 }
 
@@ -95,10 +95,10 @@ void TAA::Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneRT,
     ctx->OMSetRenderTargets(1, &nullRTV, nullptr);
 
     // Resolved frame becomes both the new history and the scene image.
-    ctx->CopySubresourceRegion(m_historyRT.GetTexture(), 0, 0, 0, 0,
-                               m_resolveRT.GetTexture(), 0, nullptr);
-    ctx->CopySubresourceRegion(sceneRT.GetTexture(), 0, 0, 0, 0,
-                               m_resolveRT.GetTexture(), 0, nullptr);
+    ctx->CopySubresourceRegion(D3D11(m_historyRT.GetTexture()), 0, 0, 0, 0,
+                               D3D11(m_resolveRT.GetTexture()), 0, nullptr);
+    ctx->CopySubresourceRegion(D3D11(sceneRT.GetTexture()), 0, 0, 0, 0,
+                               D3D11(m_resolveRT.GetTexture()), 0, nullptr);
     m_historyValid = true;
 }
 

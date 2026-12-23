@@ -17,10 +17,10 @@ bool ProceduralSky::Init(Rhi::Device& device, ShaderLibrary& shaders)
     }
     if (!m_cb.Create(device) || !m_quad.Init(device, shaders))
         return false;
-    if (!m_target.Init(device, k_width, k_height, DXGI_FORMAT_R16G16B16A16_FLOAT,
-                       /*withDepth=*/false, /*depthReadable=*/false, /*generateMips=*/true))
+    if (!m_target.Init(device, k_width, k_height, Rhi::Format::RGBA16_Float,
+                       /*withDepth=*/false, /*generateMips=*/true))
         return false;
-    if (!m_msLut.Init(device, k_msLutSize, k_msLutSize, DXGI_FORMAT_R32G32B32A32_FLOAT))
+    if (!m_msLut.Init(device, k_msLutSize, k_msLutSize, Rhi::Format::RGBA32_Float))
         return false;
     m_msLutTurbidity = -1.0f;
 

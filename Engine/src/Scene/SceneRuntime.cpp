@@ -213,12 +213,12 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!shadowMap.Init(device, shaders, 2048)) return false;
 
     // Forward HDR render target with readable depth for screen-space effects.
-    if (!m_forwardHDR_RT.Init(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT,
-            /*withDepth=*/true, /*depthReadable=*/true))
+    if (!m_forwardHDR_RT.Init(device, width, height, Rhi::Format::RGBA16_Float,
+            /*withDepth=*/true))
         return false;
 
     // Normal + roughness MRT target (view-space normal xyz + roughness w)
-    if (!m_normalRT.Init(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT))
+    if (!m_normalRT.Init(device, width, height, Rhi::Format::RGBA16_Float))
         return false;
 
     if (!toneMap.Init(device, shaders)) return false;
@@ -239,7 +239,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!fxaa.Init(device, shaders)) return false;
 
     // Velocity buffer (UV-space motion vectors) + TAA
-    if (!m_velocityRT.Init(device, width, height, DXGI_FORMAT_R16G16_FLOAT))
+    if (!m_velocityRT.Init(device, width, height, Rhi::Format::RG16_Float))
         return false;
     if (!taa.Init(device, shaders, width, height)) return false;
     fxaa.enabled = false; // temporal AA is the default AA path
@@ -466,7 +466,7 @@ void SceneRuntime::SetupPlanarReflection(Rhi::Device& device)
         const uint32_t reflectionWidth = (std::max)(1u, static_cast<uint32_t>(m_outputWidth * m_planarReflectionScale));
         const uint32_t reflectionHeight = (std::max)(1u, static_cast<uint32_t>(m_outputHeight * m_planarReflectionScale));
         if (!m_planarReflectionRT.Init(device, reflectionWidth, reflectionHeight,
-                DXGI_FORMAT_R16G16B16A16_FLOAT, true, false, true))
+                Rhi::Format::RGBA16_Float, /*withDepth=*/true, /*generateMips=*/true))
         {
             SE_LOG_WARN("Planar reflection target creation failed; using environment reflection");
             m_planarObjectIndex = -1;
@@ -1508,7 +1508,7 @@ void SceneRuntime::Update(float dt, float totalTime)
     PumpVehicleSpawn();
     UpdateVehicleLamps();
     UpdateVehicleSmoke(ctx, dt);
-    UpdateVehicleTireMarks(ctx);
+    UpdateVehicleTireMarks();
     UpdateRuntimeDecals(dt);
     for (auto& ps : particleSystems)
         ps->Update(ctx, dt);
@@ -2829,11 +2829,11 @@ void SceneRuntime::ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uin
 {
     Rhi::Device& dev = m_renderer->GetRhi();
     m_forwardHDR_RT.Shutdown();
-    m_forwardHDR_RT.Init(dev, rw, rh, DXGI_FORMAT_R16G16B16A16_FLOAT, true, true);
+    m_forwardHDR_RT.Init(dev, rw, rh, Rhi::Format::RGBA16_Float, /*withDepth=*/true);
     m_normalRT.Shutdown();
-    m_normalRT.Init(dev, rw, rh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    m_normalRT.Init(dev, rw, rh, Rhi::Format::RGBA16_Float);
     m_velocityRT.Shutdown();
-    m_velocityRT.Init(dev, rw, rh, DXGI_FORMAT_R16G16_FLOAT);
+    m_velocityRT.Init(dev, rw, rh, Rhi::Format::RG16_Float);
     taa.Resize(dev, rw, rh);
     bloom.Resize(dev, w, h);
     m_motionBlur.Resize(dev, w, h);
@@ -2848,7 +2848,7 @@ void SceneRuntime::ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uin
         m_planarReflectionRT.Init(dev,
             (std::max)(1u, static_cast<uint32_t>(w * m_planarReflectionScale)),
             (std::max)(1u, static_cast<uint32_t>(h * m_planarReflectionScale)),
-            DXGI_FORMAT_R16G16B16A16_FLOAT, true, false, true);
+            Rhi::Format::RGBA16_Float, /*withDepth=*/true, /*generateMips=*/true);
     }
 }
 
@@ -2876,8 +2876,8 @@ void SceneRuntime::UpdateFsrLifetime(uint32_t rw, uint32_t rh, uint32_t w, uint3
         fsrEnabled = false;
     fsr.SetVelocityFactor(fsrVelocityFactor);
     m_fsrOutputRT.Shutdown();
-    m_fsrOutputRT.Init(dev, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT,
-                       false, false, false, /*withUAV=*/true);
+    m_fsrOutputRT.Init(dev, w, h, Rhi::Format::RGBA16_Float,
+                       /*withDepth=*/false, /*generateMips=*/false, /*withUAV=*/true);
 }
 
 void SceneRuntime::DispatchFsr(ID3D11DeviceContext* ctx, float frameDt)
@@ -2888,10 +2888,10 @@ void SceneRuntime::DispatchFsr(ID3D11DeviceContext* ctx, float frameDt)
     ctx->OMSetRenderTargets(3, nullRTV, nullptr);
 
     FSRUpscaler::DispatchParams p;
-    p.color            = m_forwardHDR_RT.GetTexture();
-    p.depth            = m_forwardHDR_RT.GetDepthTexture();
-    p.motionVectors    = m_velocityRT.GetTexture();
-    p.output           = m_fsrOutputRT.GetTexture();
+    p.color            = D3D11(m_forwardHDR_RT.GetTexture());
+    p.depth            = D3D11(m_forwardHDR_RT.GetDepthTexture());
+    p.motionVectors    = D3D11(m_velocityRT.GetTexture());
+    p.output           = D3D11(m_fsrOutputRT.GetTexture());
     p.frameTimeSeconds = frameDt;
     p.cameraNear       = camera->nearZ;
     p.cameraFar        = camera->farZ;

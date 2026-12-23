@@ -35,6 +35,7 @@ class FakeBuffer final : public Buffer
 {
 public:
     FakeBuffer() : Buffer(BufferDesc{ 16, 0, Usage::Storage, "buffer" }) {}
+    void* Native() const override { return nullptr; }
 };
 
 // Keeps barriers and pass names in the order they were recorded.

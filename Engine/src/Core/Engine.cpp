@@ -23,7 +23,7 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
         return false;
     }
 
-    m_assets.Init(m_renderer.GetRhi(), m_renderer.GetContext());
+    m_assets.Init(m_renderer.GetRhi());
     m_shaders.Init(m_renderer.GetRhi());
 
     if (!m_imgui.Init(m_window.GetSDL(),
@@ -76,11 +76,14 @@ void Engine::Run()
         }
         m_imgui.BeginFrame(m_window.GetWidth(), m_window.GetHeight());
         OnUpdate();
-        if (m_window.IsQuitRequested()) break;
-        OnPostProcess();
+        const bool quit = m_window.IsQuitRequested();
+        if (!quit)
+            OnPostProcess();
         m_imgui.EndFrame();
-        OnPrePresent();
-        m_renderer.Present();
+        if (!quit)
+            OnPrePresent();
+        m_renderer.Present(); // also when quitting: a begun frame must end
+        if (quit) break;
 
         fpsTimer += m_clock.GetDeltaTime();
         if (fpsTimer >= 1.0f)
@@ -121,6 +124,12 @@ void Engine::Shutdown()
     m_window.SetEventHook(nullptr);
     m_input.Shutdown();
     m_imgui.Shutdown();
+}
+
+Engine::~Engine()
+{
+    m_shaders = ShaderLibrary{};
+    m_assets = AssetManager{};
     m_renderer.Shutdown();
     m_window.Close();
     Logger::Get().Shutdown();

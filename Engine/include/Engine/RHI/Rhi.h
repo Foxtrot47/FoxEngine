@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -75,6 +76,21 @@ enum class State : uint8_t
     VertexIndex, Indirect, CopySource, CopyDest, Present,
 };
 
+// Counts what the application still holds. A device reports leftovers when it is destroyed:
+// D3D11 would quietly outlive its owner, Vulkan would crash.
+class Counted
+{
+public:
+    static int Live() { return s_live; }
+protected:
+    Counted() { ++s_live; }
+    ~Counted() { --s_live; }
+    Counted(const Counted&) = delete;
+    Counted& operator=(const Counted&) = delete;
+private:
+    static inline std::atomic<int> s_live{ 0 };
+};
+
 // --- Resources -------------------------------------------------------------------
 
 struct BufferDesc
@@ -85,11 +101,13 @@ struct BufferDesc
     std::string name;
 };
 
-class Buffer
+class Buffer : Counted
 {
 public:
     virtual ~Buffer() = default;
     const BufferDesc& Desc() const { return m_desc; }
+    // ID3D11Buffer*, or VkBuffer.
+    virtual void* Native() const = 0;
 protected:
     explicit Buffer(const BufferDesc& desc) : m_desc(desc) {}
     BufferDesc m_desc;
@@ -115,7 +133,7 @@ struct TextureData
     uint32_t    slicePitch = 0;
 };
 
-class Texture
+class Texture : Counted
 {
 public:
     virtual ~Texture() = default;
@@ -168,7 +186,7 @@ struct SamplerDesc
     bool        borderWhite   = false; // Border: opaque white instead of transparent black
 };
 
-class Sampler
+class Sampler : Counted
 {
 public:
     virtual ~Sampler() = default;

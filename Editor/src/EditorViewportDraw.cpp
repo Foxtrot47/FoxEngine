@@ -932,7 +932,7 @@ struct ViewportRenderer::Impl
         if (mask.GetRTV() && mask.GetWidth() == width && mask.GetHeight() == height)
             return true;
         mask.Shutdown();
-        if (mask.Init(*device, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, /*withDepth=*/true))
+        if (mask.Init(*device, width, height, SE::Rhi::Format::RGBA8_UNorm, /*withDepth=*/true))
             return true;
         mask.Shutdown();
         return false;

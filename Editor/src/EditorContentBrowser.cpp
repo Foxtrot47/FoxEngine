@@ -548,11 +548,10 @@ void ContentBrowser::DrawFilters()
 
 void ContentBrowser::Draw(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
                           SE::AssetManager& assets, SE::Rhi::Device& device,
-                          ID3D11DeviceContext* ctx,
                           const DirectX::XMFLOAT3& spawnPos, bool readOnly)
 {
     m_readOnly = readOnly;
-    m_thumbs.Update(device, ctx);
+    m_thumbs.Update(device);
     // A finished import waits for edit mode instead of landing in the play scene.
     if (!readOnly)
         PumpMeshAdd(scene, sel, undo, assets, device, spawnPos);

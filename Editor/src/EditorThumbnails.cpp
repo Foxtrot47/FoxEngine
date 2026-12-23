@@ -157,7 +157,7 @@ void ThumbnailCache::WorkerLoop()
     }
 }
 
-void ThumbnailCache::Update(SE::Rhi::Device& device, ID3D11DeviceContext* ctx)
+void ThumbnailCache::Update(SE::Rhi::Device& device)
 {
     std::vector<CpuThumb> finished;
     {
@@ -170,7 +170,7 @@ void ThumbnailCache::Update(SE::Rhi::Device& device, ID3D11DeviceContext* ctx)
         if (thumb.ok)
         {
             texture = std::make_unique<SE::Texture2D>();
-            if (!texture->CreateFromMemory(device, ctx, thumb.rgba.data(),
+            if (!texture->CreateFromMemory(device, thumb.rgba.data(),
                                            thumb.width, thumb.height))
                 texture.reset();
         }

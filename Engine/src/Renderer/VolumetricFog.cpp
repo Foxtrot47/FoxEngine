@@ -17,7 +17,7 @@ bool VolumetricFog::Init(Rhi::Device& device, ShaderLibrary& shaders,
     // Half-res RGBA16F: RGB = accumulated in-scattered light (HDR), A = transmittance.
     // The march is ALU-bound, so quarter the pixel count and reconstruct with a
     // depth-aware upsample at composite time.
-    if (!m_fogRT.Init(device, m_fogWidth, m_fogHeight, DXGI_FORMAT_R16G16B16A16_FLOAT))
+    if (!m_fogRT.Init(device, m_fogWidth, m_fogHeight, Rhi::Format::RGBA16_Float))
         return false;
 
     m_fogPerm = shaders.Get("Engine/Shaders/VolumetricFog.hlsl");
@@ -74,7 +74,7 @@ void VolumetricFog::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
     m_fogWidth  = width  > 1 ? width  / 2 : 1;
     m_fogHeight = height > 1 ? height / 2 : 1;
     m_fogRT.Shutdown();
-    m_fogRT.Init(device, m_fogWidth, m_fogHeight, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    m_fogRT.Init(device, m_fogWidth, m_fogHeight, Rhi::Format::RGBA16_Float);
 }
 
 void VolumetricFog::Shutdown()

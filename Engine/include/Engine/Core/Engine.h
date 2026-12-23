@@ -16,10 +16,13 @@ class Engine
 {
 public:
     Engine() = default;
-    ~Engine() = default;
+    // Releases the GPU device and the window. Members of a derived class are gone by then, so
+    // nothing they hold can outlive the device.
+    virtual ~Engine();
 
     bool Initialize(const WindowDesc& windowDesc = {});
     void Run();
+    // Stops audio, input and ImGui; call it before destruction.
     void Shutdown();
 
     Window&              GetWindow()   { return m_window; }

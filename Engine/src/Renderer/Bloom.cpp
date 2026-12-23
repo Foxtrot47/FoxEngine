@@ -166,13 +166,13 @@ void Bloom::initRTs(Rhi::Device& device, uint32_t w, uint32_t h)
     {
         uint32_t lw = (std::max)(1u, w >> (k + 1));
         uint32_t lh = (std::max)(1u, h >> (k + 1));
-        m_downChain[k].Init(device, lw, lh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        m_downChain[k].Init(device, lw, lh, Rhi::Format::RGBA16_Float);
     }
     for (int k = 0; k < k_numLevels - 1; ++k)
     {
         uint32_t lw = (std::max)(1u, w >> (k + 1));
         uint32_t lh = (std::max)(1u, h >> (k + 1));
-        m_upChain[k].Init(device, lw, lh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        m_upChain[k].Init(device, lw, lh, Rhi::Format::RGBA16_Float);
     }
 }
 

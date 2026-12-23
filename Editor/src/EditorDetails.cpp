@@ -31,7 +31,6 @@ constexpr ImVec4 k_errorColor = { 1.0f, 0.35f, 0.35f, 1.0f };
 constexpr ImVec4 k_playColor  = { 0.45f, 0.8f, 1.0f, 1.0f };
 
 ImGuiTextFilter     s_detailsFilter;
-PropertyUndoTracker s_propertyUndo;
 
 // Inline name field: the buffer mirrors the entity's name while the field
 // is inactive; the entity edited is the one selected when typing started.
@@ -489,6 +488,7 @@ void ApplyPendingActorRebuild(SE::SceneRuntime& scene)
 } // namespace
 
 void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
+                      PropertyUndoTracker& propertyUndo,
                       SE::AssetManager& assets, SE::Rhi::Device& device,
                       SE::ShaderLibrary& shaders, ScriptCatalog& scripts, bool playing)
 {
@@ -524,18 +524,18 @@ void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& und
     ImGui::BeginChild("##properties", { 0.0f, 0.0f }, ImGuiChildFlags_None);
     if (playing)
         ImGui::BeginDisabled();
-    s_propertyUndo.Begin(scene, primary);
+    propertyUndo.Begin(scene, primary);
     PG::Begin("details", &s_detailsFilter);
     DrawSelectionDetails(scene, primary, assets, device, shaders);
     if (primary.kind == Kind::Actor && DrawActorDetails(scene, primary.index, scripts))
-        s_propertyUndo.MarkEdited();
+        propertyUndo.MarkEdited();
     else if (primary.kind == Kind::ActorPart &&
              DrawActorPartDetails(scene, primary.index, primary.part, scripts))
-        s_propertyUndo.MarkEdited();
+        propertyUndo.MarkEdited();
     PG::End();
     // Before End, so the undo entry's "after" state is the rebuilt actor.
     ApplyPendingActorRebuild(scene);
-    s_propertyUndo.End(scene, undo, device, shaders);
+    propertyUndo.End(scene, undo, device, shaders);
     if (playing)
         ImGui::EndDisabled();
     ImGui::EndChild();
