@@ -18,6 +18,7 @@ set(CORE_SOURCES
     src/Core/Project.cpp
     src/Core/ProjectRoot.cpp
     src/Input/KeyNames.cpp
+    src/RHI/RenderGraph.cpp
     src/RHI/Rhi.cpp
     src/Scene/ActorTypes.cpp
     src/Scene/Entity.cpp

@@ -685,6 +685,7 @@ public:
         if (m_discardDepth)
             m_context->DiscardView(m_discardDepth);
         m_discardDepth = nullptr;
+        Unbind();
     }
 
     void SetViewport(const Viewport& v) override
@@ -735,7 +736,7 @@ public:
         for (auto* view : pass.views) hold(view);
         for (auto* sampler : pass.samplers) hold(sampler);
         for (auto* storage : pass.storage) hold(storage);
-        Bind(m_pass);
+        m_dirty = true;
     }
 
     void SetBindings(const Bindings& bindings) override
@@ -1267,12 +1268,15 @@ public:
             if (shader.Changed())
             {
                 ComPtr<ID3DBlob> blob;
+                std::vector<std::filesystem::path> files;
                 shader.reloaded = CompileDxbc(shader.desc.path, shader.desc.entry.c_str(), shader.target.c_str(),
-                                              Defines(shader.desc), blob);
+                                              Defines(shader.desc), blob, &files);
+                shader.failed = !shader.reloaded;
                 if (shader.reloaded)
                 {
                     SE_LOG_INFO("RHI: reloaded %s", key.c_str());
                     shader.blob = blob;
+                    shader.Watch(files);
                     changed = true;
                 }
             }
@@ -1284,6 +1288,9 @@ public:
         for (const auto& weak : m_pipelines)
         {
             const auto pipeline = weak.lock();
+            // Both stages must match: with one broken, the old pair stays until it is fixed.
+            if (pipeline->graphics && (HasFailed(pipeline->graphics->vertex) || HasFailed(pipeline->graphics->pixel)))
+                continue;
             if (pipeline->graphics && (IsReloaded(pipeline->graphics->vertex) || IsReloaded(pipeline->graphics->pixel)))
                 Build(GraphicsPipelineDesc(*pipeline->graphics), *pipeline);
             else if (pipeline->compute && IsReloaded(pipeline->compute->compute))
@@ -1528,6 +1535,17 @@ private:
         ShaderDesc  desc;
         std::string target;
         bool        reloaded = false; // during a poll: its pipelines need rebuilding
+        bool        failed = false;   // the last edit did not compile
+
+        void Watch(const std::vector<std::filesystem::path>& files)
+        {
+            sources.clear();
+            for (const auto& file : files)
+            {
+                std::error_code ec;
+                sources.emplace_back(file, std::filesystem::last_write_time(file, ec));
+            }
+        }
 
         // Also moves the stamps on, so a broken edit is reported once.
         bool Changed()
@@ -1555,6 +1573,12 @@ private:
         for (const auto& [name, value] : defines)
             key += "|" + name + "=" + value;
         return key;
+    }
+
+    bool HasFailed(const ShaderDesc& shader) const
+    {
+        const auto cached = m_shaders.find(KeyOf(shader));
+        return cached != m_shaders.end() && cached->second.failed;
     }
 
     bool IsReloaded(const ShaderDesc& shader) const
@@ -1636,11 +1660,7 @@ private:
         entry.blob = blob = compiled;
         entry.desc = shader;
         entry.target = target;
-        for (const auto& file : files)
-        {
-            std::error_code ec;
-            entry.sources.emplace_back(file, std::filesystem::last_write_time(file, ec));
-        }
+        entry.Watch(files);
         m_shaders[key] = std::move(entry);
         return true;
     }

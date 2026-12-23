@@ -399,7 +399,8 @@ public:
     virtual void SetPipeline(const PipelinePtr& pipeline) = 0;
     // What a draw or dispatch reads: the pass bindings, overridden slot by slot by its own
     // bindings. A slot in neither reads as zero, whatever an earlier draw used. Each call
-    // replaces the previous bindings of its kind; Barriers and BeginRenderPass drop both. Storage
+    // replaces the previous bindings of its kind; Barriers, BeginRenderPass and
+    // EndRenderPass drop both. Pass bindings come first: setting them drops the draw's own. Storage
     // slots are for dispatches only.
     virtual void SetPassBindings(const Bindings& bindings) = 0;
     virtual void SetBindings(const Bindings& bindings) = 0;
@@ -431,7 +432,7 @@ public:
     virtual void EndScope() = 0;
 
     // ID3D11DeviceContext*, or VkCommandBuffer: for FSR and ImGui. Call InvalidateState when the
-    // outside code is done; the pipeline, bindings and buffers must then be set again. Inside a
+    // outside code is done; the pipeline, bindings, buffers, viewport and scissor must then be set again. Inside a
     // render pass its attachments stay.
     virtual void* Native() = 0;
     virtual void InvalidateState() = 0;

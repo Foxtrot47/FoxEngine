@@ -83,6 +83,11 @@ if(BUILD_TESTING)
     fox_compile_options(AudioPlacementTests)
     add_test(NAME AudioPlacementTests COMMAND AudioPlacementTests)
 
+    add_executable(RenderGraphTests Tests/RenderGraphTests.cpp)
+    target_link_libraries(RenderGraphTests PRIVATE FoxCore)
+    fox_compile_options(RenderGraphTests)
+    add_test(NAME RenderGraphTests COMMAND RenderGraphTests)
+
     add_executable(ImageFileTests Tests/ImageFileTests.cpp)
     target_link_libraries(ImageFileTests PRIVATE FoxCore)
     fox_compile_options(ImageFileTests)

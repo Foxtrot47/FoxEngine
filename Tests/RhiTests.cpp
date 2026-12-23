@@ -1,4 +1,4 @@
-#include "Engine/RHI/Rhi.h"
+#include "Engine/RHI/RenderGraph.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -537,7 +537,52 @@ void TestShaderReload(Fixture& f)
     write("float4(0, 1, 0, 1)");
     f.device.PollShaderReload(1.0f);
     Require(Near(draw(pipeline), 0, 255, 0, 255), "and the fixed one loads");
+
+    // An include added by an edit is watched too.
+    const fs::path include = fs::temp_directory_path() / "fox_rhi_reload.hlsli";
+    const auto writeInclude = [&](const char* text, int seconds) {
+        std::ofstream(include) << text;
+        fs::last_write_time(include, fs::file_time_type::clock::now() + std::chrono::seconds(seconds));
+    };
+    writeInclude("#define COLOR float4(1, 0, 0, 1)\n", 100);
+    write("\n#include \"fox_rhi_reload.hlsli\"\nCOLOR");
+    f.device.PollShaderReload(1.0f);
+    Require(Near(draw(pipeline), 255, 0, 0, 255), "an edit may add an include");
+    writeInclude("#define COLOR float4(0, 0, 1, 1)\n", 200);
+    f.device.PollShaderReload(1.0f);
+    Require(Near(draw(pipeline), 0, 0, 255, 255), "and later edits to it reload");
+    fs::remove(include);
     fs::remove(file);
+}
+
+void TestGraph(Fixture& f)
+{
+    TextureDesc desc = f.target->Desc();
+    desc.name = "graph colour";
+    const TexturePtr color = f.device.CreateTexture(desc);
+    const PipelinePtr constant = f.Fullscreen("PS_Constant"), image = f.Fullscreen("PS_Image");
+    const BufferSlice blue = f.device.Constants(Float4{ 0, 0, 1, 1 });
+    const SamplerPtr sampler = PointClamp(f);
+    const auto draw = [&](const TexturePtr& target, const PipelinePtr& pipeline, Bindings bindings) {
+        return [=](CommandList& commands) {
+            RenderPassDesc pass;
+            pass.colors.Add({ target, LoadOp::Clear, {} });
+            commands.BeginRenderPass(pass);
+            commands.SetPipeline(pipeline);
+            commands.SetBindings(bindings);
+            commands.Draw(3);
+            commands.EndRenderPass();
+        };
+    };
+    RenderGraph graph;
+    const auto source = graph.Import(*color, State::Undefined);
+    const auto target = graph.Import(*f.target, State::Undefined, State::CopySource);
+    graph.AddPass("fill", draw(color, constant, Bindings().Constants(1, blue))).Use(source, State::RenderTarget);
+    graph.AddPass("copy", draw(f.target, image, Bindings().Texture(0, color).Sampler(2, sampler)))
+        .Use(source, State::ShaderRead)
+        .Use(target, State::RenderTarget);
+    Require(graph.Execute(f.commands), "graph records");
+    Require(Near(f.Read(4, 4), 0, 0, 255, 255), "a graph's passes and barriers run on the GPU");
 }
 
 void TestErrors(Fixture& f)
@@ -593,6 +638,7 @@ int main()
     Require(timings[1].ms > 0.0f && timings[0].ms > timings[1].ms && device->GpuFrameMs() >= timings[0].ms * 0.99f,
             "nested scopes are timed");
     Require(!device->AdapterName().empty() && !device->BackBuffer(), "adapter name; no back buffer without a window");
+    TestGraph(fixture);
     TestShaderReload(fixture);
     TestErrors(fixture);
     device->WaitIdle();
