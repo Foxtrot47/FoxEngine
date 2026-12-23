@@ -22,19 +22,7 @@ cbuffer TAACB : register(b0)
     float2 _pad;
 };
 
-struct VSOutput
-{
-    float4 pos : SV_POSITION;
-    float2 uv  : TEXCOORD0;
-};
-
-VSOutput VS_Main(float2 pos : POSITION, float2 uv : TEXCOORD0)
-{
-    VSOutput o;
-    o.pos = float4(pos, 0.0f, 1.0f);
-    o.uv  = uv;
-    return o;
-}
+#include "Fullscreen.hlsli"
 
 float Luma(float3 rgb)
 {

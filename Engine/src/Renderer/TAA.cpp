@@ -1,6 +1,5 @@
 #include "Engine/Renderer/TAA.h"
-#include "Engine/RHI/D3D11Interop.h"
-#include "Engine/Core/Logger.h"
+#include "Engine/Renderer/Fullscreen.h"
 
 namespace SE {
 
@@ -16,28 +15,19 @@ static float Halton(uint32_t index, uint32_t base)
     return r;
 }
 
-bool TAA::Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t width, uint32_t height)
+bool TAA::Init(Rhi::Device& device, uint32_t width, uint32_t height)
 {
-    m_perm = shaders.Get("Engine/Shaders/TAA.hlsl");
-    if (!m_perm) { SE_LOG_ERROR("TAA: failed to load shader"); return false; }
-
-    if (!m_cb.Create(device))          return false;
-    if (!m_quad.Init(device, shaders)) return false;
-
-    D3D11_SAMPLER_DESC sd = {};
-    sd.Filter   = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.MaxLOD   = D3D11_FLOAT32_MAX;
-    if (FAILED(D3D11(device)->CreateSamplerState(&sd, &m_linearSampler))) return false;
-
+    m_pipeline = CreateFullscreenPipeline(device, "Engine/Shaders/TAA.hlsl", {}, Rhi::Format::RGBA16_Float);
+    m_pointSampler  = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
+                                            Rhi::AddressMode::Clamp });
+    m_linearSampler = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Clamp,
+                                             Rhi::AddressMode::Clamp });
     Resize(device, width, height);
-    return true;
+    return m_pipeline && m_pointSampler && m_linearSampler;
 }
 
 void TAA::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
-    m_resolveRT.Shutdown();
-    m_historyRT.Shutdown();
     m_resolveRT.Init(device, width, height, Rhi::Format::RGBA16_Float);
     m_historyRT.Init(device, width, height, Rhi::Format::RGBA16_Float);
     m_historyValid = false;
@@ -52,12 +42,8 @@ DirectX::XMFLOAT2 TAA::NextJitter(uint32_t width, uint32_t height)
              jy * 2.0f / static_cast<float>(height) };
 }
 
-void TAA::Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneRT,
-                ID3D11ShaderResourceView* depthSRV,
-                ID3D11ShaderResourceView* velocitySRV,
-                DirectX::XMMATRIX invViewProj,
-                DirectX::XMMATRIX prevViewProj,
-                float historyScale)
+void TAA::Apply(Rhi::Device& device, RenderTarget& sceneRT, RenderTarget& velocity,
+                DirectX::XMMATRIX invViewProj, DirectX::XMMATRIX prevViewProj, float historyScale)
 {
     const uint32_t w = sceneRT.GetWidth(), h = sceneRT.GetHeight();
 
@@ -70,35 +56,33 @@ void TAA::Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneRT,
     cb.reset       = m_historyValid ? 0.0f : 1.0f;
     cb.clampGamma  = clampGamma;
     cb.historyScale = historyScale;
-    m_cb.Update(ctx, cb);
-    m_cb.BindPS(ctx, 0);
 
-    ID3D11RenderTargetView* rtv = m_resolveRT.GetRTV();
-    ctx->OMSetRenderTargets(1, &rtv, nullptr);
-    D3D11_VIEWPORT vp = {};
-    vp.Width = static_cast<float>(w);
-    vp.Height = static_cast<float>(h);
-    vp.MaxDepth = 1.0f;
-    ctx->RSSetViewports(1, &vp);
+    using Rhi::State;
+    Rhi::CommandList& commands = device.Commands();
+    sceneRT.To(commands, State::ShaderRead);
+    sceneRT.DepthTo(commands, State::ShaderRead);
+    velocity.To(commands, State::ShaderRead);
+    Rhi::Bindings inputs;
+    inputs.Constants(0, device.Constants(cb))
+        .Texture(0, sceneRT.GetTexture())
+        .Texture(2, velocity.GetTexture())
+        .Texture(3, sceneRT.GetDepthTexture())
+        .Sampler(0, m_pointSampler)
+        .Sampler(1, m_linearSampler);
+    if (m_historyValid) // else the shader ignores it, and it may never have been written
+    {
+        m_historyRT.To(commands, State::ShaderRead);
+        inputs.Texture(1, m_historyRT.GetTexture());
+    }
+    DrawFullscreen(commands, m_pipeline, m_resolveRT, inputs);
 
-    ID3D11ShaderResourceView* srvs[4] = {
-        sceneRT.GetSRV(), m_historyRT.GetSRV(), velocitySRV, depthSRV
-    };
-    ctx->PSSetShaderResources(0, 4, srvs);
-    ctx->PSSetSamplers(1, 1, m_linearSampler.GetAddressOf());
-
-    m_quad.Draw(ctx, m_perm);
-
-    ID3D11ShaderResourceView* nullSRVs[4] = {};
-    ctx->PSSetShaderResources(0, 4, nullSRVs);
-    ID3D11RenderTargetView* nullRTV = nullptr;
-    ctx->OMSetRenderTargets(1, &nullRTV, nullptr);
-
-    // Resolved frame becomes both the new history and the scene image.
-    ctx->CopySubresourceRegion(D3D11(m_historyRT.GetTexture()), 0, 0, 0, 0,
-                               D3D11(m_resolveRT.GetTexture()), 0, nullptr);
-    ctx->CopySubresourceRegion(D3D11(sceneRT.GetTexture()), 0, 0, 0, 0,
-                               D3D11(m_resolveRT.GetTexture()), 0, nullptr);
+    // The resolved frame becomes both the new history and the scene image.
+    m_resolveRT.To(commands, State::CopySource);
+    for (RenderTarget* target : { &m_historyRT, &sceneRT })
+    {
+        target->To(commands, State::CopyDest);
+        commands.CopyTexture(*target->GetTexture(), *m_resolveRT.GetTexture());
+    }
     m_historyValid = true;
 }
 

@@ -6,19 +6,7 @@
 Texture2D    g_ao    : register(t0);
 SamplerState g_clamp : register(s0);
 
-struct VSOutput
-{
-    float4 pos : SV_POSITION;
-    float2 uv  : TEXCOORD0;
-};
-
-VSOutput VS_Main(float2 pos : POSITION, float2 uv : TEXCOORD0)
-{
-    VSOutput o;
-    o.pos = float4(pos, 0.0f, 1.0f);
-    o.uv  = uv;
-    return o;
-}
+#include "Fullscreen.hlsli"
 
 float4 PS_Main(VSOutput input) : SV_TARGET
 {

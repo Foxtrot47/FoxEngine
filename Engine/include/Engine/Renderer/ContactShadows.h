@@ -1,13 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
 #include <cstdint>
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/RenderTarget.h"
-#include "Engine/Renderer/ShaderLibrary.h"
 
 namespace SE {
 
@@ -16,17 +11,11 @@ namespace SE {
 class ContactShadows
 {
 public:
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
-    void Shutdown();
+    bool Init(Rhi::Device& device);
 
-    // Multiplies contact shadow attenuation directly into hdrRT (using DestColor * SrcColor blend).
-    void Apply(ID3D11DeviceContext* ctx,
-               RenderTarget& hdrRT,
-               ID3D11ShaderResourceView* depthSRV,
-               ID3D11ShaderResourceView* normalSRV,
-               DirectX::XMMATRIX view,
-               DirectX::XMMATRIX proj,
-               DirectX::XMFLOAT3 lightDirWorld,
+    // Multiplies the shadow into the colour of hdrRT, reading its depth and the normal target.
+    void Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal,
+               DirectX::XMMATRIX view, DirectX::XMMATRIX proj, DirectX::XMFLOAT3 lightDirWorld,
                uint32_t frameIndex);
 
     bool  enabled   = true;
@@ -48,11 +37,8 @@ private:
     };
     static_assert(sizeof(ContactShadowCBData) == 176, "ContactShadowCBData must match ContactShadows.hlsl");
 
-    const ShaderPermutation*                  m_perm = nullptr;
-    ConstantBuffer<ContactShadowCBData>       m_cb;
-    FullscreenQuad                            m_quad;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState> m_pointSampler;
-    Microsoft::WRL::ComPtr<ID3D11BlendState>   m_multiplyBlend;
+    Rhi::PipelinePtr m_pipeline;
+    Rhi::SamplerPtr  m_pointSampler;
 };
 
 } // namespace SE

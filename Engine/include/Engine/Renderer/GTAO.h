@@ -1,15 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
 #include <cstdint>
-#include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/RenderTarget.h"
-
-using Microsoft::WRL::ComPtr;
 
 namespace SE {
 
@@ -27,24 +20,16 @@ namespace SE {
 class GTAO
 {
 public:
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders,
-              uint32_t width, uint32_t height);
-    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
-    void Shutdown();
+    bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
+    bool Resize(Rhi::Device& device, uint32_t width, uint32_t height);
 
-    // Computes AO from depth + normals and multiplies it into hdrRT. `frameIndex` must
+    // Computes AO from the depth of hdrRT + normals and multiplies it into hdrRT. `frameIndex` must
     // advance by one per rendered frame: it rotates the sampling noise, and a gap drops
-    // the history. `velocitySRV` is the jitter-free UV-space motion buffer (current -
+    // the history. `velocity` is the jitter-free UV-space motion buffer (current -
     // previous); `view` and the (jittered) `proj` are this frame's, kept for the next call
     // to align its history.
-    void Apply(ID3D11DeviceContext* ctx,
-               RenderTarget& hdrRT,
-               ID3D11ShaderResourceView* depthSRV,
-               ID3D11ShaderResourceView* normalSRV,
-               ID3D11ShaderResourceView* velocitySRV,
-               DirectX::XMMATRIX view,
-               DirectX::XMMATRIX proj,
-               uint32_t frameIndex);
+    void Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal, RenderTarget& velocity,
+               DirectX::XMMATRIX view, DirectX::XMMATRIX proj, uint32_t frameIndex);
 
     // Camera cut or scene change: the next frame starts from the raw samples.
     void ResetHistory() { m_historyValid = false; }
@@ -81,18 +66,8 @@ private:
     };
     static_assert(sizeof(GTAOCBData) == 176, "GTAOCBData must match the GTAOCB cbuffer");
 
-    bool CreateTargets(Rhi::Device& device, uint32_t width, uint32_t height);
-    void ReleaseTargets();
-
-    void DrawPass(ID3D11DeviceContext* ctx, const ShaderPermutation* perm,
-                  uint32_t width, uint32_t height);
-
-    // View-space Z chain: mip 0 is full resolution, each level halves it.
-    ComPtr<ID3D11Texture2D>          m_viewZ;
-    ComPtr<ID3D11ShaderResourceView> m_viewZAll;
-    ComPtr<ID3D11ShaderResourceView> m_viewZMipSRV[k_depthMips];
-    ComPtr<ID3D11RenderTargetView>   m_viewZMipRTV[k_depthMips];
-    uint32_t                         m_mipCount = 0;
+    // View-space Z chain: mip 0 is full resolution, each level halves it. Rewritten every frame.
+    Rhi::TexturePtr m_viewZ;
 
     RenderTarget m_aoA;  // linear visibility (unclamped), then denoise ping-pong
     RenderTarget m_aoB;
@@ -104,19 +79,13 @@ private:
     DirectX::XMFLOAT4X4 m_prevView = {};
     DirectX::XMFLOAT2   m_prevJitter = {};  // projection jitter of the last frame, NDC
 
-    const ShaderPermutation* m_linearizePerm = nullptr;
-    const ShaderPermutation* m_downsamplePerm = nullptr;
-    const ShaderPermutation* m_mainPerm      = nullptr;
-    const ShaderPermutation* m_denoisePerm   = nullptr;
-    const ShaderPermutation* m_applyPerm     = nullptr;
-    const ShaderPermutation* m_temporalPerm  = nullptr;
-
-    ConstantBuffer<GTAOCBData> m_cb;
-    FullscreenQuad             m_quad;
-    ComPtr<ID3D11SamplerState> m_pointSampler;
-    ComPtr<ID3D11BlendState>   m_multiplyBlend;
-    uint32_t                   m_width  = 0;
-    uint32_t                   m_height = 0;
+    Rhi::PipelinePtr m_linearize;
+    Rhi::PipelinePtr m_downsample;
+    Rhi::PipelinePtr m_main;
+    Rhi::PipelinePtr m_denoise;
+    Rhi::PipelinePtr m_apply;
+    Rhi::PipelinePtr m_temporal;
+    Rhi::SamplerPtr  m_pointSampler;
 };
 
 } // namespace SE

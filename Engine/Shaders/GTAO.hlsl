@@ -48,19 +48,7 @@ cbuffer GTAOCB : register(b0)
     row_major float4x4 CurrToPrevView; // pass 5: current view space -> previous view space
 };
 
-struct VSOutput
-{
-    float4 pos : SV_POSITION;
-    float2 uv  : TEXCOORD0;
-};
-
-VSOutput VS_Main(float2 pos : POSITION, float2 uv : TEXCOORD0)
-{
-    VSOutput o;
-    o.pos = float4(pos, 0.0f, 1.0f);
-    o.uv  = uv;
-    return o;
-}
+#include "Fullscreen.hlsli"
 
 SamplerState g_point : register(s0);
 

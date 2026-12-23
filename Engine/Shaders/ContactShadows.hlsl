@@ -15,19 +15,7 @@ cbuffer ContactShadowCB : register(b0)
     float  FadeStart;      float FadeEnd;       float StepCount; float FrameIndex;
 };
 
-struct VSOutput
-{
-    float4 pos : SV_POSITION;
-    float2 uv  : TEXCOORD0;
-};
-
-VSOutput VS_Main(float2 pos : POSITION, float2 uv : TEXCOORD0)
-{
-    VSOutput o;
-    o.pos = float4(pos, 0.0f, 1.0f);
-    o.uv  = uv;
-    return o;
-}
+#include "Fullscreen.hlsli"
 
 float InterleavedGradientNoise(float2 p)
 {

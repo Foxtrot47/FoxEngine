@@ -224,20 +224,20 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!toneMap.Init(device)) return false;
 
     if (!localShadowAtlas.Init(device, shaders, LocalShadowAtlas::k_defaultResolution)) return false;
-    if (!contactShadows.Init(device, shaders)) return false;
+    if (!contactShadows.Init(device)) return false;
 
     if (!bloom.Init(device, width, height)) return false;
     if (!m_motionBlur.Init(device, width, height)) return false;
     if (!m_reflectionProbes.Init(device, shaders)) return false;
-    if (!ssao.Init(device, shaders, width, height)) return false;
-    if (!gtao.Init(device, shaders, width, height)) return false;
+    if (!ssao.Init(device, width, height)) return false;
+    if (!gtao.Init(device, width, height)) return false;
     if (!volFog.Init(device, shaders, width, height)) return false;
     if (!fxaa.Init(device)) return false;
 
     // Velocity buffer (UV-space motion vectors) + TAA
     if (!m_velocityRT.Init(device, width, height, Rhi::Format::RG16_Float))
         return false;
-    if (!taa.Init(device, shaders, width, height)) return false;
+    if (!taa.Init(device, width, height)) return false;
     fxaa.enabled = false; // temporal AA is the default AA path
 
     // LDR intermediate RT for FXAA input
@@ -260,7 +260,6 @@ void SceneRuntime::Shutdown()
         instance->sound.reset();
     m_shadowBatcher.Shutdown();
     localShadowAtlas.Shutdown();
-    contactShadows.Shutdown();
 }
 
 // --- Async scene loading -----------------------------------------------------
@@ -2673,11 +2672,15 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
 
     RenderTarget& hdrRT = m_forwardHDR_RT;
 
-    // Unbind MRT — only need single RTV for post-process
-    {
-        ID3D11RenderTargetView* nullRTV[3] = { nullptr, nullptr, nullptr };
-        ctx->OMSetRenderTargets(3, nullRTV, nullptr);
-    }
+    // The scene passes before this and the fog below still draw natively.
+    const auto fromNative = [&] {
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        commands.InvalidateState();
+        hdrRT.AfterNative(commands);
+    };
+    fromNative();
+    m_normalRT.AfterNative(commands);
+    m_velocityRT.AfterNative(commands);
 
     const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
     // Screen-space contact shadows (near-field grounding along active directional light).
@@ -2686,7 +2689,7 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
         Rhi::GpuScope scope(commands, "contact_shadows");
         XMFLOAT3 activeDir, activeColor;
         GetActiveDirectionalLight(activeDir, activeColor);
-        contactShadows.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_normalRT.GetSRV(),
+        contactShadows.Apply(device, hdrRT, m_normalRT,
                              m_cachedView, m_cachedProj, activeDir, m_cutoutFrameIndex);
     }
 
@@ -2697,12 +2700,11 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
         Rhi::GpuScope scope(commands, "ao");
         if (aoTechnique == AOTechnique::SSAO)
         {
-            ssao.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_normalRT.GetSRV(), m_cachedProj);
+            ssao.Apply(device, hdrRT, m_normalRT, m_cachedProj);
         }
         else
         {
-            gtao.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_normalRT.GetSRV(), m_velocityRT.GetSRV(),
-                       m_cachedView, m_cachedProj, m_cutoutFrameIndex);
+            gtao.Apply(device, hdrRT, m_normalRT, m_velocityRT, m_cachedView, m_cachedProj, m_cutoutFrameIndex);
         }
     }
 
@@ -2710,6 +2712,7 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
     if (volFog.enabled && litView && !camera->orthographic)
     {
         Rhi::GpuScope scope(commands, "fog");
+        commands.InvalidateState();
         XMFLOAT3 lightDir, lightColor;
         GetActiveDirectionalLight(lightDir, lightColor);
         XMMATRIX cascadeVP[4] = { shadowMap.GetCascadeVP(0),
@@ -2740,6 +2743,7 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
                      volSpot.shadowBias, volSpot.volumetricIntensity,
                      activeSpotCount > 0 ? 1 : 0, localShadowAtlas.GetSpotViewProj(),
                      cascadeVP, splitFar, frameDt);
+        fromNative();
     }
 
     UpdateFsrLifetime(rw, rh, w, h);
@@ -2753,28 +2757,19 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
     if (useFsr)
     {
         Rhi::GpuScope scope(commands, "temporal");
-        DispatchFsr(ctx, frameDt);
+        DispatchFsr(frameDt);
     }
     else if (taa.enabled)
     {
         Rhi::GpuScope scope(commands, "temporal");
         XMMATRIX invVP = XMMatrixInverse(nullptr, m_viewProjNoJitter);
-        taa.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(), m_velocityRT.GetSRV(),
-                  invVP, prevViewProj, m_preExposure / m_prevPreExposure);
+        taa.Apply(device, hdrRT, m_velocityRT, invVP, prevViewProj, m_preExposure / m_prevPreExposure);
     }
     m_prevViewProjNoJitter = m_viewProjNoJitter;
     m_prevSkyViewProjNoJitter = m_skyViewProjNoJitter;
 
     m_sceneColorIsFsr = useFsr;
     RenderTarget& outRT = useFsr ? m_fsrOutputRT : hdrRT;
-
-    // From here on every pass is on the RHI.
-    ctx->OMSetRenderTargets(0, nullptr, nullptr);
-    commands.InvalidateState();
-    hdrRT.AfterNative(commands);
-    m_velocityRT.AfterNative(commands);
-    if (useFsr)
-        m_fsrOutputRT.AfterNative(commands);
 
     if (motionBlur.enabled && litView && !camera->orthographic &&
         frameDt > 0.0f && m_lastUpdateDt > 0.0f)
@@ -2889,12 +2884,14 @@ void SceneRuntime::UpdateFsrLifetime(uint32_t rw, uint32_t rh, uint32_t w, uint3
                        /*withDepth=*/false, /*generateMips=*/false, /*withUAV=*/true);
 }
 
-void SceneRuntime::DispatchFsr(ID3D11DeviceContext* ctx, float frameDt)
+void SceneRuntime::DispatchFsr(float frameDt)
 {
-    // The HDR RT may still be bound as RTV from the previous pass; FSR binds
-    // it as a compute SRV.
-    ID3D11RenderTargetView* nullRTV[3] = { nullptr, nullptr, nullptr };
-    ctx->OMSetRenderTargets(3, nullRTV, nullptr);
+    using Rhi::State;
+    Rhi::CommandList& commands = m_renderer->GetRhi().Commands();
+    m_forwardHDR_RT.To(commands, State::ShaderRead);
+    m_forwardHDR_RT.DepthTo(commands, State::ShaderRead);
+    m_velocityRT.To(commands, State::ShaderRead);
+    m_fsrOutputRT.To(commands, State::Storage);
 
     FSRUpscaler::DispatchParams p;
     p.color            = D3D11(m_forwardHDR_RT.GetTexture());
@@ -2908,7 +2905,9 @@ void SceneRuntime::DispatchFsr(ID3D11DeviceContext* ctx, float frameDt)
     p.sharpen          = fsrSharpen;
     p.sharpness        = fsrSharpness;
     p.preExposure      = m_preExposure;
-    fsr.Dispatch(ctx, p);
+    // FSR leaves every texture in the state it got it in.
+    fsr.Dispatch(static_cast<ID3D11DeviceContext*>(commands.Native()), p);
+    commands.InvalidateState();
 }
 
 // Sub-pixel projection jitter for FSR (its own sequence) or TAA.

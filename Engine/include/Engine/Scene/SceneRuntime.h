@@ -719,7 +719,7 @@ private:
     float FsrUpscaleRatio() const;
     void  ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uint32_t h);
     void  UpdateFsrLifetime(uint32_t rw, uint32_t rh, uint32_t w, uint32_t h);
-    void  DispatchFsr(ID3D11DeviceContext* ctx, float frameDt);
+    void  DispatchFsr(float frameDt);
     void  ApplyTemporalJitter(DirectX::XMMATRIX& proj);
 
     Renderer*      m_renderer = nullptr;

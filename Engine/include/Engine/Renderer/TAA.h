@@ -1,15 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
 #include <cstdint>
-#include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/FullscreenQuad.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/RenderTarget.h"
-
-using Microsoft::WRL::ComPtr;
 
 namespace SE {
 
@@ -19,7 +12,7 @@ namespace SE {
 class TAA
 {
 public:
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders, uint32_t width, uint32_t height);
+    bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
     void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
 
     // Halton (2,3) sub-pixel jitter offset in NDC units for the current frame.
@@ -28,12 +21,8 @@ public:
 
     // historyScale rescales last frame's history to this frame's pre-exposure
     // (pre-exposure now / then).
-    void Apply(ID3D11DeviceContext* ctx, RenderTarget& sceneRT,
-               ID3D11ShaderResourceView* depthSRV,
-               ID3D11ShaderResourceView* velocitySRV,
-               DirectX::XMMATRIX invViewProj,
-               DirectX::XMMATRIX prevViewProj,
-               float historyScale = 1.0f);
+    void Apply(Rhi::Device& device, RenderTarget& sceneRT, RenderTarget& velocity,
+               DirectX::XMMATRIX invViewProj, DirectX::XMMATRIX prevViewProj, float historyScale = 1.0f);
 
     // Discard accumulated history (scene load, teleport, toggle).
     void ResetHistory() { m_historyValid = false; }
@@ -58,14 +47,13 @@ private:
         float _pad[2];
     };
 
-    const ShaderPermutation*   m_perm = nullptr;
-    ConstantBuffer<CBData>     m_cb;
-    FullscreenQuad             m_quad;
-    RenderTarget               m_resolveRT;
-    RenderTarget               m_historyRT;
-    ComPtr<ID3D11SamplerState> m_linearSampler;
-    uint32_t                   m_jitterIndex = 0;
-    bool                       m_historyValid = false;
+    Rhi::PipelinePtr m_pipeline;
+    Rhi::SamplerPtr  m_pointSampler;
+    Rhi::SamplerPtr  m_linearSampler;
+    RenderTarget     m_resolveRT;
+    RenderTarget     m_historyRT;
+    uint32_t         m_jitterIndex = 0;
+    bool             m_historyValid = false;
 };
 
 } // namespace SE
