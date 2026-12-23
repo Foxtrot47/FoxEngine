@@ -8,6 +8,7 @@
 #include "EditorViewportToolbar.h"
 
 #include "Engine/Assets/AssetManager.h"
+#include "Engine/Assets/ImageFile.h"
 #include "Engine/Core/Clock.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/Project.h"
@@ -300,14 +301,6 @@ bool CaptureTexturePng(ID3D11Device* device, ID3D11DeviceContext* context,
                        uint32_t& sourceWidth, uint32_t& sourceHeight, std::string& error)
 {
     using namespace DirectX;
-    // WIC (Resize, PNG encoding) needs COM on this thread.
-    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    struct ComScope
-    {
-        bool owns;
-        ~ComScope() { if (owns) CoUninitialize(); }
-    } comScope{ com == S_OK || com == S_FALSE };
-
     ScratchImage captured;
     HRESULT hr = CaptureTexture(device, context, texture, captured);
     if (FAILED(hr))
@@ -319,7 +312,7 @@ bool CaptureTexturePng(ID3D11Device* device, ID3D11DeviceContext* context,
     ScratchImage converted;
     if (image->format != DXGI_FORMAT_R8G8B8A8_UNORM)
     {
-        hr = Convert(*image, DXGI_FORMAT_R8G8B8A8_UNORM, TEX_FILTER_DEFAULT,
+        hr = Convert(*image, DXGI_FORMAT_R8G8B8A8_UNORM, TEX_FILTER_FORCE_NON_WIC,
                      TEX_THRESHOLD_DEFAULT, converted);
         if (FAILED(hr))
         {
@@ -369,9 +362,7 @@ bool CaptureTexturePng(ID3D11Device* device, ID3D11DeviceContext* context,
     {
         const size_t h = (std::max)(size_t(1), static_cast<size_t>(std::lround(
             static_cast<double>(image->height) * maxWidth / static_cast<double>(image->width))));
-        hr = Resize(*image, maxWidth, h, TEX_FILTER_LINEAR, resized);
-        if (FAILED(hr))
-            hr = Resize(*image, maxWidth, h, TEX_FILTER_LINEAR | TEX_FILTER_FORCE_NON_WIC, resized);
+        hr = Resize(*image, maxWidth, h, TEX_FILTER_LINEAR | TEX_FILTER_FORCE_NON_WIC, resized);
         if (FAILED(hr))
         {
             error = HrText("Resize", hr);
@@ -382,15 +373,11 @@ bool CaptureTexturePng(ID3D11Device* device, ID3D11DeviceContext* context,
     width = static_cast<uint32_t>(image->width);
     height = static_cast<uint32_t>(image->height);
 
-    Blob blob;
-    hr = SaveToWICMemory(*image, WIC_FLAGS_NONE, GetWICCodec(WIC_CODEC_PNG), blob);
-    if (FAILED(hr))
+    if (!SE::EncodePng(image->pixels, width, height, image->rowPitch, png))
     {
-        error = HrText("PNG encoding", hr);
+        error = "PNG encoding failed";
         return false;
     }
-    const auto* bytes = static_cast<const uint8_t*>(blob.GetBufferPointer());
-    png.assign(bytes, bytes + blob.GetBufferSize());
     return true;
 }
 

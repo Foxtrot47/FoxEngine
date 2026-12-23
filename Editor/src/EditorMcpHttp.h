@@ -12,6 +12,10 @@
 #include <utility>
 #include <vector>
 
+namespace Editor {
+class SocketLibrary;
+}
+
 namespace Editor::Mcp {
 
 // Minimal HTTP/1.1 for the editor's loopback MCP endpoint: one request per
@@ -47,7 +51,7 @@ class HttpServer
 public:
     using Handler = std::function<HttpResponse(const HttpRequest&)>;
 
-    HttpServer() = default;
+    HttpServer();
     ~HttpServer();
     HttpServer(const HttpServer&) = delete;
     HttpServer& operator=(const HttpServer&) = delete;
@@ -62,20 +66,20 @@ public:
 private:
     struct Connection
     {
-        uintptr_t   socket = 0; // SOCKET; closed under m_connMutex
+        uintptr_t   socket = ~uintptr_t(0); // Socket; closed under m_connMutex
         std::thread thread;
         bool        done = false;
     };
 
-    void AcceptLoop();
+    void AcceptLoop(uintptr_t listenSocket);
     void Serve(Connection& connection);
     void ReapFinished();
 
     Handler           m_handler;
-    uintptr_t         m_listen = ~uintptr_t(0); // INVALID_SOCKET
+    uintptr_t         m_listen = ~uintptr_t(0); // k_invalidSocket
     std::thread       m_acceptThread;
     std::atomic<bool> m_stopping{ false };
-    bool              m_wsaStarted = false;
+    std::unique_ptr<SocketLibrary> m_library;
     uint16_t          m_port = 0;
 
     std::mutex                               m_connMutex;

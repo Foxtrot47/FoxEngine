@@ -9,6 +9,7 @@ find_package(Jolt CONFIG REQUIRED)
 file(GLOB_RECURSE PHYSICS_SOURCES "src/Physics/*.cpp")
 set(CORE_SOURCES
     ${PHYSICS_SOURCES}
+    src/Assets/ImageFile.cpp
     src/Audio/AudioClip.cpp
     src/Audio/AudioPlacement.cpp
     src/Core/Clock.cpp
@@ -34,6 +35,9 @@ target_include_directories(FoxCore PUBLIC include PRIVATE src)
 target_link_libraries(FoxCore PUBLIC nlohmann_json::nlohmann_json Microsoft::DirectXMath)
 # Jolt stays private: only Physics/PhysicsWorld.cpp includes its headers.
 target_link_libraries(FoxCore PRIVATE Jolt::Jolt)
+# stb stays private too: only Assets/ImageFile.cpp includes it.
+find_package(Stb REQUIRED)
+target_include_directories(FoxCore SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 target_compile_definitions(FoxCore
     PRIVATE
         FOX_ENGINE_ROOT="${CMAKE_SOURCE_DIR}"

@@ -83,6 +83,28 @@ if(BUILD_TESTING)
     fox_compile_options(AudioPlacementTests)
     add_test(NAME AudioPlacementTests COMMAND AudioPlacementTests)
 
+    add_executable(ImageFileTests Tests/ImageFileTests.cpp)
+    target_link_libraries(ImageFileTests PRIVATE FoxCore)
+    fox_compile_options(ImageFileTests)
+    add_test(NAME ImageFileTests COMMAND ImageFileTests)
+    set_tests_properties(ImageFileTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+    add_executable(EditorSystemMonitorTests Tests/EditorSystemMonitorTests.cpp
+        Editor/src/EditorSystemMonitor.cpp Editor/src/EditorSystemProbeLinux.cpp Editor/src/EditorSystemProbeWindows.cpp)
+    target_include_directories(EditorSystemMonitorTests PRIVATE Editor/src)
+    target_link_libraries(EditorSystemMonitorTests PRIVATE FoxCore)
+    fox_compile_options(EditorSystemMonitorTests)
+    add_test(NAME EditorSystemMonitorTests COMMAND EditorSystemMonitorTests)
+    set_tests_properties(EditorSystemMonitorTests PROPERTIES RUN_SERIAL TRUE)
+
+    find_package(Threads REQUIRED)
+    add_executable(EditorMcpTests Tests/EditorMcpTests.cpp
+        Editor/src/EditorMcpHttp.cpp Editor/src/EditorMcpProtocol.cpp)
+    target_include_directories(EditorMcpTests PRIVATE Editor/src)
+    target_link_libraries(EditorMcpTests PRIVATE FoxCore Threads::Threads $<$<PLATFORM_ID:Windows>:ws2_32>)
+    fox_compile_options(EditorMcpTests)
+    add_test(NAME EditorMcpTests COMMAND EditorMcpTests)
+
     foreach(_test_tgt IN ITEMS PhysicsWorldTests VehicleTests)
         fox_deploy_dlls(${_test_tgt})
     endforeach()
@@ -111,14 +133,6 @@ if(BUILD_TESTING AND WIN32)
     fox_compile_options(EditorUndoTests)
     add_test(NAME EditorUndoTests COMMAND EditorUndoTests)
     set_tests_properties(EditorUndoTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-    add_executable(EditorMcpTests Tests/EditorMcpTests.cpp
-        Editor/src/EditorMcpHttp.cpp Editor/src/EditorMcpProtocol.cpp)
-    target_include_directories(EditorMcpTests PRIVATE Editor/src)
-    target_link_libraries(EditorMcpTests PRIVATE FoxEngine ws2_32)
-    fox_compile_options(EditorMcpTests)
-    add_test(NAME EditorMcpTests COMMAND EditorMcpTests)
-    set_tests_properties(EditorMcpTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
     add_executable(VehicleSoundTests Tests/VehicleSoundTests.cpp)
     target_link_libraries(VehicleSoundTests PRIVATE FoxEngine)
@@ -167,7 +181,7 @@ if(BUILD_TESTING AND WIN32)
         set_tests_properties(RenderParity PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
             SKIP_REGULAR_EXPRESSION "no reference images")
     endif()
-    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests VehicleSoundTests InputManagerTests ShaderSpirvTests)
+    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests VehicleSoundTests InputManagerTests ShaderSpirvTests)
         fox_deploy_dlls(${_test_tgt})
     endforeach()
 endif()

@@ -1,16 +1,17 @@
-// winsock2.h must precede windows.h (pulled in by engine headers).
-#include <winsock2.h>
-#include <ws2tcpip.h>
+#include "Socket.h"
 
 #include "EditorMcpHttp.h"
 #include "EditorMcpProtocol.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 
 using nlohmann::json;
 using namespace Editor::Mcp;
+using Editor::Socket;
 
 namespace {
 
@@ -162,9 +163,9 @@ void TestProtocol()
             "base64 padding");
 }
 
-SOCKET Connect(uint16_t port)
+Socket Connect(uint16_t port)
 {
-    const SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    const Socket s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
@@ -175,8 +176,8 @@ SOCKET Connect(uint16_t port)
 
 void TestSocketRoundTrip()
 {
-    WSADATA wsa;
-    Require(WSAStartup(MAKEWORD(2, 2), &wsa) == 0, "WSAStartup");
+    const Editor::SocketLibrary library;
+    Require(library.Error() == 0, "socket library starts");
     const Protocol protocol = MakeProtocol();
     HttpServer server;
     std::string error;
@@ -192,26 +193,60 @@ void TestSocketRoundTrip()
     const std::string request = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) +
                                 "\r\nContent-Type: application/json\r\nContent-Length: " +
                                 std::to_string(body.size()) + "\r\n\r\n" + body;
-    const SOCKET client = Connect(port);
+    const Socket client = Connect(port);
     Require(send(client, request.data(), static_cast<int>(request.size()), 0) ==
             static_cast<int>(request.size()), "send request");
     std::string response;
     char buf[4096];
-    int n;
-    while ((n = recv(client, buf, sizeof(buf), 0)) > 0)
+    for (;;)
+    {
+        const auto n = recv(client, buf, sizeof(buf), 0);
+        if (n <= 0)
+            break;
         response.append(buf, static_cast<size_t>(n));
-    closesocket(client);
+    }
+    Editor::CloseSocket(client);
     Require(response.rfind("HTTP/1.1 200", 0) == 0, "200 response");
     const size_t split = response.find("\r\n\r\n");
     Require(split != std::string::npos, "response has a header block");
     Require(json::parse(response.substr(split + 4))["result"]["serverInfo"]["name"] == "FoxEditor",
             "response body is the initialize result");
 
+    HttpServer second;
+    Require(!second.Start(port, [](const HttpRequest&) { return HttpResponse{}; }, error) && !error.empty(),
+            "a second server cannot take the port");
+
     // Stop must not wait for a client that never sends its request.
-    const SOCKET idle = Connect(port);
+    const Socket idle = Connect(port);
+    Require(send(idle, "POST", 4, 0) == 4, "partial request");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200)); // let the server accept it and wait for the rest
+    const auto stopStart = std::chrono::steady_clock::now();
     server.Stop();
-    closesocket(idle);
-    WSACleanup();
+    Require(std::chrono::steady_clock::now() - stopStart < std::chrono::seconds(2), "Stop interrupts a waiting client");
+    Editor::CloseSocket(idle);
+    Require(server.Start(port, [](const HttpRequest&) { return HttpResponse{}; }, error), "the port is free again after Stop");
+    server.Stop();
+
+    // A client that leaves before a large response must not end the process (SIGPIPE).
+    Require(server.Start(0, [](const HttpRequest&) {
+                HttpResponse large;
+                large.body.assign(size_t(32) << 20, 'x');
+                return large;
+            }, error), "server starts again");
+    for (int i = 0; i < 4; ++i)
+    {
+        const Socket leaving = Connect(server.Port());
+        const std::string get = "GET / HTTP/1.1\r\n\r\n";
+        Require(send(leaving, get.data(), static_cast<int>(get.size()), 0) == static_cast<int>(get.size()), "send request");
+        Editor::CloseSocket(leaving);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    server.Stop();
+    for (int i = 0; i < 20; ++i)
+    {
+        Require(server.Start(0, [](const HttpRequest&) { return HttpResponse{}; }, error), "server restarts");
+        server.Stop();
+    }
 }
 
 } // namespace

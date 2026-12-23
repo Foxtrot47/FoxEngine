@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <DirectXTex.h>
+#include "Engine/Assets/ImageFile.h"
 
 namespace Editor {
 
@@ -29,10 +30,20 @@ bool LoadImageFile(const std::string& path, DirectX::ScratchImage& loaded)
         hr = LoadFromDDSFile(wide.c_str(), DDS_FLAGS_NONE, nullptr, loaded);
     else if (ext == ".hdr")
         hr = LoadFromHDRFile(wide.c_str(), nullptr, loaded);
-    else if (ext == ".tga")
-        hr = LoadFromTGAFile(wide.c_str(), nullptr, loaded);
     else
-        hr = LoadFromWICFile(wide.c_str(), WIC_FLAGS_NONE, nullptr, loaded);
+    {
+        SE::ImageRgba8 decoded;
+        if (!SE::LoadImageFile(path, decoded))
+            return false;
+        Image view = {};
+        view.width      = decoded.width;
+        view.height     = decoded.height;
+        view.format     = DXGI_FORMAT_R8G8B8A8_UNORM;
+        view.rowPitch   = static_cast<size_t>(decoded.width) * 4;
+        view.slicePitch = decoded.pixels.size();
+        view.pixels     = decoded.pixels.data();
+        hr = loaded.InitializeFromImage(view);
+    }
     return SUCCEEDED(hr) && loaded.GetImageCount() > 0 &&
            loaded.GetMetadata().dimension == TEX_DIMENSION_TEXTURE2D;
 }
@@ -72,7 +83,7 @@ bool DecodeThumb(const std::string& path, std::vector<uint8_t>& rgba,
                                        (float)k_thumbSize / (float)source->height);
         const size_t w = (std::max)((size_t)1, (size_t)((float)source->width * scale));
         const size_t h = (std::max)((size_t)1, (size_t)((float)source->height * scale));
-        if (FAILED(Resize(*source, w, h, TEX_FILTER_DEFAULT, resized)))
+        if (FAILED(Resize(*source, w, h, TEX_FILTER_FORCE_NON_WIC, resized)))
             return false;
         source = resized.GetImage(0, 0, 0);
     }
@@ -81,7 +92,7 @@ bool DecodeThumb(const std::string& path, std::vector<uint8_t>& rgba,
     if (source->format != DXGI_FORMAT_R8G8B8A8_UNORM)
     {
         if (FAILED(Convert(*source, DXGI_FORMAT_R8G8B8A8_UNORM,
-                           TEX_FILTER_DEFAULT, TEX_THRESHOLD_DEFAULT, converted)))
+                           TEX_FILTER_FORCE_NON_WIC, TEX_THRESHOLD_DEFAULT, converted)))
             return false;
         source = converted.GetImage(0, 0, 0);
     }

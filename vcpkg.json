@@ -16,6 +16,7 @@
     { "name": "shader-slang", "platform": "windows" },
     { "name": "sol2", "platform": "windows" },
     { "name": "spirv-tools", "platform": "windows" },
+    "stb",
     { "name": "zstd", "platform": "windows" }
   ],
   "overrides": [

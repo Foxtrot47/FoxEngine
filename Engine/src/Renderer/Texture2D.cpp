@@ -1,9 +1,9 @@
 #include "Engine/Renderer/Texture2D.h"
 #include <DirectXTex.h>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
-#include <windows.h>
-#include <wincodec.h>
+#include "Engine/Assets/ImageFile.h"
 
 namespace SE {
 namespace {
@@ -80,51 +80,12 @@ HRESULT CreateSrv(ID3D11Device* device, ID3D11Texture2D* texture,
     return device->CreateShaderResourceView(texture, &sd, outView);
 }
 
-HRESULT LoadWICPerThread(const wchar_t* path, DirectX::TexMetadata& meta,
-                         DirectX::ScratchImage& image)
-{
-    ComPtr<IWICImagingFactory> factory;
-    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                  IID_PPV_ARGS(&factory));
-    if (FAILED(hr)) return hr;
-    ComPtr<IWICBitmapDecoder> decoder;
-    hr = factory->CreateDecoderFromFilename(path, nullptr, GENERIC_READ,
-                                            WICDecodeMetadataCacheOnLoad, &decoder);
-    if (FAILED(hr)) return hr;
-    ComPtr<IWICBitmapFrameDecode> frame;
-    hr = decoder->GetFrame(0, &frame);
-    if (FAILED(hr)) return hr;
-    ComPtr<IWICFormatConverter> converter;
-    hr = factory->CreateFormatConverter(&converter);
-    if (FAILED(hr)) return hr;
-    hr = converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA,
-                               WICBitmapDitherTypeNone, nullptr, 0.0,
-                               WICBitmapPaletteTypeCustom);
-    if (FAILED(hr)) return hr;
-    UINT width = 0, height = 0;
-    hr = converter->GetSize(&width, &height);
-    if (FAILED(hr)) return hr;
-    hr = image.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1);
-    if (FAILED(hr)) return hr;
-    const DirectX::Image* target = image.GetImage(0, 0, 0);
-    hr = converter->CopyPixels(nullptr, static_cast<UINT>(target->rowPitch),
-                               static_cast<UINT>(target->slicePitch), target->pixels);
-    if (SUCCEEDED(hr)) meta = image.GetMetadata();
-    return hr;
-}
-
 } // namespace
 
 bool Texture2D::Decode(const std::string& path, TextureSourceData& output,
                        TextureDecodeMode mode, std::string* error)
 {
     using namespace DirectX;
-    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    struct ComScope
-    {
-        HRESULT result;
-        ~ComScope() { if (result == S_OK || result == S_FALSE) CoUninitialize(); }
-    } comScope { comResult };
     ScratchImage image;
     TexMetadata meta = {};
     const std::wstring file = std::filesystem::path(path).wstring();
@@ -136,7 +97,20 @@ bool Texture2D::Decode(const std::string& path, TextureSourceData& output,
     HRESULT hr = E_FAIL;
     if (dds)      hr = LoadFromDDSFile(file.c_str(), DDS_FLAGS_NONE, &meta, image);
     else if (hdr) hr = LoadFromHDRFile(file.c_str(), &meta, image);
-    else          hr = LoadWICPerThread(file.c_str(), meta, image);
+    else
+    {
+        ImageRgba8 decoded;
+        if (!LoadImageFile(path, decoded, error)) return false;
+        hr = image.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, decoded.width, decoded.height, 1, 1);
+        if (SUCCEEDED(hr))
+        {
+            const Image& target = *image.GetImage(0, 0, 0);
+            const size_t rowBytes = static_cast<size_t>(decoded.width) * 4;
+            for (size_t y = 0; y < decoded.height; ++y)
+                std::memcpy(target.pixels + y * target.rowPitch, decoded.pixels.data() + y * rowBytes, rowBytes);
+            meta = image.GetMetadata();
+        }
+    }
     if (FAILED(hr))
     {
         if (error) *error = "decode failed (HRESULT " + std::to_string(static_cast<unsigned>(hr)) + ")";
@@ -159,10 +133,11 @@ bool Texture2D::Decode(const std::string& path, TextureSourceData& output,
     if (image.GetMetadata().mipLevels == 1)
     {
         ScratchImage mipped;
-        const TEX_FILTER_FLAGS flags =
-            (mode == TextureDecodeMode::Environment && !dds && !hdr)
+        // Without WIC the mips are the same on every platform.
+        const TEX_FILTER_FLAGS flags = TEX_FILTER_FORCE_NON_WIC |
+            ((mode == TextureDecodeMode::Environment && !dds && !hdr)
                 ? (TEX_FILTER_LINEAR | TEX_FILTER_SRGB)
-                : TEX_FILTER_LINEAR;
+                : TEX_FILTER_LINEAR);
         hr = GenerateMipMaps(image.GetImages(), image.GetImageCount(), image.GetMetadata(),
                              flags, 0, mipped);
         if (SUCCEEDED(hr)) image = std::move(mipped);

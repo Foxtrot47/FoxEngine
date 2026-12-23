@@ -8,6 +8,7 @@
 #include <cmath>
 #include <fstream>
 #include <set>
+#include "Engine/Assets/ImageFile.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Scene/SceneRuntime.h"
@@ -254,16 +255,13 @@ bool CaptureSession::WriteShot(SE::Renderer& renderer, SE::SceneRuntime& scene)
             image.pixels[y * image.rowPitch + x * 4 + 3] = 255;
 
     ScratchImage hdr;
-    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); // WIC
     const bool written =
-        Check(SaveToWICFile(image, WIC_FLAGS_NONE, GetWICCodec(WIC_CODEC_PNG),
-                            (m_output / (name + ".png")).c_str()), "writing the PNG", error) &&
+        Check(SE::SavePng((m_output / (name + ".png")).string(), image.pixels, m_width, m_height, image.rowPitch)
+                  ? S_OK : E_FAIL, "writing the PNG", error) &&
         Check(CaptureTexture(renderer.GetDevice(), renderer.GetContext(), scene.GetSceneColor().GetTexture(), hdr),
               "reading the HDR image", error) &&
         Check(SaveToDDSFile(*hdr.GetImage(0, 0, 0), DDS_FLAGS_NONE,
                             (m_output / (name + ".dds")).c_str()), "writing the DDS", error);
-    if (SUCCEEDED(com))
-        CoUninitialize();
     if (!written)
     {
         Fail(name + ": " + error);

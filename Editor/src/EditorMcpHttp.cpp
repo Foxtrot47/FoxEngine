@@ -1,11 +1,10 @@
-// winsock2.h must precede any windows.h include.
-#include <winsock2.h>
-#include <ws2tcpip.h>
+#include "Socket.h"
 
 #include "EditorMcpHttp.h"
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 
 namespace Editor::Mcp {
@@ -13,7 +12,8 @@ namespace Editor::Mcp {
 namespace {
 
 constexpr size_t k_maxConnections = 16;
-constexpr DWORD  k_receiveTimeoutMs = 10000;
+constexpr std::chrono::seconds k_receiveTimeout{ 10 };
+constexpr int k_pollMs = 100; // how long Stop may wait for a thread
 
 std::string Lower(std::string_view s)
 {
@@ -49,27 +49,22 @@ const char* Reason(int status)
     }
 }
 
-std::string WsaErrorText(const char* what, int code)
+// Waits up to k_pollMs. An error counts as readable: the next call on the socket reports it.
+bool IsReadable(Socket s)
 {
-    char message[256] = {};
-    FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
-                   static_cast<DWORD>(code), 0, message, sizeof(message), nullptr);
-    std::string text = message;
-    while (!text.empty() && (text.back() == '\r' || text.back() == '\n' ||
-                             text.back() == ' ' || text.back() == '.'))
-        text.pop_back();
-    char buf[400];
-    snprintf(buf, sizeof(buf), "%s failed: %s (WSA %d)", what, text.c_str(), code);
-    return buf;
+    pollfd waiting = {};
+    waiting.fd = s;
+    waiting.events = POLLIN;
+    return PollSockets(&waiting, 1, k_pollMs) != 0;
 }
 
-void SendAll(SOCKET s, const std::string& data)
+void SendAll(Socket s, const std::string& data)
 {
     size_t sent = 0;
     while (sent < data.size())
     {
         const int chunk = static_cast<int>((std::min)(data.size() - sent, size_t(1) << 20));
-        const int n = send(s, data.data() + sent, chunk, 0);
+        const auto n = RetryInterrupted([&] { return send(s, data.data() + sent, chunk, k_sendFlags); });
         if (n <= 0)
             return;
         sent += static_cast<size_t>(n);
@@ -171,6 +166,8 @@ std::string FormatHttpResponse(const HttpResponse& response)
     return out;
 }
 
+HttpServer::HttpServer() = default;
+
 HttpServer::~HttpServer()
 {
     Stop();
@@ -179,77 +176,69 @@ HttpServer::~HttpServer()
 bool HttpServer::Start(uint16_t port, Handler handler, std::string& error)
 {
     Stop();
-    WSADATA wsa;
-    const int startup = WSAStartup(MAKEWORD(2, 2), &wsa);
-    if (startup != 0)
+    auto library = std::make_unique<SocketLibrary>();
+    if (library->Error() != 0)
     {
-        error = WsaErrorText("WSAStartup", startup);
+        error = SocketErrorText("WSAStartup", library->Error());
         return false;
     }
-    m_wsaStarted = true;
+    m_library = std::move(library);
 
-    const SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET)
+    const Socket s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == k_invalidSocket)
     {
-        error = WsaErrorText("socket", WSAGetLastError());
+        error = SocketErrorText("socket", SocketError());
         Stop();
         return false;
     }
-    // Refuse to share the port with another process (a second editor).
-    BOOL exclusive = TRUE;
-    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
-               reinterpret_cast<const char*>(&exclusive), sizeof(exclusive));
+    SetExclusivePort(s); // refuse to share the port with another process (a second editor)
 
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(s, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR ||
-        listen(s, SOMAXCONN) == SOCKET_ERROR)
+    SocketLength addrLen = sizeof(addr);
+    if (bind(s, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0 ||
+        listen(s, SOMAXCONN) != 0 ||
+        getsockname(s, reinterpret_cast<sockaddr*>(&addr), &addrLen) != 0)
     {
+        const int code = SocketError();
         char what[64];
         snprintf(what, sizeof(what), "listening on 127.0.0.1:%u", port);
-        error = WsaErrorText(what, WSAGetLastError());
-        closesocket(s);
+        error = SocketErrorText(what, code);
+        CloseSocket(s);
         Stop();
         return false;
     }
-    int addrLen = sizeof(addr);
-    getsockname(s, reinterpret_cast<sockaddr*>(&addr), &addrLen);
     m_port = ntohs(addr.sin_port);
 
     m_listen = static_cast<uintptr_t>(s);
     m_handler = std::move(handler);
     m_stopping = false;
-    m_acceptThread = std::thread([this] { AcceptLoop(); });
+    m_acceptThread = std::thread([this, s] { AcceptLoop(static_cast<uintptr_t>(s)); });
     return true;
 }
 
 void HttpServer::Stop()
 {
     m_stopping = true;
-    if (m_listen != static_cast<uintptr_t>(INVALID_SOCKET))
-    {
-        closesocket(static_cast<SOCKET>(m_listen)); // unblocks accept
-        m_listen = static_cast<uintptr_t>(INVALID_SOCKET);
-    }
     if (m_acceptThread.joinable())
         m_acceptThread.join();
+    // Only now: a closed descriptor can be reused while the accept thread still polls it.
+    if (m_listen != static_cast<uintptr_t>(k_invalidSocket))
+        CloseSocket(static_cast<Socket>(m_listen));
+    m_listen = static_cast<uintptr_t>(k_invalidSocket);
     {
         std::lock_guard lock(m_connMutex);
         for (const auto& c : m_connections)
-            if (c->socket != static_cast<uintptr_t>(INVALID_SOCKET))
-                shutdown(static_cast<SOCKET>(c->socket), SD_BOTH);
+            if (c->socket != static_cast<uintptr_t>(k_invalidSocket))
+                shutdown(static_cast<Socket>(c->socket), k_shutdownBoth);
     }
     for (const auto& c : m_connections)
         if (c->thread.joinable())
             c->thread.join();
     m_connections.clear();
-    if (m_wsaStarted)
-    {
-        WSACleanup();
-        m_wsaStarted = false;
-    }
+    m_library.reset();
     m_port = 0;
 }
 
@@ -266,17 +255,19 @@ void HttpServer::ReapFinished()
                         m_connections.end());
 }
 
-void HttpServer::AcceptLoop()
+void HttpServer::AcceptLoop(uintptr_t listenSocket)
 {
-    const SOCKET listener = static_cast<SOCKET>(m_listen);
+    const Socket listener = static_cast<Socket>(listenSocket);
     while (!m_stopping)
     {
-        const SOCKET client = accept(listener, nullptr, nullptr);
-        if (client == INVALID_SOCKET)
+        if (!IsReadable(listener))
+            continue;
+        const Socket client = accept(listener, nullptr, nullptr);
+        if (client == k_invalidSocket)
         {
             if (m_stopping)
                 break;
-            Sleep(10); // transient failure (e.g. reset before accept)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10)); // transient failure (e.g. reset before accept)
             continue;
         }
         ReapFinished();
@@ -284,19 +275,16 @@ void HttpServer::AcceptLoop()
         std::lock_guard lock(m_connMutex);
         if (m_stopping)
         {
-            closesocket(client);
+            CloseSocket(client);
             break;
         }
         if (m_connections.size() >= k_maxConnections)
         {
             SendAll(client, FormatHttpResponse(TextResponse(503, "too many connections")));
-            shutdown(client, SD_SEND);
-            closesocket(client);
+            shutdown(client, k_shutdownSend);
+            CloseSocket(client);
             continue;
         }
-        const DWORD timeout = k_receiveTimeoutMs;
-        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout),
-                   sizeof(timeout));
         auto connection = std::make_unique<Connection>();
         connection->socket = static_cast<uintptr_t>(client);
         Connection* raw = connection.get();
@@ -307,17 +295,25 @@ void HttpServer::AcceptLoop()
 
 void HttpServer::Serve(Connection& connection)
 {
-    const SOCKET s = static_cast<SOCKET>(connection.socket);
+    const Socket s = static_cast<Socket>(connection.socket);
     std::string data;
     HttpRequest request;
     ParseStatus status = ParseStatus::Incomplete;
     char buf[64 * 1024];
+    auto deadline = std::chrono::steady_clock::now() + k_receiveTimeout;
     while ((status = ParseHttpRequest(data, request)) == ParseStatus::Incomplete)
     {
-        const int n = recv(s, buf, sizeof(buf), 0);
+        // Polling, because shutting a socket down does not wake a pending recv on Windows.
+        bool readable = false;
+        while (!m_stopping && !readable && std::chrono::steady_clock::now() < deadline)
+            readable = IsReadable(s);
+        if (!readable)
+            break;
+        const auto n = RetryInterrupted([&] { return recv(s, buf, sizeof(buf), 0); });
         if (n <= 0)
-            break; // closed, timed out or shut down by Stop
+            break; // closed or shut down by Stop
         data.append(buf, static_cast<size_t>(n));
+        deadline = std::chrono::steady_clock::now() + k_receiveTimeout;
     }
 
     if (status != ParseStatus::Incomplete)
@@ -339,12 +335,12 @@ void HttpServer::Serve(Connection& connection)
             }
         }
         SendAll(s, FormatHttpResponse(response));
-        shutdown(s, SD_SEND);
+        shutdown(s, k_shutdownSend);
     }
 
     std::lock_guard lock(m_connMutex);
-    closesocket(s);
-    connection.socket = static_cast<uintptr_t>(INVALID_SOCKET);
+    CloseSocket(s);
+    connection.socket = static_cast<uintptr_t>(k_invalidSocket);
     connection.done = true;
 }
 

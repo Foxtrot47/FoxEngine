@@ -1,5 +1,3 @@
-#include <windows.h>
-#include <DirectXTex.h>
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -8,6 +6,7 @@
 #include <memory>
 #include <vector>
 #include <nlohmann/json.hpp>
+#include <Engine/Assets/ImageFile.h>
 #include "Common.h"
 
 #pragma warning(push, 0)
@@ -51,52 +50,35 @@ bool SameFile(const fs::path& a, const fs::path& b)
 // PNG -> interleaved linear RGB floats, FLIP's input.
 bool LoadLinear(const fs::path& path, std::vector<float>& out, int& width, int& height)
 {
-    using namespace DirectX;
-    ScratchImage image;
-    TexMetadata meta;
-    if (FAILED(LoadFromWICFile(path.c_str(), WIC_FLAGS_IGNORE_SRGB | WIC_FLAGS_FORCE_RGB, &meta, image)) ||
-        meta.format != DXGI_FORMAT_R8G8B8A8_UNORM)
+    SE::ImageRgba8 image;
+    std::string error;
+    if (!SE::LoadImageFile(path.string(), image, &error))
     {
-        std::fprintf(stderr, "FoxProject compare: cannot read %s\n", path.string().c_str());
+        std::fprintf(stderr, "FoxProject compare: cannot read %s: %s\n", path.string().c_str(), error.c_str());
         return false;
     }
     float linear[256];
     for (int i = 0; i < 256; ++i)
         linear[i] = FLIP::color3::sRGBToLinearRGB(static_cast<float>(i) / 255.0f);
-    width = static_cast<int>(meta.width);
-    height = static_cast<int>(meta.height);
-    out.resize(meta.width * meta.height * 3);
-    const Image& pixels = *image.GetImage(0, 0, 0);
+    width = static_cast<int>(image.width);
+    height = static_cast<int>(image.height);
+    out.resize(image.pixels.size() / 4 * 3);
     float* dst = out.data();
-    for (size_t y = 0; y < meta.height; ++y)
-    {
-        const uint8_t* row = pixels.pixels + y * pixels.rowPitch;
-        for (size_t x = 0; x < meta.width; ++x)
-            for (int c = 0; c < 3; ++c)
-                *dst++ = linear[row[x * 4 + c]];
-    }
+    for (size_t i = 0; i < image.pixels.size(); i += 4)
+        for (size_t c = 0; c < 3; ++c)
+            *dst++ = linear[image.pixels[i + c]];
     return true;
 }
 
 // Writes FLIP's magma-mapped error image next to the captured one.
 void WriteErrorMap(const fs::path& path, const float* rgb, int width, int height)
 {
-    using namespace DirectX;
-    ScratchImage image;
-    if (FAILED(image.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
-        return;
-    const Image& pixels = *image.GetImage(0, 0, 0);
-    for (int y = 0; y < height; ++y)
-    {
-        uint8_t* row = pixels.pixels + y * pixels.rowPitch;
-        for (int x = 0; x < width; ++x)
-        {
-            for (int c = 0; c < 3; ++c)
-                row[x * 4 + c] = static_cast<uint8_t>(std::clamp(*rgb++, 0.0f, 1.0f) * 255.0f + 0.5f);
-            row[x * 4 + 3] = 255;
-        }
-    }
-    if (FAILED(SaveToWICFile(pixels, WIC_FLAGS_NONE, GetWICCodec(WIC_CODEC_PNG), path.c_str())))
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 255);
+    for (size_t i = 0; i < pixels.size(); i += 4)
+        for (size_t c = 0; c < 3; ++c)
+            pixels[i + c] = static_cast<uint8_t>(std::clamp(*rgb++, 0.0f, 1.0f) * 255.0f + 0.5f);
+    if (!SE::SavePng(path.string(), pixels.data(), static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                     static_cast<size_t>(width) * 4))
         std::fprintf(stderr, "FoxProject compare: cannot write %s\n", path.string().c_str());
 }
 
@@ -122,7 +104,6 @@ int CommandCompare(ToolContext& context, const std::vector<std::string>& args)
     if (!ReadManifest(directories[0], reference) || !ReadManifest(directories[1], captured))
         return k_exitFailure;
 
-    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED); // WIC
     size_t failures = 0;
     for (const json& image : reference["images"])
     {
@@ -171,8 +152,6 @@ int CommandCompare(ToolContext& context, const std::vector<std::string>& args)
             ++failures;
         }
     }
-    if (SUCCEEDED(com))
-        CoUninitialize();
     std::printf("compare: %zu image(s), %zu failure(s)\n", reference["images"].size(), failures);
     return failures == 0 ? k_exitSuccess : k_exitFailure;
 }
