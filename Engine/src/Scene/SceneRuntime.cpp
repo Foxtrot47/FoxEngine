@@ -2265,7 +2265,10 @@ void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::
     pipeline.SetGlobalMaterialParams(
         { matTint[0], matTint[1], matTint[2] }, roughnessScale, metallic,
         mainView && debugShadow ? 1.0f : 0.0f);
-    SubmitMeshInstances();
+    if (stage == Stage::Lit)
+        pipeline.DrawQueued();
+    else
+        SubmitMeshInstances();
     DrawBalls();
     const bool lastStage = mainView && stage != Stage::Prepass;
     if (lastStage)
@@ -2309,7 +2312,7 @@ void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::
         }
     }
 
-    if (tireMarks.GetSegmentCount() > 0)
+    if (stage != Stage::Prepass && tireMarks.GetSegmentCount() > 0) // blended
     {
         tireMarks.Submit(pipeline);
         pipeline.Flush();

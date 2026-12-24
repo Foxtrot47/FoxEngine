@@ -273,10 +273,11 @@ void ForwardPipeline::Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX
     m_frustum.ExtractFromVP(DirectX::XMMatrixMultiply(view, proj));
     m_queue.Clear();
     m_queuedDraws.clear();
-    m_lastDrawCalls = 0;
-    m_lastCulled = 0;
-    m_lastInstancedDraws = 0;
-    m_lastInstancedItems = 0;
+    if (stage != Stage::Lit) // which draws and counts what the prepass collected
+    {
+        m_draws.clear();
+        m_lastDrawCalls = m_lastCulled = m_lastInstancedDraws = m_lastInstancedItems = 0;
+    }
 
     ForwardShadowCBData frame = {
         static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, m_preExposure, m_envDecode,
@@ -645,22 +646,27 @@ void ForwardPipeline::Flush()
         const RenderItem& item = items[i];
         const QueuedDraw& queued = m_queuedDraws[item.meshIndex];
         const SubMat& mat = (*queued.mats)[item.subMeshIndex];
-        if (m_stage == Stage::Prepass && (item.transparent || item.decal))
-            continue;
         m_draws.push_back({ queued.mesh, item.subMeshIndex, static_cast<uint32_t>(m_instanceData.size()), 1,
                             StateOf(mat.alphaMode, item.decal), mat.kind, item.sortDepth });
         m_instanceData.push_back(MakeInstance(item.model, item.prevModel, item.decalMask, MaterialIndexOf(mat)));
     }
+    m_lastDrawCalls += static_cast<uint32_t>(m_draws.size());
     if (m_draws.empty())
         return;
-
-    Rhi::CommandList& commands = m_device->Commands();
-    commands.SetBindings(DrawBindings(m_instanceData.data(), m_instanceData.size(), m_materials.data(), m_materials.size()));
     m_arguments.clear();
     for (const DrawItem& draw : m_draws)
         m_arguments.push_back(draw.mesh->GetDrawArguments(draw.subMesh, draw.count, draw.firstInstance));
-    const Rhi::BufferSlice arguments =
-        m_device->Upload(m_arguments.data(), m_arguments.size() * sizeof(Rhi::DrawArguments), Rhi::Usage::Indirect);
+    m_drawArguments = m_device->Upload(m_arguments.data(), m_arguments.size() * sizeof(Rhi::DrawArguments), Rhi::Usage::Indirect);
+    m_drawBindings  = DrawBindings(m_instanceData.data(), m_instanceData.size(), m_materials.data(), m_materials.size());
+    DrawQueued();
+}
+
+void ForwardPipeline::DrawQueued()
+{
+    if (m_draws.empty())
+        return;
+    Rhi::CommandList& commands = m_device->Commands();
+    commands.SetBindings(m_drawBindings);
     // Neighbours with the same pipeline and buffers go out in one call, in order.
     const Rhi::GeometryChunk* bound = nullptr;
     for (size_t first = 0; first < m_draws.size();)
@@ -671,15 +677,17 @@ void ForwardPipeline::Flush()
         while (end < m_draws.size() && m_draws[end].state == draw.state && m_draws[end].kind == draw.kind &&
                m_draws[end].mesh->GetChunk(m_draws[end].subMesh) == chunk)
             ++end;
+        const Rhi::BufferSlice arguments = { m_drawArguments.buffer, m_drawArguments.offset + first * sizeof(Rhi::DrawArguments),
+                                             (end - first) * sizeof(Rhi::DrawArguments) };
+        first = end;
+        if (m_stage == Stage::Prepass && draw.state != DrawState::Opaque && draw.state != DrawState::Cutout)
+            continue; // blended: for the lit pass
         SetPipeline(draw.state, draw.kind);
         if (chunk != bound)
             chunk->Bind(commands, /*positionOnly=*/false);
         bound = chunk;
-        commands.DrawIndexedIndirect({ arguments.buffer, arguments.offset + first * sizeof(Rhi::DrawArguments),
-                                       (end - first) * sizeof(Rhi::DrawArguments) });
-        first = end;
+        commands.DrawIndexedIndirect(arguments);
     }
-    m_lastDrawCalls += static_cast<uint32_t>(m_draws.size());
 }
 
 void ForwardPipeline::SetGlobalMaterialParams(DirectX::XMFLOAT3 tint, float roughnessScale,

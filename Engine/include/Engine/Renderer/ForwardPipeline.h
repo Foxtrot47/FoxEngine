@@ -171,6 +171,9 @@ public:
     // identical materials are drawn first as one instanced draw each;
     // the rest follow in sorted order.
     void Flush();
+    // In the lit pass: draws what the prepass's Flush collected, blended surfaces included. No
+    // other view may use this pipeline in between.
+    void DrawQueued();
 
     // --- Immediate rendering ---
     void DrawSphere(DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 tint,
@@ -203,7 +206,7 @@ public:
                       const DirectX::XMMATRIX* prevModel = nullptr,
                       const PlanarReflection* reflection = nullptr);
 
-    // Submesh draws since the last Begin(), one per instanced group; several go out in one indirect call. Of the main view's stages, the lit one.
+    // Submesh draws since the last Begin(), one per instanced group; several go out in one indirect call.
     uint32_t GetLastDrawCalls() const { return m_lastDrawCalls; }
     uint32_t GetLastCulledCount() const { return m_lastCulled; }
     // Instanced draws issued since the last Begin() and the submeshes they covered.
@@ -397,6 +400,9 @@ private:
     std::vector<DrawItem>           m_draws;
     std::vector<InstanceData>       m_instanceData;
     std::vector<Rhi::DrawArguments> m_arguments; // of m_draws
+    // The last Flush on the GPU; valid until the end of the frame.
+    Rhi::Bindings                   m_drawBindings;
+    Rhi::BufferSlice                m_drawArguments;
     std::vector<uint8_t>            m_instanced; // per sorted queue item
 };
 
