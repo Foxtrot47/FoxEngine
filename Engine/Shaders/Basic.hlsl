@@ -352,8 +352,12 @@ float ClearcoatSpecular(float3 Nv, float3 V, float3 L, float coatRough)
 
 // ---- IBL helpers ----
 
+// dir: any length but zero. atan2(0, 0) is undefined in SPIR-V, hence the nudge at the poles.
 float2 DirToEnvUV(float3 dir)
 {
+    dir = normalize(dir);
+    if (dot(dir.xz, dir.xz) < 1e-12f)
+        dir.x = 1e-6f;
     return float2(atan2(dir.z, dir.x) * (0.5f / PI) + 0.5f,
                   0.5f - asin(clamp(dir.y, -1.0f, 1.0f)) / PI);
 }
