@@ -927,6 +927,7 @@ function fox.physics.remove_balls() end
 ---Rendering settings of the scene runtime (readable and writable).
 ---@class fox.graphics
 ---@field aa_mode fox.AAMode Anti-aliasing / upscaling mode.
+---@field fsr_machine_learning boolean FSR 4 where the GPU runs it (Vulkan, Radeon RX 7000 and later), else FSR 3.1; false always uses FSR 3.1, which is cheaper.
 ---@field fsr_sharpening boolean FSR sharpening pass.
 ---@field fsr_sharpness number FSR sharpening strength (0..1).
 ---@field bloom boolean Bloom (reset by scene loads).

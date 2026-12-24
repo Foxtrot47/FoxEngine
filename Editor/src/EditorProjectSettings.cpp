@@ -235,7 +235,7 @@ bool DrawAoCategory(Graphics::AmbientOcclusion& ao)
     return changed;
 }
 
-// FSR 3.1 and the engine TAA are mutually exclusive temporal AA paths.
+// FSR and the engine TAA are mutually exclusive temporal AA paths.
 // scene: the running scene (resolution readout, TAA history), null while
 // no scene is loaded.
 bool DrawTemporalAACategory(Graphics::AntiAliasing& aa, SE::SceneRuntime* scene,
@@ -247,7 +247,7 @@ bool DrawTemporalAACategory(Graphics::AntiAliasing& aa, SE::SceneRuntime* scene,
     if (PG::BeginCategory("Temporal AA / Upscaling", { ICON_MD_ASPECT_RATIO, "FSR TAA Anti Aliasing Sharpening" }))
     {
         int method = static_cast<int>(aa.method);
-        const char* methods[] = { "Off", "FSR 3.1", "Engine TAA" };
+        const char* methods[] = { "Off", "FSR", "Engine TAA" };
         if (PG::Combo("Method", method, static_cast<int>(d.method), methods, IM_ARRAYSIZE(methods)))
         {
             aa.method = static_cast<Method>(method);
@@ -265,6 +265,7 @@ bool DrawTemporalAACategory(Graphics::AntiAliasing& aa, SE::SceneRuntime* scene,
                 fsr.quality = static_cast<Graphics::AntiAliasing::FSR::Quality>(quality);
                 changed = true;
             }
+            changed |= PG::Bool("Machine Learning", fsr.machineLearning, df.machineLearning);
             changed |= PG::Bool("Sharpen", fsr.sharpen, df.sharpen);
             ImGui::BeginDisabled(!fsr.sharpen);
             changed |= PG::Slider("Sharpness", fsr.sharpness, df.sharpness, 0.0f, 1.0f, "%.2f");

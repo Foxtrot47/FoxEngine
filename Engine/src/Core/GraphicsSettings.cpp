@@ -238,9 +238,10 @@ void ReadAntiAliasing(const Reader& r, const json& value, const std::string& whe
     {
         const std::string path = r.Path(where, "fsr");
         const json& f = value["fsr"];
-        if (r.Object(f, path, { "quality", "sharpen", "sharpness", "velocityFactor" }))
+        if (r.Object(f, path, { "quality", "machineLearning", "sharpen", "sharpness", "velocityFactor" }))
         {
             r.Choice(f, "quality", path, aa.fsr.quality, { "quality", "balanced", "performance", "native" });
+            r.Bool(f, "machineLearning", path, aa.fsr.machineLearning);
             r.Bool(f, "sharpen", path, aa.fsr.sharpen);
             r.Number(f, "sharpness", path, aa.fsr.sharpness, 0.0f, 1.0f);
             r.Number(f, "velocityFactor", path, aa.fsr.velocityFactor, 0.0f, 1.0f);
@@ -369,6 +370,7 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
             { "method", k_methodNames[static_cast<int>(aa.method)] },
             { "fsr", {
                 { "quality", k_qualityNames[static_cast<int>(aa.fsr.quality)] },
+                { "machineLearning", aa.fsr.machineLearning },
                 { "sharpen", aa.fsr.sharpen },
                 { "sharpness", aa.fsr.sharpness },
                 { "velocityFactor", aa.fsr.velocityFactor } } },

@@ -579,6 +579,7 @@ void SceneRuntime::ApplyGraphicsSettings()
     fsrEnabled = newFsr;
     taa.enabled = newTaa;
     fsrQuality = static_cast<int>(aa.fsr.quality);
+    fsrMachineLearning = aa.fsr.machineLearning;
     fsrSharpen = aa.fsr.sharpen;
     fsrSharpness = aa.fsr.sharpness;
     fsrVelocityFactor = aa.fsr.velocityFactor;
@@ -2832,12 +2833,12 @@ void SceneRuntime::UpdateFsrLifetime(uint32_t rw, uint32_t rh, uint32_t w, uint3
         return;
     }
     if (fsr.IsInitialized() &&
-        fsr.RenderWidth() == rw && fsr.RenderHeight() == rh &&
+        fsr.RenderWidth() == rw && fsr.RenderHeight() == rh && fsr.MachineLearning() == fsrMachineLearning &&
         m_fsrOutputRT.GetWidth() == w && m_fsrOutputRT.GetHeight() == h)
         return;
 
     Rhi::Device& dev = m_renderer->GetRhi();
-    if (!fsr.Init(dev, rw, rh, w, h))
+    if (!fsr.Init(dev, rw, rh, w, h, fsrMachineLearning))
     {
         fsrEnabled = false;
         return;

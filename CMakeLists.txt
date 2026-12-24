@@ -20,6 +20,30 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(FOX_DEFAULT_PROJECT "${CMAKE_SOURCE_DIR}/Projects/Showcase" CACHE PATH "Default game project directory")
 get_filename_component(FOX_DEFAULT_PROJECT "${FOX_DEFAULT_PROJECT}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+# AMD's signed FSR libraries (ThirdParty/fsr/README.md), too large for the repository.
+if(WIN32)
+    function(fox_download_fsr _name _hash)
+        set(_file "${CMAKE_BINARY_DIR}/fsr-2.4.0/${_name}")
+        if(EXISTS "${_file}")
+            file(SHA256 "${_file}" _actual)
+        endif()
+        if(NOT "${_actual}" STREQUAL "${_hash}")
+            message(STATUS "Downloading ${_name}")
+            file(DOWNLOAD "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin/${_name}"
+                "${_file}" STATUS _status)
+            file(SHA256 "${_file}" _actual)
+            if(NOT "${_actual}" STREQUAL "${_hash}")
+                file(REMOVE "${_file}")
+                message(WARNING "${_name}: download failed (${_status}); FSR will be unavailable on Vulkan")
+                return()
+            endif()
+        endif()
+        set(FOX_FSR_LIBRARIES ${FOX_FSR_LIBRARIES} "${_file}" PARENT_SCOPE)
+    endfunction()
+    fox_download_fsr(amd_fidelityfx_loader_vk.dll 38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9)
+    fox_download_fsr(amd_fidelityfx_upscaler_vk.dll 4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7)
+endif()
+
 # vcpkg's built-in VCPKG_APPLOCAL_DEPS hardcodes /debug/bin for Debug builds, which does
 # not exist under x64-windows-release. Deploy Release vcpkg DLLs from bin/ for all configs.
 if(WIN32 AND DEFINED _VCPKG_INSTALLED_DIR AND DEFINED Z_VCPKG_TOOLCHAIN_DIR
@@ -34,6 +58,11 @@ if(WIN32 AND DEFINED _VCPKG_INSTALLED_DIR AND DEFINED Z_VCPKG_TOOLCHAIN_DIR
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/slang-glslang.dll" "$<TARGET_FILE_DIR:${_tgt}>"
             VERBATIM)
+        foreach(_library IN LISTS FOX_FSR_LIBRARIES)
+            add_custom_command(TARGET "${_tgt}" POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_library}" "$<TARGET_FILE_DIR:${_tgt}>"
+                VERBATIM)
+        endforeach()
         if(TARGET FMOD::fmod)
             add_custom_command(TARGET "${_tgt}" POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:FMOD::fmod>" "$<TARGET_FILE_DIR:${_tgt}>"

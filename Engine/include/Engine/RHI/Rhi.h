@@ -515,7 +515,7 @@ public:
     virtual bool BeginFrame() = 0;
     virtual void EndFrame(bool vsync = true) = 0; // submits and presents
     // Valid from BeginFrame to EndFrame: State::Undefined at first, State::Present at the end.
-    // Null without a window.
+    // Null without a window, unless DeviceDesc::offscreen.
     virtual Texture* BackBuffer() = 0;
     // RGBA8_UNorm or BGRA8_UNorm, fixed for the life of the device.
     virtual Format BackBufferFormat() const = 0;
@@ -541,7 +541,7 @@ public:
     virtual void DrawImGui() = 0;
     // ImTextureID for ImGui::Image: ID3D11ShaderResourceView*, or VkDescriptorSet.
     virtual uint64_t ImGuiTexture(const TextureView& view) = 0;
-    // ID3D11Device* or VkDevice: for FSR.
+    // ID3D11Device*, or VulkanNative* (RHI/Vulkan/VulkanNative.h): for FSR.
     virtual void* Native() = 0;
 };
 
@@ -556,6 +556,7 @@ struct DeviceDesc
     SDL_Window* window = nullptr; // null = no swap chain (tests)
     uint32_t    width  = 0;
     uint32_t    height = 0;
+    bool        offscreen = false; // Vulkan: the back buffer is an image of this size, not the window's
     bool        debug  = false; // the API's validation layer
     // Where Vulkan keeps compiled shaders and pipelines for the next run; empty = nowhere.
     std::filesystem::path cacheDirectory;

@@ -13,6 +13,9 @@ struct WindowDesc
     std::string title  = "FoxEngine";
     uint32_t    width  = 1280;
     uint32_t    height = 720;
+    // Draws into an image instead of the window, which stays hidden: for captures, which then
+    // need no monitor. Vulkan only; D3D11 ignores it.
+    bool        offscreen = false;
 };
 
 // The application window (SDL3). Also owns SDL's video and gamepad subsystems.

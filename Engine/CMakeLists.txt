@@ -69,12 +69,9 @@ endif()
 # FoxEngine: the renderer, windowing, audio output, scripting and the scene runtime.
 file(GLOB_RECURSE ENGINE_SOURCES "src/*.cpp")
 list(REMOVE_ITEM ENGINE_SOURCES ${CORE_SOURCES})
-if(WIN32)
-    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRUpscalerNull.cpp")
-else()
-    # The prebuilt FidelityFX libraries and D3D11 are Windows only.
+if(NOT WIN32)
     list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/RHI/D3D11/")
-    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRUpscaler.cpp")
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendD3D11.cpp")
 endif()
 
 # Sound output. The FMOD Engine SDK is proprietary and must not be redistributed with an
@@ -117,7 +114,7 @@ message(STATUS "Audio backend: ${_fox_audio}")
 add_library(FoxEngine STATIC ${ENGINE_SOURCES})
 
 target_include_directories(FoxEngine PRIVATE src)
-target_include_directories(FoxEngine SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/include)
+target_include_directories(FoxEngine SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/include ${CMAKE_SOURCE_DIR}/ThirdParty/fsr)
 
 find_package(assimp CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)

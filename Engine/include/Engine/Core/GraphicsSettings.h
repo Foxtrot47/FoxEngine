@@ -96,6 +96,9 @@ struct GraphicsSettings
         {
             enum class Quality { Quality = 0, Balanced = 1, Performance = 2, Native = 3 };
             Quality quality        = Quality::Native;
+            // FSR 4 where the GPU runs it (Vulkan, Radeon RX 7000 and later): steadier and sharper
+            // than FSR 3.1, for about four times the GPU time.
+            bool    machineLearning = true;
             bool    sharpen        = true;
             float   sharpness      = 0.4f;
             float   velocityFactor = 0.0f;

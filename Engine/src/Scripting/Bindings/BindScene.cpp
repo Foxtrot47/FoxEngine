@@ -1157,6 +1157,10 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
         .Property("aa_mode", "fox.AAMode", "Anti-aliasing / upscaling mode.",
             [&ctx] { return std::string(CurrentAAMode(RequireRuntime(ctx, "fox.graphics"))); },
             [&ctx](const std::string& value) { SetAAMode(RequireRuntime(ctx, "fox.graphics"), value); })
+        .Property("fsr_machine_learning", "boolean",
+            "FSR 4 where the GPU runs it (Vulkan, Radeon RX 7000 and later), else FSR 3.1; false always uses FSR 3.1, which is cheaper.",
+            [&ctx] { return RequireRuntime(ctx, "fox.graphics").fsrMachineLearning; },
+            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").fsrMachineLearning = value; })
         .Property("fsr_sharpening", "boolean", "FSR sharpening pass.",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").fsrSharpen; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").fsrSharpen = value; })

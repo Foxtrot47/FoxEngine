@@ -1,4 +1,5 @@
 #include "RHI/Backends.h"
+#include "RHI/Vulkan/VulkanNative.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -9,6 +10,7 @@
 #include <numeric>
 #include <optional>
 #include <tuple>
+#include <utility>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan.h>
@@ -521,7 +523,7 @@ public:
     void        Submit() override { Flush(false); }
     bool        BeginFrame() override;
     void        EndFrame(bool vsync) override;
-    Texture*    BackBuffer() override { return m_inFrame && m_swapchain ? m_images[m_image].get() : nullptr; }
+    Texture*    BackBuffer() override { return m_inFrame && !m_images.empty() ? m_images[m_image].get() : nullptr; }
     Format      BackBufferFormat() const override { return m_format; }
     void        Resize(uint32_t, uint32_t) override { m_recreate = true; }
     void        WaitIdle() override;
@@ -535,7 +537,7 @@ public:
     void        BeginImGuiFrame() override { ImGui_ImplVulkan_NewFrame(); }
     void        DrawImGui() override;
     uint64_t    ImGuiTexture(const TextureView& view) override;
-    void*       Native() override { return m_context->device; }
+    void*       Native() override { return &m_native; }
 
     // For the command list.
     VkCommandBuffer Main() { Begin(); return m_main; }
@@ -656,6 +658,7 @@ private:
     VkPhysicalDeviceProperties m_properties = {};
     uint32_t                 m_queueFamily = 0;
     VkQueue                  m_queue = VK_NULL_HANDLE;
+    VulkanNative             m_native;
     std::string              m_adapterName;
     uint64_t                 m_adapterLuid = 0;
     VkSampler                m_defaultSampler = VK_NULL_HANDLE;
@@ -669,6 +672,7 @@ private:
     bool                     m_inFrame = false;
 
     SDL_Window*              m_window = nullptr;
+    bool                     m_offscreen = false;
     VkSurfaceKHR             m_surface = VK_NULL_HANDLE;
     VkSwapchainKHR           m_swapchain = VK_NULL_HANDLE;
     Format                   m_format = Format::RGBA8_UNorm;
@@ -677,6 +681,7 @@ private:
     uint32_t                 m_image = 0;
     bool                     m_waitForImage = false; // the next submission waits for the acquired image
     bool                     m_recreate = false;
+    bool                     m_surfaceFailed = false;
     bool                     m_vsync = true;
 
     std::unique_ptr<SpirvCompiler>             m_compiler;
@@ -1113,6 +1118,9 @@ VKAPI_ATTR VkBool32 VKAPI_CALL VulkanDevice::OnMessage(VkDebugUtilsMessageSeveri
     // Passes without the normal and velocity targets still use the lit shader.
     if (data->pMessageIdName && std::strstr(data->pMessageIdName, "ShaderOutputNotConsumed"))
         return VK_FALSE;
+    // Storage image formats inside AMD's FSR 4 shaders, whose variables are called rw_*.
+    if (std::strstr(data->pMessage, "storage image descriptor") && std::strstr(data->pMessage, "variable \"rw_"))
+        return VK_FALSE;
     ++static_cast<VulkanDevice*>(user)->m_messageCount;
     SE_LOG_WARN("Vulkan: %s", data->pMessage);
     std::fprintf(stderr, "Vulkan: %s\n", data->pMessage);
@@ -1121,7 +1129,8 @@ VKAPI_ATTR VkBool32 VKAPI_CALL VulkanDevice::OnMessage(VkDebugUtilsMessageSeveri
 
 bool VulkanDevice::Init(const DeviceDesc& desc)
 {
-    m_window = desc.window;
+    m_window = desc.offscreen ? nullptr : desc.window;
+    m_offscreen = desc.offscreen;
     if (!CreateInstance(desc))
         return false;
     if (m_window && !SDL_Vulkan_CreateSurface(m_window, m_instance, nullptr, &m_surface))
@@ -1133,6 +1142,17 @@ bool VulkanDevice::Init(const DeviceDesc& desc)
         return false;
     m_compiler = std::make_unique<SpirvCompiler>(desc.cacheDirectory);
     LoadPipelineCache(desc.cacheDirectory);
+    if (m_offscreen)
+    {
+        TextureDesc image;
+        image.width = desc.width;
+        image.height = desc.height;
+        image.format = m_format;
+        image.usage = Usage::RenderTarget | Usage::CopySource;
+        image.name = "back buffer";
+        m_images.push_back(std::static_pointer_cast<VulkanTexture>(CreateTexture(image, {})));
+        return m_images[0] != nullptr;
+    }
     // A window that starts without an area gets its swap chain later.
     return !m_window || (PickFormat() && (CreateSwapchain() || m_recreate));
 }
@@ -1146,6 +1166,8 @@ bool VulkanDevice::CreateInstance(const DeviceDesc& desc)
         const char* const* needed = SDL_Vulkan_GetInstanceExtensions(&count);
         extensions.assign(needed, needed + (needed ? count : 0));
     }
+    if (m_offscreen)
+        extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME); // the swap chain extension needs it
     uint32_t count = 0;
     vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
     std::vector<VkExtensionProperties> available(count);
@@ -1261,21 +1283,35 @@ bool VulkanDevice::CreateLogicalDevice()
     std::vector<VkExtensionProperties> available(count);
     vkEnumerateDeviceExtensionProperties(m_physical, nullptr, &count, available.data());
     std::vector<const char*> extensions = { VK_EXT_ROBUSTNESS_2_EXTENSION_NAME };
-    if (m_window)
+    if (m_window || m_offscreen) // offscreen for State::Present's layout
         extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    const auto supports = [&](const char* name) {
+        return std::any_of(available.begin(), available.end(),
+                           [name](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
+    };
     for (const char* name : extensions)
-        if (std::none_of(available.begin(), available.end(),
-                         [name](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; }))
+        if (!supports(name))
         {
             SE_LOG_ERROR("RHI Vulkan: %s lacks %s", m_adapterName.c_str(), name);
             return false;
         }
 
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR };
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrices = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR };
     VkPhysicalDeviceRobustness2FeaturesEXT robustness = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT };
     VkPhysicalDeviceVulkan13Features v13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, &robustness };
     VkPhysicalDeviceVulkan12Features v12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13 };
     VkPhysicalDeviceVulkan11Features v11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12 };
     VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11 };
+    if (supports(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME))
+        robustness.pNext = &derivatives;
+    if (supports(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME))
+    {
+        matrices.pNext = robustness.pNext;
+        robustness.pNext = &matrices;
+    }
     vkGetPhysicalDeviceFeatures2(m_physical, &features);
     const std::pair<VkBool32, const char*> needed[] = {
         { robustness.nullDescriptor, "nullDescriptor" },              // empty slots
@@ -1303,7 +1339,14 @@ bool VulkanDevice::CreateLogicalDevice()
             return false;
         }
 
+    // FSR's libraries take for granted that whatever the GPU supports of these is enabled.
+    const VkPhysicalDeviceVulkan12Features has12 = v12;
+    const VkPhysicalDeviceVulkan13Features has13 = v13;
+    const VkPhysicalDeviceVulkan11Features has11 = v11;
     VkPhysicalDeviceFeatures2 enable = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+    enable.features.shaderInt16 = features.features.shaderInt16;
+    enable.features.shaderStorageImageReadWithoutFormat = features.features.shaderStorageImageReadWithoutFormat;
+    enable.features.shaderStorageImageWriteWithoutFormat = features.features.shaderStorageImageWriteWithoutFormat;
     enable.features.robustBufferAccess = enable.features.depthClamp = enable.features.depthBiasClamp = VK_TRUE;
     enable.features.fillModeNonSolid = enable.features.independentBlend = enable.features.samplerAnisotropy = VK_TRUE;
     enable.features.textureCompressionBC = enable.features.shaderStorageImageExtendedFormats = VK_TRUE;
@@ -1311,17 +1354,41 @@ bool VulkanDevice::CreateLogicalDevice()
     robustness.nullDescriptor = robustness.robustBufferAccess2 = VK_TRUE;
     v13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, &robustness };
     v13.dynamicRendering = v13.synchronization2 = v13.shaderDemoteToHelperInvocation = VK_TRUE;
+    v13.subgroupSizeControl = has13.subgroupSizeControl;
+    v13.computeFullSubgroups = has13.computeFullSubgroups;
+    v13.shaderIntegerDotProduct = has13.shaderIntegerDotProduct;
     v12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13 };
     v12.timelineSemaphore = v12.scalarBlockLayout = v12.hostQueryReset = VK_TRUE;
+    v12.shaderFloat16 = has12.shaderFloat16;
+    v12.shaderInt8 = has12.shaderInt8;
+    v12.storageBuffer8BitAccess = has12.storageBuffer8BitAccess;
+    v12.vulkanMemoryModel = has12.vulkanMemoryModel;
+    v12.vulkanMemoryModelDeviceScope = has12.vulkanMemoryModelDeviceScope;
+    v12.descriptorBindingPartiallyBound = has12.descriptorBindingPartiallyBound;
     v11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12 };
     v11.shaderDrawParameters = VK_TRUE;
+    v11.storageBuffer16BitAccess = has11.storageBuffer16BitAccess;
+    const void* chain = &v11;
+    if (supports(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME))
+    {
+        extensions.push_back(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+        derivatives.pNext = const_cast<void*>(chain);
+        chain = &derivatives;
+    }
+    if (supports(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME))
+    {
+        extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+        matrices.pNext = const_cast<void*>(chain);
+        matrices.cooperativeMatrixRobustBufferAccess = VK_FALSE;
+        chain = &matrices;
+    }
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
     queue.queueFamilyIndex = m_queueFamily;
     queue.queueCount = 1;
     queue.pQueuePriorities = &priority;
-    VkDeviceCreateInfo info = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &v11 };
+    VkDeviceCreateInfo info = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, chain };
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &queue;
     info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
@@ -1329,6 +1396,7 @@ bool VulkanDevice::CreateLogicalDevice()
     if (!Check(vkCreateDevice(m_physical, &info, nullptr, &m_context->device), "creating the device", m_adapterName))
         return false;
     vkGetDeviceQueue(m_context->device, m_queueFamily, 0, &m_queue);
+    m_native = { m_instance, m_physical, m_context->device };
 
     VmaAllocatorCreateInfo allocator = {};
     allocator.physicalDevice = m_physical;
@@ -1634,8 +1702,13 @@ bool VulkanDevice::CreateSwapchain()
 {
     DestroySwapchain();
     VkSurfaceCapabilitiesKHR caps = {};
-    if (!Check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_physical, m_surface, &caps), "surface capabilities"))
+    // AMD's driver fails here while the monitor is off: try again each frame, but say so once.
+    const VkResult known = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_physical, m_surface, &caps);
+    if (known != VK_SUCCESS && !std::exchange(m_surfaceFailed, true))
+        Check(known, "surface capabilities (is a monitor on?)");
+    if (known != VK_SUCCESS)
         return false;
+    m_surfaceFailed = false;
     VkExtent2D extent = caps.currentExtent;
     if (extent.width == UINT32_MAX) // Wayland: the swap chain decides
     {

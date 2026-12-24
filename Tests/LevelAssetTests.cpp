@@ -495,7 +495,7 @@ static void TestGraphicsSettingsRoundTrip()
             { "gtao", { { "radius", 1.5f }, { "slices", 3 }, { "steps", 6 }, { "temporalFrames", 8 } } } } },
         { "antiAliasing", {
             { "method", "taa" },
-            { "fsr", { { "quality", "balanced" }, { "sharpen", false }, { "sharpness", 0.6f }, { "velocityFactor", 0.5f } } },
+            { "fsr", { { "quality", "balanced" }, { "machineLearning", false }, { "sharpen", false }, { "sharpness", 0.6f }, { "velocityFactor", 0.5f } } },
             { "taa", { { "blendFactor", 0.9f }, { "clampGamma", 1.5f } } },
             { "fxaa", { { "enabled", true }, { "subpixQuality", 0.5f }, { "edgeThreshold", 0.125f }, { "edgeThresholdMin", 0.0312f } } } } }
     };
@@ -523,7 +523,7 @@ static void TestGraphicsSettingsRoundTrip()
             "graphics: ambient occlusion (an omitted key must keep its default)");
     Require(parsed.antiAliasing.method == GraphicsSettings::AntiAliasing::Method::TAA &&
             parsed.antiAliasing.fsr.quality == GraphicsSettings::AntiAliasing::FSR::Quality::Balanced &&
-            !parsed.antiAliasing.fsr.sharpen && parsed.antiAliasing.taa.clampGamma == 1.5f &&
+            !parsed.antiAliasing.fsr.sharpen && !parsed.antiAliasing.fsr.machineLearning && parsed.antiAliasing.taa.clampGamma == 1.5f &&
             parsed.antiAliasing.fxaa.enabled && parsed.antiAliasing.fxaa.edgeThresholdMin == 0.0312f,
             "graphics: anti-aliasing");
 

@@ -3,9 +3,10 @@
 
 namespace SE {
 
-bool Renderer::Initialize(SDL_Window* window, uint32_t width, uint32_t height)
+bool Renderer::Initialize(SDL_Window* window, uint32_t width, uint32_t height, bool offscreen)
 {
     Rhi::DeviceDesc desc;
+    desc.offscreen = offscreen;
     desc.window = window;
     desc.width  = width;
     desc.height = height;

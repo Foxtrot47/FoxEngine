@@ -574,6 +574,8 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
             if (it->is_regular_file(entryError) && ToLower(it->path().extension().string()) == ".dll")
                 set.Add(it->path().generic_string(), it->path().filename().string());
         }
+        // The FSR libraries may only be passed on with their notice.
+        set.Add(SE::EnginePath("ThirdParty/fsr/docs/license.md").generic_string(), "Licenses/FidelityFX.md");
 #ifdef SE_DEBUG
         // FOX_PLAYER_EXE comes from this tool's own configuration.
         set.Report(Severity::Warning, player.generic_string(), {},

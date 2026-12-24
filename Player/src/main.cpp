@@ -388,6 +388,7 @@ int main(int argc, char** argv)
     desc.title  = project.window.title.empty() ? project.name : project.window.title;
     desc.width  = capturing ? capture.Width() : project.window.width;
     desc.height = capturing ? capture.Height() : project.window.height;
+    desc.offscreen = capturing;
 
     Player player;
     if (!player.Initialize(desc))

@@ -6,7 +6,7 @@
 
 namespace SE {
 
-// FSR 3.1 upscaler (community DX11 backend). Consumes the render-resolution
+// FSR upscaler: 3.1 on D3D11 (community backend), AMD's FidelityFX API on Vulkan. Consumes the render-resolution
 // HDR scene, depth, and velocity buffers and produces a display-resolution
 // HDR image. Owns the FFX backend interface and the shared intermediate
 // textures the 3.1 API requires the app to allocate.
@@ -17,12 +17,13 @@ public:
     ~FSRUpscaler();
 
     bool Init(Rhi::Device& device, uint32_t renderWidth, uint32_t renderHeight,
-              uint32_t displayWidth, uint32_t displayHeight);
+              uint32_t displayWidth, uint32_t displayHeight, bool machineLearning);
     void Shutdown();
     bool IsInitialized() const { return m_impl != nullptr; }
 
     uint32_t RenderWidth() const  { return m_renderWidth; }
     uint32_t RenderHeight() const { return m_renderHeight; }
+    bool MachineLearning() const { return m_machineLearning; } // as asked for in Init
 
     // Sub-pixel jitter for the current frame in NDC units (add to the
     // projection matrix as a translation). Call once per frame.
@@ -56,14 +57,16 @@ public:
     // slightly more ghosting in motion; 1.0 is the FSR default.
     void SetVelocityFactor(float factor);
 
+    struct Impl; // the FidelityFX context (Renderer/FSRBackend.h)
+
 private:
-    struct Impl; // the FidelityFX context and its textures
     std::unique_ptr<Impl> m_impl;
 
     uint32_t m_renderWidth   = 0;
     uint32_t m_renderHeight  = 0;
     uint32_t m_displayWidth  = 0;
     uint32_t m_displayHeight = 0;
+    bool     m_machineLearning = true;
     int32_t  m_jitterIndex   = 0;
     DirectX::XMFLOAT2 m_jitterPixels = { 0.0f, 0.0f };
     bool     m_reset = true;

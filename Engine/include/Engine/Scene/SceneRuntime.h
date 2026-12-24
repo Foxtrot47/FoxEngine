@@ -545,6 +545,7 @@ public:
     FSRUpscaler            fsr;
     bool                   fsrEnabled        = true;
     int                    fsrQuality        = 3; // 0=Quality 1=Balanced 2=Performance 3=Native AA
+    bool                   fsrMachineLearning = true; // FSR 4 where it runs
     bool                   fsrSharpen        = true;
     float                  fsrSharpness      = 0.4f;
     float                  fsrVelocityFactor = 0.0f; // 0 = stable thin features
