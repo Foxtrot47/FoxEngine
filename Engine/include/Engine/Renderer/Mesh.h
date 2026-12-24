@@ -4,8 +4,7 @@
 #include <string>
 #include <cstdint>
 #include <functional>
-#include "Engine/Renderer/VertexBuffer.h"
-#include "Engine/Renderer/IndexBuffer.h"
+#include "Engine/RHI/GeometryPool.h"
 #include "Engine/Physics/AABB.h"
 
 namespace SE {
@@ -41,21 +40,12 @@ struct MeshVertexAttrs
     float u2 = 0.0f, v2 = 0.0f;
     uint32_t color = 0xFFFFFFFFu;
 };
-static_assert(sizeof(MeshVertexPos) == 12, "MeshVertexPos must be 12 bytes");
-static_assert(sizeof(MeshVertexAttrs) == 64, "MeshVertexAttrs must be 64 bytes");
+static_assert(sizeof(MeshVertexPos) == Rhi::GeometryPool::k_positionStride && sizeof(MeshVertexAttrs) == Rhi::GeometryPool::k_attributeStride,
+              "the split streams match the geometry pool");
 
-// Paired GPU vertex buffers for Stream 0 (position) and Stream 1 (attributes).
-struct SplitMeshVB
-{
-    VertexBuffer pos;
-    VertexBuffer attr;
-
-    bool Create(Rhi::Device& device, const MeshVertex* verts, size_t count);
-    bool CreateDynamic(Rhi::Device& device, size_t maxVertices);
-    // Replaces the vertices from `first` on; positions and attrs point at the first new one.
-    void Update(Rhi::Device& device, size_t first, const MeshVertexPos* positions,
-                const MeshVertexAttrs* attrs, size_t count);
-};
+// Splits the vertices into the two streams and puts them in the device's geometry pool.
+Rhi::GeometryPtr CreateGeometry(Rhi::Device& device, const MeshVertex* vertices, size_t vertexCount,
+                                const uint32_t* indices, size_t indexCount);
 
 // Per-submesh material as extracted from the source file.
 enum class AlphaMode : uint8_t { Opaque, Cutout, Transparent };
@@ -199,6 +189,12 @@ public:
     // Streams 0 and 1, or only the 12-byte positions of stream 0 (opaque shadows).
     void DrawSubMesh(Rhi::CommandList& commands, uint32_t index, uint32_t instanceCount, uint32_t firstInstance,
                      bool positionOnly) const;
+    // For drawing many submeshes at once: those in the same chunk share its buffers.
+    const Rhi::GeometryChunk* GetChunk(uint32_t index) const { return m_subMeshes[index].geometry->Chunk(); }
+    Rhi::DrawArguments GetDrawArguments(uint32_t index, uint32_t instanceCount, uint32_t firstInstance) const
+    {
+        return m_subMeshes[index].geometry->Arguments(m_subMeshes[index].drawIndexCount, instanceCount, firstInstance);
+    }
 
     uint32_t         GetSubMeshCount() const { return static_cast<uint32_t>(m_subMeshes.size()); }
     const SubMeshInfo& GetSubMeshInfo(uint32_t index) const { return m_subMeshes[index].info; }
@@ -210,9 +206,8 @@ public:
 private:
     struct SubMesh
     {
-        SplitMeshVB vb;
-        IndexBuffer ib;
-        uint32_t    drawIndexCount = 0; // <= ib.GetCount(); allows partial draw of dynamic buffers
+        Rhi::GeometryPtr geometry;
+        uint32_t    drawIndexCount = 0; // <= the geometry's; allows partial draw of dynamic meshes
         SubMeshInfo info;
         AABB        bounds;
     };

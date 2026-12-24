@@ -4,8 +4,6 @@
 #include <vector>
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/RHI/Rhi.h"
-#include "Engine/Renderer/VertexBuffer.h"
-#include "Engine/Renderer/IndexBuffer.h"
 #include "Engine/Renderer/RenderQueue.h"
 #include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/Mesh.h"
@@ -194,7 +192,7 @@ public:
                       const DirectX::XMMATRIX* prevModel = nullptr,
                       const PlanarReflection* reflection = nullptr);
 
-    // Draws issued since the last Begin() (one per instanced group).
+    // Submesh draws since the last Begin(), one per instanced group; several go out in one indirect call.
     uint32_t GetLastDrawCalls() const { return m_lastDrawCalls; }
     uint32_t GetLastCulledCount() const { return m_lastCulled; }
     // Instanced draws issued since the last Begin() and the submeshes they covered.
@@ -321,14 +319,13 @@ private:
     MaterialData ShapeMaterial(DirectX::XMFLOAT3 tint, float roughnessScale, float metallic,
                                        float emissiveIntensity = 1.0f,
                                        DirectX::XMFLOAT3 emissiveColor = { 1.f, 1.f, 1.f }) const;
-    void DrawShape(const SplitMeshVB& vertices, const IndexBuffer& indices, const SubMat& mat,
+    void DrawShape(const Rhi::Geometry& shape, const SubMat& mat,
                    const MaterialData& params, DirectX::FXMMATRIX model,
                    const DirectX::XMMATRIX* prevModel, uint64_t decalMask,
                    const PlanarReflection* reflection = nullptr);
     // Flat, unlit colour with `pipeline`.
     void SetFlat(const Rhi::PipelinePtr& pipeline, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color);
-    void DrawLines(const SplitMeshVB& vertices, const IndexBuffer& indices, uint32_t indexCount,
-                   DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color);
+    void DrawLines(const Rhi::Geometry& shape, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color);
 
     // Basic.hlsl by [motion targets][material kind][draw state][wireframe].
     Rhi::PipelinePtr m_pipelines[2][2][4][2];
@@ -353,14 +350,10 @@ private:
     float                                     m_cutoutDitherWidth = 0.0f;
     float                                     m_preExposure = 1.0f;
     float                                     m_envDecode = 1.0f;
-    SplitMeshVB                          m_sphereVB;
-    IndexBuffer                          m_sphereIB;
-    SplitMeshVB                          m_wireSphereVB;
-    IndexBuffer                          m_wireSphereIB;
-    SplitMeshVB                          m_wireAABBVB;
-    IndexBuffer                          m_wireAABBIB;
-    SplitMeshVB                          m_planeVB;
-    IndexBuffer                          m_planeIB;
+    Rhi::GeometryPtr m_sphere;
+    Rhi::GeometryPtr m_wireSphere;
+    Rhi::GeometryPtr m_wireBox;
+    Rhi::GeometryPtr m_plane;
 
     AssetHandle<Texture2D> m_defaultWhite;
     AssetHandle<Texture2D> m_defaultBlack;
@@ -387,6 +380,7 @@ private:
     std::unordered_map<const SubMat*, uint32_t> m_materialOf;
     std::vector<DrawItem>           m_draws;
     std::vector<InstanceData>       m_instanceData;
+    std::vector<Rhi::DrawArguments> m_arguments; // of m_draws
     std::vector<uint8_t>            m_instanced; // per sorted queue item
 };
 

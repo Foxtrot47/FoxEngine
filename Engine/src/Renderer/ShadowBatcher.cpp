@@ -109,12 +109,8 @@ bool ShadowBatcher::Init(Rhi::Device& device)
     std::vector<MeshVertex> verts;
     std::vector<uint32_t>   idx;
     BuildUnitSphere(1.0f, 16, 16, verts, idx);
-    if (!m_sphereVB.Create(device, verts.data(), verts.size()))
-        return false;
-    if (!m_sphereIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size())))
-        return false;
-
-    return true;
+    m_sphere = CreateGeometry(device, verts.data(), verts.size(), idx.data(), idx.size());
+    return m_sphere != nullptr;
 }
 
 uint32_t ShadowBatcher::DrawPass(Rhi::Device& device,
@@ -288,18 +284,32 @@ uint32_t ShadowBatcher::DrawPass(Rhi::Device& device,
         commands.SetPipeline(cfg.pipelines->opaque);
         commands.SetPassBindings(Rhi::Bindings().Constants(0, cfg.viewProj));
         commands.SetVertexBuffer(2, instances);
+        // One call per chunk; the order does not matter to a depth-only pass.
+        m_opaqueDraws.clear();
         for (const OpaqueGroup& group : m_opaqueGroups)
-        {
-            group.mesh->DrawSubMesh(commands, group.subMesh, group.count, group.firstInstance, /*positionOnly=*/true);
-            ++draws;
-        }
+            m_opaqueDraws.emplace_back(group.mesh->GetChunk(group.subMesh),
+                                       group.mesh->GetDrawArguments(group.subMesh, group.count, group.firstInstance));
         if (sphereCount > 0)
+            m_opaqueDraws.emplace_back(m_sphere->Chunk(), m_sphere->Arguments(m_sphere->IndexCount(), sphereCount, sphereFirstInstance));
+        std::stable_sort(m_opaqueDraws.begin(), m_opaqueDraws.end(), [](const auto& a, const auto& b) {
+            return std::less<const Rhi::GeometryChunk*>()(a.first, b.first);
+        });
+        m_arguments.clear();
+        for (const auto& [chunk, arguments] : m_opaqueDraws)
+            m_arguments.push_back(arguments);
+        const Rhi::BufferSlice uploaded =
+            device.Upload(m_arguments.data(), m_arguments.size() * sizeof(Rhi::DrawArguments), Rhi::Usage::Indirect);
+        for (size_t first = 0; first < m_opaqueDraws.size();)
         {
-            commands.SetVertexBuffer(0, m_sphereVB.pos.Slice());
-            commands.SetIndexBuffer(m_sphereIB.Slice(), Rhi::Format::R32_UInt);
-            commands.DrawIndexed(m_sphereIB.GetCount(), sphereCount, 0, 0, sphereFirstInstance);
-            ++draws;
+            size_t end = first + 1;
+            while (end < m_opaqueDraws.size() && m_opaqueDraws[end].first == m_opaqueDraws[first].first)
+                ++end;
+            m_opaqueDraws[first].first->Bind(commands, /*positionOnly=*/true);
+            commands.DrawIndexedIndirect({ uploaded.buffer, uploaded.offset + first * sizeof(Rhi::DrawArguments),
+                                           (end - first) * sizeof(Rhi::DrawArguments) });
+            first = end;
         }
+        draws += static_cast<uint32_t>(m_opaqueDraws.size());
     }
 
     const CutoutMaterialKey* bound = nullptr;

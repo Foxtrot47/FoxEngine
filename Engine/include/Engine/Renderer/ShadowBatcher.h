@@ -4,9 +4,7 @@
 #include <vector>
 #include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/Frustum.h"
-#include "Engine/Renderer/IndexBuffer.h"
 #include "Engine/Renderer/ShadowMaterial.h"
-#include "Engine/Renderer/VertexBuffer.h"
 
 namespace SE {
 
@@ -93,8 +91,7 @@ private:
     };
 
     Rhi::SamplerPtr m_alphaSampler;
-    SplitMeshVB                          m_sphereVB;
-    IndexBuffer                          m_sphereIB;
+    Rhi::GeometryPtr m_sphere;
 
     // Reusable per-pass scratch buffers (no steady-state allocations).
     std::vector<OpaqueItem>          m_opaqueItems;
@@ -102,6 +99,8 @@ private:
     std::vector<OpaqueGroup>         m_opaqueGroups;
     std::vector<CutoutGroup>         m_cutoutGroups;
     std::vector<DirectX::XMFLOAT4X4> m_instances;
+    std::vector<std::pair<const Rhi::GeometryChunk*, Rhi::DrawArguments>> m_opaqueDraws;
+    std::vector<Rhi::DrawArguments>  m_arguments;
     std::vector<DirectX::XMFLOAT4X4> m_visibleSpheres;
 };
 

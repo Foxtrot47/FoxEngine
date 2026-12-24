@@ -410,40 +410,20 @@ bool Mesh::Import(const char* path, MeshSourceData& output,
         : ImportAssimp(path, output, progress, error);
 }
 
-bool SplitMeshVB::Create(Rhi::Device& device, const MeshVertex* verts, size_t count)
+Rhi::GeometryPtr CreateGeometry(Rhi::Device& device, const MeshVertex* vertices, size_t vertexCount,
+                                const uint32_t* indices, size_t indexCount)
 {
-    if (!verts || count == 0)
-        return false;
-    std::vector<MeshVertexPos>   positions(count);
-    std::vector<MeshVertexAttrs> attrs(count);
-    for (size_t i = 0; i < count; ++i)
+    std::vector<MeshVertexPos>   positions(vertexCount);
+    std::vector<MeshVertexAttrs> attrs(vertexCount);
+    for (size_t i = 0; i < vertexCount; ++i)
     {
-        const MeshVertex& v = verts[i];
+        const MeshVertex& v = vertices[i];
         positions[i] = { v.x, v.y, v.z };
         attrs[i]     = { v.nx, v.ny, v.nz, v.u, v.v, v.tx, v.ty, v.tz,
                          v.bx, v.by, v.bz, v.u1, v.v1, v.u2, v.v2, v.color };
     }
-    return pos.Create(device, positions.data(),
-                      static_cast<uint32_t>(count * sizeof(MeshVertexPos)), sizeof(MeshVertexPos)) &&
-           attr.Create(device, attrs.data(),
-                       static_cast<uint32_t>(count * sizeof(MeshVertexAttrs)), sizeof(MeshVertexAttrs));
-}
-
-bool SplitMeshVB::CreateDynamic(Rhi::Device& device, size_t maxVertices)
-{
-    return pos.Create(device, nullptr, static_cast<uint32_t>(maxVertices * sizeof(MeshVertexPos)),
-                             sizeof(MeshVertexPos)) &&
-           attr.Create(device, nullptr, static_cast<uint32_t>(maxVertices * sizeof(MeshVertexAttrs)),
-                              sizeof(MeshVertexAttrs));
-}
-
-void SplitMeshVB::Update(Rhi::Device& device, size_t first, const MeshVertexPos* positions,
-                         const MeshVertexAttrs* attrs, size_t count)
-{
-    pos.Update(device, static_cast<uint32_t>(first * sizeof(MeshVertexPos)), positions,
-               static_cast<uint32_t>(count * sizeof(MeshVertexPos)));
-    attr.Update(device, static_cast<uint32_t>(first * sizeof(MeshVertexAttrs)), attrs,
-                static_cast<uint32_t>(count * sizeof(MeshVertexAttrs)));
+    return device.Geometries().Create(positions.data(), attrs.data(), static_cast<uint32_t>(vertexCount), indices,
+                                      static_cast<uint32_t>(indexCount));
 }
 
 bool Mesh::Upload(Rhi::Device& device, MeshSourceData&& source)
@@ -453,11 +433,11 @@ bool Mesh::Upload(Rhi::Device& device, MeshSourceData&& source)
     for (auto& input : source.subMeshes)
     {
         SubMesh sm;
-        if (input.vertexCount == 0 || input.indexCount == 0 ||
-            !sm.vb.Create(device, source.vertices.data() + input.firstVertex, input.vertexCount) ||
-            !sm.ib.Create(device, source.indices.data() + input.firstIndex, input.indexCount))
+        sm.geometry = CreateGeometry(device, source.vertices.data() + input.firstVertex, input.vertexCount,
+                                     source.indices.data() + input.firstIndex, input.indexCount);
+        if (!sm.geometry)
             return false;
-        sm.drawIndexCount = sm.ib.GetCount();
+        sm.drawIndexCount = input.indexCount;
         sm.info = std::move(input.material);
         sm.bounds = input.bounds;
         m_subMeshes.push_back(std::move(sm));
@@ -485,8 +465,8 @@ bool Mesh::CreateDynamicQuadMesh(Rhi::Device& device, uint32_t maxQuads, const S
         indices[i + 5] = v + 3;
     }
     SubMesh sm;
-    if (!sm.vb.CreateDynamic(device, static_cast<size_t>(maxQuads) * 4) ||
-        !sm.ib.Create(device, indices.data(), static_cast<uint32_t>(indices.size())))
+    sm.geometry = device.Geometries().Create(nullptr, nullptr, maxQuads * 4, indices.data(), static_cast<uint32_t>(indices.size()));
+    if (!sm.geometry)
         return false;
     sm.drawIndexCount = 0;
     sm.info = info;
@@ -500,13 +480,13 @@ bool Mesh::CreateDynamicQuadMesh(Rhi::Device& device, uint32_t maxQuads, const S
 void Mesh::UpdateDynamicVertices(Rhi::Device& device, uint32_t firstVertex, const MeshVertexPos* positions,
                                  const MeshVertexAttrs* attrs, uint32_t vertexCount)
 {
-    m_subMeshes[0].vb.Update(device, firstVertex, positions, attrs, vertexCount);
+    m_subMeshes[0].geometry->Update(device, firstVertex, positions, attrs, vertexCount);
 }
 
 void Mesh::SetDynamicRange(uint32_t activeIndexCount, const AABB& bounds)
 {
     SubMesh& sm = m_subMeshes[0];
-    sm.drawIndexCount = (std::min)(activeIndexCount, sm.ib.GetCount());
+    sm.drawIndexCount = (std::min)(activeIndexCount, sm.geometry->IndexCount());
     sm.bounds = bounds;
     m_bounds = bounds;
 }
@@ -517,11 +497,7 @@ void Mesh::DrawSubMesh(Rhi::CommandList& commands, uint32_t index, uint32_t inst
     const SubMesh& sm = m_subMeshes[index];
     if (sm.drawIndexCount == 0)
         return;
-    commands.SetVertexBuffer(0, sm.vb.pos.Slice());
-    if (!positionOnly)
-        commands.SetVertexBuffer(1, sm.vb.attr.Slice());
-    commands.SetIndexBuffer(sm.ib.Slice(), Rhi::Format::R32_UInt);
-    commands.DrawIndexed(sm.drawIndexCount, instanceCount, 0, 0, firstInstance);
+    sm.geometry->Draw(commands, sm.drawIndexCount, instanceCount, firstInstance, positionOnly);
 }
 
 } // namespace SE

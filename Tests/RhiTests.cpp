@@ -1,8 +1,10 @@
+#include "Engine/RHI/GeometryPool.h"
 #include "Engine/RHI/RenderGraph.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <chrono>
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -455,9 +457,86 @@ void TestComputeAndIndirect(Fixture& f)
     indexSlice.offset += 2;
     indexSlice.size -= 2;
     f.commands.SetIndexBuffer(indexSlice, Format::R16_UInt);
-    f.commands.DrawIndexedIndirect(*args, 0);
+    f.commands.DrawIndexedIndirect({ args.get(), 0, sizeof(DrawArguments) });
     f.End();
     Require(Near(f.Read(0, 0), 0, 0, 255, 255) && Near(f.Read(7, 7), 0, 0, 255, 255), "indirect instanced draw");
+}
+
+void TestRangeAllocator()
+{
+    RangeAllocator ranges(100);
+    const uint32_t a = ranges.Allocate(40), b = ranges.Allocate(40), c = ranges.Allocate(20);
+    Require(a == 0 && b == 40 && c == 80, "ranges follow each other");
+    Require(ranges.Allocate(1) == RangeAllocator::k_none, "a full allocator refuses");
+    ranges.Free(b, 40);
+    Require(ranges.Allocate(41) == RangeAllocator::k_none && ranges.Allocate(10) == 40, "only a large enough gap is used");
+    ranges.Free(40, 10);
+    ranges.Free(c, 20);
+    ranges.Free(a, 40);
+    Require(ranges.IsEmpty() && ranges.Allocate(100) == 0, "freed neighbours join again");
+}
+
+// Two quads in the shared buffers, drawn with one call; one is then replaced and one updated.
+void TestGeometryPool(Fixture& f)
+{
+    struct Position { float x, y, z; };
+    struct Attributes { float color[4]; float rest[12]; };
+    static_assert(sizeof(Position) == GeometryPool::k_positionStride && sizeof(Attributes) == GeometryPool::k_attributeStride);
+    const uint32_t indices[6] = { 0, 1, 2, 2, 1, 3 };
+    const auto quad = [&](float left, Float4 color) {
+        const Position positions[4] = { { left, 1, 0 }, { left + 1, 1, 0 }, { left, -1, 0 }, { left + 1, -1, 0 } };
+        Attributes attributes[4] = {};
+        for (Attributes& a : attributes)
+            std::memcpy(a.color, &color, sizeof(color));
+        return f.device.Geometries().Create(positions, attributes, 4, indices, 6);
+    };
+    GraphicsPipelineDesc desc;
+    desc.vertex = Shader("VS_Mesh");
+    desc.pixel = Shader("PS_Tint");
+    desc.attributes = { { "POSITION", 0, Format::RG32_Float, 0, 0 }, { "COLOR", 0, Format::RGBA32_Float, 0, 1 } };
+    desc.streams = { { GeometryPool::k_positionStride }, { GeometryPool::k_attributeStride } };
+    desc.raster.cull = Cull::None;
+    desc.colorFormats[0] = Format::RGBA8_UNorm;
+    const PipelinePtr pipeline = f.device.CreatePipeline(desc);
+
+    Require(f.device.BeginFrame(), "a frame");
+    GeometryPtr left = quad(-1, { 1, 0, 0, 1 });
+    const GeometryPtr right = quad(0, { 0, 1, 0, 1 });
+    Require(left && right && left->Chunk() == right->Chunk(), "small meshes share a chunk");
+    Require(!f.device.Geometries().Create(nullptr, nullptr, 0, indices, 6), "an empty mesh is refused");
+    const auto draw = [&] {
+        const DrawArguments arguments[] = { left->Arguments(6), right->Arguments(6) };
+        f.Begin();
+        f.commands.SetPipeline(pipeline);
+        f.commands.SetBindings({});
+        left->Chunk()->Bind(f.commands, false);
+        f.commands.DrawIndexedIndirect(f.device.Upload(arguments, sizeof(arguments), Usage::Indirect));
+        f.End();
+    };
+    draw();
+    Require(Near(f.Read(1, 3), 255, 0, 0, 255) && Near(f.Read(6, 3), 0, 255, 0, 255), "one call draws both meshes");
+
+    const int32_t place = left->Arguments(6).vertexOffset;
+    left.reset();
+    left = quad(-1, { 0, 0, 1, 1 });
+    Require(left->Arguments(6).vertexOffset != place, "a place the GPU may still read is not given away");
+    Attributes white[4] = {};
+    for (Attributes& a : white)
+        std::fill(a.color, a.color + 4, 1.0f);
+    const Position positions[4] = { { 0, 1, 0 }, { 1, 1, 0 }, { 0, -1, 0 }, { 1, -1, 0 } };
+    right->Update(f.device, 0, positions, white, 4);
+    draw();
+    Require(Near(f.Read(1, 3), 0, 0, 255, 255) && Near(f.Read(6, 3), 255, 255, 255, 255), "new and updated meshes draw");
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        f.device.EndFrame();
+        f.device.WaitIdle();
+        Require(f.device.BeginFrame(), "the next frame");
+    }
+    left = quad(-1, { 0, 0, 1, 1 });
+    Require(left->Arguments(6).vertexOffset == place, "later it is");
+    f.device.EndFrame();
+    f.device.WaitIdle();
 }
 
 void TestBlendAndMips(Fixture& f)
@@ -672,6 +751,7 @@ void TestErrors(Fixture& f)
 
 int main()
 {
+    TestRangeAllocator();
     DeviceDesc desc;
     desc.debug = true;
     const std::unique_ptr<Device> device = CreateDevice(desc);
@@ -709,6 +789,7 @@ int main()
             "nested scopes are timed");
     Require(!device->AdapterName().empty() && !device->BackBuffer(), "adapter name; no back buffer without a window");
     TestBindlessReuse(fixture);
+    TestGeometryPool(fixture);
     TestGraph(fixture);
     TestShaderReload(fixture);
     TestErrors(fixture);

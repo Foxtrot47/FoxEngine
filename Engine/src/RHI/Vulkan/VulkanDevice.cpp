@@ -1,4 +1,4 @@
-#include "Engine/RHI/Rhi.h"
+#include "Engine/RHI/GeometryPool.h"
 #include "RHI/Vulkan/SpirvReflection.h"
 #include "RHI/Vulkan/VulkanNative.h"
 
@@ -438,7 +438,7 @@ public:
     void Draw(uint32_t vertices, uint32_t instances, uint32_t firstVertex, uint32_t firstInstance) override;
     void DrawIndexed(uint32_t indices, uint32_t instances, uint32_t firstIndex, int32_t vertexOffset,
                      uint32_t firstInstance) override;
-    void DrawIndexedIndirect(Buffer& arguments, uint64_t offset) override;
+    void DrawIndexedIndirect(const BufferSlice& arguments) override;
     void Dispatch(uint32_t x, uint32_t y, uint32_t z) override;
     void ClearStorageBuffer(Buffer& buffer, uint32_t value) override;
     void CopyBuffer(Buffer& dst, uint64_t dstOffset, const BufferSlice& src) override;
@@ -481,6 +481,10 @@ public:
     PipelinePtr CreatePipeline(const ComputePipelineDesc& desc) override { return Create(desc); }
     void        PollShaderReload(float deltaTime) override;
     BufferSlice Upload(const void* data, uint64_t size, Usage usage) override;
+    bool FillBuffer(Buffer& buffer, uint64_t offset, const void* data, uint64_t size) override;
+    uint32_t MaxDrawsPerCall() const { return m_properties.limits.maxDrawIndirectCount; }
+    void WhenGpuIsDone(std::function<void()> action) override { m_context->Retire(std::move(action)); }
+    GeometryPool& Geometries() override { return *m_geometries; }
     CommandList& Commands() override { return m_commands; }
     void        Submit() override { Flush(false); }
     bool        BeginFrame() override;
@@ -636,6 +640,7 @@ private:
     std::map<std::tuple<Filter, Filter, AddressMode, AddressMode, uint32_t, float, float, bool, Compare, bool>,
              std::weak_ptr<Sampler>> m_samplers;
 
+    std::unique_ptr<GeometryPool> m_geometries = std::make_unique<GeometryPool>(*this);
     Frame                    m_frames[k_framesInFlight];
     uint32_t                 m_frame = 0;
     VkCommandBuffer          m_setup = VK_NULL_HANDLE; // uploads, run before m_main
@@ -931,10 +936,18 @@ void VulkanCommandList::DrawIndexed(uint32_t indices, uint32_t instances, uint32
     vkCmdDrawIndexed(m_device.Main(), indices, instances, firstIndex, vertexOffset, firstInstance);
 }
 
-void VulkanCommandList::DrawIndexedIndirect(Buffer& arguments, uint64_t offset)
+void VulkanCommandList::DrawIndexedIndirect(const BufferSlice& arguments)
 {
+    static_assert(sizeof(DrawArguments) == sizeof(VkDrawIndexedIndirectCommand));
     BindForDraw();
-    vkCmdDrawIndexedIndirect(m_device.Main(), Raw(arguments), offset, 1, sizeof(VkDrawIndexedIndirectCommand));
+    uint32_t left = static_cast<uint32_t>(arguments.size / sizeof(DrawArguments));
+    for (uint64_t offset = arguments.offset; left > 0;)
+    {
+        const uint32_t draws = (std::min)(left, m_device.MaxDrawsPerCall());
+        vkCmdDrawIndexedIndirect(m_device.Main(), Raw(*arguments.buffer), offset, draws, sizeof(DrawArguments));
+        offset += uint64_t(draws) * sizeof(DrawArguments);
+        left -= draws;
+    }
 }
 
 void VulkanCommandList::Dispatch(uint32_t x, uint32_t y, uint32_t z)
@@ -1295,6 +1308,8 @@ bool VulkanDevice::CreateLogicalDevice()
         { v12.descriptorBindingSampledImageUpdateAfterBind, "descriptorBindingSampledImageUpdateAfterBind" },
         { v12.descriptorBindingUpdateUnusedWhilePending, "descriptorBindingUpdateUnusedWhilePending" },
         { features.features.shaderSampledImageArrayDynamicIndexing, "shaderSampledImageArrayDynamicIndexing" },
+        { features.features.multiDrawIndirect, "multiDrawIndirect" },
+        { features.features.drawIndirectFirstInstance, "drawIndirectFirstInstance" },
         { v11.shaderDrawParameters, "shaderDrawParameters" },
         { features.features.depthClamp, "depthClamp" },
         { features.features.depthBiasClamp, "depthBiasClamp" },
@@ -1322,6 +1337,7 @@ bool VulkanDevice::CreateLogicalDevice()
     enable.features.robustBufferAccess = enable.features.depthClamp = enable.features.depthBiasClamp = VK_TRUE;
     enable.features.fillModeNonSolid = enable.features.independentBlend = enable.features.samplerAnisotropy = VK_TRUE;
     enable.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+    enable.features.multiDrawIndirect = enable.features.drawIndirectFirstInstance = VK_TRUE;
     enable.features.textureCompressionBC = enable.features.shaderStorageImageExtendedFormats = VK_TRUE;
     robustness = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT, &enable };
     robustness.nullDescriptor = robustness.robustBufferAccess2 = VK_TRUE;
@@ -1483,6 +1499,7 @@ VulkanDevice::~VulkanDevice()
             frame.pages.clear();
         m_images.clear();
         m_backBuffer.reset();
+        m_geometries.reset();
         m_context->Collect(/*all=*/true);
         if (Counted::Live() > 0)
             SE_LOG_ERROR("RHI: %d resource(s) outlive the device", Counted::Live());
@@ -1818,7 +1835,7 @@ std::shared_ptr<VulkanBuffer> VulkanDevice::CreateHostBuffer(uint64_t size, bool
     info.usage = readback ? VK_BUFFER_USAGE_TRANSFER_DST_BIT
                           : VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
     VmaAllocationCreateInfo allocation = {};
     allocation.usage = VMA_MEMORY_USAGE_AUTO;
     allocation.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | (readback ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
@@ -1876,16 +1893,20 @@ BufferPtr VulkanDevice::CreateBuffer(const BufferDesc& desc, const void* data)
                "buffer", desc.name))
         return nullptr;
     m_context->Name(VK_OBJECT_TYPE_BUFFER, Handle(buffer->buffer), desc.name);
-    if (data)
-    {
-        const BufferSlice staged = Upload(data, desc.size, Usage::CopySource);
-        if (!staged.buffer)
-            return nullptr;
-        Begin();
-        const VkBufferCopy region = { staged.offset, 0, desc.size };
-        vkCmdCopyBuffer(m_setup, Raw(*staged.buffer), buffer->buffer, 1, &region);
-    }
+    if (data && !FillBuffer(*buffer, 0, data, desc.size))
+        return nullptr;
     return buffer;
+}
+
+bool VulkanDevice::FillBuffer(Buffer& buffer, uint64_t offset, const void* data, uint64_t size)
+{
+    const BufferSlice staged = Upload(data, size, Usage::CopySource);
+    if (!staged.buffer)
+        return false;
+    Begin();
+    const VkBufferCopy region = { staged.offset, offset, size };
+    vkCmdCopyBuffer(m_setup, Raw(*staged.buffer), Raw(buffer), 1, &region);
+    return true;
 }
 
 TexturePtr VulkanDevice::CreateTexture(const TextureDesc& desc, const std::vector<TextureData>& data)

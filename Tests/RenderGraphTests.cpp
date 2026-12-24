@@ -63,7 +63,7 @@ public:
     void SetIndexBuffer(const BufferSlice&, Format) override {}
     void Draw(uint32_t, uint32_t, uint32_t, uint32_t) override {}
     void DrawIndexed(uint32_t, uint32_t, uint32_t, int32_t, uint32_t) override {}
-    void DrawIndexedIndirect(Buffer&, uint64_t) override {}
+    void DrawIndexedIndirect(const BufferSlice&) override {}
     void Dispatch(uint32_t, uint32_t, uint32_t) override {}
     void ClearStorageBuffer(Buffer&, uint32_t) override {}
     void CopyBuffer(Buffer&, uint64_t, const BufferSlice&) override {}

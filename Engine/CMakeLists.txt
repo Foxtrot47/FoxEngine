@@ -19,6 +19,7 @@ set(CORE_SOURCES
     src/Core/ProjectRoot.cpp
     src/Input/KeyNames.cpp
     src/Input/SteamInputManifest.cpp
+    src/RHI/GeometryPool.cpp
     src/RHI/RenderGraph.cpp
     src/RHI/Rhi.cpp
     src/Scene/ActorTypes.cpp

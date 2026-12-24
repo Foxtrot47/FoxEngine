@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -391,6 +392,16 @@ struct Barrier
     uint32_t firstLayer = 0, layerCount = k_all;
 };
 
+// One indexed draw as the GPU reads it from an indirect buffer (VkDrawIndexedIndirectCommand).
+struct DrawArguments
+{
+    uint32_t indexCount    = 0;
+    uint32_t instanceCount = 0;
+    uint32_t firstIndex    = 0;
+    int32_t  vertexOffset  = 0;
+    uint32_t firstInstance = 0;
+};
+
 // Data copied back from the GPU, available some frames after it was requested.
 class Readback
 {
@@ -433,7 +444,8 @@ public:
                       uint32_t firstInstance = 0) = 0;
     virtual void DrawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0,
                              int32_t vertexOffset = 0, uint32_t firstInstance = 0) = 0;
-    virtual void DrawIndexedIndirect(Buffer& arguments, uint64_t offset) = 0;
+    // One draw per DrawArguments in the slice.
+    virtual void DrawIndexedIndirect(const BufferSlice& arguments) = 0;
     virtual void Dispatch(uint32_t x, uint32_t y, uint32_t z) = 0;
 
     // The buffer is in State::Storage and stays there; a barrier must follow before it is used.
@@ -472,6 +484,8 @@ private:
     CommandList& m_commands;
 };
 
+class GeometryPool;
+
 // --- Device ----------------------------------------------------------------------
 
 class Device
@@ -497,7 +511,7 @@ public:
     // does not compile is logged and the old one stays.
     virtual void PollShaderReload(float deltaTime) = 0;
 
-    // Copies `data` into this frame's ring for one of Constant, ShaderRead, Vertex, Index or CopySource.
+    // Copies `data` into this frame's ring for one of Constant, ShaderRead, Vertex, Index, Indirect or CopySource.
     virtual BufferSlice Upload(const void* data, uint64_t size, Usage usage) = 0;
     template <class T>
     BufferSlice Constants(const T& value)
@@ -505,6 +519,13 @@ public:
         static_assert(std::is_trivially_copyable_v<T> && sizeof(T) % 16 == 0, "constant buffers are 16-byte multiples");
         return Upload(&value, sizeof(T), Usage::Constant);
     }
+
+    // Writes part of a buffer that nothing submitted or recorded so far uses, before this frame's commands run.
+    // False when there is no memory left for the copy.
+    virtual bool FillBuffer(Buffer& buffer, uint64_t offset, const void* data, uint64_t size) = 0;
+    // Runs `action` once the GPU has finished everything recorded so far; never when the device goes first.
+    virtual void WhenGpuIsDone(std::function<void()> action) = 0;
+    virtual GeometryPool& Geometries() = 0;
 
     // The command list being recorded this frame.
     virtual CommandList& Commands() = 0;

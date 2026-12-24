@@ -234,7 +234,7 @@ void ParticleSystem::Render(Rhi::Device& device,
             .Sampler(0, m_sampler));
     commands.SetVertexBuffer(0, { m_quadVB.get(), 0, m_quadVB->Desc().size });
     commands.SetIndexBuffer({ m_quadIB.get(), 0, m_quadIB->Desc().size }, Rhi::Format::R16_UInt);
-    commands.DrawIndexedIndirect(*m_drawArgs, 0);
+    commands.DrawIndexedIndirect({ m_drawArgs.get(), 0, sizeof(Rhi::DrawArguments) });
 }
 
 } // namespace SE

@@ -205,30 +205,29 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
         std::vector<MeshVertex> verts;
         std::vector<uint32_t>   idx;
         BuildSphereGeometry(1.0f, 16, 16, verts, idx);
-        m_sphereVB.Create(device, verts.data(), verts.size());
-        m_sphereIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size()));
+        m_sphere = CreateGeometry(device, verts.data(), verts.size(), idx.data(), idx.size());
     }
     {
         std::vector<MeshVertex> verts;
         std::vector<uint32_t>   idx;
         BuildWireSphere(32, verts, idx);
-        m_wireSphereVB.Create(device, verts.data(), verts.size());
-        m_wireSphereIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size()));
+        m_wireSphere = CreateGeometry(device, verts.data(), verts.size(), idx.data(), idx.size());
     }
     {
         std::vector<MeshVertex> verts;
         std::vector<uint32_t>   idx;
         BuildWireAABB(verts, idx);
-        m_wireAABBVB.Create(device, verts.data(), verts.size());
-        m_wireAABBIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size()));
+        m_wireBox = CreateGeometry(device, verts.data(), verts.size(), idx.data(), idx.size());
     }
     {
         std::vector<MeshVertex> verts;
         std::vector<uint32_t>   idx;
         BuildPlaneMesh(4.0f, verts, idx);  // UV tiled 4x over the unit quad
-        m_planeVB.Create(device, verts.data(), verts.size());
-        m_planeIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size()));
+        m_plane = CreateGeometry(device, verts.data(), verts.size(), idx.data(), idx.size());
     }
+
+    if (!m_sphere || !m_wireSphere || !m_wireBox || !m_plane)
+        return false;
 
     m_defaultWhite  = assets.GetDefaultWhite();
     m_defaultBlack  = assets.GetDefaultBlack();
@@ -626,10 +625,28 @@ void ForwardPipeline::Flush()
 
     Rhi::CommandList& commands = m_device->Commands();
     commands.SetBindings(DrawBindings(m_instanceData.data(), m_instanceData.size(), m_materials.data(), m_materials.size()));
+    m_arguments.clear();
     for (const DrawItem& draw : m_draws)
+        m_arguments.push_back(draw.mesh->GetDrawArguments(draw.subMesh, draw.count, draw.firstInstance));
+    const Rhi::BufferSlice arguments =
+        m_device->Upload(m_arguments.data(), m_arguments.size() * sizeof(Rhi::DrawArguments), Rhi::Usage::Indirect);
+    // Neighbours with the same pipeline and buffers go out in one call, in order.
+    const Rhi::GeometryChunk* bound = nullptr;
+    for (size_t first = 0; first < m_draws.size();)
     {
+        const DrawItem& draw = m_draws[first];
+        const Rhi::GeometryChunk* chunk = draw.mesh->GetChunk(draw.subMesh);
+        size_t end = first + 1;
+        while (end < m_draws.size() && m_draws[end].state == draw.state && m_draws[end].kind == draw.kind &&
+               m_draws[end].mesh->GetChunk(m_draws[end].subMesh) == chunk)
+            ++end;
         SetPipeline(draw.state, draw.kind);
-        draw.mesh->DrawSubMesh(commands, draw.subMesh, draw.count, draw.firstInstance, /*positionOnly=*/false);
+        if (chunk != bound)
+            chunk->Bind(commands, /*positionOnly=*/false);
+        bound = chunk;
+        commands.DrawIndexedIndirect({ arguments.buffer, arguments.offset + first * sizeof(Rhi::DrawArguments),
+                                       (end - first) * sizeof(Rhi::DrawArguments) });
+        first = end;
     }
     m_lastDrawCalls += static_cast<uint32_t>(m_draws.size());
 }
@@ -661,7 +678,7 @@ ForwardPipeline::MaterialData ForwardPipeline::ShapeMaterial(
     return mc;
 }
 
-void ForwardPipeline::DrawShape(const SplitMeshVB& vertices, const IndexBuffer& indices, const SubMat& mat,
+void ForwardPipeline::DrawShape(const Rhi::Geometry& shape, const SubMat& mat,
                                 const MaterialData& params, DirectX::FXMMATRIX model,
                                 const DirectX::XMMATRIX* prevModel, uint64_t decalMask,
                                 const PlanarReflection* reflection)
@@ -688,17 +705,14 @@ void ForwardPipeline::DrawShape(const SplitMeshVB& vertices, const IndexBuffer& 
     Rhi::CommandList& commands = m_device->Commands();
     SetPipeline(DrawState::Opaque, MaterialKind::Standard);
     commands.SetBindings(bindings);
-    commands.SetVertexBuffer(0, vertices.pos.Slice());
-    commands.SetVertexBuffer(1, vertices.attr.Slice());
-    commands.SetIndexBuffer(indices.Slice(), Rhi::Format::R32_UInt);
-    commands.DrawIndexed(indices.GetCount());
+    shape.Draw(commands, shape.IndexCount(), 1, 0, /*positionOnly=*/false);
 }
 
 void ForwardPipeline::DrawSphere(DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 tint,
                                  const DirectX::XMMATRIX* prevModel)
 {
     using namespace DirectX;
-    DrawShape(m_sphereVB, m_sphereIB, {}, ShapeMaterial(tint, 0.7f, 0.0f),
+    DrawShape(*m_sphere, {}, ShapeMaterial(tint, 0.7f, 0.0f),
               XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z),
               prevModel, 0);
 }
@@ -710,7 +724,7 @@ void ForwardPipeline::DrawPBRSphere(DirectX::XMFLOAT3 position, float radius,
                                     const DirectX::XMMATRIX* prevModel)
 {
     using namespace DirectX;
-    DrawShape(m_sphereVB, m_sphereIB, mat, ShapeMaterial(tint, roughnessScale, metallic, emissiveIntensity, emissiveColor),
+    DrawShape(*m_sphere, mat, ShapeMaterial(tint, roughnessScale, metallic, emissiveIntensity, emissiveColor),
               XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z),
               prevModel, DecalMaskFor(AABB::FromCenterExtents(position, { radius, radius, radius })));
 }
@@ -722,7 +736,7 @@ void ForwardPipeline::DrawPBRPlane(DirectX::XMFLOAT3 center, float halfSizeX, fl
                                    const DirectX::XMMATRIX* prevModel, const PlanarReflection* reflection)
 {
     using namespace DirectX;
-    DrawShape(m_planeVB, m_planeIB, mat, ShapeMaterial(tint, roughnessScale, metallic, emissiveIntensity, emissiveColor),
+    DrawShape(*m_plane, mat, ShapeMaterial(tint, roughnessScale, metallic, emissiveIntensity, emissiveColor),
               XMMatrixScaling(halfSizeX, 1.0f, halfSizeZ) * XMMatrixTranslation(center.x, center.y, center.z),
               prevModel, DecalMaskFor(AABB::FromCenterExtents(center, { halfSizeX, 0.0f, halfSizeZ })), reflection);
 }
@@ -736,27 +750,22 @@ void ForwardPipeline::SetFlat(const Rhi::PipelinePtr& pipeline, DirectX::FXMMATR
     m_device->Commands().SetBindings(DrawBindings(&instance, 1, &mc, 1));
 }
 
-void ForwardPipeline::DrawLines(const SplitMeshVB& vertices, const IndexBuffer& indices, uint32_t indexCount,
-                                DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color)
+void ForwardPipeline::DrawLines(const Rhi::Geometry& shape, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color)
 {
     SetFlat(m_linePipelines[m_motion ? 1 : 0], world, color);
-    Rhi::CommandList& commands = m_device->Commands();
-    commands.SetVertexBuffer(0, vertices.pos.Slice());
-    commands.SetVertexBuffer(1, vertices.attr.Slice());
-    commands.SetIndexBuffer(indices.Slice(), Rhi::Format::R32_UInt);
-    commands.DrawIndexed(indexCount);
+    shape.Draw(m_device->Commands(), shape.IndexCount(), 1, 0, /*positionOnly=*/false);
 }
 
 void ForwardPipeline::DrawWireSphere(DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 color)
 {
     using namespace DirectX;
-    DrawLines(m_wireSphereVB, m_wireSphereIB, m_wireSphereIB.GetCount(),
+    DrawLines(*m_wireSphere,
               XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z), color);
 }
 
 void ForwardPipeline::DrawWireBox(DirectX::XMMATRIX world, DirectX::XMFLOAT3 color)
 {
-    DrawLines(m_wireAABBVB, m_wireAABBIB, m_wireAABBIB.GetCount(), world, color);
+    DrawLines(*m_wireBox, world, color);
 }
 
 void ForwardPipeline::DrawWireMesh(const Mesh& mesh, DirectX::XMMATRIX world, DirectX::XMFLOAT3 color)
@@ -773,7 +782,7 @@ void ForwardPipeline::DrawLine(DirectX::XMFLOAT3 from, DirectX::XMFLOAT3 to, Dir
     const MeshVertexPos vertices[2] = { { from.x, from.y, from.z }, { to.x, to.y, to.z } };
     Rhi::CommandList& commands = m_device->Commands();
     commands.SetVertexBuffer(0, m_device->Upload(vertices, sizeof(vertices), Rhi::Usage::Vertex));
-    commands.SetVertexBuffer(1, m_wireAABBVB.attr.Slice());
+    commands.SetVertexBuffer(1, m_wireBox->Attributes());
     commands.Draw(2);
 }
 
