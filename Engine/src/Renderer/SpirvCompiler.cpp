@@ -28,6 +28,22 @@ const char* Text(slang::IBlob* diagnostics)
     return diagnostics ? static_cast<const char*>(diagnostics->getBufferPointer()) : "no diagnostics";
 }
 
+// Vertex inputs of a parameter, following structs down to their fields.
+void AddInputs(slang::VariableLayoutReflection* variable, uint32_t location, std::vector<SpirvInput>& inputs)
+{
+    location += static_cast<uint32_t>(variable->getOffset(slang::ParameterCategory::VaryingInput));
+    slang::TypeLayoutReflection* type = variable->getTypeLayout();
+    if (type->getKind() == slang::TypeReflection::Kind::Struct)
+    {
+        for (unsigned i = 0; i < type->getFieldCount(); ++i)
+            AddInputs(type->getFieldByIndex(i), location, inputs);
+        return;
+    }
+    const char* semantic = variable->getSemanticName();
+    if (semantic && std::strncmp(semantic, "SV_", 3) != 0)
+        inputs.push_back({ semantic, static_cast<uint32_t>(variable->getSemanticIndex()), location });
+}
+
 } // namespace
 
 struct SpirvCompiler::Impl
@@ -134,6 +150,11 @@ bool SpirvCompiler::Compile(const std::filesystem::path& file, const char* entry
 
     out.code.resize(code->getBufferSize() / sizeof(uint32_t));
     std::memcpy(out.code.data(), code->getBufferPointer(), out.code.size() * sizeof(uint32_t));
+    out.inputs.clear();
+    if (stage == ShaderStage::Vertex)
+        if (slang::EntryPointReflection* reflection = linked->getLayout()->getEntryPointByIndex(0))
+            for (unsigned i = 0; i < reflection->getParameterCount(); ++i)
+                AddInputs(reflection->getParameterByIndex(i), 0, out.inputs);
     out.sources.clear();
     for (SlangInt32 i = 0; i < module->getDependencyFileCount(); ++i)
         out.sources.push_back(std::filesystem::u8path(module->getDependencyFilePath(i)).lexically_normal());

@@ -50,7 +50,7 @@ public:
     bool Init(SE::Rhi::Device& device);
 
     // Call after SceneRuntime::PostProcess, with target the viewport image
-    // (Renderer::k_displayFormat). Uses the scene camera's
+    // (Rhi::Device::BackBufferFormat). Uses the scene camera's
     // unjittered matrices, so helpers match ImGuizmo and the icon overlay.
     void Render(SE::Rhi::Device& device, SE::SceneRuntime& scene, const SelectionSet& selection,
                 const ShowFlags& show, SE::RenderTarget& target);

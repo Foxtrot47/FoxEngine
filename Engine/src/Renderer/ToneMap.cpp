@@ -61,7 +61,7 @@ bool ToneMap::Init(Rhi::Device& device)
 {
     using Rhi::Usage;
     const char* exposureShader = "Engine/Shaders/AutoExposure.hlsl";
-    m_toneMap      = CreateFullscreenPipeline(device, "Engine/Shaders/ToneMap.hlsl", {}, Renderer::k_displayFormat);
+    m_toneMap      = CreateFullscreenPipeline(device, "Engine/Shaders/ToneMap.hlsl", {}, device.BackBufferFormat());
     m_histogram    = device.CreatePipeline(Rhi::ComputePipelineDesc{ { exposureShader, "CS_Histogram", {} }, "exposure histogram" });
     m_adapt        = device.CreatePipeline(Rhi::ComputePipelineDesc{ { exposureShader, "CS_Adapt", {} }, "exposure adapt" });
     m_pointSampler = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,

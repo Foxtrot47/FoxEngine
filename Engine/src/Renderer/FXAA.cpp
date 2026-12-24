@@ -6,7 +6,7 @@ namespace SE {
 
 bool FXAA::Init(Rhi::Device& device)
 {
-    m_pipeline = CreateFullscreenPipeline(device, "Engine/Shaders/FXAA.hlsl", {}, Renderer::k_displayFormat);
+    m_pipeline = CreateFullscreenPipeline(device, "Engine/Shaders/FXAA.hlsl", {}, device.BackBufferFormat());
     m_sampler  = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
                                         Rhi::AddressMode::Clamp });
     return m_pipeline && m_sampler;

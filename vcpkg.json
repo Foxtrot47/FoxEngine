@@ -4,7 +4,7 @@
   "dependencies": [
     "assimp",
     "cgltf",
-    { "name": "imgui", "features": ["sdl3-binding", "docking-experimental", "freetype", { "name": "dx11-binding", "platform": "windows" }] },
+    { "name": "imgui", "features": ["sdl3-binding", "vulkan-binding", "docking-experimental", "freetype", { "name": "dx11-binding", "platform": "windows" }] },
     "directxmath",
     "imguizmo",
     "directxtex",
@@ -16,6 +16,7 @@
       "name": "sdl3",
       "default-features": false,
       "features": [
+        "vulkan",
         { "name": "dbus", "platform": "linux" },
         { "name": "ibus", "platform": "linux" },
         { "name": "wayland", "platform": "linux" },
@@ -26,6 +27,17 @@
     "sol2",
     "spirv-tools",
     "stb",
+    "vulkan-headers",
+    {
+      "name": "vulkan-loader",
+      "features": [
+        { "name": "wayland", "platform": "linux" },
+        { "name": "xcb", "platform": "linux" },
+        { "name": "xlib", "platform": "linux" }
+      ]
+    },
+    "vulkan-memory-allocator",
+    "vulkan-validationlayers",
     "zstd"
   ],
   "overrides": [

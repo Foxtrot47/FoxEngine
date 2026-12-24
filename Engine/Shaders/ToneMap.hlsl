@@ -21,7 +21,7 @@ cbuffer ToneMapCB : register(b0)
     float  NitsPerUnit;  // scene radiance unit -> cd/m2 (ToneMap::k_nitsPerUnit)
     float  InvPreExposure; // the HDR input is pre-exposed: true radiance = hdr * InvPreExposure
     uint   FrameIndex;     // animates the output dither
-    float  DitherLsb;      // one code of the display format (Renderer::k_displayFormat)
+    float  DitherLsb;      // one code of the 8-bit output
     float  _pad;
 };
 

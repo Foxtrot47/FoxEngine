@@ -516,6 +516,7 @@ public:
     // Valid from BeginFrame to EndFrame: State::Undefined at first, State::Present at the end.
     // Null without a window.
     virtual Texture* BackBuffer() = 0;
+    // RGBA8_UNorm or BGRA8_UNorm, fixed for the life of the device.
     virtual Format BackBufferFormat() const = 0;
     virtual void Resize(uint32_t width, uint32_t height) = 0;
     virtual void WaitIdle() = 0;
@@ -539,13 +540,15 @@ public:
     virtual void DrawImGui() = 0;
     // ImTextureID for ImGui::Image: ID3D11ShaderResourceView*, or VkDescriptorSet.
     virtual uint64_t ImGuiTexture(const TextureView& view) = 0;
-    // ID3D11Device*, or a VulkanNative struct: for FSR.
+    // ID3D11Device* or VkDevice: for FSR.
     virtual void* Native() = 0;
 };
 
 // Copies mip 0 of layer 0 out and submits, so Data(true) can wait for it: for screenshots.
 // Outside render passes; that part of the texture is in `state` before and after.
 ReadbackPtr ReadNow(Device& device, Texture& texture, State state);
+// Copies RGBA8 or BGRA8 pixels as opaque RGBA8: for images on disk.
+void CopyOpaqueRgba(uint8_t* dst, const uint8_t* src, size_t pixels, Format format);
 
 struct DeviceDesc
 {
@@ -555,6 +558,10 @@ struct DeviceDesc
     bool        debug  = false; // the API's validation layer
 };
 
-std::unique_ptr<Device> CreateD3D11Device(const DeviceDesc& desc);
+// Vulkan, except on Windows, where D3D11 stays the default until Vulkan matches it;
+// the environment variable FOX_RHI=vulkan selects it there.
+Api SelectedApi();
+// Null (and a log entry) when the machine cannot run it. For Vulkan the window needs SDL_WINDOW_VULKAN.
+std::unique_ptr<Device> CreateDevice(Api api, const DeviceDesc& desc);
 
 } // namespace SE::Rhi

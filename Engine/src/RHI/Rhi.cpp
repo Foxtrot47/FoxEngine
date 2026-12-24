@@ -74,4 +74,16 @@ ReadbackPtr ReadNow(Device& device, Texture& texture, State state)
     return readback;
 }
 
+void CopyOpaqueRgba(uint8_t* dst, const uint8_t* src, size_t pixels, Format format)
+{
+    const size_t red = format == Format::BGRA8_UNorm ? 2 : 0;
+    for (size_t i = 0; i < pixels; ++i, dst += 4, src += 4)
+    {
+        dst[0] = src[red];
+        dst[1] = src[1];
+        dst[2] = src[2 - red];
+        dst[3] = 255;
+    }
+}
+
 } // namespace SE::Rhi

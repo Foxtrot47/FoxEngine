@@ -121,6 +121,11 @@ target_include_directories(FoxEngine SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/ThirdPart
 
 find_package(assimp CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
+find_package(Vulkan REQUIRED)
+# Every configuration maps to Release imports, which FindVulkan does not declare.
+set_target_properties(Vulkan::Vulkan PROPERTIES
+    IMPORTED_CONFIGURATIONS RELEASE IMPORTED_LOCATION_RELEASE "${Vulkan_LIBRARIES}")
+find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 find_package(directxtex CONFIG REQUIRED)
 find_package(zstd CONFIG REQUIRED)
 find_package(Lua REQUIRED)
@@ -157,6 +162,15 @@ target_include_directories(FoxEngine PRIVATE ${CGLTF_INCLUDE_DIR})
 target_link_libraries(FoxEngine PRIVATE mikktspace::mikktspace)
 # Slang stays private: only Renderer/SpirvCompiler.cpp includes its headers.
 target_link_libraries(FoxEngine PRIVATE slang::slang)
+# Vulkan and its allocator stay private: only RHI/Vulkan includes them.
+target_link_libraries(FoxEngine PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator)
+if(WIN32)
+    set(_fox_vulkan_layers "bin")
+else()
+    set(_fox_vulkan_layers "share/vulkan/explicit_layer.d")
+endif()
+target_compile_definitions(FoxEngine PRIVATE
+    FOX_VULKAN_LAYER_PATH="${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/${_fox_vulkan_layers}")
 # Lua and sol2 stay private as well: only Engine/src/Scripting includes them.
 target_include_directories(FoxEngine PRIVATE ${LUA_INCLUDE_DIR})
 target_link_libraries(FoxEngine PRIVATE ${LUA_LIBRARIES} sol2::sol2)

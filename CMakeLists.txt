@@ -29,6 +29,11 @@ if(WIN32 AND DEFINED _VCPKG_INSTALLED_DIR AND DEFINED Z_VCPKG_TOOLCHAIN_DIR
         add_custom_command(TARGET "${_tgt}" POST_BUILD
             COMMAND "${Z_VCPKG_POWERSHELL_PATH}" -noprofile -executionpolicy Bypass -file "${Z_VCPKG_TOOLCHAIN_DIR}/msbuild/applocal.ps1" -targetBinary "$<TARGET_FILE:${_tgt}>" -installedDir "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin" -OutVariable out
             VERBATIM)
+        # Slang loads its SPIR-V optimizer at run time, so import scanning does not find it.
+        add_custom_command(TARGET "${_tgt}" POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/slang-glslang.dll" "$<TARGET_FILE_DIR:${_tgt}>"
+            VERBATIM)
         if(TARGET FMOD::fmod)
             add_custom_command(TARGET "${_tgt}" POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:FMOD::fmod>" "$<TARGET_FILE_DIR:${_tgt}>"
@@ -143,12 +148,14 @@ if(BUILD_TESTING)
     fox_compile_options(VehicleSoundTests)
     add_test(NAME VehicleSoundTests COMMAND VehicleSoundTests)
 
-    if(WIN32) # needs a D3D11 device
     add_executable(RhiTests Tests/RhiTests.cpp)
     target_link_libraries(RhiTests PRIVATE FoxEngine)
     fox_compile_options(RhiTests)
-    add_test(NAME RhiTests COMMAND RhiTests)
-    set_tests_properties(RhiTests PROPERTIES SKIP_REGULAR_EXPRESSION "RhiTests skipped")
+    add_test(NAME RhiVulkanTests COMMAND RhiTests vulkan)
+    set_tests_properties(RhiVulkanTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" SKIP_REGULAR_EXPRESSION "RhiTests skipped")
+    if(WIN32)
+        add_test(NAME RhiD3D11Tests COMMAND RhiTests)
+        set_tests_properties(RhiD3D11Tests PROPERTIES SKIP_REGULAR_EXPRESSION "RhiTests skipped")
     endif()
 
     add_executable(MirrorTests Tests/MirrorTests.cpp)
@@ -168,11 +175,6 @@ if(BUILD_TESTING)
     add_executable(ShaderSpirvTests Tests/ShaderSpirvTests.cpp)
     target_link_libraries(ShaderSpirvTests PRIVATE FoxEngine SPIRV-Tools-static)
     fox_compile_options(ShaderSpirvTests)
-    # Slang loads its SPIR-V optimizer at run time, so import scanning does not find it.
-    add_custom_command(TARGET ShaderSpirvTests POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:slang::slang-glslang>" "$<TARGET_FILE_DIR:ShaderSpirvTests>"
-        VERBATIM)
     add_test(NAME ShaderSpirvTests COMMAND ShaderSpirvTests)
     endif()
 
@@ -195,7 +197,7 @@ if(BUILD_TESTING)
         set_tests_properties(RenderParity PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
             SKIP_REGULAR_EXPRESSION "no reference images")
     endif()
-    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests VehicleSoundTests InputManagerTests ShaderSpirvTests)
+    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests VehicleSoundTests InputManagerTests RhiTests ShaderSpirvTests)
         if(TARGET ${_test_tgt})
             fox_deploy_dlls(${_test_tgt})
         endif()

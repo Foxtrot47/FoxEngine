@@ -237,7 +237,7 @@ bool SceneRuntime::Init(Renderer& renderer, AssetManager& assets,
     fxaa.enabled = false; // temporal AA is the default AA path
 
     // LDR intermediate RT for FXAA input
-    if (!m_ldrRT.Init(device, width, height, Renderer::k_displayFormat))
+    if (!m_ldrRT.Init(device, width, height, device.BackBufferFormat()))
         return false;
 
 
@@ -2806,7 +2806,7 @@ void SceneRuntime::ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uin
     gtao.Resize(dev, rw, rh);
     volFog.Resize(dev, rw, rh);
     m_ldrRT.Shutdown();
-    m_ldrRT.Init(dev, w, h, Renderer::k_displayFormat);
+    m_ldrRT.Init(dev, w, h, dev.BackBufferFormat());
     if (m_planarObjectIndex >= 0)
     {
         m_planarReflectionRT.Shutdown();

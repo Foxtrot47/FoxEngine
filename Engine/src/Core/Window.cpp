@@ -1,5 +1,6 @@
 #include "Engine/Core/Window.h"
 #include "Engine/Core/Logger.h"
+#include "Engine/RHI/Rhi.h"
 #include <SDL3/SDL.h>
 
 namespace SE {
@@ -22,7 +23,7 @@ bool Window::Open(const WindowDesc& desc)
     m_width  = desc.width;
     m_height = desc.height;
     m_window = SDL_CreateWindow(desc.title.c_str(), static_cast<int>(desc.width), static_cast<int>(desc.height),
-                                SDL_WINDOW_RESIZABLE);
+                                SDL_WINDOW_RESIZABLE | (Rhi::SelectedApi() == Rhi::Api::Vulkan ? SDL_WINDOW_VULKAN : 0));
     if (!m_window)
     {
         SE_LOG_ERROR("SDL_CreateWindow failed: %s", SDL_GetError());

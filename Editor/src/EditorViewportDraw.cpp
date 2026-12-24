@@ -837,7 +837,7 @@ bool ViewportRenderer::Init(SE::Rhi::Device& device)
     };
 
     Rhi::GraphicsPipelineDesc overlay;
-    overlay.colorFormats[0]    = Renderer::k_displayFormat;
+    overlay.colorFormats[0]    = device.BackBufferFormat();
     overlay.blend[0].enable    = true;
     overlay.blend[0].srcColor  = Rhi::BlendFactor::SrcAlpha;
     overlay.blend[0].dstColor  = Rhi::BlendFactor::InvSrcAlpha;

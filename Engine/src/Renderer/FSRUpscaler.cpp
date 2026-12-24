@@ -86,6 +86,11 @@ bool FSRUpscaler::Init(Rhi::Device& device, uint32_t renderWidth, uint32_t rende
     m_renderHeight  = renderHeight;
     m_displayWidth  = displayWidth;
     m_displayHeight = displayHeight;
+    if (device.GetApi() != Rhi::Api::D3D11)
+    {
+        SE_LOG_WARN("FSR is not available on Vulkan yet; rendering at full resolution");
+        return false;
+    }
 
     auto impl = std::make_unique<Impl>();
     auto* native = static_cast<ID3D11Device*>(device.Native());

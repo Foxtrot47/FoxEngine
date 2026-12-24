@@ -287,7 +287,7 @@ bool ReadVec3(const json& args, const char* key, std::optional<DirectX::XMFLOAT3
     return true;
 }
 
-// Reads a k_displayFormat texture back and encodes it as PNG: optional crop (texture
+// Reads a display-format texture back and encodes it as PNG: optional crop (texture
 // pixels), opaque alpha, optional downscale to maxWidth. The texture stays in `state`.
 bool CaptureTexturePng(SE::Rhi::Device& device, SE::Rhi::Texture& texture, SE::Rhi::State state,
                        const SE::Rhi::Rect* crop, uint32_t maxWidth,
@@ -327,12 +327,8 @@ bool CaptureTexturePng(SE::Rhi::Device& device, SE::Rhi::Texture& texture, SE::R
     const Image* image = captured.GetImage(0, 0, 0);
     // Back-buffer alpha is whatever ImGui blended; the PNG should be opaque.
     for (size_t y = 0; y < image->height; ++y)
-    {
-        uint8_t* row = image->pixels + y * image->rowPitch;
-        std::memcpy(row, pixels + (y0 + y) * readback->RowPitch() + size_t(x0) * 4, image->width * 4);
-        for (size_t x = 0; x < image->width; ++x)
-            row[x * 4 + 3] = 255;
-    }
+        SE::Rhi::CopyOpaqueRgba(image->pixels + y * image->rowPitch, pixels + (y0 + y) * readback->RowPitch() + size_t(x0) * 4,
+                                image->width, texture.Desc().format);
 
     ScratchImage resized;
     if (maxWidth != 0 && image->width > maxWidth)

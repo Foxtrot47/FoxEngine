@@ -111,7 +111,7 @@ private:
         float nitsPerUnit;
         float invPreExposure;
         uint32_t frameIndex;  // animates the output dither
-        float ditherLsb;      // one code of Renderer::k_displayFormat
+        float ditherLsb;      // one code of the 8-bit output
         float _pad;
     };
     static_assert(sizeof(CBData) == 64, "ToneMap::CBData must match ToneMap.hlsl");

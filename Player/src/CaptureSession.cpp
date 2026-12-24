@@ -250,12 +250,8 @@ bool CaptureSession::WriteShot(SE::Renderer& renderer, SE::SceneRuntime& scene)
 
     std::vector<uint8_t> rgba(size_t(m_width) * m_height * 4);
     for (size_t y = 0; y < m_height; ++y)
-    {
-        uint8_t* row = rgba.data() + y * m_width * 4;
-        std::memcpy(row, display.data + y * display.readback->RowPitch(), size_t(m_width) * 4);
-        for (size_t x = 0; x < m_width; ++x)
-            row[x * 4 + 3] = 255;
-    }
+        SE::Rhi::CopyOpaqueRgba(rgba.data() + y * m_width * 4, display.data + y * display.readback->RowPitch(), m_width,
+                                backBuffer.Desc().format);
     if (!SE::SavePng((m_output / (name + ".png")).string(), rgba.data(), m_width, m_height, size_t(m_width) * 4))
     {
         Fail(name + ": writing the PNG failed");
@@ -293,7 +289,7 @@ bool CaptureSession::WriteShot(SE::Renderer& renderer, SE::SceneRuntime& scene)
 
 bool CaptureSession::WriteManifest()
 {
-    json root = { { "format", "FoxCaptureResult" }, { "version", 1 }, { "backend", "d3d11" },
+    json root = { { "format", "FoxCaptureResult" }, { "version", 1 }, { "backend", SE::Rhi::SelectedApi() == SE::Rhi::Api::Vulkan ? "vulkan" : "d3d11" },
                   { "adapter", m_images[0]["adapter"] }, { "width", m_width }, { "height", m_height },
                   { "settleFrames", m_settleFrames } };
     m_images[0].erase("adapter");

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace SE {
@@ -15,10 +16,18 @@ constexpr uint32_t k_vulkanSrvShift     = 100;
 constexpr uint32_t k_vulkanSamplerShift = 200;
 constexpr uint32_t k_vulkanUavShift     = 300;
 
+struct SpirvInput
+{
+    std::string semantic;
+    uint32_t    semanticIndex = 0;
+    uint32_t    location = 0;
+};
+
 struct SpirvShader
 {
     std::vector<uint32_t>              code;    // entry point is named "main"
     std::vector<std::filesystem::path> sources; // the file and everything it includes
+    std::vector<SpirvInput>            inputs;  // of a vertex shader, without system values
 };
 
 // Compiles the engine's HLSL to SPIR-V 1.6 (Vulkan 1.3) through Slang. Use one

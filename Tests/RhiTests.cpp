@@ -481,7 +481,7 @@ void TestLifetime(Fixture& f)
 
 void TestNativeInterop(Fixture& f)
 {
-    Require(f.device.GetApi() == Api::D3D11 && f.device.Native() && f.target->Native(), "native handles");
+    Require(f.device.Native() && f.target->Native(), "native handles");
     const PipelinePtr pipeline = f.Fullscreen("PS_Constant");
     const BufferSlice blue = f.device.Constants(Float4{ 0, 0, 1, 1 });
     f.Begin();
@@ -601,16 +601,18 @@ void TestErrors(Fixture& f)
 
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    const Api api = argc > 1 && std::strcmp(argv[1], "vulkan") == 0 ? Api::Vulkan : Api::D3D11;
     DeviceDesc desc;
     desc.debug = true;
-    const std::unique_ptr<Device> device = CreateD3D11Device(desc);
+    const std::unique_ptr<Device> device = CreateDevice(api, desc);
     if (!device)
     {
-        std::puts("RhiTests skipped: no D3D11 device");
+        std::puts("RhiTests skipped: no device");
         return 0;
     }
+    Require(device->GetApi() == api, "the requested API");
     Fixture fixture(*device);
     for (int frame = 0; frame < 6; ++frame) // later frames reuse the upload pages and collect timings
     {
@@ -647,10 +649,14 @@ int main()
         std::puts("RhiTests: no validation layer");
     Require(messages <= 0, "the validation layer has no complaints");
 
-    // The backend itself must notice a missing barrier, which D3D11 would let pass.
-    fixture.commands.ReadTexture(*device->CreateTexture(fixture.target->Desc()));
-    Require(device->ValidationMessages() == 1, "a use in the wrong state is reported");
-    std::puts("(the message above is expected)");
+    // A missing barrier must be noticed: by the D3D11 backend itself, by the layer on Vulkan.
+    if (messages == 0 || api == Api::D3D11)
+    {
+        fixture.commands.ReadTexture(*device->CreateTexture(fixture.target->Desc()));
+        device->WaitIdle(); // Vulkan's layer checks layouts when the submission finishes
+        Require(device->ValidationMessages() > 0, "a use in the wrong state is reported");
+        std::puts("(the message above is expected)");
+    }
     TestErrors(fixture);
     device->WaitIdle();
     std::puts("RhiTests passed");

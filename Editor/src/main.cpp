@@ -706,7 +706,7 @@ private:
             m_viewportRT.GetHeight() == h)
             return;
         m_viewportRT.Shutdown();
-        m_viewportRT.Init(GetRenderer().GetRhi(), w, h, SE::Renderer::k_displayFormat);
+        m_viewportRT.Init(GetRenderer().GetRhi(), w, h, GetRenderer().GetRhi().BackBufferFormat());
     }
 
     bool CanEditScene() const
