@@ -286,7 +286,7 @@ private:
         };
 
         char levelText[256];
-        sprintf_s(levelText, "// LOADING LEVEL: %s", FileName(path).c_str());
+        std::snprintf(levelText, sizeof(levelText), "// LOADING LEVEL: %s", FileName(path).c_str());
         drawShadow(levelText);
         ImGui::TextColored(blueFloat, "%s", levelText);
         if (m_scene.sceneLoadError.empty())
@@ -297,7 +297,7 @@ private:
         else
         {
             char errorText[256];
-            sprintf_s(errorText, "%s  //  [R] RETRY   [ESC] QUIT", m_scene.sceneLoadError.c_str());
+            std::snprintf(errorText, sizeof(errorText), "%s  //  [R] RETRY   [ESC] QUIT", m_scene.sceneLoadError.c_str());
             drawShadow(errorText);
             ImGui::TextColored(ImVec4(1.0f, 0.18f, 0.08f, 1.0f), "%s", errorText);
         }

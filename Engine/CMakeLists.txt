@@ -66,13 +66,16 @@ else()
     target_compile_options(FoxCore PUBLIC "SHELL:-include chrono")
 endif()
 
-if(NOT WIN32)
-    return()
-endif()
-
 # FoxEngine: the renderer, windowing, audio output, scripting and the scene runtime.
 file(GLOB_RECURSE ENGINE_SOURCES "src/*.cpp")
 list(REMOVE_ITEM ENGINE_SOURCES ${CORE_SOURCES})
+if(WIN32)
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRUpscalerNull.cpp")
+else()
+    # The prebuilt FidelityFX libraries and D3D11 are Windows only.
+    list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/RHI/D3D11/")
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRUpscaler.cpp")
+endif()
 
 # Sound output. The FMOD Engine SDK is proprietary and must not be redistributed with an
 # engine, so it is never in the repository; without it the build falls back to silence.
@@ -129,17 +132,21 @@ find_path(CGLTF_INCLUDE_DIR cgltf.h REQUIRED)
 
 target_link_libraries(FoxEngine PUBLIC
     FoxCore
-    d3d11.lib
-    dxgi.lib
-    d3dcompiler.lib
-    dxguid.lib
     assimp::assimp
     imgui::imgui
     SDL3::SDL3
     Microsoft::DirectXTex
-    ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64.lib
-    ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_backend_dx11_x64.lib
 )
+if(WIN32)
+    target_link_libraries(FoxEngine PUBLIC
+        d3d11.lib
+        dxgi.lib
+        d3dcompiler.lib
+        dxguid.lib
+        ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64.lib
+        ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_backend_dx11_x64.lib
+    )
+endif()
 
 target_link_libraries(FoxEngine PRIVATE zstd::libzstd)
 if(TARGET FMOD::fmod)
@@ -156,4 +163,6 @@ target_link_libraries(FoxEngine PRIVATE ${LUA_LIBRARIES} sol2::sol2)
 target_compile_definitions(FoxEngine PRIVATE SOL_ALL_SAFETIES_ON=1)
 
 fox_compile_options(FoxEngine)
-target_compile_options(FoxEngine PRIVATE /bigobj) # sol2 binding units exceed the default COFF section limit
+if(MSVC)
+    target_compile_options(FoxEngine PRIVATE /bigobj) # sol2 binding units exceed the default COFF section limit
+endif()

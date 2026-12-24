@@ -3,6 +3,7 @@
 #include "Engine/Renderer/Fullscreen.h"
 #include <random>
 #include <algorithm>
+#include <cstring>
 
 using namespace DirectX;
 

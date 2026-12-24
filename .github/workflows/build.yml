@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  # The portable part of the engine (FoxCore) and its tests.
+  # Everything but the renderer backends and the editor, with the tests that need no GPU.
   linux:
     runs-on: ubuntu-24.04
     strategy:
@@ -23,18 +23,25 @@ jobs:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
     steps:
       - uses: actions/checkout@v4
-      # Images are in Git LFS; the tests only read the engine's own.
-      - run: git lfs pull --include "Engine/Textures/**"
+      # Images and meshes are in Git LFS; fetch only what the tests read.
+      - run: git lfs pull --include "Engine/Textures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Vehicles/Porsche911GT3R/body.*"
       - uses: actions/cache@v4
         with:
           path: .vcpkg-cache
           key: vcpkg-${{ matrix.preset }}-${{ hashFiles('vcpkg.json') }}
           restore-keys: vcpkg-${{ matrix.preset }}-
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y ninja-build libomp-dev
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev
+          libwayland-dev libxkbcommon-dev wayland-protocols libegl-dev libdbus-1-dev libibus-1.0-dev
+          autoconf autoconf-archive automake libtool libltdl-dev
       - name: Configure
         run: |
           mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
-          export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
+          # The runner's own vcpkg may be older than the versions in vcpkg.json.
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          export VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
           cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --preset ${{ matrix.preset }}

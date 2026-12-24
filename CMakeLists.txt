@@ -52,17 +52,16 @@ function(fox_compile_options _tgt)
         target_compile_options(${_tgt} PRIVATE -Wall -Wextra -Werror)
     endif()
     # `D3D11_SUBRESOURCE_DATA data = { pointer };` deliberately zeroes the rest.
-    target_compile_options(${_tgt} PRIVATE $<$<CXX_COMPILER_ID:Clang>:-Wno-missing-field-initializers>)
+    target_compile_options(${_tgt} PRIVATE $<$<CXX_COMPILER_ID:Clang,GNU>:-Wno-missing-field-initializers>)
 endfunction()
 
 add_subdirectory(Engine)
-# Linux builds only the portable FoxCore so far; the renderer still needs D3D11.
-if(WIN32)
-    add_subdirectory(Player)
+add_subdirectory(Player)
+if(WIN32) # the editor follows with the Linux renderer
     add_subdirectory(Editor)
-    add_subdirectory(Tools/FoxCook)
-    add_subdirectory(Tools/FoxProject)
 endif()
+add_subdirectory(Tools/FoxCook)
+add_subdirectory(Tools/FoxProject)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -115,7 +114,7 @@ if(BUILD_TESTING)
     endforeach()
 endif()
 
-if(BUILD_TESTING AND WIN32)
+if(BUILD_TESTING)
     add_executable(LevelAssetTests Tests/LevelAssetTests.cpp)
     target_link_libraries(LevelAssetTests PRIVATE FoxEngine)
     fox_compile_options(LevelAssetTests)
@@ -144,11 +143,13 @@ if(BUILD_TESTING AND WIN32)
     fox_compile_options(VehicleSoundTests)
     add_test(NAME VehicleSoundTests COMMAND VehicleSoundTests)
 
+    if(WIN32) # needs a D3D11 device
     add_executable(RhiTests Tests/RhiTests.cpp)
     target_link_libraries(RhiTests PRIVATE FoxEngine)
     fox_compile_options(RhiTests)
     add_test(NAME RhiTests COMMAND RhiTests)
     set_tests_properties(RhiTests PROPERTIES SKIP_REGULAR_EXPRESSION "RhiTests skipped")
+    endif()
 
     add_executable(MirrorTests Tests/MirrorTests.cpp)
     target_link_libraries(MirrorTests PRIVATE FoxEngine)
@@ -160,6 +161,7 @@ if(BUILD_TESTING AND WIN32)
     fox_compile_options(InputManagerTests)
     add_test(NAME InputManagerTests COMMAND InputManagerTests)
 
+    if(WIN32) # compares with FXC
     # Vulkan shaders: every permutation as validated SPIR-V with the D3D11 buffer layouts.
     find_package(SPIRV-Tools CONFIG REQUIRED)
     find_package(slang CONFIG REQUIRED)
@@ -172,6 +174,7 @@ if(BUILD_TESTING AND WIN32)
             "$<TARGET_FILE:slang::slang-glslang>" "$<TARGET_FILE_DIR:ShaderSpirvTests>"
         VERBATIM)
     add_test(NAME ShaderSpirvTests COMMAND ShaderSpirvTests)
+    endif()
 
     # The LuaLS reference is generated from the bindings; fail when it drifts.
     add_test(NAME LuaApiStubs COMMAND FoxProject api --check)
@@ -193,6 +196,8 @@ if(BUILD_TESTING AND WIN32)
             SKIP_REGULAR_EXPRESSION "no reference images")
     endif()
     foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests VehicleSoundTests InputManagerTests ShaderSpirvTests)
-        fox_deploy_dlls(${_test_tgt})
+        if(TARGET ${_test_tgt})
+            fox_deploy_dlls(${_test_tgt})
+        endif()
     endforeach()
 endif()

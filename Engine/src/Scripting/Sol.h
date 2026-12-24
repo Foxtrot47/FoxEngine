@@ -9,6 +9,10 @@
 #define SOL_PRINT_ERRORS 0
 #endif
 
+#ifdef _MSC_VER
 #pragma warning(push, 0)
+#endif
 #include <sol/sol.hpp>
+#ifdef _MSC_VER
 #pragma warning(pop)
+#endif

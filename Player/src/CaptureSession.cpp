@@ -269,7 +269,7 @@ bool CaptureSession::WriteShot(SE::Renderer& renderer, SE::SceneRuntime& scene)
     image.rowPitch   = hdr.readback->RowPitch();
     image.slicePitch = image.rowPitch * image.height;
     image.pixels     = const_cast<uint8_t*>(hdr.data);
-    if (FAILED(SaveToDDSFile(image, DDS_FLAGS_NONE, (m_output / (name + ".dds")).c_str())))
+    if (FAILED(SaveToDDSFile(image, DDS_FLAGS_NONE, (m_output / (name + ".dds")).wstring().c_str())))
     {
         Fail(name + ": writing the DDS failed");
         return false;

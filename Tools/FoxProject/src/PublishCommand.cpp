@@ -507,6 +507,10 @@ void CopyFiles(const PublishSet& set, const fs::path& output, bool force, CopySt
 
 int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
 {
+#ifndef _WIN32
+    std::fprintf(stderr, "publish: only Windows games can be published so far; run it on Windows\n");
+    return 1;
+#endif
     std::string outArgument;
     bool clean = false;
     for (size_t i = 0; i < args.size(); ++i)

@@ -98,7 +98,7 @@ void Engine::Run()
     }
 
     SE_LOG_INFO("Exiting main loop — %llu frames, %.2fs total",
-                m_clock.GetFrameCount(), m_clock.GetTotalTime());
+                static_cast<unsigned long long>(m_clock.GetFrameCount()), m_clock.GetTotalTime());
 }
 
 void Engine::SetTitleBase(const std::string& base)

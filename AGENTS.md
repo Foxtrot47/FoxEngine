@@ -18,7 +18,7 @@ Source-tree default: `Projects/Showcase/project.json`; CMake `FOX_DEFAULT_PROJEC
 
 Engine resources are separate: `SE::EnginePath("Engine/...")` / `EnginePath("ThirdParty/...")` resolve from `GetEngineRoot()`, discovered above the executable then from the configured source root. The RHI resolves relative shader paths centrally, only on cache misses. API stubs always remain engine-owned. Published games include their own `Engine/` resources and select their adjacent `project.json` without relying on the checkout.
 
-Linux builds the portable part of the engine (`FoxCore`) and its tests so far, with GCC or Clang:
+Linux builds everything except the editor, with GCC or Clang. It has no rendering backend yet, so `FoxPlayer` stops at startup; `FoxProject` (except `publish`), `FoxCook` and the tests that need no GPU work. Meshes cooked on either system are identical. SDL needs the system packages listed in `.github/workflows/build.yml`; Clang also needs `libomp-dev`.
 
 ```sh
 export VCPKG_ROOT=path/to/vcpkg
@@ -27,7 +27,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux    
 
 The `windows-clang` preset builds everything with clang-cl; run it from a Visual Studio developer prompt.
 
-New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` into `FoxEngine`, but you must re-run CMake configure for them to be picked up. Portable sources outside `Engine/src/Physics/` must be added to `CORE_SOURCES` in `Engine/CMakeLists.txt`, or they build on Windows only.
+New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` into `FoxEngine`, but you must re-run CMake configure for them to be picked up. Sources that need neither a window nor a GPU belong in `CORE_SOURCES` in `Engine/CMakeLists.txt` (`Engine/src/Physics/` is included as a whole).
 
 **Audio backend**: `FOX_AUDIO=auto` (default) means `fmod` when the FMOD Engine SDK (tested with 2.04) is found at `FOX_FMOD_ROOT` (default: the Windows installer's directory), else `null`, which builds without the SDK and runs silent. The SDK is proprietary: never commit it or ship it with the engine; `publish` ships `fmod.dll` with a game, which then needs its own FMOD licence and attribution.
 
@@ -243,7 +243,7 @@ Gameplay loop: edit the script → `FoxProject check` → `FoxProject test` → 
 ## Coding Conventions
 
 - **Naming**: Types/public functions `PascalCase`, locals/private `camelCase`, members `m_` prefix, constants `k_` prefix
-- **Error handling**: `SE_HR(expr)` for HRESULT — logs + debug break. No exceptions.
+- **Error handling**: log with `SE_LOG_ERROR` and return false or null. No exceptions.
 - **COM pointers**: Always `ComPtr<T>`. Never raw `Release()`.
 - **No singletons**: Subsystems owned by top-level `Engine` class, passed by reference.
 - **Comments**: Only when the *why* is non-obvious.

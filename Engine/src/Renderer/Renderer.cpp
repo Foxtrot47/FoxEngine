@@ -12,7 +12,11 @@ bool Renderer::Initialize(SDL_Window* window, uint32_t width, uint32_t height)
 #ifdef SE_DEBUG
     desc.debug = true;
 #endif
+#ifdef _WIN32
     m_rhi = Rhi::CreateD3D11Device(desc);
+#else
+    SE_LOG_ERROR("Renderer: no rendering backend on this platform yet");
+#endif
     if (!m_rhi)
         return false;
     SE_LOG_INFO("Renderer: D3D11 on %s, %ux%u", m_rhi->AdapterName().c_str(), width, height);
