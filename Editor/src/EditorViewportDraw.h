@@ -1,14 +1,13 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
 #include <cstdint>
 #include <memory>
-#include <d3d11.h>
 #include <imgui.h>
 #include "EditorSelection.h"
 
 namespace SE {
+class RenderTarget;
 class SceneRuntime;
-class ShaderLibrary;
+namespace Rhi { class Device; }
 }
 
 namespace Editor {
@@ -48,14 +47,13 @@ public:
 
     // False when the shaders or GPU resources could not be created (logged);
     // Render is then a no-op.
-    bool Init(SE::Rhi::Device& device, SE::ShaderLibrary& shaders);
+    bool Init(SE::Rhi::Device& device);
 
-    // Call after SceneRuntime::PostProcess, with rtv the viewport image
-    // (Renderer::k_displayFormat) of width x height. Uses the scene camera's
+    // Call after SceneRuntime::PostProcess, with target the viewport image
+    // (Renderer::k_displayFormat). Uses the scene camera's
     // unjittered matrices, so helpers match ImGuizmo and the icon overlay.
-    void Render(ID3D11DeviceContext* ctx, SE::SceneRuntime& scene, const SelectionSet& selection,
-                const ShowFlags& show, ID3D11RenderTargetView* rtv,
-                uint32_t width, uint32_t height);
+    void Render(SE::Rhi::Device& device, SE::SceneRuntime& scene, const SelectionSet& selection,
+                const ShowFlags& show, SE::RenderTarget& target);
 
 private:
     struct Impl;

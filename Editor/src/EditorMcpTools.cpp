@@ -15,7 +15,6 @@
 #include "Engine/Input/InputManager.h"
 #include "Engine/Input/KeyNames.h"
 #include "Engine/Renderer/Renderer.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Renderer/RenderTarget.h"
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Scene/SceneLoader.h"
@@ -23,6 +22,7 @@
 #include "Engine/Scene/SceneSaver.h"
 #include "Engine/Scripting/ScriptSystem.h"
 
+#include <cstring>
 #include <DirectXTex.h>
 #include <array>
 #include <algorithm>
@@ -287,75 +287,49 @@ bool ReadVec3(const json& args, const char* key, std::optional<DirectX::XMFLOAT3
     return true;
 }
 
-std::string HrText(const char* what, HRESULT hr)
-{
-    char buf[160];
-    snprintf(buf, sizeof(buf), "%s failed (HRESULT 0x%08lx)", what, static_cast<unsigned long>(hr));
-    return buf;
-}
-
-// Reads a texture back and encodes it as PNG: optional crop (texture pixels),
-// opaque alpha, optional downscale to maxWidth.
-bool CaptureTexturePng(ID3D11Device* device, ID3D11DeviceContext* context,
-                       ID3D11Texture2D* texture, const RECT* crop, uint32_t maxWidth,
+// Reads a k_displayFormat texture back and encodes it as PNG: optional crop (texture
+// pixels), opaque alpha, optional downscale to maxWidth. The texture stays in `state`.
+bool CaptureTexturePng(SE::Rhi::Device& device, SE::Rhi::Texture& texture, SE::Rhi::State state,
+                       const SE::Rhi::Rect* crop, uint32_t maxWidth,
                        std::vector<uint8_t>& png, uint32_t& width, uint32_t& height,
                        uint32_t& sourceWidth, uint32_t& sourceHeight, std::string& error)
 {
     using namespace DirectX;
-    ScratchImage captured;
-    HRESULT hr = CaptureTexture(device, context, texture, captured);
-    if (FAILED(hr))
-    {
-        error = HrText("CaptureTexture", hr);
-        return false;
-    }
-    if (captured.GetMetadata().format == DXGI_FORMAT_R8G8B8A8_TYPELESS)
-        captured.OverrideFormat(DXGI_FORMAT_R8G8B8A8_UNORM);
-    const Image* image = captured.GetImage(0, 0, 0);
-    ScratchImage converted;
-    if (image->format != DXGI_FORMAT_R8G8B8A8_UNORM)
-    {
-        hr = Convert(*image, DXGI_FORMAT_R8G8B8A8_UNORM, TEX_FILTER_FORCE_NON_WIC,
-                     TEX_THRESHOLD_DEFAULT, converted);
-        if (FAILED(hr))
-        {
-            error = HrText("Convert", hr);
-            return false;
-        }
-        image = converted.GetImage(0, 0, 0);
-    }
-
-    ScratchImage cropped;
+    const int textureWidth = static_cast<int>(texture.Desc().width), textureHeight = static_cast<int>(texture.Desc().height);
+    int x0 = 0, y0 = 0, x1 = textureWidth, y1 = textureHeight;
     if (crop)
     {
-        const LONG w = static_cast<LONG>(image->width);
-        const LONG h = static_cast<LONG>(image->height);
-        const LONG x0 = std::clamp(crop->left, 0L, w), x1 = std::clamp(crop->right, 0L, w);
-        const LONG y0 = std::clamp(crop->top, 0L, h), y1 = std::clamp(crop->bottom, 0L, h);
+        x0 = std::clamp(crop->x, 0, textureWidth);
+        y0 = std::clamp(crop->y, 0, textureHeight);
+        x1 = std::clamp(crop->x + static_cast<int>(crop->width), 0, textureWidth);
+        y1 = std::clamp(crop->y + static_cast<int>(crop->height), 0, textureHeight);
         if (x1 <= x0 || y1 <= y0)
         {
             error = "the viewport panel is hidden";
             return false;
         }
-        const size_t cw = static_cast<size_t>(x1 - x0), ch = static_cast<size_t>(y1 - y0);
-        hr = cropped.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, cw, ch, 1, 1);
-        if (SUCCEEDED(hr))
-            hr = CopyRectangle(*image, Rect(static_cast<size_t>(x0), static_cast<size_t>(y0), cw, ch),
-                               *cropped.GetImage(0, 0, 0), TEX_FILTER_DEFAULT, 0, 0);
-        if (FAILED(hr))
-        {
-            error = HrText("CopyRectangle", hr);
-            return false;
-        }
-        image = cropped.GetImage(0, 0, 0);
     }
-    sourceWidth = static_cast<uint32_t>(image->width);
-    sourceHeight = static_cast<uint32_t>(image->height);
-
+    const SE::Rhi::ReadbackPtr readback = SE::Rhi::ReadNow(device, texture, state);
+    const auto* pixels = readback ? static_cast<const uint8_t*>(readback->Data(true)) : nullptr;
+    if (!pixels)
+    {
+        error = "reading the image back failed";
+        return false;
+    }
+    sourceWidth = static_cast<uint32_t>(x1 - x0);
+    sourceHeight = static_cast<uint32_t>(y1 - y0);
+    ScratchImage captured;
+    if (FAILED(captured.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, sourceWidth, sourceHeight, 1, 1)))
+    {
+        error = "out of memory";
+        return false;
+    }
+    const Image* image = captured.GetImage(0, 0, 0);
     // Back-buffer alpha is whatever ImGui blended; the PNG should be opaque.
     for (size_t y = 0; y < image->height; ++y)
     {
         uint8_t* row = image->pixels + y * image->rowPitch;
+        std::memcpy(row, pixels + (y0 + y) * readback->RowPitch() + size_t(x0) * 4, image->width * 4);
         for (size_t x = 0; x < image->width; ++x)
             row[x * 4 + 3] = 255;
     }
@@ -365,10 +339,9 @@ bool CaptureTexturePng(ID3D11Device* device, ID3D11DeviceContext* context,
     {
         const size_t h = (std::max)(size_t(1), static_cast<size_t>(std::lround(
             static_cast<double>(image->height) * maxWidth / static_cast<double>(image->width))));
-        hr = Resize(*image, maxWidth, h, TEX_FILTER_LINEAR | TEX_FILTER_FORCE_NON_WIC, resized);
-        if (FAILED(hr))
+        if (FAILED(Resize(*image, maxWidth, h, TEX_FILTER_LINEAR | TEX_FILTER_FORCE_NON_WIC, resized)))
         {
-            error = HrText("Resize", hr);
+            error = "scaling the image failed";
             return false;
         }
         image = resized.GetImage(0, 0, 0);
@@ -749,26 +722,25 @@ void McpTools::ServeCaptures(bool viewportPhase)
             ++i;
             continue;
         }
-        SE::Renderer& renderer = *m_access.renderer;
-        ID3D11Texture2D* texture = viewportPhase ? SE::D3D11(m_access.viewportRT->GetTexture())
-                                                 : renderer.GetBackBuffer();
-        RECT crop = {};
+        SE::Rhi::Device& device = m_access.renderer->GetRhi();
+        SE::Rhi::Texture* texture = viewportPhase ? m_access.viewportRT->GetTexture().get() : device.BackBuffer();
+        const SE::Rhi::State state = viewportPhase ? SE::Rhi::State::ShaderRead : SE::Rhi::State::RenderTarget;
+        SE::Rhi::Rect crop;
         const bool cropped = capture.target == "viewport_ui";
         if (cropped)
         {
             const ImVec2 origin = ImGui::GetMainViewport()->Pos;
-            crop.left   = static_cast<LONG>(std::lround(m_access.imageMin->x - origin.x));
-            crop.top    = static_cast<LONG>(std::lround(m_access.imageMin->y - origin.y));
-            crop.right  = static_cast<LONG>(std::lround(m_access.imageMax->x - origin.x));
-            crop.bottom = static_cast<LONG>(std::lround(m_access.imageMax->y - origin.y));
+            crop.x = static_cast<int32_t>(std::lround(m_access.imageMin->x - origin.x));
+            crop.y = static_cast<int32_t>(std::lround(m_access.imageMin->y - origin.y));
+            crop.width  = static_cast<uint32_t>((std::max)(0L, std::lround(m_access.imageMax->x - origin.x) - crop.x));
+            crop.height = static_cast<uint32_t>((std::max)(0L, std::lround(m_access.imageMax->y - origin.y) - crop.y));
         }
         std::vector<uint8_t> png;
         uint32_t width = 0, height = 0, sourceWidth = 0, sourceHeight = 0;
         std::string error;
         if (!texture)
             Complete(capture.call, ErrorResult(k_noViewportImage));
-        else if (!CaptureTexturePng(renderer.GetDevice(), renderer.GetContext(), texture,
-                                    cropped ? &crop : nullptr, capture.maxWidth, png, width,
+        else if (!CaptureTexturePng(device, *texture, state, cropped ? &crop : nullptr, capture.maxWidth, png, width,
                                     height, sourceWidth, sourceHeight, error))
             Complete(capture.call, ErrorResult("screenshot failed: " + error));
         else
@@ -1472,7 +1444,7 @@ McpTools::Outcome McpTools::Screenshot(const CallPtr& call, const json& args)
         return Fail("target must be viewport, viewport_ui or window");
     const SE::SceneRuntime& scene = *m_access.scene;
     if (which != "window" &&
-        !(scene.HasScene() && !scene.IsLoading() && m_access.viewportRT->GetRTV()))
+        !(scene.HasScene() && !scene.IsLoading() && m_access.viewportRT->IsValid()))
         return Fail(k_noViewportImage);
     auto capture = std::make_unique<Capture>();
     capture->call = call;

@@ -2746,7 +2746,6 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
             toneMap.Apply(device, outRT, output);
         }
     }
-    m_forwardHDR_RT.DepthTo(commands, Rhi::State::ShaderRead); // the editor's helpers test against it
     commands.InvalidateState(); // ImGui and the editor's helpers draw natively next
 }
 

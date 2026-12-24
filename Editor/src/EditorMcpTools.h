@@ -78,8 +78,8 @@ public:
 
     void BeginFrame();           // main thread, start of OnUpdate
     bool AgentHasInputFocus() const; // a play_input is feeding the game this frame
-    void OnViewportRendered();   // main thread, after the viewport image is final
-    void OnFrameRendered();      // main thread, before Present
+    void OnViewportRendered();   // main thread, after the viewport image is final, in State::ShaderRead
+    void OnFrameRendered();      // main thread, before Present, the back buffer in State::RenderTarget
 
     // Tool definitions (also used to validate arguments).
     static std::vector<Mcp::ToolSpec> Specs();

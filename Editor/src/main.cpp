@@ -87,7 +87,7 @@ public:
         m_scene.graphics = graphics;
         m_projectSettings.SetSaved(graphics);
         // A failure (logged) only disables the editor viewport helpers.
-        m_viewportRenderer.Init(GetRenderer().GetRhi(), GetShaders());
+        m_viewportRenderer.Init(GetRenderer().GetRhi());
         // Script schemas for Details; a failure only disables property editing.
         m_scriptCatalog.Start();
         // Edit mode previews placed actors from their class files; the play
@@ -135,7 +135,7 @@ protected:
         m_preferences.Update();
         if (std::exchange(m_togglePlayRequested, false))
             TogglePlay();
-        if (m_scene.HasScene() && !m_scene.IsLoading() && m_viewportRT.GetRTV())
+        if (m_scene.HasScene() && !m_scene.IsLoading() && m_viewportRT.IsValid())
             UpdateSceneViewport();
 
         const std::string openRequest = m_contentBrowser.TakeSceneOpenRequest();
@@ -147,7 +147,7 @@ protected:
 
     void OnPostProcess() override
     {
-        const bool rendered = m_scene.HasScene() && !m_scene.IsLoading() && m_viewportRT.GetRTV();
+        const bool rendered = m_scene.HasScene() && !m_scene.IsLoading() && m_viewportRT.IsValid();
         if (rendered)
         {
             const bool animate = m_viewOptions.realtime || m_playState != PlayState::Edit;
@@ -155,15 +155,13 @@ protected:
             m_scene.PostProcess(m_viewportRT.GetTexture(), animate ? GetClock().GetDeltaTime() : 0.0f);
             // Editor helpers go on top of the final image: no TAA, bloom or tone mapping.
             if (m_playState == PlayState::Edit && !m_viewOptions.gameView)
-                m_viewportRenderer.Render(GetRenderer().GetContext(), m_scene, m_selection,
-                                          m_viewOptions.show, m_viewportRT.GetRTV(),
-                                          m_viewportRT.GetWidth(), m_viewportRT.GetHeight());
-        }
-        if (rendered)
+                m_viewportRenderer.Render(GetRenderer().GetRhi(), m_scene, m_selection, m_viewOptions.show,
+                                          m_viewportRT);
             m_viewportRT.To(GetRenderer().GetRhi().Commands(), SE::Rhi::State::ShaderRead); // for ImGui
+            if (m_mcp) m_mcp->OnViewportRendered();
+        }
         // Bind the swap chain so ImGui draws over a known background.
         GetRenderer().BindBackBuffer(GetRenderer().GetContext());
-        if (rendered && m_mcp) m_mcp->OnViewportRendered();
     }
 
     void OnPrePresent() override
@@ -706,7 +704,7 @@ private:
     {
         const uint32_t w = (std::max)(1u, static_cast<uint32_t>(m_viewportSize.x));
         const uint32_t h = (std::max)(1u, static_cast<uint32_t>(m_viewportSize.y));
-        if (m_viewportRT.GetRTV() && m_viewportRT.GetWidth() == w &&
+        if (m_viewportRT.IsValid() && m_viewportRT.GetWidth() == w &&
             m_viewportRT.GetHeight() == h)
             return;
         m_viewportRT.Shutdown();

@@ -1,44 +1,33 @@
 #include "CaptureSession.h"
 
-#include <windows.h>
-#include <dxgi.h>
 #include <DirectXTex.h>
-#include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <set>
 #include "Engine/Assets/ImageFile.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/Renderer.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Scene/SceneRuntime.h"
 
 using json = nlohmann::json;
 
 namespace {
 
-std::string AdapterName(ID3D11Device* device)
+// Row by row access to a texture read back from the GPU.
+struct Pixels
 {
-    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
-    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-    DXGI_ADAPTER_DESC desc = {};
-    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) ||
-        FAILED(adapter->GetDesc(&desc)))
-        return "unknown";
-    char name[256] = {};
-    WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof(name), nullptr, nullptr);
-    return name;
-}
+    SE::Rhi::ReadbackPtr readback;
+    const uint8_t*       data = nullptr;
+};
 
-bool Check(HRESULT hr, const char* what, std::string& error)
+Pixels Read(SE::Rhi::Device& device, SE::Rhi::Texture& texture, SE::Rhi::State state)
 {
-    if (SUCCEEDED(hr))
-        return true;
-    char text[128];
-    snprintf(text, sizeof(text), "%s failed (HRESULT 0x%08lx)", what, static_cast<unsigned long>(hr));
-    error = text;
-    return false;
+    Pixels pixels = { SE::Rhi::ReadNow(device, texture, state) };
+    if (pixels.readback)
+        pixels.data = static_cast<const uint8_t*>(pixels.readback->Data(true));
+    return pixels;
 }
 
 } // namespace
@@ -241,37 +230,48 @@ bool CaptureSession::WriteShot(SE::Renderer& renderer, SE::SceneRuntime& scene)
     using namespace DirectX;
     const Scene& current = m_scenes[m_scene];
     const std::string name = current.name + "_" + current.shots[m_shot].name;
-    std::string error;
-
-    ScratchImage display;
-    if (!Check(CaptureTexture(renderer.GetDevice(), renderer.GetContext(), renderer.GetBackBuffer(), display),
-               "reading the back buffer", error))
+    SE::Rhi::Device& device = renderer.GetRhi();
+    SE::Rhi::Texture& backBuffer = *device.BackBuffer();
+    if (backBuffer.Desc().width != m_width || backBuffer.Desc().height != m_height)
     {
-        Fail(name + ": " + error);
+        Fail(name + ": the window is " + std::to_string(backBuffer.Desc().width) + "x" +
+             std::to_string(backBuffer.Desc().height) + "; it must stay at the capture size and not be minimized");
         return false;
     }
-    const Image& image = *display.GetImage(0, 0, 0);
-    if (image.width != m_width || image.height != m_height)
+    SE::RenderTarget& sceneColor = scene.GetSceneColor();
+    sceneColor.To(device.Commands(), SE::Rhi::State::ShaderRead);
+    const Pixels display = Read(device, backBuffer, SE::Rhi::State::RenderTarget);
+    const Pixels hdr = Read(device, *sceneColor.GetTexture(), SE::Rhi::State::ShaderRead);
+    if (!display.data || !hdr.data)
     {
-        Fail(name + ": the window is " + std::to_string(image.width) + "x" + std::to_string(image.height) +
-             "; it must stay at the capture size and not be minimized");
+        Fail(name + ": reading the images back failed");
         return false;
     }
-    for (size_t y = 0; y < image.height; ++y)
-        for (size_t x = 0; x < image.width; ++x)
-            image.pixels[y * image.rowPitch + x * 4 + 3] = 255;
 
-    ScratchImage hdr;
-    const bool written =
-        Check(SE::SavePng((m_output / (name + ".png")).string(), image.pixels, m_width, m_height, image.rowPitch)
-                  ? S_OK : E_FAIL, "writing the PNG", error) &&
-        Check(CaptureTexture(renderer.GetDevice(), renderer.GetContext(), SE::D3D11(scene.GetSceneColor().GetTexture()), hdr),
-              "reading the HDR image", error) &&
-        Check(SaveToDDSFile(*hdr.GetImage(0, 0, 0), DDS_FLAGS_NONE,
-                            (m_output / (name + ".dds")).c_str()), "writing the DDS", error);
-    if (!written)
+    std::vector<uint8_t> rgba(size_t(m_width) * m_height * 4);
+    for (size_t y = 0; y < m_height; ++y)
     {
-        Fail(name + ": " + error);
+        uint8_t* row = rgba.data() + y * m_width * 4;
+        std::memcpy(row, display.data + y * display.readback->RowPitch(), size_t(m_width) * 4);
+        for (size_t x = 0; x < m_width; ++x)
+            row[x * 4 + 3] = 255;
+    }
+    if (!SE::SavePng((m_output / (name + ".png")).string(), rgba.data(), m_width, m_height, size_t(m_width) * 4))
+    {
+        Fail(name + ": writing the PNG failed");
+        return false;
+    }
+
+    Image image = {};
+    image.width      = sceneColor.GetWidth();
+    image.height     = sceneColor.GetHeight();
+    image.format     = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    image.rowPitch   = hdr.readback->RowPitch();
+    image.slicePitch = image.rowPitch * image.height;
+    image.pixels     = const_cast<uint8_t*>(hdr.data);
+    if (FAILED(SaveToDDSFile(image, DDS_FLAGS_NONE, (m_output / (name + ".dds")).c_str())))
+    {
+        Fail(name + ": writing the DDS failed");
         return false;
     }
 
@@ -286,7 +286,7 @@ bool CaptureSession::WriteShot(SE::Renderer& renderer, SE::SceneRuntime& scene)
                          { "preExposure", scene.GetPreExposure() },
                          { "gpuFrameMs", scene.GetGpuFrameMs() }, { "gpuMs", std::move(gpu) } });
     if (m_images.size() == 1)
-        m_images[0]["adapter"] = AdapterName(renderer.GetDevice());
+        m_images[0]["adapter"] = device.AdapterName();
     SE_LOG_INFO("Capture: wrote %s", name.c_str());
     return true;
 }

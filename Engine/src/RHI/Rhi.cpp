@@ -62,4 +62,16 @@ Format ToLinear(Format format)
     return format;
 }
 
+ReadbackPtr ReadNow(Device& device, Texture& texture, State state)
+{
+    CommandList& commands = device.Commands();
+    const Barrier toSource = { &texture, nullptr, state, State::CopySource, 0, 1, 0, 1 };
+    commands.Barriers(&toSource, 1);
+    ReadbackPtr readback = commands.ReadTexture(texture);
+    const Barrier back = { &texture, nullptr, State::CopySource, state, 0, 1, 0, 1 };
+    commands.Barriers(&back, 1);
+    device.Submit();
+    return readback;
+}
+
 } // namespace SE::Rhi

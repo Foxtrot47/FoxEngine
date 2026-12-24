@@ -536,6 +536,10 @@ public:
     virtual void* Native() = 0;
 };
 
+// Copies mip 0 of layer 0 out and submits, so Data(true) can wait for it: for screenshots.
+// Outside render passes; that part of the texture is in `state` before and after.
+ReadbackPtr ReadNow(Device& device, Texture& texture, State state);
+
 struct DeviceDesc
 {
     SDL_Window* window = nullptr; // null = no swap chain (tests)

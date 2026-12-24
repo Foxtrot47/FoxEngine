@@ -1,24 +1,20 @@
 #include "EditorViewportDraw.h"
-#include "Engine/RHI/D3D11Interop.h"
 
 #include "EditorEntityOps.h"
 #include "EditorIcons.h"
 #include "EditorWidgets.h"
 #include "Engine/Core/Logger.h"
-#include "Engine/Renderer/ConstantBuffer.h"
 #include "Engine/Renderer/ReflectionProbes.h"
+#include "Engine/Renderer/Mesh.h"
+#include "Engine/Renderer/Renderer.h"
 #include "Engine/Renderer/RenderTarget.h"
-#include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Scene/SceneRuntime.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
-#include <cstring>
 #include <vector>
-#include <wrl/client.h>
 
 using namespace DirectX;
-using Microsoft::WRL::ComPtr;
 
 namespace Editor {
 
@@ -773,301 +769,111 @@ void CollectOutlines(std::vector<OutlineDraw>& out, const SE::SceneRuntime& scen
     }
 }
 
-// Saves the pipeline state the editor passes change and restores it on scope exit.
-class StateBackup
-{
-public:
-    explicit StateBackup(ID3D11DeviceContext* ctx) : m_ctx(ctx)
-    {
-        ctx->OMGetRenderTargets(1, m_rtv.GetAddressOf(), m_dsv.GetAddressOf());
-        ctx->RSGetViewports(&m_viewportCount, m_viewports);
-        ctx->RSGetState(m_raster.GetAddressOf());
-        ctx->OMGetBlendState(m_blend.GetAddressOf(), m_blendFactor, &m_sampleMask);
-        ctx->OMGetDepthStencilState(m_depth.GetAddressOf(), &m_stencilRef);
-        ctx->IAGetPrimitiveTopology(&m_topology);
-        ctx->IAGetInputLayout(m_layout.GetAddressOf());
-        ctx->IAGetVertexBuffers(0, 1, m_vb.GetAddressOf(), &m_vbStride, &m_vbOffset);
-        ctx->IAGetIndexBuffer(m_ib.GetAddressOf(), &m_ibFormat, &m_ibOffset);
-        ctx->VSGetShader(m_vs.GetAddressOf(), nullptr, nullptr);
-        ctx->PSGetShader(m_ps.GetAddressOf(), nullptr, nullptr);
-        ctx->VSGetConstantBuffers(0, 1, m_vsCB[0].GetAddressOf());
-        ctx->VSGetConstantBuffers(1, 1, m_vsCB[1].GetAddressOf());
-        ctx->PSGetConstantBuffers(0, 1, m_psCB[0].GetAddressOf());
-        ctx->PSGetConstantBuffers(1, 1, m_psCB[1].GetAddressOf());
-        ctx->VSGetShaderResources(1, 1, m_vsSRV.GetAddressOf());
-        ctx->PSGetShaderResources(0, 1, m_psSRV[0].GetAddressOf());
-        ctx->PSGetShaderResources(1, 1, m_psSRV[1].GetAddressOf());
-        ctx->PSGetSamplers(0, 1, m_sampler.GetAddressOf());
-    }
-
-    ~StateBackup()
-    {
-        ID3D11DeviceContext* ctx = m_ctx;
-        ID3D11ShaderResourceView* nullSRV[2] = {};
-        ctx->PSSetShaderResources(0, 2, nullSRV);
-        ctx->VSSetShaderResources(1, 1, nullSRV);
-        ctx->OMSetRenderTargets(1, m_rtv.GetAddressOf(), m_dsv.Get());
-        ctx->RSSetViewports(m_viewportCount, m_viewports);
-        ctx->RSSetState(m_raster.Get());
-        ctx->OMSetBlendState(m_blend.Get(), m_blendFactor, m_sampleMask);
-        ctx->OMSetDepthStencilState(m_depth.Get(), m_stencilRef);
-        ctx->IASetPrimitiveTopology(m_topology);
-        ctx->IASetInputLayout(m_layout.Get());
-        ctx->IASetVertexBuffers(0, 1, m_vb.GetAddressOf(), &m_vbStride, &m_vbOffset);
-        ctx->IASetIndexBuffer(m_ib.Get(), m_ibFormat, m_ibOffset);
-        ctx->VSSetShader(m_vs.Get(), nullptr, 0);
-        ctx->PSSetShader(m_ps.Get(), nullptr, 0);
-        ctx->VSSetConstantBuffers(0, 1, m_vsCB[0].GetAddressOf());
-        ctx->VSSetConstantBuffers(1, 1, m_vsCB[1].GetAddressOf());
-        ctx->PSSetConstantBuffers(0, 1, m_psCB[0].GetAddressOf());
-        ctx->PSSetConstantBuffers(1, 1, m_psCB[1].GetAddressOf());
-        ctx->VSSetShaderResources(1, 1, m_vsSRV.GetAddressOf());
-        ctx->PSSetShaderResources(0, 1, m_psSRV[0].GetAddressOf());
-        ctx->PSSetShaderResources(1, 1, m_psSRV[1].GetAddressOf());
-        ctx->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
-    }
-
-    StateBackup(const StateBackup&) = delete;
-    StateBackup& operator=(const StateBackup&) = delete;
-
-private:
-    ID3D11DeviceContext*             m_ctx;
-    ComPtr<ID3D11RenderTargetView>   m_rtv;
-    ComPtr<ID3D11DepthStencilView>   m_dsv;
-    UINT                             m_viewportCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-    D3D11_VIEWPORT                   m_viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
-    ComPtr<ID3D11RasterizerState>    m_raster;
-    ComPtr<ID3D11BlendState>         m_blend;
-    FLOAT                            m_blendFactor[4] = {};
-    UINT                             m_sampleMask = 0xFFFFFFFFu;
-    ComPtr<ID3D11DepthStencilState>  m_depth;
-    UINT                             m_stencilRef = 0;
-    D3D11_PRIMITIVE_TOPOLOGY         m_topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
-    ComPtr<ID3D11InputLayout>        m_layout;
-    ComPtr<ID3D11Buffer>             m_vb;
-    UINT                             m_vbStride = 0, m_vbOffset = 0;
-    ComPtr<ID3D11Buffer>             m_ib;
-    DXGI_FORMAT                      m_ibFormat = DXGI_FORMAT_UNKNOWN;
-    UINT                             m_ibOffset = 0;
-    ComPtr<ID3D11VertexShader>       m_vs;
-    ComPtr<ID3D11PixelShader>        m_ps;
-    ComPtr<ID3D11Buffer>             m_vsCB[2], m_psCB[2];
-    ComPtr<ID3D11ShaderResourceView> m_vsSRV;
-    ComPtr<ID3D11ShaderResourceView> m_psSRV[2];
-    ComPtr<ID3D11SamplerState>       m_sampler;
-};
-
 } // namespace
 
 // --- ViewportRenderer -------------------------------------------------------------
 
 struct ViewportRenderer::Impl
 {
-    bool          ready  = false;
-    SE::Rhi::Device* device = nullptr;
-
-    const SE::ShaderPermutation* linePerm    = nullptr;
-    const SE::ShaderPermutation* gridPerm    = nullptr;
-    const SE::ShaderPermutation* maskPerm    = nullptr;
-    const SE::ShaderPermutation* outlinePerm = nullptr;
-    ComPtr<ID3D11InputLayout>       maskLayout;
-    ComPtr<ID3D11RasterizerState>   rasterNoCull;
-    ComPtr<ID3D11DepthStencilState> depthOff;
-    ComPtr<ID3D11DepthStencilState> depthMask;
-    ComPtr<ID3D11BlendState>        blendAlpha;
-    ComPtr<ID3D11BlendState>        blendOpaque;
-    ComPtr<ID3D11SamplerState>      pointClamp;
-    SE::ConstantBuffer<ViewCBData>  viewCB;
-    SE::ConstantBuffer<MaskCBData>  maskCB;
-
-    ComPtr<ID3D11Buffer>             lineBuffer;
-    ComPtr<ID3D11ShaderResourceView> lineSRV;
-    size_t                           lineCapacity = 0;
+    SE::Rhi::PipelinePtr linePipeline;
+    SE::Rhi::PipelinePtr gridPipeline;
+    SE::Rhi::PipelinePtr maskPipeline;
+    SE::Rhi::PipelinePtr outlinePipeline;
+    SE::Rhi::SamplerPtr  pointClamp;
+    bool                 ready = false;
 
     SE::RenderTarget mask; // r coverage, g visible, b id, a primary + its own depth
 
     std::vector<GpuLine>     lines;
     std::vector<OutlineDraw> outlines;
 
-    bool EnsureLineCapacity(size_t count)
+    bool EnsureMask(SE::Rhi::Device& device, uint32_t width, uint32_t height)
     {
-        if (count <= lineCapacity)
-            return true;
-        size_t capacity = (std::max)(lineCapacity * 2, size_t(4096));
-        while (capacity < count)
-            capacity *= 2;
-        lineBuffer.Reset();
-        lineSRV.Reset();
-        lineCapacity = 0;
-
-        D3D11_BUFFER_DESC bd = {};
-        bd.ByteWidth           = static_cast<UINT>(capacity * sizeof(GpuLine));
-        bd.Usage               = D3D11_USAGE_DYNAMIC;
-        bd.BindFlags           = D3D11_BIND_SHADER_RESOURCE;
-        bd.CPUAccessFlags      = D3D11_CPU_ACCESS_WRITE;
-        bd.MiscFlags           = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        bd.StructureByteStride = sizeof(GpuLine);
-        if (FAILED(SE::D3D11(*device)->CreateBuffer(&bd, nullptr, lineBuffer.GetAddressOf())))
-        {
-            SE_LOG_ERROR("ViewportRenderer: line buffer creation failed (%zu lines)", capacity);
-            return false;
-        }
-        D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
-        sd.Format              = DXGI_FORMAT_UNKNOWN;
-        sd.ViewDimension       = D3D11_SRV_DIMENSION_BUFFER;
-        sd.Buffer.FirstElement = 0;
-        sd.Buffer.NumElements  = static_cast<UINT>(capacity);
-        if (FAILED(SE::D3D11(*device)->CreateShaderResourceView(lineBuffer.Get(), &sd, lineSRV.GetAddressOf())))
-        {
-            SE_LOG_ERROR("ViewportRenderer: line buffer SRV creation failed");
-            lineBuffer.Reset();
-            return false;
-        }
-        lineCapacity = capacity;
-        return true;
+        return (mask.IsValid() && mask.GetWidth() == width && mask.GetHeight() == height) ||
+               mask.Init(device, width, height, SE::Rhi::Format::RGBA8_UNorm, /*withDepth=*/true);
     }
 
-    bool EnsureMask(uint32_t width, uint32_t height)
+    // `view` holds what every editor pass reads.
+    void RenderOutlineMask(SE::Rhi::Device& device, const SE::Rhi::Bindings& view)
     {
-        if (mask.GetRTV() && mask.GetWidth() == width && mask.GetHeight() == height)
-            return true;
-        mask.Shutdown();
-        if (mask.Init(*device, width, height, SE::Rhi::Format::RGBA8_UNorm, /*withDepth=*/true))
-            return true;
-        mask.Shutdown();
-        return false;
-    }
-
-    void DrawFullscreen(ID3D11DeviceContext* ctx, const SE::ShaderPermutation* perm)
-    {
-        ctx->VSSetShader(perm->vs.Get(), nullptr, 0);
-        ctx->PSSetShader(perm->ps.Get(), nullptr, 0);
-        ctx->Draw(3, 0);
-    }
-
-    void RenderOutlineMask(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depthSRV,
-                           const D3D11_VIEWPORT& viewport)
-    {
-        ID3D11RenderTargetView* maskRTV = mask.GetRTV();
-        ctx->OMSetRenderTargets(1, &maskRTV, mask.GetDSV());
-        const float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-        ctx->ClearRenderTargetView(maskRTV, clear);
-        ctx->ClearDepthStencilView(mask.GetDSV(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-        ctx->RSSetViewports(1, &viewport);
-        ctx->OMSetBlendState(blendOpaque.Get(), nullptr, 0xFFFFFFFFu);
-        ctx->OMSetDepthStencilState(depthMask.Get(), 0);
-        ctx->IASetInputLayout(maskLayout.Get());
-        ctx->VSSetShader(maskPerm->vs.Get(), nullptr, 0);
-        ctx->PSSetShader(maskPerm->ps.Get(), nullptr, 0);
-        ctx->PSSetShaderResources(0, 1, &depthSRV);
-        maskCB.BindVS(ctx, 1);
-        maskCB.BindPS(ctx, 1);
+        using namespace SE;
+        Rhi::CommandList& commands = device.Commands();
+        mask.To(commands, Rhi::State::RenderTarget);
+        mask.DepthTo(commands, Rhi::State::DepthWrite);
+        Rhi::RenderPassDesc pass;
+        pass.colors.Add({ mask.GetTexture(), Rhi::LoadOp::Clear });
+        pass.depth.view  = mask.GetDepthTexture();
+        pass.depth.load  = Rhi::LoadOp::Clear;
+        pass.depth.store = Rhi::StoreOp::Discard;
+        commands.BeginRenderPass(pass);
+        commands.SetPipeline(maskPipeline);
+        commands.SetPassBindings(view);
         for (const OutlineDraw& draw : outlines)
         {
-            maskCB.Update(ctx, { draw.world, { draw.id, draw.primary, 0.0f, 0.0f } });
+            const MaskCBData object = { draw.world, { draw.id, draw.primary, 0.0f, 0.0f } };
+            commands.SetBindings(Rhi::Bindings().Constants(1, device.Constants(object)));
             for (uint32_t s = 0; s < draw.mesh->GetSubMeshCount(); ++s)
                 if (!draw.mesh->GetSubMeshInfo(s).billboard) // card vertices sit at their base point
-                    draw.mesh->DrawSubMeshPositionOnlyInstanced(ctx, s, 1);
+                    draw.mesh->DrawSubMesh(commands, s, 1, 0, /*positionOnly=*/true);
         }
+        commands.EndRenderPass();
+        mask.To(commands, Rhi::State::ShaderRead);
     }
 };
 
 ViewportRenderer::ViewportRenderer() : m_impl(std::make_unique<Impl>()) {}
 ViewportRenderer::~ViewportRenderer() = default;
 
-bool ViewportRenderer::Init(SE::Rhi::Device& device, SE::ShaderLibrary& shaders)
+bool ViewportRenderer::Init(SE::Rhi::Device& device)
 {
+    using namespace SE;
     Impl& m = *m_impl;
-    m.ready  = false;
-    m.device = &device;
-    m.linePerm    = shaders.Get("Engine/Shaders/EditorLines.hlsl");
-    m.gridPerm    = shaders.Get("Engine/Shaders/EditorGrid.hlsl");
-    m.maskPerm    = shaders.Get("Engine/Shaders/EditorOutlineMask.hlsl");
-    m.outlinePerm = shaders.Get("Engine/Shaders/EditorOutline.hlsl");
-    if (!m.linePerm || !m.gridPerm || !m.maskPerm || !m.outlinePerm)
-    {
-        SE_LOG_ERROR("ViewportRenderer: editor viewport shaders failed to compile");
-        return false;
-    }
-
-    const D3D11_INPUT_ELEMENT_DESC layout[] = {
-        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+    const auto create = [&](const char* shader, Rhi::GraphicsPipelineDesc desc) {
+        desc.vertex      = { shader, "VS_Main", {} };
+        desc.pixel       = { shader, "PS_Main", {} };
+        desc.raster.cull = Rhi::Cull::None;
+        desc.name        = shader;
+        return device.CreatePipeline(desc);
     };
-    bool ok = SUCCEEDED(SE::D3D11(device)->CreateInputLayout(layout, 1, m.maskPerm->vsBlob->GetBufferPointer(),
-                                                  m.maskPerm->vsBlob->GetBufferSize(),
-                                                  m.maskLayout.GetAddressOf()));
 
-    D3D11_RASTERIZER_DESC rd = {};
-    rd.FillMode        = D3D11_FILL_SOLID;
-    rd.CullMode        = D3D11_CULL_NONE;
-    rd.DepthClipEnable = TRUE;
-    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateRasterizerState(&rd, m.rasterNoCull.GetAddressOf()));
+    Rhi::GraphicsPipelineDesc overlay;
+    overlay.colorFormats[0]    = Renderer::k_displayFormat;
+    overlay.blend[0].enable    = true;
+    overlay.blend[0].srcColor  = Rhi::BlendFactor::SrcAlpha;
+    overlay.blend[0].dstColor  = Rhi::BlendFactor::InvSrcAlpha;
+    overlay.blend[0].srcAlpha  = Rhi::BlendFactor::Zero;
+    overlay.blend[0].dstAlpha  = Rhi::BlendFactor::One;
+    overlay.blend[0].writeMask = 0x7; // the viewport image's alpha stays opaque for ImGui::Image
+    m.linePipeline    = create("Engine/Shaders/EditorLines.hlsl", overlay);
+    m.gridPipeline    = create("Engine/Shaders/EditorGrid.hlsl", overlay);
+    m.outlinePipeline = create("Engine/Shaders/EditorOutline.hlsl", overlay);
 
-    D3D11_DEPTH_STENCIL_DESC dd = {};
-    dd.DepthEnable    = FALSE;
-    dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-    dd.DepthFunc      = D3D11_COMPARISON_ALWAYS;
-    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateDepthStencilState(&dd, m.depthOff.GetAddressOf()));
-    dd.DepthEnable    = TRUE;
-    dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
-    dd.DepthFunc      = D3D11_COMPARISON_LESS;
-    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateDepthStencilState(&dd, m.depthMask.GetAddressOf()));
+    Rhi::GraphicsPipelineDesc mask;
+    mask.attributes      = { { "POSITION", 0, Rhi::Format::RGB32_Float, 0, 0 } };
+    mask.streams         = { { sizeof(MeshVertexPos) } };
+    mask.depth           = { true, true, Rhi::Compare::Less };
+    mask.colorFormats[0] = Rhi::Format::RGBA8_UNorm;
+    mask.depthFormat     = Rhi::Format::D32_Float;
+    m.maskPipeline = create("Engine/Shaders/EditorOutlineMask.hlsl", mask);
 
-    // Colour only: the viewport image's alpha stays opaque for ImGui::Image.
-    D3D11_BLEND_DESC bd = {};
-    auto& rt = bd.RenderTarget[0];
-    rt.BlendEnable           = TRUE;
-    rt.SrcBlend              = D3D11_BLEND_SRC_ALPHA;
-    rt.DestBlend             = D3D11_BLEND_INV_SRC_ALPHA;
-    rt.BlendOp               = D3D11_BLEND_OP_ADD;
-    rt.SrcBlendAlpha         = D3D11_BLEND_ZERO;
-    rt.DestBlendAlpha        = D3D11_BLEND_ONE;
-    rt.BlendOpAlpha          = D3D11_BLEND_OP_ADD;
-    rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN |
-                               D3D11_COLOR_WRITE_ENABLE_BLUE;
-    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateBlendState(&bd, m.blendAlpha.GetAddressOf()));
-    rt = {};
-    rt.BlendEnable           = FALSE;
-    rt.SrcBlend              = D3D11_BLEND_ONE;
-    rt.DestBlend             = D3D11_BLEND_ZERO;
-    rt.BlendOp               = D3D11_BLEND_OP_ADD;
-    rt.SrcBlendAlpha         = D3D11_BLEND_ONE;
-    rt.DestBlendAlpha        = D3D11_BLEND_ZERO;
-    rt.BlendOpAlpha          = D3D11_BLEND_OP_ADD;
-    rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateBlendState(&bd, m.blendOpaque.GetAddressOf()));
-
-    D3D11_SAMPLER_DESC sd = {};
-    sd.Filter         = D3D11_FILTER_MIN_MAG_MIP_POINT;
-    sd.AddressU       = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.AddressV       = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.AddressW       = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
-    sd.MaxLOD         = D3D11_FLOAT32_MAX;
-    ok = ok && SUCCEEDED(SE::D3D11(device)->CreateSamplerState(&sd, m.pointClamp.GetAddressOf()));
-
-    ok = ok && m.viewCB.Create(device) && m.maskCB.Create(device);
-    if (!ok)
-    {
-        SE_LOG_ERROR("ViewportRenderer: GPU state creation failed");
-        return false;
-    }
-    m.ready = true;
-    return true;
+    m.pointClamp = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
+                                          Rhi::AddressMode::Clamp });
+    m.ready = m.linePipeline && m.gridPipeline && m.maskPipeline && m.outlinePipeline && m.pointClamp;
+    if (!m.ready)
+        SE_LOG_ERROR("ViewportRenderer: editor viewport pipelines failed to compile");
+    return m.ready;
 }
 
-void ViewportRenderer::Render(ID3D11DeviceContext* ctx, SE::SceneRuntime& scene, const SelectionSet& selection,
-                              const ShowFlags& show, ID3D11RenderTargetView* rtv,
-                              uint32_t width, uint32_t height)
+void ViewportRenderer::Render(SE::Rhi::Device& device, SE::SceneRuntime& scene, const SelectionSet& selection,
+                              const ShowFlags& show, SE::RenderTarget& target)
 {
+    using namespace SE;
     Impl& m = *m_impl;
     if (!m.ready)
         return;
-    ID3D11ShaderResourceView* depthSRV = scene.GetSceneDepthSRV();
-    if (!depthSRV)
-        return;
 
-    const SE::CameraComponent& camera = *scene.camera;
+    const uint32_t width = target.GetWidth(), height = target.GetHeight();
+    const CameraComponent& camera = *scene.camera;
     const float w = static_cast<float>(width), h = static_cast<float>(height);
     const View view = MakeView(camera, w, h);
 
@@ -1078,17 +884,12 @@ void ViewportRenderer::Render(ID3D11DeviceContext* ctx, SE::SceneRuntime& scene,
     if (show.selectionOutline)
         CollectOutlines(m.outlines, scene, selection);
     const bool drawGrid = show.grid && !IsAxisAlignedOrtho(camera);
-    const bool drawOutline = !m.outlines.empty() && m.EnsureMask(width, height);
-    const bool drawLines = !m.lines.empty() && m.EnsureLineCapacity(m.lines.size());
-    if (!drawGrid && !drawOutline && !drawLines)
+    const bool drawOutline = !m.outlines.empty() && m.EnsureMask(device, width, height);
+    if (!drawGrid && !drawOutline && m.lines.empty())
         return;
-
-    ComPtr<ID3D11Resource> depthResource;
-    depthSRV->GetResource(depthResource.GetAddressOf());
-    ComPtr<ID3D11Texture2D> depthTexture;
-    D3D11_TEXTURE2D_DESC depthDesc = {};
-    if (SUCCEEDED(depthResource.As(&depthTexture)))
-        depthTexture->GetDesc(&depthDesc);
+    Rhi::CommandList& commands = device.Commands();
+    const Rhi::TexturePtr& depth = scene.ReadSceneDepth(commands);
+    const Rhi::TextureDesc& depthDesc = depth->Desc();
 
     // Grid levels: 1/10/100 m steps scaled by the camera's height above the
     // plane (or the ortho extent), crossfading the finest as it grows.
@@ -1113,64 +914,37 @@ void ViewportRenderer::Render(ID3D11DeviceContext* ctx, SE::SceneRuntime& scene,
     cb.hiddenAlpha    = k_hiddenAlpha;
     cb.depthParams    = { proj._33, proj._43, proj._34, proj._44 };
     cb.viewportSize   = { w, h };
-    cb.depthSize      = { static_cast<float>((std::max)(depthDesc.Width, 1u)),
-                          static_cast<float>((std::max)(depthDesc.Height, 1u)) };
+    cb.depthSize      = { static_cast<float>((std::max)(depthDesc.width, 1u)),
+                          static_cast<float>((std::max)(depthDesc.height, 1u)) };
     cb.gridParams     = { std::pow(10.0f, baseLevel), level - baseLevel, fadeStart, fadeEnd };
     cb.gridColor      = { 0.62f, 0.62f, 0.62f, 1.0f };
     cb.selectionColor = { selectionColor.x, selectionColor.y, selectionColor.z, 1.0f };
 
-    StateBackup backup(ctx);
-
-    m.viewCB.Update(ctx, cb);
-    m.viewCB.BindVS(ctx, 0);
-    m.viewCB.BindPS(ctx, 0);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx->RSSetState(m.rasterNoCull.Get());
-    ID3D11SamplerState* sampler = m.pointClamp.Get();
-    ctx->PSSetSamplers(0, 1, &sampler);
-
-    D3D11_VIEWPORT viewport = {};
-    viewport.Width    = w;
-    viewport.Height   = h;
-    viewport.MaxDepth = 1.0f;
-
+    Rhi::Bindings shared;
+    shared.Constants(0, device.Constants(cb)).Texture(0, depth).Sampler(0, m.pointClamp);
     if (drawOutline)
-        m.RenderOutlineMask(ctx, depthSRV, viewport);
+        m.RenderOutlineMask(device, shared);
 
-    ID3D11ShaderResourceView* nullSRV = nullptr;
-    ctx->PSSetShaderResources(1, 1, &nullSRV);
-    ctx->OMSetRenderTargets(1, &rtv, nullptr);
-    ctx->RSSetViewports(1, &viewport);
-    ctx->OMSetBlendState(m.blendAlpha.Get(), nullptr, 0xFFFFFFFFu);
-    ctx->OMSetDepthStencilState(m.depthOff.Get(), 0);
-    ctx->IASetInputLayout(nullptr);
-    ctx->PSSetShaderResources(0, 1, &depthSRV);
-
+    target.To(commands, Rhi::State::RenderTarget);
+    Rhi::RenderPassDesc pass;
+    pass.colors.Add({ target.GetTexture() });
+    commands.BeginRenderPass(pass);
+    const auto draw = [&](const Rhi::PipelinePtr& pipeline, const Rhi::Bindings& bindings, uint32_t vertices,
+                          uint32_t instances) {
+        commands.SetPipeline(pipeline);
+        commands.SetBindings(bindings);
+        commands.Draw(vertices, instances);
+    };
     if (drawGrid)
-        m.DrawFullscreen(ctx, m.gridPerm);
-
+        draw(m.gridPipeline, shared, 3, 1);
     if (drawOutline)
-    {
-        ID3D11ShaderResourceView* maskSRV = m.mask.GetSRV();
-        ctx->PSSetShaderResources(1, 1, &maskSRV);
-        m.DrawFullscreen(ctx, m.outlinePerm);
-        ctx->PSSetShaderResources(1, 1, &nullSRV);
-    }
-
-    if (drawLines)
-    {
-        D3D11_MAPPED_SUBRESOURCE mapped = {};
-        if (SUCCEEDED(ctx->Map(m.lineBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-        {
-            std::memcpy(mapped.pData, m.lines.data(), m.lines.size() * sizeof(GpuLine));
-            ctx->Unmap(m.lineBuffer.Get(), 0);
-            ID3D11ShaderResourceView* lineSRV = m.lineSRV.Get();
-            ctx->VSSetShaderResources(1, 1, &lineSRV);
-            ctx->VSSetShader(m.linePerm->vs.Get(), nullptr, 0);
-            ctx->PSSetShader(m.linePerm->ps.Get(), nullptr, 0);
-            ctx->DrawInstanced(6, static_cast<UINT>(m.lines.size()), 0, 0);
-        }
-    }
+        draw(m.outlinePipeline, Rhi::Bindings(shared).Texture(1, m.mask.GetTexture()), 3, 1);
+    if (!m.lines.empty())
+        draw(m.linePipeline,
+             Rhi::Bindings(shared).Buffer(1, device.Upload(m.lines.data(), m.lines.size() * sizeof(GpuLine),
+                                                           Rhi::Usage::ShaderRead, sizeof(GpuLine))),
+             6, static_cast<uint32_t>(m.lines.size()));
+    commands.EndRenderPass();
 }
 
 // --- Icons --------------------------------------------------------------------------

@@ -135,7 +135,7 @@ public:
     // dither, eye adaptation), so the frames that follow do not depend on earlier ones.
     void RestartFrameSequence();
     // The last frame's pre-exposed HDR image, as tone mapping read it.
-    const RenderTarget& GetSceneColor() const { return m_sceneColorIsFsr ? m_fsrOutputRT : m_forwardHDR_RT; }
+    RenderTarget& GetSceneColor() { return m_sceneColorIsFsr ? m_fsrOutputRT : m_forwardHDR_RT; }
     float GetPreExposure() const { return m_preExposure; }
 
     // --- Async scene loading ---
@@ -507,9 +507,13 @@ public:
     std::vector<SceneDescriptor::ReflectionProbeDesc>& ReflectionProbeDescs() { return m_reflectionProbeDescs; }
     const std::vector<SceneDescriptor::ReflectionProbeDesc>& ReflectionProbeDescs() const { return m_reflectionProbeDescs; }
 
-    // Main view depth (R32_FLOAT, standard Z: 0 near, 1 far) at render
-    // resolution, written with the jittered projection; valid after Render.
-    ID3D11ShaderResourceView* GetSceneDepthSRV() const { return m_forwardHDR_RT.GetDepthSRV(); }
+    // Main view depth (standard Z: 0 near, 1 far) at render resolution, written with the
+    // jittered projection by Render, in State::ShaderRead.
+    const Rhi::TexturePtr& ReadSceneDepth(Rhi::CommandList& commands)
+    {
+        m_forwardHDR_RT.DepthTo(commands, Rhi::State::ShaderRead);
+        return m_forwardHDR_RT.GetDepthTexture();
+    }
 
     // --- Rendering subsystems ---
     SkyboxRenderer           skybox;
