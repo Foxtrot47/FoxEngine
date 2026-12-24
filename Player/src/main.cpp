@@ -12,12 +12,14 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 #include "Engine/Core/Engine.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/Project.h"
 #include "Engine/Core/ProjectRoot.h"
+#include "Engine/Input/SteamInput.h"
 #include "Engine/Scene/SceneRuntime.h"
 #include "Engine/Scripting/ScriptSystem.h"
 #include "CaptureSession.h"
@@ -124,6 +126,9 @@ public:
 
         SE::ScriptHost host;
         host.input        = &GetInput();
+        if (project.steamAppId && !capture)
+            m_steam = SE::CreateSteamInput(project);
+        host.controllers  = m_steam.get();
         host.window       = &GetWindow();
         host.scene        = &m_scene;
         host.projectName  = project.name;
@@ -311,6 +316,7 @@ private:
         ImGui::PopStyleVar();
     }
 
+    std::unique_ptr<SE::ControllerActions> m_steam; // used by m_scripts
     SE::SceneRuntime  m_scene;
     SE::ScriptSystem  m_scripts;
     std::string       m_title;         // window title when no script set one

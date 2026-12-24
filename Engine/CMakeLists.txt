@@ -18,6 +18,7 @@ set(CORE_SOURCES
     src/Core/Project.cpp
     src/Core/ProjectRoot.cpp
     src/Input/KeyNames.cpp
+    src/Input/SteamInputManifest.cpp
     src/RHI/RenderGraph.cpp
     src/RHI/Rhi.cpp
     src/Scene/ActorTypes.cpp
@@ -142,6 +143,27 @@ else()
 endif()
 message(STATUS "Audio backend: ${_fox_audio}")
 
+# Steam Input for projects with a Steam app ID. The Steamworks SDK is proprietary, so it is
+# never in the repository; a game may ship its redistributable library.
+set(FOX_STEAMWORKS_ROOT "" CACHE PATH "Steamworks SDK directory (holds public/steam); empty builds without Steam")
+if(FOX_STEAMWORKS_ROOT)
+    if(NOT EXISTS "${FOX_STEAMWORKS_ROOT}/public/steam/isteaminput.h")
+        message(FATAL_ERROR "FOX_STEAMWORKS_ROOT: no Steamworks SDK in ${FOX_STEAMWORKS_ROOT}")
+    endif()
+    add_library(Steam::api SHARED IMPORTED GLOBAL)
+    set_target_properties(Steam::api PROPERTIES
+        IMPORTED_CONFIGURATIONS RELEASE # every configuration maps to Release imports
+        INTERFACE_INCLUDE_DIRECTORIES "${FOX_STEAMWORKS_ROOT}/public")
+    if(WIN32)
+        set_target_properties(Steam::api PROPERTIES
+            IMPORTED_LOCATION_RELEASE "${FOX_STEAMWORKS_ROOT}/redistributable_bin/win64/steam_api64.dll"
+            IMPORTED_IMPLIB_RELEASE "${FOX_STEAMWORKS_ROOT}/redistributable_bin/win64/steam_api64.lib")
+    else()
+        set_target_properties(Steam::api PROPERTIES
+            IMPORTED_LOCATION_RELEASE "${FOX_STEAMWORKS_ROOT}/redistributable_bin/linux64/libsteam_api.so")
+    endif()
+endif()
+
 add_library(FoxEngine STATIC ${ENGINE_SOURCES})
 
 target_include_directories(FoxEngine PRIVATE src)
@@ -189,6 +211,10 @@ endif()
 target_link_libraries(FoxEngine PRIVATE zstd::libzstd)
 if(TARGET FMOD::fmod)
     target_link_libraries(FoxEngine PRIVATE FMOD::fmod)
+endif()
+if(TARGET Steam::api)
+    target_compile_definitions(FoxEngine PRIVATE FOX_STEAMWORKS)
+    target_link_libraries(FoxEngine PRIVATE Steam::api)
 endif()
 # glTF import (cgltf, header-only) and MikkTSpace tangents stay private to Renderer/GltfImport.cpp.
 target_include_directories(FoxEngine PRIVATE ${CGLTF_INCLUDE_DIR})

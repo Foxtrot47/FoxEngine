@@ -12,6 +12,7 @@
 
 namespace SE {
 
+class ControllerActions;
 class InputManager;
 class SceneRuntime;
 class Window;
@@ -22,6 +23,7 @@ class Window;
 struct ScriptHost
 {
     InputManager* input  = nullptr;
+    ControllerActions* controllers = nullptr; // Steam Input; feeds the actions in place of the pads
     Window*       window = nullptr;
     // The scene scripts run in: fox.scene, fox.camera, fox.physics,
     // fox.graphics and entity scripts. Simulate drives its Update.

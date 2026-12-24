@@ -1,4 +1,5 @@
 #include "Engine/Input/ActionMap.h"
+#include "Engine/Input/ControllerActions.h"
 #include "Engine/Input/InputManager.h"
 #include <algorithm>
 #include <cmath>
@@ -16,11 +17,13 @@ struct Reading
     bool  released = false;
 };
 
-Reading Read(const InputManager& input, const std::vector<KeyCode>& codes)
+Reading Read(const InputManager& input, const std::vector<KeyCode>& codes, bool gamepads)
 {
     Reading out;
     for (const KeyCode& code : codes)
     {
+        if (!gamepads && code.device != KeyCode::Device::Keyboard)
+            continue;
         if (code.device == KeyCode::Device::GamepadAxis)
         {
             const float value = input.GetActiveGamepad().GetAxis(static_cast<GamepadAxis>(code.code));
@@ -74,23 +77,25 @@ bool ActionMap::SetActiveSet(const std::string& name)
     return true;
 }
 
-void ActionMap::Update(const InputManager& input)
+void ActionMap::Update(const InputManager& input, ControllerActions* controllers)
 {
+    const bool gamepads = !controllers || !controllers->Update(m_activeSet);
     for (auto& [name, entry] : m_actions)
     {
         State next;
         float axes[2] = {};
         float values[2] = {};
+        const ControllerAction controller = gamepads ? ControllerAction{} : controllers->Get(name);
         for (int i = 0; i < (entry.action.vector ? 2 : 1); ++i)
         {
             const InputAxis& axis = i == 0 ? entry.action.x : entry.action.y;
-            const Reading positive = Read(input, axis.positive);
-            const Reading negative = Read(input, axis.negative);
-            axes[i] = std::clamp(positive.axis - negative.axis, -1.0f, 1.0f);
+            const Reading positive = Read(input, axis.positive, gamepads);
+            const Reading negative = Read(input, axis.negative, gamepads);
+            axes[i] = std::clamp(gamepads ? positive.axis - negative.axis : i == 0 ? controller.x : controller.y, -1.0f, 1.0f);
             // Held keys override sticks, so a drifting stick cannot bend them.
             const bool keys = positive.down || negative.down;
             values[i] = keys ? static_cast<float>(positive.down) - static_cast<float>(negative.down) : axes[i];
-            next.analog   |= !keys && axes[i] != 0.0f;
+            next.analog   |= !keys && axes[i] != 0.0f && (gamepads || controller.analog);
             next.held     |= keys;
             next.pressed  |= positive.pressed || negative.pressed;
             next.released |= positive.released || negative.released;
@@ -101,7 +106,12 @@ void ActionMap::Update(const InputManager& input)
         // Tracked while the action's set is inactive too: a trigger held across a set
         // change is not a new press.
         const bool pushed    = std::hypot(axes[0], axes[1]) > k_pressThreshold;
-        const bool wasPushed = std::exchange(entry.pushed, pushed);
+        bool wasPushed = std::exchange(entry.pushed, pushed);
+        // Steam cannot read an action outside the active set, nor right after a set change:
+        // no edges then, and what is held afterwards was held before.
+        if (!controller.active || !std::exchange(entry.readable, true))
+            wasPushed = pushed;
+        entry.readable = controller.active;
         next.held     |= pushed;
         next.pressed  |= pushed && !wasPushed;
         next.released |= wasPushed && !pushed;

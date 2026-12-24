@@ -1609,7 +1609,7 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         ++m_ctx.frame;
         m_ctx.fps = dt > 0.0 ? 1.0 / dt : 0.0;
         if (m_ctx.host.input)
-            m_ctx.actions.Update(*m_ctx.host.input);
+            m_ctx.actions.Update(*m_ctx.host.input, m_ctx.host.controllers);
         if (m_ctx.host.hotReload && m_ctx.realTime >= m_nextReloadPoll)
         {
             m_nextReloadPoll = m_ctx.realTime + k_reloadPollSeconds;

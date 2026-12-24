@@ -63,11 +63,13 @@ if(WIN32 AND DEFINED _VCPKG_INSTALLED_DIR AND DEFINED Z_VCPKG_TOOLCHAIN_DIR
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_library}" "$<TARGET_FILE_DIR:${_tgt}>"
                 VERBATIM)
         endforeach()
-        if(TARGET FMOD::fmod)
-            add_custom_command(TARGET "${_tgt}" POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:FMOD::fmod>" "$<TARGET_FILE_DIR:${_tgt}>"
-                VERBATIM)
-        endif()
+        foreach(_sdk IN ITEMS FMOD::fmod Steam::api)
+            if(TARGET ${_sdk})
+                add_custom_command(TARGET "${_tgt}" POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${_sdk}>" "$<TARGET_FILE_DIR:${_tgt}>"
+                    VERBATIM)
+            endif()
+        endforeach()
     endfunction()
 else()
     function(fox_deploy_dlls _tgt)

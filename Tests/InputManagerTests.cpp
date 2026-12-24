@@ -1,10 +1,15 @@
+#include "Engine/Core/Project.h"
 #include "Engine/Input/ActionMap.h"
+#include "Engine/Input/ControllerActions.h"
 #include "Engine/Input/InputManager.h"
+#include "Engine/Input/SteamInput.h"
 #include <SDL3/SDL.h>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <string>
 
 namespace {
 
@@ -199,6 +204,160 @@ void TestAnalogActionsAndSets()
     Require(actions.GetState("pause")->held, "actions in no set always work");
 }
 
+struct FakeController final : SE::ControllerActions
+{
+    bool present = true;
+    std::string set;
+    std::map<std::string, SE::ControllerAction> values;
+
+    bool Update(const std::string& activeSet) override
+    {
+        set = activeSet;
+        return present;
+    }
+    SE::ControllerAction Get(const std::string& action) const override
+    {
+        const auto it = values.find(action);
+        return it != values.end() ? it->second : SE::ControllerAction{};
+    }
+};
+
+void TestControllerActions()
+{
+    SE::InputAction steer, jump, look;
+    steer.name = "steer";
+    steer.x = { { Code("D"), Code("Gamepad.LeftX") }, { Code("A") } };
+    jump.name = "jump";
+    jump.x.positive = { Code("Space"), Code("Gamepad.A") };
+    look.name = "look";
+    look.vector = true;
+    look.x.positive = { Code("Gamepad.RightX") };
+    look.y.positive = { Code("Gamepad.RightY") };
+    SE::ActionMap actions;
+    actions.SetActions({ steer, jump, look }, { { "driving", { "steer" } } });
+    const auto& steerState = *actions.GetState("steer");
+    const auto& jumpState = *actions.GetState("jump");
+
+    SE::InputManager input;
+    FakeController steam;
+    RawPads raw{};
+    raw[0] = IdlePad();
+    raw[0].leftX = INT16_MAX;
+    raw[0].buttons = SE::GamepadButton::A;
+    const auto update = [&] {
+        input.UpdateGamepads(raw);
+        actions.Update(input, &steam);
+    };
+
+    update();
+    Require(steerState.x == 0.0f && !jumpState.held, "the pads are ignored while Steam handles a controller");
+    steam.values["steer"] = { -0.25f, 0.0f, true };
+    steam.values["jump"] = { 1.0f, 0.0f, false };
+    steam.values["look"] = { 0.5f, -0.75f, true };
+    actions.SetActiveSet("driving");
+    update();
+    Require(steam.set == "driving", "the active set reaches Steam");
+    Require(Near(steerState.x, -0.25f) && steerState.analog && !steerState.held, "analog values pass through");
+    Require(jumpState.pressed && jumpState.held && !jumpState.analog && Near(jumpState.x, 1.0f), "a button presses");
+    Require(Near(actions.GetState("look")->y, -0.75f), "vectors keep both axes");
+    update();
+    Require(!jumpState.pressed && jumpState.held, "a held button presses once");
+    steam.values.clear();
+    update();
+    Require(jumpState.released && !jumpState.held, "letting go releases");
+
+    steam.values["jump"] = { 0.0f, 0.0f, false, false }; // a set change: Steam reads nothing for a frame
+    update();
+    Require(!jumpState.released, "nor is it a release");
+    steam.values["jump"] = { 1.0f, 0.0f, false };
+    update();
+    Require(jumpState.held && !jumpState.pressed, "a button held across a set change is no press");
+    steam.values["jump"] = {};
+    update();
+    steam.values["jump"] = { 1.0f, 0.0f, false };
+    update();
+    Require(jumpState.pressed, "the next press counts");
+    steam.values.clear();
+
+    steam.values["steer"] = { 1.0f, 0.0f, true };
+    input.InjectKey('A', true);
+    update();
+    Require(Near(steerState.x, -1.0f) && !steerState.analog, "the keyboard keeps working beside Steam");
+    input.InjectKey('A', false);
+    steam.present = false;
+    update();
+    Require(Near(steerState.x, 1.0f) && jumpState.held, "without a Steam controller the pads work");
+}
+
+void TestSteamInputFiles()
+{
+    using Kind = SE::SteamControl::Kind;
+    SE::ProjectSettings project;
+    project.name = "A \"Game\"";
+    SE::InputAction fire, throttle, zoom, fly, pause;
+    fire.name = "fire";
+    fire.x.positive = { Code("MouseLeft"), Code("Gamepad.RightShoulder"), Code("Gamepad.RightTrigger") };
+    throttle.name = "throttle";
+    throttle.x.positive = { Code("W"), Code("Gamepad.RightTrigger") };
+    zoom.name = "zoom_view";
+    zoom.x = { { Code("E"), Code("Gamepad.DpadUp") }, { Code("Q"), Code("Gamepad.DpadDown") } };
+    fly.name = "fly";
+    fly.vector = true;
+    fly.x.positive = { Code("Gamepad.LeftX") };
+    fly.y.negative = { Code("Gamepad.LeftY") };
+    pause.name = "pause";
+    pause.x.positive = { Code("Gamepad.Start") };
+
+    Require(SE::SteamControls(fire).size() == 1 && SE::SteamControls(fire)[0].kind == Kind::Button,
+            "a button beside a trigger makes a press");
+    Require(SE::SteamControls(throttle)[0].kind == Kind::Trigger, "a trigger alone stays analog");
+    const auto zoomControls = SE::SteamControls(zoom);
+    Require(zoomControls.size() == 2 && zoomControls[1].name == "zoom_view_negative" && zoomControls[1].negative,
+            "two directions are two buttons");
+    Require(SE::SteamControls(fly).size() == 1 && SE::SteamControls(fly)[0].kind == Kind::Stick, "a vector is a stick");
+    const SE::ControllerAction flown = SE::FromSteamStick(fly, 0.25f, 0.5f);
+    Require(Near(flown.x, 0.25f) && Near(flown.y, -0.5f) && flown.analog, "an inverted axis stays inverted");
+    SE::InputAction climb;
+    climb.x.positive = { Code("Gamepad.LeftY") };
+    Require(Near(SE::FromSteamStick(climb, 0.25f, 0.5f).x, 0.5f), "a vertical axis can drive one value");
+
+    project.inputActions = { fire, throttle, zoom, fly, pause };
+    project.inputSets = { { "driving", { "throttle" } }, { "menu", {} } };
+    const auto files = SE::BuildSteamInputFiles(project);
+    Require(files.size() == 4 && files[0].name == SE::k_steamManifestName, "the manifest and a layout per controller");
+    for (const SE::SteamInputFile& file : files)
+    {
+        int depth = 0;
+        bool quoted = false;
+        for (size_t i = 0; i < file.text.size(); ++i)
+        {
+            const char c = file.text[i];
+            if (c == '\\')
+                ++i;
+            else if (c == '"')
+                quoted = !quoted;
+            else if (!quoted)
+                depth += c == '{' ? 1 : c == '}' ? -1 : 0;
+            Require(depth >= 0, "balanced blocks");
+        }
+        Require(depth == 0 && !quoted, "balanced file");
+    }
+    const std::string& layout = files[1].text;
+    const auto has = [&](const char* text) { return layout.find(text) != std::string::npos; };
+    Require(has("\"A \\\"Game\\\"\""), "quotes are escaped");
+    Require(has("game_action set_driving set_driving_pause, Pause") && has("game_action set_menu set_menu_pause, Pause"),
+            "an action in no set is in all of them");
+    Require(has("game_action set_menu set_menu_fire") && !has("set_menu_throttle"),
+            "a set's action stays in it");
+    Require(has("\"set_driving\"\t\t\"set_driving_throttle\"") && has("game_action all all_zoom_view_negative"),
+            "sources and buttons are bound");
+    std::map<std::string, int> names;
+    for (const SE::SteamActionSet& set : SE::SteamActionSets(project))
+        for (const SE::InputAction* action : set.actions)
+            for (const SE::SteamControl& control : SE::SteamControls(*action))
+                Require(++names[SE::SteamActionName(set, control)] == 1, "Steam looks actions up by name alone");
+}
+
 void TestNormalizationBoundsAndActionMap()
 {
     SE::InputManager input;
@@ -357,6 +516,8 @@ int main(int, char**)
     TestIdleDriftDoesNotStealActivePad();
     TestNormalizationBoundsAndActionMap();
     TestAnalogActionsAndSets();
+    TestControllerActions();
+    TestSteamInputFiles();
     TestKeyboardEvents();
     TestMouseEvents();
     TestSdlGamepad();

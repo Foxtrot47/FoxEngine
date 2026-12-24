@@ -11,6 +11,7 @@
 #include "Engine/Assets/MeshCache.h"
 #include "Engine/Core/Project.h"
 #include "Engine/Core/ProjectRoot.h"
+#include "Engine/Input/SteamInput.h"
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
 #include "Engine/Scene/MeshMaterialUtil.h"
@@ -628,6 +629,10 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
             collector.ScanScriptLiterals(path);
     collector.AddParticlePresets();
     collector.ResolveMeshes();
+
+    if (project.steamAppId)
+        for (SE::SteamInputFile& file : SE::BuildSteamInputFiles(project))
+            set.generated.emplace("SteamInput/" + file.name, std::move(file.text));
 
     std::string projectJson;
     std::string projectError;

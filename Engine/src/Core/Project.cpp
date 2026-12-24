@@ -6,6 +6,7 @@
 #include <sstream>
 #include <nlohmann/json.hpp>
 #include "Engine/Input/KeyNames.h"
+#include "Engine/Input/SteamInput.h"
 #include "Engine/Scene/SceneLoader.h"
 
 namespace SE {
@@ -249,6 +250,27 @@ struct Parser
         }
     }
 
+    // { "appId": 480 }; runs after Input and InputSets.
+    void Steam(const json& value)
+    {
+        if (!value.is_object())
+        {
+            Error("steam", "expected an object");
+            return;
+        }
+        for (const auto& [key, field] : value.items())
+        {
+            if (key != "appId")
+                Error("steam." + key, "unknown key (allowed: appId)");
+            else if (!field.is_number_integer() || field.get<int64_t>() < 1 || field.get<int64_t>() > UINT32_MAX)
+                Error("steam.appId", "expected a Steam app ID");
+            else
+                result.project.steamAppId = field.get<uint32_t>();
+        }
+        for (const auto& [where, message] : CheckSteamInput(result.project))
+            Error(where, message);
+    }
+
     void Window(const json& value)
     {
         if (!value.is_object())
@@ -316,8 +338,8 @@ struct Parser
                 Autoloads(value, key);
             else if (key == "input")
                 Input(value);
-            else if (key == "inputSets")
-                continue; // needs every action first
+            else if (key == "inputSets" || key == "steam")
+                continue; // need every action first
             else if (key == "window")
                 Window(value);
             else if (key == "graphics")
@@ -330,10 +352,12 @@ struct Parser
                     project.published = value.get<bool>();
             }
             else
-                Error(key, "unknown key (allowed: name, startupScene, scenes, autoload, input, inputSets, window, graphics, published)");
+                Error(key, "unknown key (allowed: name, startupScene, scenes, autoload, input, inputSets, steam, window, graphics, published)");
         }
         if (root.contains("inputSets"))
             InputSets(root["inputSets"]);
+        if (root.contains("steam"))
+            Steam(root["steam"]);
         if (project.window.title.empty())
             project.window.title = project.name;
     }

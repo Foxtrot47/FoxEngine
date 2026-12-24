@@ -55,6 +55,9 @@
                 "drive_shift_up", "drive_shift_down", "drive_tc", "drive_abs", "drive_headlights", "drive_camera"],
     "menu": []
   },
+  // Valve's sample game (Spacewar), for Steam Input in builds with the Steamworks SDK.
+  // A released game needs its own app ID.
+  "steam": { "appId": 480 },
   "window": {
     "width": 1280,
     "height": 720

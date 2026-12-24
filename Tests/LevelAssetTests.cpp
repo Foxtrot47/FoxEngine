@@ -572,6 +572,13 @@ static void TestInputActionParsing()
             "unknown binding key");
     Require(fails(R"({ "name": "I", "input": { "a": "A" }, "inputSets": { "s": ["b"] } })", "inputSets.s[1]"),
             "a set naming an undeclared action");
+
+    Require(parse(R"({ "name": "I", "steam": { "appId": 480 } })").project.steamAppId == 480, "Steam app ID");
+    Require(fails(R"({ "name": "I", "steam": { "appId": "480" } })", "steam.appId"), "an app ID is a number");
+    Require(fails(R"({ "name": "I", "steam": { "app": 480 } })", "steam.app"), "unknown Steam key");
+    Require(fails(R"({ "name": "I", "steam": {}, "input": { "a b": "A" } })", "input.a b"), "a name Steam cannot hold");
+    Require(!parse(R"({ "name": "I", "steam": {}, "input": { "zoom": { "positive": "E", "negative": "Q" }, "zoom_negative": "A" } })")
+                 .Succeeded(), "two actions with one name in Steam");
 }
 
 static void TestGraphicsSettingsErrors()

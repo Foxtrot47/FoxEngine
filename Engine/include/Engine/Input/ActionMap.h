@@ -6,6 +6,7 @@
 
 namespace SE {
 
+class ControllerActions;
 class InputManager;
 
 class ActionMap
@@ -31,8 +32,9 @@ public:
     bool SetActiveSet(const std::string& name);
     const std::string& GetActiveSet() const { return m_activeSet; }
 
-    // Evaluates every action: buttons of any pad, axes of the active pad.
-    void Update(const InputManager& input);
+    // Evaluates every action: buttons of any pad, axes of the active pad. `controllers`
+    // replaces the pads while it handles one, so that nothing counts twice.
+    void Update(const InputManager& input, ControllerActions* controllers = nullptr);
 
     // nullptr for unknown actions.
     const InputAction* Find(const std::string& action) const;
@@ -45,6 +47,7 @@ private:
         std::vector<std::string> sets;
         State                    state;
         bool                     pushed = false; // an axis is past k_pressThreshold
+        bool                     readable = true; // see ControllerAction::active
     };
 
     std::unordered_map<std::string, Entry> m_actions;
