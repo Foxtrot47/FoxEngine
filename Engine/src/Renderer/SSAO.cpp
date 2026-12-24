@@ -72,7 +72,7 @@ bool SSAO::Init(Rhi::Device& device, uint32_t width, uint32_t height)
     m_occlusion = CreateFullscreenPipeline(device, "Engine/Shaders/SSAO.hlsl", {}, Rhi::Format::R8_UNorm);
     m_blur      = CreateFullscreenPipeline(device, "Engine/Shaders/SSAOBlur.hlsl", {}, Rhi::Format::R8_UNorm);
     m_apply     = CreateFullscreenPipeline(device, "Engine/Shaders/SSAOApply.hlsl", {}, Rhi::Format::RGBA16_Float, multiply);
-    m_clampSampler = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Clamp,
+    m_clampSampler = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
                                              Rhi::AddressMode::Clamp });
     m_wrapSampler  = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point });
     GenerateKernel();
