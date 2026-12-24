@@ -480,7 +480,7 @@ public:
     void        Submit() override { Flush(false); }
     bool        BeginFrame() override;
     void        EndFrame(bool vsync) override;
-    Texture*    BackBuffer() override { return m_inFrame && !m_images.empty() ? m_images[m_image].get() : nullptr; }
+    Texture*    BackBuffer() override { return m_inFrame ? m_backBuffer.get() : nullptr; }
     Format      BackBufferFormat() const override { return m_format; }
     void        Resize(uint32_t, uint32_t) override { m_recreate = true; }
     void        WaitIdle() override;
@@ -555,6 +555,7 @@ private:
     void SavePipelineCache();
     void Begin();
     bool Flush(bool present);
+    bool CreateBackBuffer(uint32_t width, uint32_t height);
     bool PickFormat();
     void NextFrame();
     void CollectTimings(Frame& frame);
@@ -633,7 +634,10 @@ private:
     VkSurfaceKHR             m_surface = VK_NULL_HANDLE;
     VkSwapchainKHR           m_swapchain = VK_NULL_HANDLE;
     Format                   m_format = Format::RGBA8_UNorm;
-    std::vector<std::shared_ptr<VulkanTexture>> m_images;
+    std::vector<std::shared_ptr<VulkanTexture>> m_images; // the swap chain's
+    // Frames are drawn here and copied to m_images when done: under load the desktop still shows
+    // an image after handing it back, so half-drawn frames would flicker on the screen.
+    TexturePtr               m_backBuffer;
     std::vector<VkSemaphore> m_rendered; // per image: presentation waits for it
     uint32_t                 m_image = 0;
     bool                     m_waitForImage = false; // the next submission waits for the acquired image
@@ -1100,16 +1104,7 @@ bool VulkanDevice::Init(const DeviceDesc& desc)
     m_compiler = std::make_unique<SpirvCompiler>(desc.cacheDirectory);
     LoadPipelineCache(desc.cacheDirectory);
     if (m_offscreen)
-    {
-        TextureDesc image;
-        image.width = desc.width;
-        image.height = desc.height;
-        image.format = m_format;
-        image.usage = Usage::RenderTarget | Usage::CopySource;
-        image.name = "back buffer";
-        m_images.push_back(std::static_pointer_cast<VulkanTexture>(CreateTexture(image, {})));
-        return m_images[0] != nullptr;
-    }
+        return CreateBackBuffer(desc.width, desc.height);
     // A window that starts without an area gets its swap chain later.
     return !m_window || (PickFormat() && (CreateSwapchain() || m_recreate));
 }
@@ -1435,6 +1430,7 @@ VulkanDevice::~VulkanDevice()
         for (Frame& frame : m_frames)
             frame.pages.clear();
         m_images.clear();
+        m_backBuffer.reset();
         m_context->Collect(/*all=*/true);
         if (Counted::Live() > 0)
             SE_LOG_ERROR("RHI: %d resource(s) outlive the device", Counted::Live());
@@ -1596,6 +1592,16 @@ bool VulkanDevice::BeginFrame()
 void VulkanDevice::EndFrame(bool vsync)
 {
     m_openScopes.clear();
+    if (m_swapchain)
+    {
+        const Access drawn = ToVk(State::Present, false), source = ToVk(State::CopySource, false);
+        const Access dest = ToVk(State::CopyDest, false);
+        Texture& image = *m_images[m_image];
+        RecordBarriers(Main(), { ImageBarrier(*m_backBuffer, drawn, source, 0, 1, 0, 1),
+                                 ImageBarrier(image, ToVk(State::Undefined, false), dest, 0, 1, 0, 1) });
+        m_commands.CopyTexture(image, *m_backBuffer);
+        RecordBarriers(Main(), { ImageBarrier(image, dest, drawn, 0, 1, 0, 1) });
+    }
     if (Flush(m_swapchain != VK_NULL_HANDLE) && m_swapchain)
     {
         VkPresentInfoKHR present = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
@@ -1631,12 +1637,25 @@ void VulkanDevice::DestroySwapchain()
 {
     WaitIdle();
     m_images.clear();
+    m_backBuffer.reset();
     m_context->Collect(/*all=*/true); // nothing is in flight or being recorded
     vkDestroySwapchainKHR(m_context->device, m_swapchain, nullptr); // it may still wait for the semaphores
     m_swapchain = VK_NULL_HANDLE;
     for (const VkSemaphore semaphore : m_rendered)
         vkDestroySemaphore(m_context->device, semaphore, nullptr);
     m_rendered.clear();
+}
+
+bool VulkanDevice::CreateBackBuffer(uint32_t width, uint32_t height)
+{
+    TextureDesc desc;
+    desc.width = width;
+    desc.height = height;
+    desc.format = m_format;
+    desc.usage = Usage::RenderTarget | Usage::CopySource;
+    desc.name = "back buffer";
+    m_backBuffer = CreateTexture(desc, {});
+    return m_backBuffer != nullptr;
 }
 
 // RGBA8, or BGRA8 where the window takes nothing else (X11).
@@ -1702,13 +1721,14 @@ bool VulkanDevice::CreateSwapchain()
     info.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     info.imageExtent = extent;
     info.imageArrayLayers = 1;
-    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     info.preTransform = caps.currentTransform;
     info.compositeAlpha = caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
                                                                                          : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     info.presentMode = mode;
     info.clipped = VK_TRUE;
-    if (!Check(vkCreateSwapchainKHR(m_context->device, &info, nullptr, &m_swapchain), "creating the swap chain"))
+    if (!CreateBackBuffer(extent.width, extent.height) ||
+        !Check(vkCreateSwapchainKHR(m_context->device, &info, nullptr, &m_swapchain), "creating the swap chain"))
         return false;
     vkGetSwapchainImagesKHR(m_context->device, m_swapchain, &count, nullptr);
     std::vector<VkImage> images(count);
@@ -1719,8 +1739,8 @@ bool VulkanDevice::CreateSwapchain()
         desc.width = extent.width;
         desc.height = extent.height;
         desc.format = m_format;
-        desc.usage = Usage::RenderTarget | Usage::CopySource;
-        desc.name = "back buffer";
+        desc.usage = Usage::CopyDest;
+        desc.name = "swap chain";
         auto texture = std::make_shared<VulkanTexture>(desc, m_context);
         texture->image = image;
         m_images.push_back(std::move(texture));
