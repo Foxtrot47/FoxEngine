@@ -13,3 +13,9 @@ set_target_properties(Player PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}"
 )
 fox_deploy_dlls(Player)
+if(NOT WIN32)
+    add_custom_command(TARGET Player POST_BUILD
+        COMMAND ${CMAKE_COMMAND} "-DPLAYER=$<TARGET_FILE:Player>" "-DOUTPUT=$<TARGET_FILE_DIR:Player>/publish"
+            "-DLIBRARIES=${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib" -P "${CMAKE_CURRENT_SOURCE_DIR}/StageLinux.cmake"
+        VERBATIM)
+endif()

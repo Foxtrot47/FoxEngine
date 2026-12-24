@@ -91,9 +91,7 @@ endfunction()
 
 add_subdirectory(Engine)
 add_subdirectory(Player)
-if(WIN32) # the editor follows with the Linux renderer
-    add_subdirectory(Editor)
-endif()
+add_subdirectory(Editor)
 add_subdirectory(Tools/FoxCook)
 add_subdirectory(Tools/FoxProject)
 

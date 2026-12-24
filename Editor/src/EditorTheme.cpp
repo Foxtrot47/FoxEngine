@@ -109,9 +109,18 @@ ImFont* s_largeIcons = nullptr;
 void LoadFonts()
 {
     ImGuiIO& io = ImGui::GetIO();
-    const char* font = "C:/Windows/Fonts/segoeui.ttf";
-    if (std::filesystem::exists(font)) io.Fonts->AddFontFromFileTTF(font, 16.0f);
-    else io.Fonts->AddFontDefault();
+    for (const char* font : { "C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                              "/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                              "/usr/share/fonts/TTF/DejaVuSans.ttf" })
+    {
+        std::error_code ec;
+        if (std::filesystem::exists(font, ec))
+        {
+            io.Fonts->AddFontFromFileTTF(font, 16.0f);
+            break;
+        }
+    }
+    if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
     const std::string icons = SE::EnginePath("ThirdParty/fonts/MaterialIcons-Regular.ttf").string();
     if (!std::filesystem::exists(icons)) return;
     static const ImWchar ranges[] = { k_iconRangeMin, k_iconRangeMax, 0 };

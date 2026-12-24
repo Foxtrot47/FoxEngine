@@ -222,7 +222,7 @@ std::string EntityLabel(const SE::SceneRuntime& scene, uint64_t id)
     if (!match.empty())
         return match;
     char missing[64];
-    sprintf_s(missing, "Missing (#%llu)", static_cast<unsigned long long>(id));
+    std::snprintf(missing, sizeof(missing), "Missing (#%llu)", static_cast<unsigned long long>(id));
     return missing;
 }
 

@@ -2,6 +2,7 @@
 #include "EditorCamera.h"
 #include "EditorGizmo.h"
 #include "EditorViewportToolbar.h"
+#include <cstdlib>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
@@ -127,8 +128,9 @@ void Preferences::ReadLine(const char* line)
     }
     for (const BoolField& field : m_bools)
     {
-        int parsed = 0;
-        if (keyIs(field.key) && sscanf_s(value, "%d", &parsed) == 1)
+        char* end = nullptr;
+        const long parsed = std::strtol(value, &end, 10);
+        if (keyIs(field.key) && end != value)
         {
             *field.value = parsed != 0;
             return;
@@ -136,8 +138,9 @@ void Preferences::ReadLine(const char* line)
     }
     for (const FloatField& field : m_floats)
     {
-        float parsed = 0.0f;
-        if (keyIs(field.key) && sscanf_s(value, "%f", &parsed) == 1)
+        char* end = nullptr;
+        const float parsed = std::strtof(value, &end);
+        if (keyIs(field.key) && end != value)
         {
             *field.value = std::clamp(parsed, field.min, field.max);
             return;

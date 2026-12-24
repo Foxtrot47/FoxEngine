@@ -8,8 +8,13 @@ target_include_directories(FoxProject SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/ThirdPa
 # `FoxProject publish` ships the generic player built for the same configuration.
 add_dependencies(FoxProject Player)
 
+if(WIN32)
+    set(_player "$<TARGET_FILE:Player>")
+else()
+    set(_player "$<TARGET_FILE_DIR:Player>/publish/$<TARGET_FILE_NAME:Player>") # see Player/StageLinux.cmake
+endif()
 target_compile_definitions(FoxProject PRIVATE
-    FOX_PLAYER_EXE="$<TARGET_FILE:Player>"
+    FOX_PLAYER_EXE="${_player}"
 )
 
 fox_compile_options(FoxProject)

@@ -507,10 +507,6 @@ void CopyFiles(const PublishSet& set, const fs::path& output, bool force, CopySt
 
 int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
 {
-#ifndef _WIN32
-    std::fprintf(stderr, "publish: only Windows games can be published so far; run it on Windows\n");
-    return 1;
-#endif
     std::string outArgument;
     bool clean = false;
     for (size_t i = 0; i < args.size(); ++i)
@@ -567,11 +563,18 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
                    "player executable not found; build the Player target for this configuration");
     else
     {
-        set.Add(player.generic_string(), name + ".exe");
+        // For the system it runs on: Windows and Linux games are each published there.
+        set.Add(player.generic_string(), name + player.extension().string());
         for (fs::directory_iterator it(player.parent_path(), ec), end; !ec && it != end; it.increment(ec))
         {
             std::error_code entryError;
-            if (it->is_regular_file(entryError) && ToLower(it->path().extension().string()) == ".dll")
+            const std::string file = it->path().filename().string();
+            if (it->is_regular_file(entryError) &&
+#ifdef _WIN32
+                EndsWith(ToLower(file), ".dll"))
+#else
+                file != player.filename()) // the directory holds nothing but the player and its libraries
+#endif
                 set.Add(it->path().generic_string(), it->path().filename().string());
         }
         // The FSR libraries may only be passed on with their notice.
@@ -579,13 +582,23 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
 #ifdef SE_DEBUG
         // FOX_PLAYER_EXE comes from this tool's own configuration.
         set.Report(Severity::Warning, player.generic_string(), {},
+#ifdef _WIN32
                    "Debug player: it opens a log console and needs the Visual Studio debug runtimes, "
                    "which other machines lack; publish with a Release build of FoxProject to distribute");
+#else
+                   "Debug player: slow; publish with a Release build of FoxProject to distribute");
+#endif
 #endif
     }
 
     for (const std::string& path : ListFilesRecursive(SE::EnginePath("Engine/Shaders").generic_string()))
         set.Add(path, fs::path(path).lexically_relative(engineRoot).generic_string());
+#ifndef _WIN32 // FSR's shaders, compiled at run time
+    for (const char* directory : { "ThirdParty/fsr/api/internal/gpu", "ThirdParty/fsr/upscalers/fsr3/include/gpu",
+                                   "ThirdParty/fsr/upscalers/fsr3/internal/shaders" })
+        for (const std::string& path : ListFilesRecursive(SE::EnginePath(directory).generic_string()))
+            set.Add(path, fs::path(path).lexically_relative(engineRoot).generic_string());
+#endif
     for (const std::string& path : ListFilesRecursive(SE::EnginePath("Engine/Textures").generic_string()))
         set.Add(path, fs::path(path).lexically_relative(engineRoot).generic_string());
     const std::string stubDirectory = SE::EnginePath(SE::ScriptSystem::k_apiStubPath).parent_path().generic_string() + "/";

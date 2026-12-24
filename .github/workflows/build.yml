@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  # Everything but the renderer backends and the editor, with the tests that need no GPU.
+  # Vulkan tests run on Mesa's CPU driver.
   linux:
     runs-on: ubuntu-24.04
     strategy:
@@ -31,7 +31,7 @@ jobs:
           key: vcpkg-${{ matrix.preset }}-${{ hashFiles('vcpkg.json') }}
           restore-keys: vcpkg-${{ matrix.preset }}-
       - run: >-
-          sudo apt-get update && sudo apt-get install -y ninja-build libomp-dev
+          sudo apt-get update && sudo apt-get install -y ninja-build libomp-dev mesa-vulkan-drivers
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev
           libwayland-dev libxkbcommon-dev wayland-protocols libegl-dev libdbus-1-dev libibus-1.0-dev
           autoconf autoconf-archive automake libtool libltdl-dev

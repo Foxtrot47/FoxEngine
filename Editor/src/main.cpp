@@ -1202,7 +1202,7 @@ private:
         std::string stem = FileName(m_scene.currentScenePath);
         if (const size_t dot = stem.rfind('.'); dot != std::string::npos)
             stem.resize(dot);
-        sprintf_s(m_saveAsName, "%s", stem.c_str());
+        std::snprintf(m_saveAsName, sizeof(m_saveAsName), "%s", stem.c_str());
         m_saveError = false;
         m_openSaveAs = true;
     }
@@ -1255,7 +1255,7 @@ private:
     {
         if (m_scene.IsLoading() || IsPlaySession())
             return;
-        sprintf_s(m_newSceneName, "%s", "NewScene");
+        std::snprintf(m_newSceneName, sizeof(m_newSceneName), "%s", "NewScene");
         m_openNewScene = true;
     }
 
