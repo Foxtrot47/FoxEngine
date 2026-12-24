@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-A from-scratch DirectX 11 engine on Windows. Forward PBR renderer with HDR pipeline, custom physics, Lua scripting, and ImGui tooling including a level editor. A game is `project.json` + scenes + Lua scripts, run by the generic `FoxPlayer` executable and shipped with `FoxProject publish`; no game code is compiled. Built with C++17/MSVC, CMake, vcpkg dependencies.
+A from-scratch Vulkan engine for Windows and Linux. Forward PBR renderer with HDR pipeline, custom physics, Lua scripting, and ImGui tooling including a level editor. A game is `project.json` + scenes + Lua scripts, run by the generic `FoxPlayer` executable and shipped with `FoxProject publish`; no game code is compiled. Built with C++17, CMake, vcpkg dependencies.
 
 ## Build & Run
 
@@ -35,23 +35,22 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` into `Fo
 
 **Shader/asset/script iteration**: Edit shaders in `Engine/Shaders/` or assets/scripts in the selected project's `Assets/` ; no rebuild needed. Shaders, their `.hlsli` includes and Lua scripts hot reload while FoxPlayer or the editor runs (scripts only in Play mode); assets need a restart. Only C++ changes require a build.
 
-**Render captures**: `FoxPlayer --capture <spec.json> [--capture-out <dir>]` renders the spec's views with a fixed time step, restarted temporal state and blocking GPU readbacks, writes a PNG (display) and DDS (HDR before tone mapping) per view plus `capture.json` (camera, pre-exposure, GPU timings), and exits non-zero on failure (reason in the project's `FoxEngine.log`). On Vulkan it renders offscreen and needs no window, monitor or display server. `Tests/Captures/parity.json` holds the reference views; spec fields are documented in `Player/src/CaptureSession.h`. The `RenderParity` and `RenderParityVulkan` CTests capture it and compare with `<project>/Cache/Goldens/d3d11` and `.../vulkan`, and are skipped until references exist. On Linux `RenderLavapipe` renders `Tests/Captures/lavapipe.json` on Mesa's CPU driver and compares with the images in `Tests/Captures/lavapipe`; after an intended image change, record them again (PNGs and `capture.json` only, with `VK_LOADER_DRIVERS_SELECT="*lvp*"`). Captures use FSR 3.1 unless a scene's `lua` turns `fox.graphics.fsr_machine_learning` on: FSR 4 keeps state across resets, so its images can differ between runs. Record them before a renderer change, from the same build configuration and GPU:
+**Render captures**: `FoxPlayer --capture <spec.json> [--capture-out <dir>]` renders the spec's views with a fixed time step, restarted temporal state and blocking GPU readbacks, writes a PNG (display) and DDS (HDR before tone mapping) per view plus `capture.json` (camera, pre-exposure, GPU timings), and exits non-zero on failure (reason in the project's `FoxEngine.log`). It renders offscreen and needs no window, monitor or display server. `Tests/Captures/parity.json` holds the reference views; spec fields are documented in `Player/src/CaptureSession.h`. The `RenderParity` CTest captures it and compares with `<project>/Cache/Goldens/vulkan`, and is skipped until references exist. On Linux `RenderLavapipe` renders `Tests/Captures/lavapipe.json` on Mesa's CPU driver and compares with the images in `Tests/Captures/lavapipe`; after an intended image change, record them again (PNGs and `capture.json` only, with `VK_LOADER_DRIVERS_SELECT="*lvp*"`). Captures use FSR 3.1 unless a scene's `lua` turns `fox.graphics.fsr_machine_learning` on: FSR 4 keeps state across resets, so its images can differ between runs. Record them before a renderer change, from the same build configuration and GPU:
 
 ```powershell
-FoxPlayer --capture Tests/Captures/parity.json --capture-out Projects/Showcase/Cache/Goldens/d3d11
-$env:FOX_RHI = "vulkan"; FoxPlayer --capture Tests/Captures/parity.json --capture-out Projects/Showcase/Cache/Goldens/vulkan
+FoxPlayer --capture Tests/Captures/parity.json --capture-out Projects/Showcase/Cache/Goldens/vulkan
 ```
 
 A new per-frame source of variation (wall clock, async work, non-blocking readback, frame counter) must be pinned in `SceneRuntime::SetDeterministic` / `RestartFrameSequence`.
 
 ## Architecture
 
-- **Engine/** — Two static libraries, all code in `namespace SE {}`. `FoxCore`: project files, levels, physics, vehicles, logging; needs no window or GPU, builds on Windows and Linux, and must not include `FoxEngine` headers, `windows.h` or D3D11. `FoxEngine` links it and adds the renderer, window, audio, scripting and scene runtime.
+- **Engine/** — Two static libraries, all code in `namespace SE {}`. `FoxCore`: project files, levels, physics, vehicles, logging; needs no window or GPU, builds on Windows and Linux, and must not include `FoxEngine` headers or `windows.h`. `FoxEngine` links it and adds the renderer, window, audio, scripting and scene runtime.
 - **Player/**: `FoxPlayer.exe`, the generic game executable: loads `project.json`, its startup scene and scripts. Holds no game logic; `FoxProject publish` ships it as `<ProjectName>.exe`.
 - **Editor/**: `FoxEditor.exe` level editor with Play mode, Console, script property editing and an MCP server on `127.0.0.1:47800/mcp` (`.mcp.json`; inspect, edit, screenshot, play and drive input from an agent; `--mcp-port`/`--no-mcp`; see `Editor/README.md`).
 - **Tools/FoxProject/**: Headless project CLI: API stubs, Lua tests, validation, REPL, scaffolding, publish (see Scripting).
-- **Engine/Shaders/** — HLSL files loaded directly from source at runtime via `D3DCompileFromFile`.
-- **Engine RHI** (`Engine/RHI/Rhi.h`, `namespace SE::Rhi`): the rendering interface the renderer is moving to, shaped after Vulkan (pipelines, explicit barriers, pass + draw bindings; slots listed in neither read as zero). The D3D11 backend (`Engine/src/RHI/D3D11/`) needs no barriers itself, so with `DeviceDesc::debug` it checks declared resource states and counts violations in `ValidationMessages()`. The Vulkan 1.3 backend (`Engine/src/RHI/Vulkan/`) compiles the same HLSL through Slang and uses the validation layer from vcpkg (synchronization checks on) instead; it is the only backend on Linux, and on Windows the environment variable `FOX_RHI=vulkan` selects it (D3D11 is the default until Vulkan matches it). It keeps compiled SPIR-V (checked against the contents of every source and include) and driver pipelines in the project's `Cache/Shaders`; raise `k_cacheVersion` in `SpirvCompiler.cpp` when the compile options change. `RhiTests` covers both (`RhiTests vulkan`). `RenderGraph` (FoxCore) runs passes in the order they are added and derives the barriers from the state each pass declares per resource (`RenderGraphTests`).
+- **Engine/Shaders/** — HLSL files compiled from source at run time by Slang and cached in the project's `Cache/Shaders`. `ShaderSpirvTests` compiles every permutation and checks bindings and buffer packing.
+- **Engine RHI** (`Engine/RHI/Rhi.h`, `namespace SE::Rhi`): the rendering interface over Vulkan 1.3 (`Engine/src/RHI/Vulkan/`), the only backend on both systems: pipelines, explicit barriers, pass + draw bindings; slots listed in neither read as zero. Shaders compile from HLSL through Slang. `DeviceDesc::debug` (Debug builds) turns on the validation layer from vcpkg with synchronization checks, counted by `ValidationMessages()`. It keeps compiled SPIR-V (checked against the contents of every source and include) and driver pipelines in the project's `Cache/Shaders`; raise `k_cacheVersion` in `SpirvCompiler.cpp` when the compile options change. `RhiTests` covers both (`RhiTests vulkan`). `RenderGraph` (FoxCore) runs passes in the order they are added and derives the barriers from the state each pass declares per resource (`RenderGraphTests`).
 - **Engine/Scripts/**: Lua runtime prelude (`fox/runtime.lua`) and the generated LuaLS API reference (`types/fox.lua`).
 - **Projects/Showcase/**: Canonical sample game: `project.json`, `Assets/` (including game scripts/tests), and ignored `Cache/`.
 - **Tests/Fixtures/**: Test-only scenes and importer assets, isolated from game content. LevelAssetTests runs sample-content checks in `FOX_DEFAULT_PROJECT`, then importer/async checks in the fixture directory.
@@ -67,7 +66,7 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 
 | Class | Responsibility |
 |-------|---------------|
-| `Renderer` | D3D11 device, swap chain, surface management |
+| `Renderer` | Owns the RHI device and its swap chain |
 | `ForwardPipeline` | PBR shading, vertex layout, transform/material CBs, render queue |
 | `LightEnvironment` | Directional + point light state (b1, b2 cbuffers) |
 | `CascadedShadowMap` | Stabilized 4-cascade `D16_UNORM` directional CSM (bounding-sphere texel snap, pancaking, `512²` probe-capture mode) |
@@ -248,7 +247,6 @@ Gameplay loop: edit the script → `FoxProject check` → `FoxProject test` → 
 
 - **Naming**: Types/public functions `PascalCase`, locals/private `camelCase`, members `m_` prefix, constants `k_` prefix
 - **Error handling**: log with `SE_LOG_ERROR` and return false or null. No exceptions.
-- **COM pointers**: Always `ComPtr<T>`. Never raw `Release()`.
 - **No singletons**: Subsystems owned by top-level `Engine` class, passed by reference.
 - **Comments**: Only when the *why* is non-obvious.
 - **HLSL**: One file per shader, shared code in `.hlsli` headers. Entry points: `VS_Main` / `PS_Main` / `CS_Main`.
@@ -264,7 +262,7 @@ Gameplay loop: edit the script → `FoxProject check` → `FoxProject test` → 
 3. **No premature abstraction.** Refactor only when duplication actually hurts (3+ occurrences).
 4. **Commit format**: Follow Conventional Commits v1.0.0 (e.g., `feat(renderer): add GTAO pass`).
 5. **Dependencies are additive.** Add via vcpkg or `ThirdParty/`. Never inline library source.
-6. **Platform**: Windows 10+ x64 is primary; Linux x64 follows on the Vulkan backend. Keep platform code in the few files that need it, behind `#ifdef _WIN32`.
+6. **Platform**: Windows 10+ x64 is primary; Linux x64 is supported. Keep platform code in the few files that need it, behind `#ifdef _WIN32`.
 7. **Debug-first**: Default config is Debug. RelWithDebInfo for profiling.
 
 ## Design Decisions
@@ -280,15 +278,15 @@ No deferred pass. All geometry in a single HDR forward pass into `m_forwardHDR_R
 - Panorama loaded as R16G16B16A16_FLOAT and filtered on the GPU during level preparation
 
 ### Depth Buffer
-Created as `R32_TYPELESS` with DSV view (`D32_FLOAT`) and SRV view (`R32_FLOAT`) for post-process reads.
+`D32_FLOAT`, sampled as a texture by the post-process passes.
 
 ### Alpha Handling
 - `AlphaCutoff > 0` in MaterialCB triggers `clip()` in PS (hard-edge cutout)
 - `AlphaMode::Transparent` enables src-alpha blend + no-cull raster
 - Auto-detected from glTF metadata or Assimp opacity texture; scene JSON `alphaCutoff` override
 
-### Post-Process SRV/RTV Hazard Prevention
-When a pass needs to both read and write the same RT (e.g. GTAO apply), use a multiply blend state to avoid binding the same texture as both SRV and RTV simultaneously.
+### Reading and Writing One Target
+When a pass needs to both read and write the same RT (e.g. GTAO apply), use a multiply blend state so the target is never also bound as a texture.
 
 ### GPU Particle System
 - **Compute shaders** for emit/update/reset — fully GPU-driven, no CPU readback
@@ -329,7 +327,7 @@ M70: More particle effects (explosions, sparks/trails, dust)
 M71: Particle asset serialization / default presets
 M72: Material workflow correctness (metallic/roughness, packed MR, specular/glossiness; node-transform baking at import)
 M62: TAA (jittered projection, per-object motion vectors, variance-clipped resolve) + geometric specular AA
-M63: FSR 3.1 upscaling (vendored prebuilt DX11 SDK in `ThirdParty/fsr3/`; upscale-only — frame generation needs DX12/Vulkan; Native AA mode is the default AA path, mutually exclusive with TAA); on Vulkan AMD's FidelityFX API (`ThirdParty/fsr/`, signed DLLs downloaded by CMake, loaded at run time) runs FSR 4 where the GPU supports it, else FSR 3.1; Linux builds FSR 3.1 from AMD's source instead (`FSRBackendSource.cpp`, `FSRShaders.cpp`; CMake `FOX_FSR_SOURCE=ON` does so on Windows, without FSR on D3D11); project `graphics.antiAliasing.fsr.machineLearning` / Lua `fox.graphics.fsr_machine_learning` = false always picks 3.1, at about a quarter of the GPU time
+M63: FSR upscaling (Native AA mode is the default AA path, mutually exclusive with TAA): on Windows AMD's FidelityFX API (`ThirdParty/fsr/`, signed DLLs downloaded by CMake, loaded at run time) runs FSR 4 where the GPU supports it, else FSR 3.1; Linux builds FSR 3.1 from AMD's source instead (`FSRBackendSource.cpp`, `FSRShaders.cpp`; CMake `FOX_FSR_SOURCE=ON` does so on Windows); project `graphics.antiAliasing.fsr.machineLearning` / Lua `fox.graphics.fsr_machine_learning` = false always picks 3.1, at about a quarter of the GPU time
 M73: Lua scripting (script components + autoloads, lifecycle, coroutines, hot reload; editor Play mode, Console and script properties; generic FoxPlayer; FoxProject CLI with tests, validation and publish)
 M74: Actors (`fox.actor` classes from mesh/light/emitter/collider components, per-placement overrides, `fox.world` spawning, kinematic bodies; editor placement and editing)
 M75: Vehicles (Jolt chassis + suspension/tire/drivetrain simulation, async runtime spawn, `fox.vehicle` scripting, chase-camera demo scene, publish support)

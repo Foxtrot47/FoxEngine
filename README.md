@@ -1,6 +1,6 @@
 # FoxEngine
 
-A from-scratch DirectX 11 rendering engine built on Windows with C++17. Features a physically-based forward renderer, real-time shadows, GPU particle system, post-processing pipeline, custom physics, Lua scripting, a level editor, and ImGui debug tooling. Games are scenes plus Lua scripts, run by a generic player executable and published as a standalone folder.
+A from-scratch Vulkan rendering engine for Windows and Linux, written in C++17. Features a physically-based forward renderer, real-time shadows, GPU particle system, post-processing pipeline, custom physics, Lua scripting, a level editor, and ImGui debug tooling. Games are scenes plus Lua scripts, run by a generic player executable and published as a standalone folder.
 
 ## Features
 
@@ -9,7 +9,8 @@ A from-scratch DirectX 11 rendering engine built on Windows with C++17. Features
 - **Image-Based Lighting** — GPU-generated diffuse irradiance, GGX-prefiltered specular reflections, and BRDF LUT
 - **Stable Reflections** — Environment fallback everywhere plus an optional roughness-aware planar reflector
 - **Shadows** — Cascaded shadow maps (4-cascade), point light cube shadows, spot light shadow maps
-- **Post-Processing** — HDR rendering, ACES/Reinhard tone mapping, volumetric fog / god rays, FXAA
+- **Post-Processing** — HDR rendering, ACES/Reinhard tone mapping, volumetric fog / god rays, FXAA, TAA
+- **Upscaling** — AMD FSR (FSR 4 on GPUs that support it, else 3.1)
 - **Screen-Space Effects** — GTAO (ground-truth ambient occlusion: horizon search, analytic arc integral, temporal accumulation, depth-aware denoise)
 - **Bloom** — Dual Kawase blur chain with threshold
 - **Emissive Materials** — Per-texture emissive with intensity/color
@@ -34,15 +35,15 @@ A from-scratch DirectX 11 rendering engine built on Windows with C++17. Features
 ### Engine Systems
 - **Scene Management** — Asynchronous dependency preparation for JSON scenes, with objects + particles + lights
 - **Physics** — AABB/Sphere/OBB narrowphase, rigidbody dynamics, collision response, raycasting, character controller
-- **Input** — keyboard, mouse and gamepads through SDL3
-- **Asset Pipeline** — Concurrent CPU preparation, main-thread D3D11 uploads, in-memory caching, DDS/WIC texture loading, and Assimp mesh import
+- **Input** — keyboard, mouse and gamepads through SDL3, optionally Steam Input
+- **Asset Pipeline** — Concurrent CPU preparation, main-thread GPU uploads, in-memory caching, DDS/PNG/JPEG/TGA texture loading, and Assimp mesh import
 - **Lighting** — Directional + point + spot lights, all with shadow support
 - **Scripting**: Lua 5.4 script components and autoloads with lifecycle callbacks, coroutines, hot reload, editor Play mode, headless unit tests, and a generated LuaLS API reference
 
 ## Requirements
 
-- Windows 10+ (x64)
-- Visual Studio 2022 (MSVC v143 toolchain)
+- Windows 10+ (x64) with Visual Studio 2022 or newer, or Linux (x64) with GCC or Clang
+- A GPU and driver with Vulkan 1.3
 - CMake 3.20+
 - [vcpkg](https://github.com/microsoft/vcpkg) (refer microsoft docs on how to setup)
 
@@ -51,6 +52,13 @@ A from-scratch DirectX 11 rendering engine built on Windows with C++17. Features
 ```powershell
 cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=path/to/vcpkg/scripts/buildsystems/vcpkg.cmake
 cmake --build build --config Debug
+```
+
+On Linux, with the system packages listed in `.github/workflows/build.yml`:
+
+```sh
+export VCPKG_ROOT=path/to/vcpkg
+cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 ```
 
 The build produces:
@@ -109,7 +117,9 @@ The API reference, `Engine/Scripts/types/fox.lua`, is engine-owned and generated
 | Library | Purpose |
 |---------|---------|
 | assimp | Mesh import (FBX, glTF, OBJ) |
-| imgui | Debug UI (DX11 + SDL3 backend) |
+| imgui | Editor and debug UI (Vulkan + SDL3 backend) |
+| shader-slang | Compiles the HLSL shaders to SPIR-V |
+| vulkan-loader, vulkan-memory-allocator | Rendering |
 | sdl3 | Window, input, gamepads, system dialogs |
 | directxtex | DDS/HDR texture loading, BC compression |
 | nlohmann-json | Scene descriptor serialization |
@@ -139,47 +149,27 @@ FoxEngine/
 │   ├── Assets/          # Models, textures, Scenes/, Scripts/, Particles/
 │   └── Cache/           # Project-local cooked meshes (ignored)
 ├── Tests/Fixtures/      # Test scenes and Assets/TestFixtures/ importer data
-└── Tools/               # FoxProject (project CLI), FoxCook (mesh cooker), texture converter
+└── Tools/               # FoxProject (project CLI), FoxCook (meshes and textures)
 ```
 
 ## Scene Format
 
-Scenes are defined as JSON files in `Assets/Scenes/`. Example:
+Scenes are JSON files in `Assets/Scenes/`, normally written by the editor: level settings plus a list of entities. `Projects/Showcase/Assets/Scenes/` holds examples.
 
 ```json
 {
+  "format": "FoxLevel",
+  "version": 2,
   "name": "My Scene",
-  "skybox": "Assets/Textures/sky.dds",
-  "camera": { "eye": [0, 5, -10], "yaw": 0, "pitch": 0 },
-  "sun": { "elevation": 60, "azimuth": -135, "intensity": 1.0 },
-  "bloom": { "enabled": true, "threshold": 1.0, "intensity": 0.1 },
-  "fog": {
-    "enabled": true,
-    "density": 0.03,
-    "anisotropy": 0.8,
-    "scatterIntensity": 1.2,
-    "steps": 48,
-    "maxDistance": 60.0,
-    "ambientColor": [1.0, 1.0, 1.0],
-    "ambientIntensity": 0.1,
-    "heightFalloff": 0.0,
-    "heightBase": 0.0,
-    "noiseStrength": 0.35,
-    "noiseScale": 0.035,
-    "noiseSpeed": 0.0
-  },
-  "pointLights": [
-    { "position": [5, 3, 0], "color": [1, 0.8, 0.5], "radius": 50, "castShadow": true }
-  ],
-  "particles": [
-    {
-      "position": [0, 0.5, 0],
-      "emit_rate": 15,
-      "max_particles": 60,
-      "texture": "Assets/Particles/flipbook_fire.dds",
-      "atlasColumns": 5,
-      "atlasRows": 5
-    }
+  "settings": { "environment": { "skyMode": "procedural", "iblIntensity": 1.0 } },
+  "entities": [
+    { "id": "0000000000000001", "name": "Main Camera",
+      "components": { "camera": { "eye": [0, 2, -9], "yaw": 0, "pitch": -6, "primary": true } } },
+    { "id": "0000000000000002", "name": "Sun",
+      "components": { "directionalLight": { "elevation": 60, "azimuth": -135, "intensity": 1.0 } } },
+    { "id": "0000000000000003", "name": "Brazier",
+      "actor": "Assets/Scripts/Actors/Brazier.lua",
+      "components": { "transform": { "position": [3.5, 0, 2] } } }
   ]
 }
 ```
