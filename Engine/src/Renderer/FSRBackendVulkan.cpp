@@ -1,6 +1,7 @@
 #include "Renderer/FSRBackend.h"
 #include "Engine/Core/Logger.h"
 #include "RHI/Vulkan/VulkanNative.h"
+#include "Renderer/FSRVulkan.h"
 #include <array>
 #include <cstdlib>
 #include <string>
@@ -56,24 +57,6 @@ void OnMessage(uint32_t type, const wchar_t* message)
         SE_LOG_ERROR("[FSR] %s", text.c_str());
     else
         SE_LOG_WARN("[FSR] %s", text.c_str());
-}
-
-FfxApiResource Resource(const Rhi::Texture* texture, uint32_t state, uint32_t usage)
-{
-    const Rhi::TextureDesc& desc = texture->Desc();
-    FfxApiResource resource = {};
-    resource.resource = texture->Native();
-    resource.state = state;
-    resource.description.type = FFX_API_RESOURCE_TYPE_TEXTURE2D;
-    resource.description.format = desc.format == Rhi::Format::RGBA16_Float ? FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT
-                                : desc.format == Rhi::Format::RG16_Float   ? FFX_API_SURFACE_FORMAT_R16G16_FLOAT
-                                                                           : FFX_API_SURFACE_FORMAT_R32_FLOAT;
-    resource.description.width = desc.width;
-    resource.description.height = desc.height;
-    resource.description.depth = 1;
-    resource.description.mipCount = 1;
-    resource.description.usage = usage;
-    return resource;
 }
 
 // The newest version before FSR 4, whose networks need a recent GPU and more time; 0 = none.
@@ -165,23 +148,6 @@ struct Backend final : FSRUpscaler::Impl
             SE_LOG_ERROR("FSR: dispatch failed (%u)", code);
 
         MoveDepth(native, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
-    }
-
-    static void MoveDepth(VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to)
-    {
-        VkImageMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
-        barrier.srcStageMask = barrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-        barrier.srcAccessMask = barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-        barrier.oldLayout = from;
-        barrier.newLayout = to;
-        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image = image;
-        barrier.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
-        VkDependencyInfo info = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-        info.imageMemoryBarrierCount = 1;
-        info.pImageMemoryBarriers = &barrier;
-        vkCmdPipelineBarrier2(commands, &info);
     }
 
     const Library& library;

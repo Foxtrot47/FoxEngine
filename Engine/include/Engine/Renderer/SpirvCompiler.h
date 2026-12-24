@@ -30,6 +30,12 @@ struct SpirvShader
     std::vector<SpirvInput>            inputs;  // of a vertex shader, without system values
 };
 
+struct SpirvOptions
+{
+    std::vector<std::filesystem::path> includeDirectories; // besides the including file's own
+    uint32_t                           samplerShift = k_vulkanSamplerShift;
+};
+
 // Compiles the engine's HLSL to SPIR-V 1.6 (Vulkan 1.3) through Slang. Use one
 // instance per thread. The shaders keep their D3D11 conventions, so the device needs
 // - scalarBlockLayout (buffers keep the D3D11 layout),
@@ -48,11 +54,11 @@ public:
 
     // Relative files resolve from the engine root. Logs and returns false on failure.
     bool Compile(const std::filesystem::path& file, const char* entryPoint, ShaderStage stage,
-                 const std::vector<ShaderDefine>& defines, SpirvShader& out);
+                 const std::vector<ShaderDefine>& defines, SpirvShader& out, const SpirvOptions& options = {});
 
 private:
     bool CompileSource(const std::filesystem::path& path, const std::string& source, const char* entryPoint,
-                       ShaderStage stage, const std::vector<ShaderDefine>& defines, SpirvShader& out);
+                       ShaderStage stage, const std::vector<ShaderDefine>& defines, const SpirvOptions& options, SpirvShader& out);
 
     struct Impl;
     std::unique_ptr<Impl> m_impl;

@@ -1,0 +1,48 @@
+#include "RHI/Vulkan/SpirvReflection.h"
+#include <map>
+#include <utility>
+
+namespace SE::Rhi {
+
+std::vector<ShaderBinding> ReflectBindings(const std::vector<uint32_t>& code)
+{
+    enum : uint32_t { Name = 5, TypeImage = 25, TypeSampler = 26, TypeStruct = 30, TypePointer = 32, Variable = 59, Decorate = 71,
+                      DecorationBinding = 33, UniformConstant = 0, Uniform = 2, StorageBuffer = 12 };
+    std::map<uint32_t, std::string> names;
+    std::map<uint32_t, uint32_t> bindings;                      // variable -> binding
+    std::map<uint32_t, std::pair<uint32_t, uint32_t>> pointers; // type -> storage class, pointee
+    std::map<uint32_t, VkDescriptorType> opaque;                // image and sampler types
+    std::vector<ShaderBinding> out;
+    for (size_t i = 5; i < code.size();)
+    {
+        const uint32_t op = code[i] & 0xFFFF, words = code[i] >> 16;
+        if (words == 0)
+            break;
+        const uint32_t* w = &code[i];
+        if (op == Name)
+            names[w[1]] = reinterpret_cast<const char*>(w + 2);
+        else if (op == Decorate && w[2] == DecorationBinding)
+            bindings[w[1]] = w[3];
+        else if (op == TypePointer)
+            pointers[w[1]] = { w[2], w[3] };
+        else if (op == TypeSampler)
+            opaque[w[1]] = VK_DESCRIPTOR_TYPE_SAMPLER;
+        else if (op == TypeImage)
+            opaque[w[1]] = w[7] == 2 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        else if (op == Variable)
+            if (const auto bound = bindings.find(w[2]); bound != bindings.end())
+            {
+                const auto [storage, pointee] = pointers[w[1]];
+                ShaderBinding b;
+                b.binding = bound->second;
+                b.type = storage == Uniform ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                       : storage == StorageBuffer ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : opaque[pointee];
+                b.name = names[w[2]];
+                out.push_back(b);
+            }
+        i += words;
+    }
+    return out;
+}
+
+} // namespace SE::Rhi

@@ -163,7 +163,7 @@ SpirvCompiler::SpirvCompiler(std::filesystem::path cacheDirectory) : m_impl(std:
 SpirvCompiler::~SpirvCompiler() = default;
 
 bool SpirvCompiler::Compile(const std::filesystem::path& file, const char* entryPoint, ShaderStage stage,
-                            const std::vector<ShaderDefine>& defines, SpirvShader& out)
+                            const std::vector<ShaderDefine>& defines, SpirvShader& out, const SpirvOptions& options)
 {
     const std::filesystem::path path = EnginePath(file);
     std::filesystem::path entry;
@@ -174,6 +174,9 @@ bool SpirvCompiler::Compile(const std::filesystem::path& file, const char* entry
               std::to_string(static_cast<int>(stage));
         for (const ShaderDefine& define : defines)
             key += '|' + define.name + '=' + define.value;
+        key += '|' + std::to_string(options.samplerShift);
+        for (const std::filesystem::path& directory : options.includeDirectories)
+            key += '|' + directory.u8string();
         entry = m_impl->cacheDirectory / (HashOf(key) + ".spv");
         if (ReadEntry(entry, key, out))
             return true;
@@ -185,7 +188,7 @@ bool SpirvCompiler::Compile(const std::filesystem::path& file, const char* entry
         SE_LOG_ERROR("SpirvCompiler: cannot read %s", path.u8string().c_str());
         return false;
     }
-    if (!CompileSource(path, source, entryPoint, stage, defines, out))
+    if (!CompileSource(path, source, entryPoint, stage, defines, options, out))
         return false;
     if (!entry.empty())
         WriteEntry(entry, key, out, now);
@@ -193,7 +196,7 @@ bool SpirvCompiler::Compile(const std::filesystem::path& file, const char* entry
 }
 
 bool SpirvCompiler::CompileSource(const std::filesystem::path& path, const std::string& source, const char* entryPoint,
-                                  ShaderStage stage, const std::vector<ShaderDefine>& defines, SpirvShader& out)
+                                  ShaderStage stage, const std::vector<ShaderDefine>& defines, const SpirvOptions& options, SpirvShader& out)
 {
     if (!m_impl->global && SLANG_FAILED(slang::createGlobalSession(m_impl->global.writeRef())))
     {
@@ -218,25 +221,34 @@ bool SpirvCompiler::CompileSource(const std::filesystem::path& path, const std::
         entry.value.intValue1 = static_cast<int32_t>(offset);
         return entry;
     };
-    const slang::CompilerOptionEntry options[] = {
+    const slang::CompilerOptionEntry entries[] = {
         flag(slang::CompilerOptionName::ForceDXLayout),
         flag(slang::CompilerOptionName::VulkanUseDxPositionW),
         shift(Cbv, k_vulkanCbvShift),
         shift(Srv, k_vulkanSrvShift),
-        shift(Sampler, k_vulkanSamplerShift),
+        shift(Sampler, options.samplerShift),
         shift(Uav, k_vulkanUavShift),
     };
     slang::TargetDesc target;
     target.format                   = SLANG_SPIRV;
     target.profile                  = m_impl->global->findProfile("spirv_1_6");
-    target.compilerOptionEntries    = options;
-    target.compilerOptionEntryCount = static_cast<uint32_t>(std::size(options));
+    target.compilerOptionEntries    = entries;
+    target.compilerOptionEntryCount = static_cast<uint32_t>(std::size(entries));
 
     std::vector<slang::PreprocessorMacroDesc> macros;
     for (const ShaderDefine& define : defines)
         macros.push_back({ define.name.c_str(), define.value.c_str() });
 
+    std::vector<std::string> directories;
+    std::vector<const char*> searchPaths;
+    for (const std::filesystem::path& directory : options.includeDirectories)
+        directories.push_back(EnginePath(directory).u8string());
+    for (const std::string& directory : directories)
+        searchPaths.push_back(directory.c_str());
+
     slang::SessionDesc desc;
+    desc.searchPaths             = searchPaths.data();
+    desc.searchPathCount         = static_cast<SlangInt>(searchPaths.size());
     desc.targets                 = &target;
     desc.targetCount             = 1;
     // Slang 2026.5 ignores row_major on matrix arrays, so it has to be the default;

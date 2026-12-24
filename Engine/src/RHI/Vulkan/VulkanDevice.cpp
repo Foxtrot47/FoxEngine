@@ -1,4 +1,5 @@
 #include "RHI/Backends.h"
+#include "RHI/Vulkan/SpirvReflection.h"
 #include "RHI/Vulkan/VulkanNative.h"
 
 #include <algorithm>
@@ -317,50 +318,6 @@ VkImageView GetView(const TextureView& view, ViewUse use)
 }
 
 // --- Shaders ---------------------------------------------------------------------
-
-struct ShaderBinding
-{
-    uint32_t         binding = 0; // shifted by kind, see SpirvCompiler.h
-    VkDescriptorType type = VK_DESCRIPTOR_TYPE_MAX_ENUM;
-};
-
-// The resources a module declares; Slang leaves out the ones the entry point does not use.
-std::vector<ShaderBinding> ReflectBindings(const std::vector<uint32_t>& code)
-{
-    enum : uint32_t { TypeImage = 25, TypeSampler = 26, TypeStruct = 30, TypePointer = 32, Variable = 59, Decorate = 71,
-                      DecorationBinding = 33, UniformConstant = 0, Uniform = 2, StorageBuffer = 12 };
-    std::map<uint32_t, uint32_t> bindings;                      // variable -> binding
-    std::map<uint32_t, std::pair<uint32_t, uint32_t>> pointers; // type -> storage class, pointee
-    std::map<uint32_t, VkDescriptorType> opaque;                // image and sampler types
-    std::vector<ShaderBinding> out;
-    for (size_t i = 5; i < code.size();)
-    {
-        const uint32_t op = code[i] & 0xFFFF, words = code[i] >> 16;
-        if (words == 0)
-            break;
-        const uint32_t* w = &code[i];
-        if (op == Decorate && w[2] == DecorationBinding)
-            bindings[w[1]] = w[3];
-        else if (op == TypePointer)
-            pointers[w[1]] = { w[2], w[3] };
-        else if (op == TypeSampler)
-            opaque[w[1]] = VK_DESCRIPTOR_TYPE_SAMPLER;
-        else if (op == TypeImage)
-            opaque[w[1]] = w[7] == 2 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-        else if (op == Variable)
-            if (const auto bound = bindings.find(w[2]); bound != bindings.end())
-            {
-                const auto [storage, pointee] = pointers[w[1]];
-                ShaderBinding b;
-                b.binding = bound->second;
-                b.type = storage == Uniform ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-                       : storage == StorageBuffer ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : opaque[pointee];
-                out.push_back(b);
-            }
-        i += words;
-    }
-    return out;
-}
 
 class VulkanPipeline final : public Pipeline
 {
@@ -2044,7 +2001,7 @@ bool VulkanDevice::CreateLayout(VulkanPipeline& pipeline, std::initializer_list<
     for (const auto& [binding, type] : bindings)
     {
         layout.push_back({ binding, type, 1, stages, nullptr });
-        pipeline.bindings.push_back({ binding, type });
+        pipeline.bindings.push_back({ binding, type, {} });
     }
     VkDescriptorSetLayoutCreateInfo set = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     set.bindingCount = static_cast<uint32_t>(layout.size());

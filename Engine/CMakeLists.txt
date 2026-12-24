@@ -71,7 +71,38 @@ file(GLOB_RECURSE ENGINE_SOURCES "src/*.cpp")
 list(REMOVE_ITEM ENGINE_SOURCES ${CORE_SOURCES})
 if(NOT WIN32)
     list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/RHI/D3D11/")
-    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendD3D11.cpp")
+endif()
+
+# FSR on Vulkan: AMD's signed libraries on Windows, FSR 3.1 from their published source elsewhere.
+if(WIN32)
+    option(FOX_FSR_SOURCE "Build FSR 3.1 from source instead of using AMD's signed libraries" OFF)
+else()
+    set(FOX_FSR_SOURCE ON)
+endif()
+if(FOX_FSR_SOURCE)
+    # The D3D11 libraries define the same functions, so this build has no FSR on D3D11.
+    list(REMOVE_ITEM ENGINE_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendVulkan.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendD3D11.cpp")
+    set(_fsr ${CMAKE_SOURCE_DIR}/ThirdParty/fsr)
+    # Objects, not an archive: it calls back into FSRShaders.cpp, and linkers read archives once.
+    add_library(fox_fsr3 OBJECT
+        ${_fsr}/api/internal/ffx_assert.cpp
+        ${_fsr}/api/internal/ffx_message.cpp
+        ${_fsr}/api/internal/ffx_object_management.cpp
+        ${_fsr}/backend/vk/ffx_vk.cpp
+        ${_fsr}/upscalers/fsr3/internal/ffx_fsr3upscaler.cpp)
+    target_compile_features(fox_fsr3 PRIVATE cxx_std_20)
+    set_source_files_properties(src/Renderer/FSRBackendSource.cpp src/Renderer/FSRShaders.cpp PROPERTIES
+        COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_FRONTEND_VARIANT:MSVC>,/std:c++20,-std=c++20>") # AMD's headers need it
+    target_include_directories(fox_fsr3 PRIVATE ${_fsr}/foxengine)
+    if(MSVC)
+        target_compile_options(fox_fsr3 PRIVATE /w)
+    else()
+        target_compile_options(fox_fsr3 PRIVATE -w "SHELL:-include ${_fsr}/foxengine/compat.h")
+    endif()
+else()
+    list(REMOVE_ITEM ENGINE_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendSource.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRShaders.cpp")
 endif()
 
 # Sound output. The FMOD Engine SDK is proprietary and must not be redistributed with an
@@ -145,9 +176,14 @@ if(WIN32)
         dxgi.lib
         d3dcompiler.lib
         dxguid.lib
-        ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64.lib
-        ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_backend_dx11_x64.lib
     )
+    if(NOT FOX_FSR_SOURCE)
+        target_compile_definitions(FoxEngine PRIVATE FOX_FSR_D3D11)
+        target_link_libraries(FoxEngine PUBLIC
+            ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64.lib
+            ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_backend_dx11_x64.lib
+        )
+    endif()
 endif()
 
 target_link_libraries(FoxEngine PRIVATE zstd::libzstd)
@@ -161,6 +197,10 @@ target_link_libraries(FoxEngine PRIVATE mikktspace::mikktspace)
 target_link_libraries(FoxEngine PRIVATE slang::slang)
 # Vulkan and its allocator stay private: only RHI/Vulkan includes them.
 target_link_libraries(FoxEngine PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator)
+if(FOX_FSR_SOURCE)
+    target_link_libraries(fox_fsr3 PRIVATE Vulkan::Vulkan)
+    target_link_libraries(FoxEngine PRIVATE fox_fsr3)
+endif()
 if(WIN32)
     set(_fox_vulkan_layers "bin")
 else()
