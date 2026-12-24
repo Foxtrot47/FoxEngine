@@ -1,4 +1,4 @@
-add_executable(FoxCook src/main.cpp)
+add_executable(FoxCook src/main.cpp src/TextureCommand.cpp)
 
 target_link_libraries(FoxCook PRIVATE FoxEngine)
 

@@ -9,6 +9,7 @@
 #include <thread>
 #include <unordered_set>
 #include <vector>
+#include "TextureCommand.h"
 #include "Engine/Assets/MeshCache.h"
 #include "Engine/Core/ProjectRoot.h"
 #include "Engine/Scene/LevelAssetLoader.h"
@@ -24,6 +25,7 @@ void PrintUsage()
 {
     std::printf(
         "Usage: FoxCook [--project <dir-or-project.json>] [--force] [scene.json | mesh-path]...\n"
+        "       FoxCook texture --out <dir> [options] <image-or-directory>...   (see texture --help)\n"
         "\n"
         "Cooks imported meshes into the derived-data cache (%s/*.fxmesh).\n"
         "Paths are relative to the project root. With no inputs, every scene in\n"
@@ -60,6 +62,9 @@ struct CookJob
 
 int main(int argc, char** argv)
 {
+    if (argc > 1 && std::string(argv[1]) == "texture")
+        return CommandTexture(std::vector<std::string>(argv + 2, argv + argc));
+
     bool force = false;
     fs::path project;
     std::vector<std::string> inputs;

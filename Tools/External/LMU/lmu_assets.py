@@ -4,10 +4,11 @@ Used by import_lmu_vehicle.py and import_lmu_track.py: case-insensitive lookup
 in an extracted archive directory, GMT meshes, LMU material JSON baked to glTF
 2.0 metallic-roughness, BC-compressed DDS output and the glTF writer.
 
-Requires numpy and Pillow (DDS decoding); compression uses Tools/texconv.exe.
+Requires numpy and Pillow (DDS decoding); compression uses FoxCook, so build it first.
 """
 
 import json
+import os
 import re
 import shutil
 import struct
@@ -19,7 +20,17 @@ import numpy as np
 from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-TEXCONV = REPO_ROOT / "Tools" / "texconv.exe"
+
+
+def find_foxcook():
+    """The built FoxCook, preferring optimized configurations (BC7 is slow in Debug)."""
+    name = "FoxCook.exe" if os.name == "nt" else "FoxCook"
+    for config in ("Release", "RelWithDebInfo", "Debug"):
+        found = sorted(REPO_ROOT.glob(f"build*/Tools/FoxCook/{config}/{name}"), key=lambda p: p.stat().st_mtime)
+        if found:
+            return found[-1]
+    raise FileNotFoundError("FoxCook is not built (cmake --build build --config RelWithDebInfo --target FoxCook)")
+
 
 # Base colors of shared tiling textures (UV-scaled detail layers that cannot
 # be expressed with one UV set); textures present in the archive use their mean.
@@ -33,7 +44,7 @@ TILE_FALLBACK = {
 
 DEFAULT_MR = (0.0, 0.5)  # _DEFTEX_MR_BC5: metallic, roughness
 
-DXGI_TEXCONV = {"BC7": "BC7_UNORM", "BC7_SRGB": "BC7_UNORM_SRGB", "BC5U": "BC5_UNORM",
+COOK_FORMATS = {"BC7": "BC7_UNORM", "BC7_SRGB": "BC7_UNORM_SRGB", "BC5U": "BC5_UNORM",
                 "DXT1": "BC1_UNORM", "DXT5": "BC3_UNORM", "BC1": "BC1_UNORM",
                 "BC1_SRGB": "BC1_UNORM_SRGB", "BC3": "BC3_UNORM", "BC3_SRGB": "BC3_UNORM_SRGB"}
 DXGI_NAMES = {71: "BC1", 72: "BC1_SRGB", 74: "BC2", 77: "BC3", 78: "BC3_SRGB", 80: "BC4",
@@ -307,16 +318,18 @@ class TextureWriter:
         self.written = set()
         self.sizes = {}  # written file name -> (width, height)
         self.tmp = Path(tempfile.mkdtemp(prefix="lmu_import_"))
+        self.foxcook = None  # found when something needs compressing
 
-    def _texconv(self, src, fmt, width, height, cutoff=None):
-        cmd = [str(TEXCONV), "-nologo", "-y", "-m", "0", "-f", fmt, "-w", str(width),
-               "-h", str(height), "-o", str(self.dir)]
+    def _compress(self, src, fmt, width, height, cutoff=None):
+        """`src` holds display-encoded colour: an _SRGB format labels it, without converting."""
+        self.foxcook = self.foxcook or find_foxcook()
+        cmd = [str(self.foxcook), "texture", "--out", str(self.dir), "--format", fmt, "--size", f"{width}x{height}"]
         if cutoff is not None:
-            cmd += ["-keepcoverage", f"{cutoff:g}"]
+            cmd += ["--keep-coverage", f"{cutoff:g}"]
         cmd.append(str(src))
         result = subprocess.run(cmd, capture_output=True, text=True)
         if result.returncode != 0:
-            raise RuntimeError(f"texconv failed for {src}:\n{result.stdout}{result.stderr}")
+            raise RuntimeError(f"FoxCook failed for {src}:\n{result.stdout}{result.stderr}")
 
     def _fit(self, width, height, cap=None):
         limit = self.max_size if cap is None else max(self.max_size, cap)
@@ -327,8 +340,8 @@ class TextureWriter:
         """Source DDS as-is (or downscaled to max_size in its own format).
 
         `cap` raises the size limit for this texture (road albedos keep 4096).
-        `cutoff` (a MASK albedo's alpha cutoff) recompresses through texconv with
-        -keepcoverage even when the size is unchanged, so a cutout keeps its
+        `cutoff` (a MASK albedo's alpha cutoff) recompresses with
+        --keep-coverage even when the size is unchanged, so a cutout keeps its
         coverage once the block compressor has run over its alpha."""
         name = src.stem.lower() + ".dds"
         width, height, mips, fmt = dds_info(src)
@@ -341,7 +354,7 @@ class TextureWriter:
         else:
             staged = self.tmp / name
             shutil.copyfile(src, staged)
-            self._texconv(staged, DXGI_TEXCONV[fmt], w, h, cutoff)
+            self._compress(staged, COOK_FORMATS[fmt], w, h, cutoff)
         self.sizes[name] = (w, h)
         self.written.add(name)
         return "textures/" + name
@@ -352,7 +365,7 @@ class TextureWriter:
         png = self.tmp / (Path(name).stem + ".png")
         Image.fromarray((np.clip(rgba, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA").save(png)
         w, h = self._fit(rgba.shape[1], rgba.shape[0])
-        self._texconv(png, fmt, w, h, cutoff)
+        self._compress(png, fmt, w, h, cutoff)
         self.written.add(name)
         return "textures/" + name
 
@@ -706,7 +719,7 @@ class MaterialBuilder:
 
     @staticmethod
     def _mask_cutoff(mat):
-        """texconv -keepcoverage value of an albedo whose alpha is a cutout
+        """FoxCook --keep-coverage value of an albedo whose alpha is a cutout
         (only MASK materials sample the albedo alpha)."""
         return 0.5 if mat.alpha_mode == "MASK" else None
 
