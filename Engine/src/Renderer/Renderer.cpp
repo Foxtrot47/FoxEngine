@@ -9,6 +9,7 @@ bool Renderer::Initialize(SDL_Window* window, uint32_t width, uint32_t height)
     desc.window = window;
     desc.width  = width;
     desc.height = height;
+    desc.cacheDirectory = "Cache/Shaders";
 #ifdef SE_DEBUG
     desc.debug = true;
 #endif

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -556,6 +557,8 @@ struct DeviceDesc
     uint32_t    width  = 0;
     uint32_t    height = 0;
     bool        debug  = false; // the API's validation layer
+    // Where Vulkan keeps compiled shaders and pipelines for the next run; empty = nowhere.
+    std::filesystem::path cacheDirectory;
 };
 
 // Vulkan, except on Windows, where D3D11 stays the default until Vulkan matches it;

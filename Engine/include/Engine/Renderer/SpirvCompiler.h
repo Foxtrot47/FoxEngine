@@ -40,7 +40,8 @@ struct SpirvShader
 class SpirvCompiler
 {
 public:
-    SpirvCompiler();
+    // Compiled shaders are kept in `cacheDirectory` and reused while their sources stay the same.
+    explicit SpirvCompiler(std::filesystem::path cacheDirectory = {}); // empty = no cache
     ~SpirvCompiler();
     SpirvCompiler(const SpirvCompiler&) = delete;
     SpirvCompiler& operator=(const SpirvCompiler&) = delete;
@@ -50,6 +51,9 @@ public:
                  const std::vector<ShaderDefine>& defines, SpirvShader& out);
 
 private:
+    bool CompileSource(const std::filesystem::path& path, const std::string& source, const char* entryPoint,
+                       ShaderStage stage, const std::vector<ShaderDefine>& defines, SpirvShader& out);
+
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 };

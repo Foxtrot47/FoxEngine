@@ -31,6 +31,7 @@
 #elif defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
+#include "Core/CacheFile.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/SpirvCompiler.h"
 
@@ -591,6 +592,8 @@ private:
     bool PickAdapter();
     bool CreateLogicalDevice();
     bool CreateFrames();
+    void LoadPipelineCache(const std::filesystem::path& directory);
+    void SavePipelineCache();
     void Begin();
     bool Flush(bool present);
     bool PickFormat();
@@ -677,6 +680,9 @@ private:
     bool                     m_vsync = true;
 
     std::unique_ptr<SpirvCompiler>             m_compiler;
+    VkPipelineCache                            m_pipelineCache = VK_NULL_HANDLE;
+    std::filesystem::path                      m_pipelineCacheFile; // empty = not kept
+    uint64_t                                   m_loadedCacheHash = 0;
     std::map<std::string, CachedShader>        m_shaders;
     std::vector<std::weak_ptr<VulkanPipeline>> m_pipelines;
     float                                      m_reloadTimer = 0.0f;
@@ -1125,7 +1131,8 @@ bool VulkanDevice::Init(const DeviceDesc& desc)
     }
     if (!PickAdapter() || !CreateLogicalDevice() || !CreateFrames())
         return false;
-    m_compiler = std::make_unique<SpirvCompiler>();
+    m_compiler = std::make_unique<SpirvCompiler>(desc.cacheDirectory);
+    LoadPipelineCache(desc.cacheDirectory);
     // A window that starts without an area gets its swap chain later.
     return !m_window || (PickFormat() && (CreateSwapchain() || m_recreate));
 }
@@ -1360,6 +1367,40 @@ bool VulkanDevice::CreateFrames()
     return Check(vkCreateSampler(device, &sampler, nullptr, &m_defaultSampler), "sampler");
 }
 
+// Compiled pipelines of earlier runs, one file per GPU. The driver ignores data that another
+// version of it wrote.
+void VulkanDevice::LoadPipelineCache(const std::filesystem::path& directory)
+{
+    std::string data;
+    if (!directory.empty())
+    {
+        char name[40];
+        std::snprintf(name, sizeof(name), "pipelines-%04x-%04x.bin", m_properties.vendorID, m_properties.deviceID);
+        m_pipelineCacheFile = directory / name;
+        if (!ReadCacheFile(m_pipelineCacheFile, data))
+            data.clear();
+    }
+    VkPipelineCacheCreateInfo info = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
+    m_loadedCacheHash = HashBytes(data.data(), data.size());
+    info.initialDataSize = data.size();
+    info.pInitialData = data.data();
+    Check(vkCreatePipelineCache(m_context->device, &info, nullptr, &m_pipelineCache), "pipeline cache");
+}
+
+void VulkanDevice::SavePipelineCache()
+{
+    size_t size = 0;
+    if (m_pipelineCacheFile.empty() || !m_pipelineCache ||
+        vkGetPipelineCacheData(m_context->device, m_pipelineCache, &size, nullptr) != VK_SUCCESS)
+        return;
+    std::string data(size, '\0');
+    if (vkGetPipelineCacheData(m_context->device, m_pipelineCache, &size, data.data()) != VK_SUCCESS)
+        return;
+    data.resize(size);
+    if (HashBytes(data.data(), size) != m_loadedCacheHash)
+        WriteCacheFile(m_pipelineCacheFile, data);
+}
+
 VulkanDevice::~VulkanDevice()
 {
     if (const VkDevice device = m_context->device)
@@ -1385,6 +1426,8 @@ VulkanDevice::~VulkanDevice()
             vkDestroySwapchainKHR(device, m_swapchain, nullptr);
         for (const VkSemaphore semaphore : m_rendered)
             vkDestroySemaphore(device, semaphore, nullptr);
+        SavePipelineCache();
+        vkDestroyPipelineCache(device, m_pipelineCache, nullptr);
         vkDestroySampler(device, m_defaultSampler, nullptr);
         vkDestroySemaphore(device, m_context->timeline, nullptr);
         if (m_context->allocator && Counted::Live() == 0)
@@ -2055,7 +2098,7 @@ bool VulkanDevice::Build(const GraphicsPipelineDesc& desc, VulkanPipeline& targe
     info.pColorBlendState = &blend;
     info.pDynamicState = &dynamic;
     info.layout = built.layout;
-    const bool ok = Check(vkCreateGraphicsPipelines(m_context->device, VK_NULL_HANDLE, 1, &info, nullptr, &built.pipeline),
+    const bool ok = Check(vkCreateGraphicsPipelines(m_context->device, m_pipelineCache, 1, &info, nullptr, &built.pipeline),
                           "pipeline", desc.name);
     for (const auto& stage : stages)
         vkDestroyShaderModule(m_context->device, stage.module, nullptr);
@@ -2084,7 +2127,7 @@ bool VulkanDevice::Build(const ComputePipelineDesc& desc, VulkanPipeline& target
     info.stage.module = CreateModule(*shader);
     info.stage.pName = "main";
     info.layout = built.layout;
-    const bool ok = Check(vkCreateComputePipelines(m_context->device, VK_NULL_HANDLE, 1, &info, nullptr, &built.pipeline),
+    const bool ok = Check(vkCreateComputePipelines(m_context->device, m_pipelineCache, 1, &info, nullptr, &built.pipeline),
                           "pipeline", desc.name);
     vkDestroyShaderModule(m_context->device, info.stage.module, nullptr);
     if (!ok)

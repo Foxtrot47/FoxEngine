@@ -9,8 +9,11 @@
 #include <spirv/unified1/spirv.hpp>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <set>
 #include <string>
@@ -586,6 +589,54 @@ void TestPermutation(SpirvCompiler& compiler, const Permutation& permutation)
     }
 }
 
+// An entry is reused only while every source, include and define is the same.
+void TestCache()
+{
+    namespace fs = std::filesystem;
+    const fs::path directory = fs::temp_directory_path() / "fox_spirv_cache_test";
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    const fs::path shader = directory / "shader.hlsl", include = directory / "value.hlsli", cache = directory / "cache";
+    int age = 1000;
+    const auto write = [&](const fs::path& file, const char* text) {
+        std::ofstream(file) << text;
+        fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::seconds(--age));
+    };
+    write(shader, "#include \"value.hlsli\"\n#ifndef SCALE\n#define SCALE 1\n#endif\n"
+                  "struct In { float4 position : POSITION; float2 uv : TEXCOORD1; };\n"
+                  "float4 VS_Main(In i) : SV_Position { return i.position * VALUE * SCALE + i.uv.xyxy; }\n");
+    write(include, "#define VALUE 2\n");
+    const auto compile = [&](const std::vector<ShaderDefine>& defines = {}) {
+        SpirvShader out;
+        if (!SpirvCompiler(cache).Compile(shader, "VS_Main", ShaderStage::Vertex, defines, out))
+            Fail("the cache test shader does not compile");
+        return out;
+    };
+    const auto entries = [&] { return std::distance(fs::directory_iterator(cache), fs::directory_iterator()); };
+    const auto stamp = [&] { return fs::last_write_time(fs::directory_iterator(cache)->path()); };
+
+    const SpirvShader first = compile();
+    if (entries() != 1)
+        return Fail("compiling leaves one cache entry");
+    const fs::path entry = fs::directory_iterator(cache)->path();
+    const auto old = fs::file_time_type::clock::now() - std::chrono::hours(1);
+    fs::last_write_time(entry, old);
+    const SpirvShader again = compile();
+    if (stamp() != old || again.code != first.code || again.sources != first.sources || again.inputs.size() != 2 ||
+        again.inputs[1].semantic != first.inputs[1].semantic || again.inputs[1].semanticIndex != 1 || again.inputs[1].location != 1)
+        Fail("an unchanged shader comes from the cache, complete");
+    write(include, "#define VALUE 3\n");
+    const SpirvShader edited = compile();
+    if (edited.code == first.code || entries() != 1)
+        Fail("an edited include compiles again and replaces the entry");
+    if (compile({ { "SCALE", "5" } }).code == edited.code || entries() != 2)
+        Fail("defines have entries of their own");
+    fs::resize_file(entry, fs::file_size(entry) / 2);
+    if (compile().code != edited.code)
+        Fail("a damaged entry compiles again");
+    fs::remove_all(directory);
+}
+
 } // namespace
 
 int main()
@@ -597,6 +648,7 @@ int main()
         if (entry.path().extension() == ".hlsl" && !covered.count(entry.path().stem().string()))
             Fail("%s is missing from k_permutations", entry.path().filename().string().c_str());
 
+    TestCache();
     SpirvCompiler compiler;
     for (const Permutation& permutation : k_permutations)
         TestPermutation(compiler, permutation);

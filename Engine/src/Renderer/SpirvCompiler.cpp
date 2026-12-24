@@ -1,16 +1,21 @@
 #include "Engine/Renderer/SpirvCompiler.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/ProjectRoot.h"
+#include "Core/CacheFile.h"
 #include <slang-com-ptr.h>
 #include <slang.h>
 #include <cstring>
-#include <fstream>
+#include <chrono>
+#include <cstdio>
 #include <iterator>
 #include <string>
 
 namespace SE {
 
 namespace {
+
+// Raise it when the options in CompileSource or the entry layout change.
+constexpr int k_cacheVersion = 1;
 
 SlangStage ToSlang(ShaderStage stage)
 {
@@ -44,17 +49,115 @@ void AddInputs(slang::VariableLayoutReflection* variable, uint32_t location, std
         inputs.push_back({ semantic, static_cast<uint32_t>(variable->getSemanticIndex()), location });
 }
 
+// A cache entry is a sequence of 32-bit words and length-prefixed blobs.
+struct EntryWriter
+{
+    std::string bytes;
+    void Word(uint32_t value) { bytes.append(reinterpret_cast<const char*>(&value), sizeof(value)); }
+    void Blob(const void* data, size_t size)
+    {
+        Word(static_cast<uint32_t>(size));
+        bytes.append(static_cast<const char*>(data), size);
+    }
+    void Text(const std::string& text) { Blob(text.data(), text.size()); }
+};
+
+struct EntryReader // the checksum vouches for the contents
+{
+    const std::string& bytes;
+    size_t             at = 0;
+    uint32_t Word()
+    {
+        uint32_t value = 0;
+        std::memcpy(&value, bytes.data() + at, sizeof(value));
+        at += sizeof(value);
+        return value;
+    }
+    std::string Text()
+    {
+        const uint32_t size = Word();
+        at += size;
+        return bytes.substr(at - size, size);
+    }
+};
+
+std::string HashOf(const std::string& bytes)
+{
+    char text[17];
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(HashBytes(bytes.data(), bytes.size())));
+    return text;
+}
+
+// False when there is no entry or a source changed since.
+bool ReadEntry(const std::filesystem::path& file, const std::string& key, SpirvShader& out)
+{
+    std::string bytes, source;
+    if (!ReadCacheFile(file, bytes))
+        return false;
+    EntryReader in{ bytes };
+    if (in.Text() != key)
+        return false;
+    out = {};
+    for (uint32_t i = in.Word(); i > 0; --i)
+    {
+        out.sources.push_back(std::filesystem::u8path(in.Text()));
+        if (const std::string hash = in.Text(); !ReadWholeFile(out.sources.back(), source) || HashOf(source) != hash)
+            return false;
+    }
+    for (uint32_t i = in.Word(); i > 0; --i)
+    {
+        SpirvInput input;
+        input.semantic = in.Text();
+        input.semanticIndex = in.Word();
+        input.location = in.Word();
+        out.inputs.push_back(std::move(input));
+    }
+    const std::string code = in.Text();
+    out.code.resize(code.size() / sizeof(uint32_t));
+    std::memcpy(out.code.data(), code.data(), code.size());
+    return true;
+}
+
+void WriteEntry(const std::filesystem::path& file, const std::string& key, const SpirvShader& shader,
+                std::filesystem::file_time_type compiledAt)
+{
+    EntryWriter out;
+    out.Text(key);
+    out.Word(static_cast<uint32_t>(shader.sources.size()));
+    std::string source;
+    for (const std::filesystem::path& path : shader.sources)
+    {
+        // Edited while it compiled: the hash might not be of what the code came from. File times
+        // can lag behind the clock, hence the margin.
+        std::error_code ec;
+        if (!ReadWholeFile(path, source) ||
+            std::filesystem::last_write_time(path, ec) >= compiledAt - std::chrono::seconds(1) || ec)
+            return;
+        out.Text(path.u8string());
+        out.Text(HashOf(source));
+    }
+    out.Word(static_cast<uint32_t>(shader.inputs.size()));
+    for (const SpirvInput& input : shader.inputs)
+    {
+        out.Text(input.semantic);
+        out.Word(input.semanticIndex);
+        out.Word(input.location);
+    }
+    out.Blob(shader.code.data(), shader.code.size() * sizeof(uint32_t));
+    WriteCacheFile(file, out.bytes);
+}
+
 } // namespace
 
 struct SpirvCompiler::Impl
 {
-    Slang::ComPtr<slang::IGlobalSession> global;
+    std::filesystem::path                cacheDirectory;
+    Slang::ComPtr<slang::IGlobalSession> global; // created by the first shader the cache does not have
 };
 
-SpirvCompiler::SpirvCompiler() : m_impl(std::make_unique<Impl>())
+SpirvCompiler::SpirvCompiler(std::filesystem::path cacheDirectory) : m_impl(std::make_unique<Impl>())
 {
-    if (SLANG_FAILED(slang::createGlobalSession(m_impl->global.writeRef())))
-        SE_LOG_ERROR("SpirvCompiler: creating the Slang session failed");
+    m_impl->cacheDirectory = std::move(cacheDirectory);
 }
 
 SpirvCompiler::~SpirvCompiler() = default;
@@ -62,18 +165,42 @@ SpirvCompiler::~SpirvCompiler() = default;
 bool SpirvCompiler::Compile(const std::filesystem::path& file, const char* entryPoint, ShaderStage stage,
                             const std::vector<ShaderDefine>& defines, SpirvShader& out)
 {
-    if (!m_impl->global)
-        return false;
-
     const std::filesystem::path path = EnginePath(file);
-    const std::string name = path.u8string();
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
+    std::filesystem::path entry;
+    std::string key;
+    if (!m_impl->cacheDirectory.empty())
     {
-        SE_LOG_ERROR("SpirvCompiler: cannot read %s", name.c_str());
+        key = std::to_string(k_cacheVersion) + '|' + spGetBuildTagString() + '|' + path.u8string() + '|' + entryPoint + '|' +
+              std::to_string(static_cast<int>(stage));
+        for (const ShaderDefine& define : defines)
+            key += '|' + define.name + '=' + define.value;
+        entry = m_impl->cacheDirectory / (HashOf(key) + ".spv");
+        if (ReadEntry(entry, key, out))
+            return true;
+    }
+    const auto now = std::filesystem::file_time_type::clock::now();
+    std::string source;
+    if (!ReadWholeFile(path, source))
+    {
+        SE_LOG_ERROR("SpirvCompiler: cannot read %s", path.u8string().c_str());
         return false;
     }
-    const std::string source(std::istreambuf_iterator<char>(in), {});
+    if (!CompileSource(path, source, entryPoint, stage, defines, out))
+        return false;
+    if (!entry.empty())
+        WriteEntry(entry, key, out, now);
+    return true;
+}
+
+bool SpirvCompiler::CompileSource(const std::filesystem::path& path, const std::string& source, const char* entryPoint,
+                                  ShaderStage stage, const std::vector<ShaderDefine>& defines, SpirvShader& out)
+{
+    if (!m_impl->global && SLANG_FAILED(slang::createGlobalSession(m_impl->global.writeRef())))
+    {
+        SE_LOG_ERROR("SpirvCompiler: creating the Slang session failed");
+        return false;
+    }
+    const std::string name = path.u8string();
 
     // Mirrors Slang's internal register kinds, which slang.h does not declare;
     // ShaderSpirvTests checks each one. A shift option holds the kind in its top byte
