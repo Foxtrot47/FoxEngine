@@ -118,7 +118,7 @@ public:
         if (project.window.fullscreen && !capture)
             GetWindow().ToggleFullscreen();
 
-        if (!m_scene.Init(GetRenderer(), GetShaders(), GetAssets(), GetInput(), GetAudio(),
+        if (!m_scene.Init(GetRenderer(), GetAssets(), GetInput(), GetAudio(),
                           GetWindow().GetWidth(), GetWindow().GetHeight()))
             return false;
 
@@ -209,11 +209,11 @@ protected:
         else
             m_scene.UpdateAudio(GetClock().GetDeltaTime());
 
-        const float aspect = static_cast<float>(GetWindow().GetWidth()) /
-                             static_cast<float>((std::max)(GetWindow().GetHeight(), 1u));
-        m_scene.Render(aspect);
+        const SE::Rhi::TextureDesc& output = GetRenderer().GetRhi().BackBuffer()->Desc();
+        // Before Render: a menu may change the AA mode, which Render and PostProcess must agree on.
         if (!m_capture)
             m_scripts.DrawGui();
+        m_scene.Render(output.width, output.height);
     }
 
     void OnPostProcess() override

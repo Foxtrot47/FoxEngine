@@ -1,8 +1,6 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include "Engine/Renderer/ConstantBuffer.h"
+#include "Engine/RHI/Rhi.h"
 
 namespace SE {
 
@@ -31,12 +29,10 @@ public:
     int        numLights = 0;
     PointLight lights[8];
 
-    bool Init(Rhi::Device& device);
-
-    // Fill and bind LightCB (b1, PS and VS: billboards face CameraPos) + PointLightCB
+    // Adds LightCB (b1, PS and VS: billboards face CameraPos) + PointLightCB
     // (b2, PS). extraLights (actor lights) follow lights[] in the slots left of the
     // shader's 8; pointShadowTiles[i*6 + face] is the tile index in LocalShadowAtlas (-1 = unshadowed).
-    void Bind(ID3D11DeviceContext* ctx, DirectX::XMFLOAT3 cameraPos,
+    void Bind(Rhi::Device& device, Rhi::Bindings& bindings, DirectX::XMFLOAT3 cameraPos,
               DirectX::XMMATRIX lightViewProj = DirectX::XMMatrixIdentity(),
               const PointLight* extraLights = nullptr, int extraCount = 0,
               const int pointShadowTiles[48] = nullptr,
@@ -59,9 +55,6 @@ private:
         int _pad2[2];
     };
     struct PointLightCBData { PointEntryData lights[8]; int num; int _pad[3]; };
-
-    ConstantBuffer<LightCBData>     m_lightCB;
-    ConstantBuffer<PointLightCBData> m_pointLightCB;
 };
 
 } // namespace SE

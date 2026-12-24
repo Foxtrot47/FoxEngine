@@ -1,9 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
 #include <cstdint>
+#include <vector>
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/LightEnvironment.h"
 #include "Engine/Renderer/ShadowBatcher.h"
@@ -44,10 +43,9 @@ public:
                     const Frustum* cameraFrustum,
                     DirectX::XMFLOAT3 cameraPos);
 
-    // Binds atlas depth SRV (t5), tile StructuredBuffer SRV (t6), and Reversed-Z comparison
-    // sampler (s2) for the lit forward pass.
-    void BindForLitPass(ID3D11DeviceContext* ctx);
-    void Unbind(ID3D11DeviceContext* ctx);
+    // Adds the atlas (t5), this frame's tile table (t6) and the Reversed-Z comparison sampler (s2)
+    // of the lit pass; before it begins.
+    void Bind(Rhi::CommandList& commands, Rhi::Bindings& bindings);
 
     // True if at least one enabled point light or spot light wants a shadow this frame.
     static bool HasAnyCaster(const LightEnvironment& lights, const bool lightCastsShadow[8],
@@ -114,14 +112,11 @@ private:
 
     Rhi::TexturePtr           m_atlas;
     Rhi::State                m_atlasState = Rhi::State::Undefined;
-    ID3D11ShaderResourceView* m_atlasSRV = nullptr; // kept by m_atlas
     Rhi::SamplerPtr           m_cmpSampler;
     ShadowPipelines           m_pipelines;
     Rhi::PipelinePtr          m_clearTile;
 
-    // The native lit pass reads the tile table (t6).
-    Microsoft::WRL::ComPtr<ID3D11Buffer>              m_tileBuffer;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>  m_tileSRV;
+    Rhi::BufferSlice          m_tiles; // this frame's table, uploaded by Render
 
     int               m_pointShadowTiles[8 * 6] = {};
     int               m_spotShadowTiles[SpotLight::k_maxSpotLights] = { -1, -1, -1, -1, -1, -1, -1, -1 };

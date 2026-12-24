@@ -1,10 +1,7 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
 #include <cstdint>
-#include "Engine/Renderer/ConstantBuffer.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/ShadowMaterial.h"
@@ -28,17 +25,18 @@ public:
     uint32_t Render(Rhi::Device& device, ShadowBatcher& batcher, const ShadowCasterList& casters);
 
     // Lightweight single-cascade 512x512 sun shadow pass for reflection probe captures
-    // (64x fewer pixels than 4x2048^2). Next main Update() leaves probe mode automatically.
+    // (64x fewer pixels than 4x2048^2). Bind() then binds it instead of the
+    // cascades until EndProbeShadows().
     uint32_t RenderProbeShadow(Rhi::Device& device, ShadowBatcher& batcher,
                                const ShadowCasterList& casters,
                                DirectX::XMFLOAT3 lightDir,
                                DirectX::XMMATRIX probeView, DirectX::XMMATRIX probeProj,
                                float nearZ, float maxRange);
+    void EndProbeShadows() { m_probeMode = false; }
 
-    // Bind cascade array SRV (t3), sampler (s1), and CSM cbuffer (b6) for lit pass.
+    // Adds the cascade array (t3), sampler (s1) and CSM cbuffer (b6) of the lit pass; before it begins.
     // temporalActive: true when TAA or FSR is resolving (uses 1-tap IGN-dithered cascade blend).
-    void BindForLitPass(ID3D11DeviceContext* ctx, bool temporalActive = false);
-    void Unbind(ID3D11DeviceContext* ctx);
+    void Bind(Rhi::Device& device, Rhi::Bindings& bindings, bool temporalActive = false);
 
     // For backwards compat with LightCB (uses cascade 0 as primary)
     DirectX::XMMATRIX GetLightViewProj() const { return m_cascadeVP[0]; }
@@ -88,9 +86,10 @@ private:
 
     struct DepthArray
     {
-        Rhi::TexturePtr           texture;
-        Rhi::State                state = Rhi::State::Undefined;
-        ID3D11ShaderResourceView* srv = nullptr; // kept by the texture
+        Rhi::TexturePtr texture;
+        Rhi::State      state = Rhi::State::Undefined;
+        // Every layer, for shaders.
+        Rhi::TextureView View() const;
     };
     bool CreateDepth(Rhi::Device& device, DepthArray& depth, uint32_t size, uint32_t layers, const char* name);
     static void Transition(Rhi::CommandList& commands, DepthArray& depth, Rhi::State state);
@@ -103,7 +102,6 @@ private:
     DepthArray      m_probe;    // D16, one layer
     Rhi::SamplerPtr m_shadowSampler;
     ShadowPipelines m_pipelines;
-    ConstantBuffer<CSMCBData> m_csmCB;
 };
 
 } // namespace SE

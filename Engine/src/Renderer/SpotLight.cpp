@@ -1,5 +1,4 @@
 #include "Engine/Renderer/SpotLight.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include <algorithm>
 #include <cmath>
 
@@ -7,12 +6,7 @@ using namespace DirectX;
 
 namespace SE {
 
-bool SpotLight::Init(Rhi::Device& device)
-{
-    return m_lightCB.Create(device);
-}
-
-void SpotLight::BindMany(ID3D11DeviceContext* ctx, const SpotLight* lights,
+void SpotLight::BindMany(Rhi::Device& device, Rhi::Bindings& bindings, const SpotLight* lights,
                          const int* shadowTileIndices, int count)
 {
     SpotLightCBData data = {};
@@ -33,8 +27,7 @@ void SpotLight::BindMany(ID3D11DeviceContext* ctx, const SpotLight* lights,
         dst.shadowTile = shadowTileIndices ? shadowTileIndices[i] : -1;
         ++data.numSpotLights;
     }
-    m_lightCB.Update(ctx, data);
-    m_lightCB.BindPS(ctx, 5);
+    bindings.Constants(5, device.Constants(data));
 }
 
 } // namespace SE

@@ -13,7 +13,7 @@ class TAA
 {
 public:
     bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
-    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
+    bool Resize(Rhi::Device& device, uint32_t width, uint32_t height);
 
     // Halton (2,3) sub-pixel jitter offset in NDC units for the current frame.
     // Call once per frame before building the projection matrix.

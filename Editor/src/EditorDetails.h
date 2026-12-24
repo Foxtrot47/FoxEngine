@@ -8,7 +8,6 @@
 namespace SE {
 class SceneRuntime;
 class AssetManager;
-class ShaderLibrary;
 }
 
 namespace Editor {
@@ -21,7 +20,6 @@ class ScriptCatalog;
 // the gesture ends. While playing everything is shown read-only.
 void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
                       PropertyUndoTracker& propertyUndo,
-                      SE::AssetManager& assets, SE::Rhi::Device& device,
-                      SE::ShaderLibrary& shaders, ScriptCatalog& scripts, bool playing);
+                      SE::AssetManager& assets, SE::Rhi::Device& device, ScriptCatalog& scripts, bool playing);
 
 } // namespace Editor

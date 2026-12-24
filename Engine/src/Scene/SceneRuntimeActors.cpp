@@ -206,7 +206,7 @@ void SceneRuntime::BuildActorParts(LoadedActor& actor, Scene& scene, PhysicsWorl
         {
             auto particles = std::make_unique<ParticleSystem>();
             ApplyParticleDescToSystem(def.emitter, *particles);
-            if (!particles->Init(device, *m_shaders))
+            if (!particles->Init(device))
             {
                 SE_LOG_WARN("Actor '%s': particle emitter '%s' could not be created", name, def.name.c_str());
                 break;

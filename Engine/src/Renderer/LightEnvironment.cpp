@@ -1,17 +1,9 @@
 #include "Engine/Renderer/LightEnvironment.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include <cmath>
 
 namespace SE {
 
-bool LightEnvironment::Init(Rhi::Device& device)
-{
-    if (!m_lightCB.Create(device))      return false;
-    if (!m_pointLightCB.Create(device)) return false;
-    return true;
-}
-
-void LightEnvironment::Bind(ID3D11DeviceContext* ctx, DirectX::XMFLOAT3 cameraPos,
+void LightEnvironment::Bind(Rhi::Device& device, Rhi::Bindings& bindings, DirectX::XMFLOAT3 cameraPos,
                             DirectX::XMMATRIX lightViewProj,
                             const PointLight* extraLights, int extraCount,
                             const int pointShadowTiles[48],
@@ -47,9 +39,7 @@ void LightEnvironment::Bind(ID3D11DeviceContext* ctx, DirectX::XMFLOAT3 cameraPo
     lc.cameraPos     = cameraPos;
     lc.debugLightMode = debugLightMode;
     XMStoreFloat4x4(&lc.lightViewProj, lightViewProj);
-    m_lightCB.Update(ctx, lc);
-    m_lightCB.BindVS(ctx, 1);
-    m_lightCB.BindPS(ctx, 1);
+    bindings.Constants(1, device.Constants(lc));
 
     PointLightCBData pl = {};
     auto add = [&pl](const PointLight& light, const int* tiles) {
@@ -65,8 +55,7 @@ void LightEnvironment::Bind(ID3D11DeviceContext* ctx, DirectX::XMFLOAT3 cameraPo
         add(lights[i], pointShadowTiles ? (pointShadowTiles + i * 6) : nullptr);
     for (int i = 0; i < extraCount; ++i)
         add(extraLights[i], nullptr);
-    m_pointLightCB.Update(ctx, pl);
-    m_pointLightCB.BindPS(ctx, 2);
+    bindings.Constants(2, device.Constants(pl));
 }
 
 } // namespace SE

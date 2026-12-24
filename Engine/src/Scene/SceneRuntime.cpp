@@ -10,7 +10,6 @@
 #include "Engine/Physics/Ray.h"
 #include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/Renderer.h"
-#include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneLoader.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
@@ -188,11 +187,10 @@ SceneRuntime::~SceneRuntime()
     m_levelLoad.Cancel();
 }
 
-bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager& assets,
+bool SceneRuntime::Init(Renderer& renderer, AssetManager& assets,
                         InputManager& input, AudioDevice& audio, uint32_t width, uint32_t height)
 {
     m_renderer = &renderer;
-    m_shaders  = &shaders;
     m_assets   = &assets;
     m_input    = &input;
     m_audio    = &audio;
@@ -201,13 +199,12 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
 
     Rhi::Device& device = renderer.GetRhi();
 
-    if (!skybox.Init(device, renderer.GetStateCache(), shaders)) return false;
+    if (!skybox.Init(device)) return false;
     if (!proceduralSky.Init(device)) return false;
-    if (!m_mirrorRenderer.Init(device, renderer.GetStateCache(), shaders)) return false;
+    if (!m_mirrorRenderer.Init(device)) return false;
     if (!environmentLighting.Init(device)) return false;
-    if (!lights.Init(device))                return false;
-    if (!pipeline.Init(device, assets, shaders)) return false;
-    if (!decalRenderer.Init(device, shaders)) return false;
+    if (!pipeline.Init(device, assets)) return false;
+    if (!decalRenderer.Init(device)) return false;
     pipeline.SetDecals(&decalRenderer);
     if (!m_shadowBatcher.Init(device)) return false;
     if (!shadowMap.Init(device, 2048)) return false;
@@ -244,7 +241,6 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!m_ldrRT.Init(device, width, height, Renderer::k_displayFormat))
         return false;
 
-    if (!spotLightBinder.Init(device)) return false;
 
     RefreshParticlePresets();
     return true;
@@ -403,7 +399,7 @@ bool SceneRuntime::CreateParticleSystems(const SceneDescriptor& desc, PreparedLe
 
         auto ps = std::make_unique<ParticleSystem>();
         ApplyParticleDescToSystem(pe, *ps);
-        if (!ps->Init(device, *m_shaders))
+        if (!ps->Init(device))
         {
             sceneLoadError = "Could not initialize particle emitter";
             return false;
@@ -1098,7 +1094,7 @@ bool SceneRuntime::InsertSpotLight(int index, const DetachedSpotLight& light)
 
 bool SceneRuntime::AddParticleEmitter(const XMFLOAT3& position)
 {
-    if (!m_renderer || !m_shaders)
+    if (!m_renderer)
         return false;
     SceneDescriptor::ParticleEmitterDesc def;
     def.position = { position.x, position.y, position.z };
@@ -1106,7 +1102,7 @@ bool SceneRuntime::AddParticleEmitter(const XMFLOAT3& position)
 
     auto ps = std::make_unique<ParticleSystem>();
     ApplyParticleDescToSystem(def, *ps);
-    if (!ps->Init(m_renderer->GetRhi(), *m_shaders))
+    if (!ps->Init(m_renderer->GetRhi()))
         return false;
     particleSystems.push_back(std::move(ps));
     particleEmitterDescs.push_back(def);
@@ -1185,7 +1181,7 @@ void SceneRuntime::InsertSceneObject(int index, LoadedObject object)
         ++m_planarObjectIndex;
     // Re-adopt a restored reflector; the planar RT outlives its removal.
     if (object.def.planarReflection && m_planarObjectIndex < 0 &&
-        m_planarReflectionRT.GetRTV())
+        m_planarReflectionRT.IsValid())
         m_planarObjectIndex = index;
     sceneObjects.insert(sceneObjects.begin() + index, std::move(object));
 }
@@ -1244,7 +1240,7 @@ int SceneRuntime::DuplicateSpotLight(int index)
 
 int SceneRuntime::DuplicateParticleEmitter(int index)
 {
-    if (!m_renderer || !m_shaders ||
+    if (!m_renderer ||
         index < 0 || index >= static_cast<int>(particleSystems.size()) ||
         index >= static_cast<int>(particleEmitterDescs.size()))
         return -1;
@@ -1255,7 +1251,7 @@ int SceneRuntime::DuplicateParticleEmitter(int index)
 
     auto ps = std::make_unique<ParticleSystem>();
     ApplyParticleDescToSystem(def, *ps);
-    if (!ps->Init(m_renderer->GetRhi(), *m_shaders))
+    if (!ps->Init(m_renderer->GetRhi()))
         return -1;
     ps->SetTexture(particleSystems[index]->GetTexture());
     particleSystems.push_back(std::move(ps));
@@ -1491,7 +1487,7 @@ void SceneRuntime::RefreshParticlePresets()
 
 void SceneRuntime::Update(float dt, float totalTime)
 {
-    ID3D11DeviceContext* ctx = m_renderer->GetContext();
+    Rhi::Device& device = m_renderer->GetRhi();
     m_lastUpdateDt = dt;
 
     world.GetScene().Update(dt);
@@ -1500,15 +1496,15 @@ void SceneRuntime::Update(float dt, float totalTime)
         physicsWorld.Step(dt);
     PumpVehicleSpawn();
     UpdateVehicleLamps();
-    UpdateVehicleSmoke(ctx, dt);
+    UpdateVehicleSmoke(dt);
     UpdateVehicleTireMarks();
     UpdateRuntimeDecals(dt);
     for (auto& ps : particleSystems)
-        ps->Update(ctx, dt);
+        ps->Update(device, dt);
     for (auto& actor : actors)
         for (auto& part : actor.parts)
             if (part.particles)
-                part.particles->Update(ctx, dt);
+                part.particles->Update(device, dt);
 
     UpdatePointLightFlicker(totalTime);
 
@@ -1576,15 +1572,16 @@ void SceneRuntime::RestartFrameSequence()
     m_cutoutFrameIndex = 0;
 }
 
-void SceneRuntime::Render(float aspect)
+void SceneRuntime::Render(uint32_t width, uint32_t height)
 {
-    ID3D11DeviceContext* ctx = m_renderer->GetContext();
     Rhi::CommandList& commands = m_renderer->GetRhi().Commands();
+    PrepareRenderTargets(width, height);
+    m_planarReflectionReady = false;
     m_prevPreExposure = m_preExposure;
     m_preExposure = toneMap.BeginFrame();
 
     XMMATRIX view = camera->GetViewMatrix();
-    XMMATRIX proj = camera->GetProjectionMatrix(aspect);
+    XMMATRIX proj = camera->GetProjectionMatrix(static_cast<float>(width) / static_cast<float>(height));
     m_cachedProjNoJitter = proj;
     // Sub-pixel jitter for temporal AA: offset clip-space XY after projection.
     m_viewProjNoJitter = view * proj;
@@ -1631,22 +1628,13 @@ void SceneRuntime::Render(float aspect)
         std::fabs(std::log2(m_preExposure / m_probePreExposure)) > 5.0f)
         m_probesDirty = true; // stored at a pre-exposure too far from this frame's
 
-    ID3D11ShaderResourceView* fallbackEnvironment = m_assets->GetDefaultBlack()->GetSRV();
-    Rhi::Device& device = m_renderer->GetRhi();
-    ID3D11ShaderResourceView* irradianceSRV = D3D11(device, environmentLighting.GetIrradiance());
-    ID3D11ShaderResourceView* specularSRV = D3D11(device, environmentLighting.GetSpecular());
-    ID3D11ShaderResourceView* brdfLutSRV = D3D11(device, environmentLighting.GetBRDFLut());
-    if (!irradianceSRV) irradianceSRV = fallbackEnvironment;
-    if (!specularSRV) specularSRV = fallbackEnvironment;
-    if (!brdfLutSRV) brdfLutSRV = fallbackEnvironment;
-
     // Decals first: every lit pass of the frame (probes, planar, mirrors, main) shades them.
-    PrepareDecals(ctx, camera->eye);
+    PrepareDecals(camera->eye);
 
     if (m_probesDirty)
     {
         Rhi::GpuScope scope(commands, "probes");
-        CaptureReflectionProbes(ctx, irradianceSRV, specularSRV, brdfLutSRV);
+        CaptureReflectionProbes();
     }
     m_shadowDrawCalls = 0; // main-view shadow passes only, not probe captures
 
@@ -1675,12 +1663,12 @@ void SceneRuntime::Render(float aspect)
             {
                 // Skip main-camera culling when planar reflections or active vehicle mirrors
                 // are present so off-screen light faces/spots still cast shadows in reflections.
-                bool hasSecondaryView = (m_planarObjectIndex >= 0 && m_planarReflectionRT.GetRTV() != nullptr);
+                bool hasSecondaryView = (m_planarObjectIndex >= 0 && m_planarReflectionRT.IsValid());
                 if (!hasSecondaryView)
                 {
                     for (const auto& vehicle : vehicles)
                         for (const VehicleMirror& mirror : vehicle->mirrors)
-                            if (mirror.image.GetRTV()) { hasSecondaryView = true; break; }
+                            if (mirror.image.IsValid()) { hasSecondaryView = true; break; }
                 }
                 Frustum camFrustum;
                 if (!hasSecondaryView)
@@ -1705,22 +1693,21 @@ void SceneRuntime::Render(float aspect)
             skyRatio = (skyNow > 0.0f)
                 ? std::clamp(skyNow / m_probeSkyLuminance, 1.0f / 64.0f, 64.0f)
                 : 0.0f;
-        m_reflectionProbes.Bind(ctx, true, skyRatio / m_probePreExposure);
+        m_probeRadianceScale = skyRatio / m_probePreExposure;
     }
     m_planarDrawCalls = 0;
     if (litView)
     {
         Rhi::GpuScope scope(commands, "planar");
-        RenderPlanarReflection(ctx, irradianceSRV, specularSRV, brdfLutSRV);
+        RenderPlanarReflection();
     }
     {
         Rhi::GpuScope scope(commands, "mirrors");
-        RenderMirrorViews(ctx, irradianceSRV, specularSRV, brdfLutSRV);
+        RenderMirrorViews();
     }
     Rhi::GpuScope scope(commands, "forward");
-    RenderForwardPass(ctx, irradianceSRV, specularSRV, brdfLutSRV);
-    if (drawDebugHelpers) RenderDebugShapes(ctx);
-    if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe) RenderParticles(ctx);
+    RenderForwardPass();
+    if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe) RenderParticles();
 }
 
 template <typename Fn>
@@ -1872,7 +1859,6 @@ void SceneRuntime::RenderShadowMaps(XMMATRIX view, XMMATRIX proj,
     const float shadowFar = m_shadowDistance > 0.0f
         ? (std::min)(farZ, m_shadowDistance) : (std::min)(farZ, k_defaultShadowDistance);
     shadowMap.Update(lightDir, view, proj, nearZ, shadowFar);
-    const RhiSection section(m_renderer->GetRhi());
     m_shadowDrawCalls += shadowMap.Render(m_renderer->GetRhi(), m_shadowBatcher, m_shadowCasters);
 }
 
@@ -1922,19 +1908,61 @@ void SceneRuntime::RenderLocalShadowMaps(const Frustum* cameraFrustum,
 {
     SpotLight activeSpots[SpotLight::k_maxSpotLights];
     const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
-    const RhiSection section(m_renderer->GetRhi());
     m_shadowDrawCalls += localShadowAtlas.Render(
         m_renderer->GetRhi(), m_shadowBatcher, m_shadowCasters, lights, lightCastsShadow,
         pointShadowBias, activeSpots, activeSpotCount, cameraFrustum, cameraPos);
 }
 
-// One bounded planar reflection pass for authored horizontal reflectors.
-void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
-                                          ID3D11ShaderResourceView* irradianceSRV,
-                                          ID3D11ShaderResourceView* specularSRV,
-                                          ID3D11ShaderResourceView* brdfLutSRV)
+// Everything the lit pass reads besides materials: lights, shadows, environment and probes.
+// Call before the pass begins.
+Rhi::Bindings SceneRuntime::LightingBindings(XMFLOAT3 eye, bool temporalResolve, bool withProbes)
 {
-    if (m_planarObjectIndex < 0 || !m_planarReflectionRT.GetRTV())
+    Rhi::Device& device = m_renderer->GetRhi();
+    Rhi::Bindings bindings;
+    shadowMap.Bind(device, bindings, temporalResolve);
+    localShadowAtlas.Bind(device.Commands(), bindings);
+
+    XMFLOAT3 activeDir, activeColor;
+    GetActiveDirectionalLight(activeDir, activeColor);
+    lights.Bind(device, bindings, eye, shadowMap.GetLightViewProj(),
+                m_actorLights.data(), static_cast<int>(m_actorLights.size()),
+                localShadowAtlas.GetPointShadowTiles(),
+                &activeDir, &activeColor);
+    SpotLight activeSpots[SpotLight::k_maxSpotLights];
+    const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
+    SpotLight::BindMany(device, bindings, activeSpots, localShadowAtlas.GetSpotShadowTiles(), activeSpotCount);
+
+    const auto orBlack = [this](const Rhi::TexturePtr& map) {
+        return map ? Rhi::TextureView(map) : m_assets->GetDefaultBlack()->View();
+    };
+    bindings.Texture(4, orBlack(environmentLighting.GetIrradiance()))
+        .Texture(10, orBlack(environmentLighting.GetSpecular()))
+        .Texture(11, orBlack(environmentLighting.GetBRDFLut()));
+    m_reflectionProbes.Bind(device, bindings, withProbes, m_probeRadianceScale);
+    return bindings;
+}
+
+namespace {
+
+// Pass on a target with depth, both cleared (colour to black).
+Rhi::RenderPassDesc ClearedPass(Rhi::CommandList& commands, RenderTarget& target, Rhi::StoreOp storeDepth)
+{
+    target.To(commands, Rhi::State::RenderTarget);
+    target.DepthTo(commands, Rhi::State::DepthWrite);
+    Rhi::RenderPassDesc pass;
+    pass.colors.Add({ target.GetTexture(), Rhi::LoadOp::Clear, { 0.0f, 0.0f, 0.0f, 1.0f } });
+    pass.depth.view = target.GetDepthTexture();
+    pass.depth.load = Rhi::LoadOp::Clear;
+    pass.depth.store = storeDepth;
+    return pass;
+}
+
+} // namespace
+
+// One bounded planar reflection pass for authored horizontal reflectors.
+void SceneRuntime::RenderPlanarReflection()
+{
+    if (m_planarObjectIndex < 0 || !m_planarReflectionRT.IsValid())
         return;
 
     XMFLOAT3 reflectedEye = camera->eye;
@@ -1947,28 +1975,15 @@ void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
         XMLoadFloat3(&reflectedEye), XMLoadFloat3(&reflectedTarget), XMLoadFloat3(&reflectedUp));
     m_planarReflectionViewProj = reflectedView * m_cachedProj;
 
-    const float reflectionClear[4] = { 0, 0, 0, 1 };
-    m_planarReflectionRT.Begin(ctx, reflectionClear);
-    skybox.Draw(ctx, reflectedView, m_cachedProj);
-    shadowMap.BindForLitPass(ctx, false);
-    XMFLOAT3 activeDir, activeColor;
-    GetActiveDirectionalLight(activeDir, activeColor);
-    lights.Bind(ctx, reflectedEye, shadowMap.GetLightViewProj(),
-                m_actorLights.data(), static_cast<int>(m_actorLights.size()),
-                localShadowAtlas.GetPointShadowTiles(),
-                &activeDir, &activeColor);
-    pipeline.Begin(ctx, reflectedView, m_cachedProj);
-    pipeline.BindEnvironment(ctx, irradianceSRV, specularSRV, brdfLutSRV);
-    localShadowAtlas.BindForLitPass(ctx);
-    {
-        SpotLight activeSpots[SpotLight::k_maxSpotLights];
-        const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
-        spotLightBinder.BindMany(ctx, activeSpots, localShadowAtlas.GetSpotShadowTiles(), activeSpotCount);
-    }
-    pipeline.SetReflectionPass(ctx, true, m_planarReflectionY);
+    Rhi::Device& device = m_renderer->GetRhi();
+    Rhi::CommandList& commands = device.Commands();
+    const Rhi::Bindings lighting = LightingBindings(reflectedEye, false, true);
+    commands.BeginRenderPass(ClearedPass(commands, m_planarReflectionRT, Rhi::StoreOp::Discard));
+    skybox.Draw(device, reflectedView, m_cachedProj);
+    pipeline.Begin(device, reflectedView, m_cachedProj, lighting, /*motion=*/false, &m_planarReflectionY);
 
-    SubmitMeshInstances(ctx);
-    DrawBalls(ctx);
+    SubmitMeshInstances();
+    DrawBalls();
     for (size_t objectIndex = 0; objectIndex < sceneObjects.size(); ++objectIndex)
     {
         if (static_cast<int>(objectIndex) == m_planarObjectIndex) continue;
@@ -1981,23 +1996,21 @@ void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
         const XMMATRIX objectPrev = object.prevWorldValid
             ? XMLoadFloat4x4(&object.prevWorld) : objectModel;
         if (object.def.type == SceneDescriptor::SceneObject::Type::Sphere)
-            pipeline.DrawPBRSphere(ctx, pos, object.def.radius, object.mat,
+            pipeline.DrawPBRSphere(pos, object.def.radius, object.mat,
                                    object.def.metallicScale, object.def.roughnessScale,
                                    tint, object.def.emissiveIntensity, emissive,
                                    &objectPrev);
         else
-            pipeline.DrawPBRPlane(ctx, pos, object.def.halfSizeX, object.def.halfSizeZ,
+            pipeline.DrawPBRPlane(pos, object.def.halfSizeX, object.def.halfSizeZ,
                                   object.mat, object.def.metallicScale,
                                   object.def.roughnessScale, tint,
                                   object.def.emissiveIntensity, emissive,
                                   &objectPrev);
     }
     m_planarDrawCalls = pipeline.GetLastDrawCalls(); // before the forward pass's Begin resets it
-    pipeline.SetReflectionPass(ctx, false);
-    shadowMap.Unbind(ctx);
-    localShadowAtlas.Unbind(ctx);
-    m_planarReflectionRT.End(ctx);
-    m_planarReflectionRT.GenerateMips(ctx);
+    commands.EndRenderPass();
+    m_planarReflectionRT.GenerateMips(commands);
+    m_planarReflectionReady = true;
 }
 
 namespace {
@@ -2006,16 +2019,14 @@ constexpr float k_mirrorRange = 3.0f; // m: like the 2 m LODOut of LMU's cockpit
 
 } // namespace
 
-void SceneRuntime::RenderMirrorViews(ID3D11DeviceContext* ctx,
-                                     ID3D11ShaderResourceView* irradianceSRV,
-                                     ID3D11ShaderResourceView* specularSRV,
-                                     ID3D11ShaderResourceView* brdfLutSRV)
+void SceneRuntime::RenderMirrorViews()
 {
     const bool lit = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
     Frustum frustum;
     frustum.ExtractFromVP(m_cachedView * m_cachedProj);
     const XMVECTOR eye = XMLoadFloat3(&camera->eye);
-    const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    Rhi::Device& device = m_renderer->GetRhi();
+    Rhi::CommandList& commands = device.Commands();
 
     for (auto& vehicle : vehicles)
     {
@@ -2023,7 +2034,7 @@ void SceneRuntime::RenderMirrorViews(ID3D11DeviceContext* ctx,
         for (VehicleMirror& mirror : vehicle->mirrors)
         {
             mirror.visible = false;
-            if (!lit || !mirror.image.GetRTV())
+            if (!lit || !mirror.image.IsValid())
                 continue;
             mirror.frame = MakeMirrorFrame(mirror.desc.position, mirror.desc.normal, mirror.desc.aim, mirror.desc.size,
                                            vehicleWorld);
@@ -2039,32 +2050,30 @@ void SceneRuntime::RenderMirrorViews(ID3D11DeviceContext* ctx,
 
             if (!MakeMirrorView(mirror.frame, camera->eye, camera->farZ, mirror.view))
                 continue;
-            mirror.image.Begin(ctx, black);
-            RenderSceneToTarget(ctx, mirror.view.view, mirror.view.proj, mirror.view.eye,
-                                irradianceSRV, specularSRV, brdfLutSRV, false);
-            ctx->RSSetState(nullptr);
-            mirror.image.End(ctx);
-            mirror.image.GenerateMips(ctx);
+            const Rhi::Bindings lighting = LightingBindings(mirror.view.eye, false, true);
+            commands.BeginRenderPass(ClearedPass(commands, mirror.image, Rhi::StoreOp::Discard));
+            RenderSceneToTarget(mirror.view.view, mirror.view.proj, lighting, false);
+            commands.EndRenderPass();
+            mirror.image.GenerateMips(commands);
             mirror.visible = true;
         }
     }
 }
 
-void SceneRuntime::DrawMirrors(ID3D11DeviceContext* ctx, XMMATRIX view, XMMATRIX proj)
+void SceneRuntime::DrawMirrors(XMMATRIX view, XMMATRIX proj)
 {
     const XMMATRIX viewProj = view * proj;
     for (const auto& vehicle : vehicles)
         for (const VehicleMirror& mirror : vehicle->mirrors)
             if (mirror.visible)
-                m_mirrorRenderer.Draw(ctx, viewProj, mirror.frame, mirror.view, mirror.image.GetSRV(),
+                m_mirrorRenderer.Draw(m_renderer->GetRhi(), viewProj, mirror.frame, mirror.view, mirror.image.GetTexture(),
                                       mirror.desc.reflectivity, mirror.desc.outline);
 }
 
-// Forward path (HDR + PBR + IBL). Leaves the MRT bound for debug draws.
 // Submits every visible mesh (level, actor and vehicle parts) to the forward
 // queue and flushes it. Used by both the lit and the planar-reflection pass so
 // the two cannot drift apart.
-void SceneRuntime::SubmitMeshInstances(ID3D11DeviceContext* ctx)
+void SceneRuntime::SubmitMeshInstances()
 {
     bool submitted = false;
     ForEachMeshInstance([&](const MeshInstance& instance) {
@@ -2073,7 +2082,7 @@ void SceneRuntime::SubmitMeshInstances(ID3D11DeviceContext* ctx)
         submitted = true;
     });
     if (submitted)
-        pipeline.Flush(ctx);
+        pipeline.Flush();
 }
 
 namespace {
@@ -2159,81 +2168,54 @@ void SceneRuntime::RemoveBalls()
     balls.clear();
 }
 
-void SceneRuntime::DrawBalls(ID3D11DeviceContext* ctx)
+void SceneRuntime::DrawBalls()
 {
     for (const PhysicsBall& ball : balls)
     {
         const XMMATRIX prev = ball.prevWorldValid ? XMLoadFloat4x4(&ball.prevWorld) : BallModel(ball);
-        pipeline.DrawSphere(ctx, ball.transform->position, ball.radius, k_ballColor, &prev);
+        pipeline.DrawSphere(ball.transform->position, ball.radius, k_ballColor, &prev);
     }
 }
 
-void SceneRuntime::RenderForwardPass(ID3D11DeviceContext* ctx,
-                                     ID3D11ShaderResourceView* irradianceSRV,
-                                     ID3D11ShaderResourceView* specularSRV,
-                                     ID3D11ShaderResourceView* brdfLutSRV)
+void SceneRuntime::RenderForwardPass()
 {
-    {
-        ID3D11RenderTargetView* rtvs[3] = { m_forwardHDR_RT.GetRTV(), m_normalRT.GetRTV(),
-                                            m_velocityRT.GetRTV() };
-        ID3D11DepthStencilView* dsv = m_forwardHDR_RT.GetDSV();
-        const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-        const float clearNorm[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
-        const float clearVel[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-        ctx->OMSetRenderTargets(3, rtvs, dsv);
-        ctx->ClearRenderTargetView(rtvs[0], black);
-        ctx->ClearRenderTargetView(rtvs[1], clearNorm);
-        ctx->ClearRenderTargetView(rtvs[2], clearVel);
-        ctx->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
-        D3D11_VIEWPORT vp = {};
-        vp.Width = (float)m_forwardHDR_RT.GetWidth();
-        vp.Height = (float)m_forwardHDR_RT.GetHeight();
-        vp.MaxDepth = 1.0f;
-        ctx->RSSetViewports(1, &vp);
-    }
+    using Rhi::LoadOp;
+    using Rhi::State;
+    Rhi::Device& device = m_renderer->GetRhi();
+    Rhi::CommandList& commands = device.Commands();
+    const bool temporalResolve = taa.enabled ||
+        (fsrEnabled && !camera->orthographic && fsr.IsInitialized());
+    const Rhi::Bindings lighting = LightingBindings(camera->eye, temporalResolve, true);
 
-    RenderSceneToTarget(ctx, m_cachedView, m_cachedProj, camera->eye,
-                        irradianceSRV, specularSRV, brdfLutSRV, true);
-    ctx->RSSetState(nullptr); // do not leak viewport wireframe into fullscreen post-processing
+    Rhi::RenderPassDesc pass = ClearedPass(commands, m_forwardHDR_RT, Rhi::StoreOp::Store);
+    m_normalRT.To(commands, State::RenderTarget);
+    m_velocityRT.To(commands, State::RenderTarget);
+    pass.colors.Add({ m_normalRT.GetTexture(), LoadOp::Clear, { 0.5f, 0.5f, 0.5f, 1.0f } });
+    pass.colors.Add({ m_velocityRT.GetTexture(), LoadOp::Clear, { 0.0f, 0.0f, 0.0f, 0.0f } });
+    commands.BeginRenderPass(pass);
+    RenderSceneToTarget(m_cachedView, m_cachedProj, lighting, true);
+    if (drawDebugHelpers) RenderDebugShapes();
+    commands.EndRenderPass();
 }
 
-void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, XMMATRIX proj,
-                                       XMFLOAT3 eye,
-                                       ID3D11ShaderResourceView* irradianceSRV,
-                                       ID3D11ShaderResourceView* specularSRV,
-                                       ID3D11ShaderResourceView* brdfLutSRV, bool mainView)
+void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::Bindings& lighting, bool mainView)
 {
+    Rhi::Device& device = m_renderer->GetRhi();
     if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe)
-        skybox.Draw(ctx, view, proj,
+        skybox.Draw(device, view, proj,
                     mainView ? &m_skyViewProjNoJitter : nullptr,
                     mainView ? &m_prevSkyViewProjNoJitter : nullptr);
     if (mainView)
-        DrawMirrors(ctx, view, proj);
+        DrawMirrors(view, proj);
 
-    const bool temporalResolve = mainView && (taa.enabled ||
-        (fsrEnabled && !camera->orthographic && fsr.IsInitialized()));
-    shadowMap.BindForLitPass(ctx, temporalResolve);
-    XMFLOAT3 activeDir, activeColor;
-    GetActiveDirectionalLight(activeDir, activeColor);
-    lights.Bind(ctx, eye, shadowMap.GetLightViewProj(),
-                m_actorLights.data(), static_cast<int>(m_actorLights.size()),
-                localShadowAtlas.GetPointShadowTiles(),
-                &activeDir, &activeColor);
-    pipeline.Begin(ctx, view, proj);
+    pipeline.Begin(device, view, proj, lighting, /*motion=*/mainView);
     if (mainView)
         pipeline.SetTemporalMatrices(m_prevViewProjNoJitter, m_viewProjNoJitter);
-    pipeline.BindEnvironment(ctx, irradianceSRV, specularSRV, brdfLutSRV);
-    localShadowAtlas.BindForLitPass(ctx);
-    {
-        SpotLight activeSpots[SpotLight::k_maxSpotLights];
-        const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
-        spotLightBinder.BindMany(ctx, activeSpots, localShadowAtlas.GetSpotShadowTiles(), activeSpotCount);
-    }
     pipeline.SetGlobalMaterialParams(
         { matTint[0], matTint[1], matTint[2] }, roughnessScale, metallic,
         mainView && debugShadow ? 1.0f : 0.0f);
-    SubmitMeshInstances(ctx);
-    DrawBalls(ctx);
+    SubmitMeshInstances();
+    DrawBalls();
     if (mainView)
         RecordPrevTransforms();
 
@@ -2251,25 +2233,21 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
         if (lo.visible)
         {
             if (lo.def.type == Type::Sphere)
-                pipeline.DrawPBRSphere(ctx, pos, lo.def.radius, lo.mat,
+                pipeline.DrawPBRSphere(pos, lo.def.radius, lo.mat,
                                        lo.def.metallicScale, lo.def.roughnessScale,
                                        tint, lo.def.emissiveIntensity, eCol,
                                        &objectPrev);
             else
             {
-                const bool planar = mainView &&
+                const ForwardPipeline::PlanarReflection reflection = {
+                    m_planarReflectionRT.GetTexture(), m_planarReflectionViewProj,
+                    m_planarReflectionY, m_planarReflectionStrength };
+                const bool planar = mainView && m_planarReflectionReady &&
                     static_cast<int>(objectIndex) == m_planarObjectIndex;
-                if (planar)
-                    pipeline.BindPlanarReflection(ctx, m_planarReflectionRT.GetSRV(),
-                                                  m_planarReflectionViewProj,
-                                                  m_planarReflectionY,
-                                                  m_planarReflectionStrength);
-                pipeline.DrawPBRPlane(ctx, pos, lo.def.halfSizeX, lo.def.halfSizeZ,
+                pipeline.DrawPBRPlane(pos, lo.def.halfSizeX, lo.def.halfSizeZ,
                                       lo.mat, lo.def.metallicScale, lo.def.roughnessScale,
                                       tint, lo.def.emissiveIntensity, eCol,
-                                      &objectPrev);
-                if (planar)
-                    pipeline.ClearPlanarReflection(ctx);
+                                      &objectPrev, planar ? &reflection : nullptr);
             }
         }
         if (mainView)
@@ -2282,11 +2260,8 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
     if (tireMarks.GetSegmentCount() > 0)
     {
         tireMarks.Submit(pipeline);
-        pipeline.Flush(ctx);
+        pipeline.Flush();
     }
-
-    shadowMap.Unbind(ctx);
-    localShadowAtlas.Unbind(ctx);
 }
 
 namespace {
@@ -2421,7 +2396,6 @@ void SceneRuntime::UpdateEnvironmentLighting(bool forceRebuild,
         return;
 
     Rhi::Device& device = m_renderer->GetRhi();
-    const RhiSection section(device);
     skybox.useRotation = !isProcedural;
 
     if (isProcedural)
@@ -2429,7 +2403,7 @@ void SceneRuntime::UpdateEnvironmentLighting(bool forceRebuild,
         m_skyStorageScale = m_preExposure;
         proceduralSky.Render(device, SunDirection(lights.elevDeg, lights.azimDeg), skyTurbidity,
                              skySunPower * m_skyStorageScale, skyMoonIrradiance * m_skyStorageScale);
-        skybox.SetPanorama(proceduralSky.GetSRV());
+        skybox.SetPanorama(proceduralSky.GetPanorama());
         if (!environmentLighting.Build(device, proceduralSky.GetPanorama(),
                                        { skybox.intensity, 0.0f, m_skyStorageScale }))
             SE_LOG_WARN("Environment lighting generation failed for procedural sky");
@@ -2437,7 +2411,7 @@ void SceneRuntime::UpdateEnvironmentLighting(bool forceRebuild,
     else
     {
         m_skyStorageScale = 1.0f;
-        skybox.SetPanorama(environmentTexture ? environmentTexture->GetSrgbSRV() : nullptr);
+        skybox.SetPanorama(environmentTexture ? environmentTexture->SrgbView() : Rhi::TextureView());
         if (!environmentLighting.Build(device, iblTexture ? iblTexture->SrgbView() : Rhi::TextureView(),
                                        { skybox.intensity, skybox.rotationDegrees }))
             SE_LOG_WARN("Environment lighting generation failed; using neutral fallback");
@@ -2469,10 +2443,7 @@ void SceneRuntime::UpdateEnvironmentLighting(bool forceRebuild,
 // refitted per face; point and spot shadow maps are shared), then the cube is
 // converted to equirect and GGX-prefiltered into the probe array. Captures sample
 // only the global environment, never other probes.
-void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
-                                           ID3D11ShaderResourceView* irradianceSRV,
-                                           ID3D11ShaderResourceView* specularSRV,
-                                           ID3D11ShaderResourceView* brdfLutSRV)
+void SceneRuntime::CaptureReflectionProbes()
 {
     m_probesDirty = false;
     std::vector<ReflectionProbes::Probe> probes;
@@ -2504,6 +2475,8 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
         const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
         if (LocalShadowAtlas::HasAnyCaster(lights, lightCastsShadow, activeSpots, activeSpotCount))
             RenderLocalShadowMaps(nullptr, camera->eye);
+        else
+            localShadowAtlas.ResetFrameState();
     }
 
     Rhi::Device& device = m_renderer->GetRhi();
@@ -2520,19 +2493,16 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
         {
             const XMMATRIX view = LocalShadowAtlas::FaceView(eye, face);
             if (lights.sunEnabled)
-            {
-                const RhiSection section(device);
                 shadowMap.RenderProbeShadow(device, m_shadowBatcher, m_shadowCasters,
                                             activeDir, view, proj, nearZ, probeShadowFar);
-            }
-            m_reflectionProbes.Bind(ctx, false);
-            m_reflectionProbes.BeginFace(ctx, face);
-            RenderSceneToTarget(ctx, view, proj, eye, irradianceSRV, specularSRV, brdfLutSRV, false);
+            const Rhi::Bindings lighting = LightingBindings(eye, false, /*withProbes=*/false);
+            device.Commands().BeginRenderPass(m_reflectionProbes.FacePass(device.Commands(), static_cast<uint32_t>(face)));
+            RenderSceneToTarget(view, proj, lighting, false);
+            device.Commands().EndRenderPass();
         }
-        const RhiSection section(device);
         m_reflectionProbes.ResolveProbe(device, p, environmentLighting);
     }
-    ctx->RSSetState(nullptr);
+    shadowMap.EndProbeShadows();
     pipeline.viewShading = savedShading;
     skybox.showDiscs = savedShowDiscs;
     // The capture used this frame's environment; wait for its average so the
@@ -2543,13 +2513,13 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
     SE_LOG_INFO("Captured %u reflection probe(s)", count);
 }
 
-void SceneRuntime::RenderDebugShapes(ID3D11DeviceContext* ctx)
+void SceneRuntime::RenderDebugShapes()
 {
     if (showColliders)
     {
-        pipeline.DrawWireBox(ctx, obbFloor.GetWorldMatrix(), { 1.0f, 0.85f, 0.1f });
+        pipeline.DrawWireBox(obbFloor.GetWorldMatrix(), { 1.0f, 0.85f, 0.1f });
         for (const PhysicsBall& ball : balls)
-            pipeline.DrawWireSphere(ctx, ball.transform->position, ball.radius,
+            pipeline.DrawWireSphere(ball.transform->position, ball.radius,
                                     { 0.0f, 1.0f, 0.2f });
         for (const LoadedActor& actor : actors)
             for (const ActorPart& part : actor.parts)
@@ -2561,7 +2531,7 @@ void SceneRuntime::RenderDebugShapes(ID3D11DeviceContext* ctx)
                 {
                     const XMMATRIX half = XMMatrixScaling(part.def.size[0] * 0.5f,
                         part.def.size[1] * 0.5f, part.def.size[2] * 0.5f);
-                    pipeline.DrawWireBox(ctx, half * partWorld, { 0.2f, 0.8f, 1.0f });
+                    pipeline.DrawWireBox(half * partWorld, { 0.2f, 0.8f, 1.0f });
                 }
                 else if (part.def.type == ActorComponentType::Sphere)
                 {
@@ -2570,36 +2540,36 @@ void SceneRuntime::RenderDebugShapes(ID3D11DeviceContext* ctx)
                     XMMatrixDecompose(&s, &r, &t, partWorld);
                     XMStoreFloat3(&center, t);
                     XMStoreFloat3(&scale, XMVectorAbs(s));
-                    pipeline.DrawWireSphere(ctx, center,
+                    pipeline.DrawWireSphere(center,
                         part.def.radius * (std::max)({ scale.x, scale.y, scale.z }),
                         { 0.2f, 0.8f, 1.0f });
                 }
                 else if (part.def.type == ActorComponentType::Mesh && part.mesh)
-                    pipeline.DrawWireMesh(ctx, *part.mesh, partWorld, { 0.2f, 0.8f, 1.0f });
+                    pipeline.DrawWireMesh(*part.mesh, partWorld, { 0.2f, 0.8f, 1.0f });
             }
         // Static level mesh colliders stay where they were added at load (an
         // editor move of the mesh does not move them), so draw that pose.
         for (const LoadedMesh& loaded : loadedMeshes)
             if (loaded.collider && loaded.mesh)
-                pipeline.DrawWireMesh(ctx, *loaded.mesh, XMLoadFloat4x4(&loaded.colliderWorld),
+                pipeline.DrawWireMesh(*loaded.mesh, XMLoadFloat4x4(&loaded.colliderWorld),
                                       { 1.0f, 0.5f, 0.1f });
 
         XMFLOAT3 bottom = { cc.position.x, cc.position.y + cc.radius, cc.position.z };
-        pipeline.DrawWireSphere(ctx, bottom, cc.radius, { 1.0f, 0.4f, 0.8f });
+        pipeline.DrawWireSphere(bottom, cc.radius, { 1.0f, 0.4f, 0.8f });
         {
             XMFLOAT3 col = cc.isGrounded ? XMFLOAT3{ 1.0f, 0.0f, 1.0f }
                                          : XMFLOAT3{ 0.25f, 0.0f, 0.25f };
             XMFLOAT3 tip = { bottom.x + cc.contactNormal.x,
                              bottom.y + cc.contactNormal.y,
                              bottom.z + cc.contactNormal.z };
-            pipeline.DrawLine(ctx, bottom, tip, col);
+            pipeline.DrawLine(bottom, tip, col);
         }
     }
 
     if (rayHitValid)
     {
-        pipeline.DrawWireSphere(ctx, rayHit.point, 0.15f, { 1.0f, 1.0f, 1.0f });
-        pipeline.DrawLine(ctx, rayHit.point,
+        pipeline.DrawWireSphere(rayHit.point, 0.15f, { 1.0f, 1.0f, 1.0f });
+        pipeline.DrawLine(rayHit.point,
             { rayHit.point.x + rayHit.normal.x,
               rayHit.point.y + rayHit.normal.y,
               rayHit.point.z + rayHit.normal.z },
@@ -2608,8 +2578,8 @@ void SceneRuntime::RenderDebugShapes(ID3D11DeviceContext* ctx)
 }
 
 // Particles — render into HDR RT with depth read (no write).
-// Use read-only DSV so depth SRV can be bound simultaneously for soft particles.
-void SceneRuntime::RenderParticles(ID3D11DeviceContext* ctx)
+// Read-only depth, which soft particles sample in the same pass.
+void SceneRuntime::RenderParticles()
 {
     std::vector<ParticleSystem*> systems;
     for (auto& ps : particleSystems)
@@ -2625,22 +2595,27 @@ void SceneRuntime::RenderParticles(ID3D11DeviceContext* ctx)
     if (systems.empty())
         return;
 
-    ID3D11RenderTargetView* rtv = m_forwardHDR_RT.GetRTV();
-    auto* readOnlyDSV = m_forwardHDR_RT.GetReadOnlyDSV();
-    auto* dsv = readOnlyDSV ? readOnlyDSV : m_forwardHDR_RT.GetDSV();
-    ctx->OMSetRenderTargets(1, &rtv, dsv);
+    Rhi::Device& device = m_renderer->GetRhi();
+    Rhi::CommandList& commands = device.Commands();
+    m_forwardHDR_RT.To(commands, Rhi::State::RenderTarget);
+    m_forwardHDR_RT.DepthTo(commands, Rhi::State::DepthRead);
+    Rhi::RenderPassDesc pass;
+    pass.colors.Add({ m_forwardHDR_RT.GetTexture() });
+    pass.depth.view     = m_forwardHDR_RT.GetDepthTexture();
+    pass.depth.readOnly = true;
+    commands.BeginRenderPass(pass);
     XMFLOAT3 particleLightDir, particleLightColor;
     GetActiveDirectionalLight(particleLightDir, particleLightColor);
     const float particleAmbient = 0.25f * lights.iblIntensity *
         environmentLighting.GetAverageIrradianceLuminance();
     for (ParticleSystem* ps : systems)
-        ps->Render(ctx, m_cachedView, m_cachedProj,
-            m_forwardHDR_RT.GetWidth(), m_forwardHDR_RT.GetHeight(),
-            m_forwardHDR_RT.GetDepthSRV(),
+        ps->Render(device, m_cachedView, m_cachedProj,
+            m_forwardHDR_RT.GetDepthTexture(),
             camera->nearZ, camera->farZ,
             particleLightDir, particleLightColor,
             particleAmbient, m_preExposure,
             ToneMap::SelfLitScale(m_preExposure, ToneMap::k_defaultEmissiveExposureWeight));
+    commands.EndRenderPass();
 }
 
 // --- Post-process ------------------------------------------------------------
@@ -2649,31 +2624,11 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
 {
     Rhi::Device& device = m_renderer->GetRhi();
     Rhi::CommandList& commands = device.Commands();
-    m_outputWidth  = output.texture->Desc().width;
-    m_outputHeight = output.texture->Desc().height;
     volFog.referenceLuminance = (std::max)(lights.lightIntensity, 1e-3f) / XM_PI;
     volFog.preExposure = m_preExposure;
     volFog.envDecode   = 1.0f / environmentLighting.GetStorageScale();
 
-    const uint32_t w = m_outputWidth, h = m_outputHeight;
-
-    // FSR renders the scene at reduced resolution and upscales to the output.
-    const float fsrRatio = fsrEnabled && !camera->orthographic ? FsrUpscaleRatio() : 1.0f;
-    const uint32_t rw = (std::max)(1u, static_cast<uint32_t>(w / fsrRatio));
-    const uint32_t rh = (std::max)(1u, static_cast<uint32_t>(h / fsrRatio));
-
-    // Resize render targets when the output or the render resolution changes.
-    if (m_forwardHDR_RT.GetWidth() != rw || m_forwardHDR_RT.GetHeight() != rh ||
-        m_ldrRT.GetWidth() != w || m_ldrRT.GetHeight() != h)
-        ResizeRenderTargets(rw, rh, w, h);
-
     RenderTarget& hdrRT = m_forwardHDR_RT;
-
-    // The scene passes before this still draw natively.
-    const RhiSection section(device);
-    hdrRT.AfterNative(commands);
-    m_normalRT.AfterNative(commands);
-    m_velocityRT.AfterNative(commands);
 
     const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
     // Screen-space contact shadows (near-field grounding along active directional light).
@@ -2736,8 +2691,6 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
                      cascadeVP, splitFar, frameDt);
     }
 
-    UpdateFsrLifetime(rw, rh, w, h);
-
     // Upscale (FSR) or TAA before bloom so bloom receives a temporally
     // stable image at output resolution.
     const bool useFsr = fsrEnabled && !camera->orthographic && fsr.IsInitialized() &&
@@ -2793,6 +2746,8 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
             toneMap.Apply(device, outRT, output);
         }
     }
+    m_forwardHDR_RT.DepthTo(commands, Rhi::State::ShaderRead); // the editor's helpers test against it
+    commands.InvalidateState(); // ImGui and the editor's helpers draw natively next
 }
 
 const std::vector<Rhi::Device::ScopeTiming>& SceneRuntime::GetGpuTimings() const
@@ -2814,6 +2769,26 @@ float SceneRuntime::FsrUpscaleRatio() const
     case 3:  return 1.0f;  // Native AA
     default: return 1.5f;  // Quality
     }
+}
+
+// Bring the render targets and FSR to the output size and the current AA mode.
+void SceneRuntime::PrepareRenderTargets(uint32_t width, uint32_t height)
+{
+    m_outputWidth  = width;
+    m_outputHeight = height;
+    // FSR renders the scene at reduced resolution and upscales to the output.
+    const float fsrRatio = fsrEnabled && !camera->orthographic ? FsrUpscaleRatio() : 1.0f;
+    uint32_t rw = (std::max)(1u, static_cast<uint32_t>(width / fsrRatio));
+    uint32_t rh = (std::max)(1u, static_cast<uint32_t>(height / fsrRatio));
+    UpdateFsrLifetime(rw, rh, width, height);
+    if (!fsr.IsInitialized())
+    {
+        rw = width;
+        rh = height;
+    }
+    if (m_forwardHDR_RT.GetWidth() != rw || m_forwardHDR_RT.GetHeight() != rh ||
+        m_ldrRT.GetWidth() != width || m_ldrRT.GetHeight() != height)
+        ResizeRenderTargets(rw, rh, width, height);
 }
 
 // (Re)create scene render targets at render resolution (rw, rh) and
@@ -2866,7 +2841,10 @@ void SceneRuntime::UpdateFsrLifetime(uint32_t rw, uint32_t rh, uint32_t w, uint3
 
     Rhi::Device& dev = m_renderer->GetRhi();
     if (!fsr.Init(dev, rw, rh, w, h))
+    {
         fsrEnabled = false;
+        return;
+    }
     fsr.SetVelocityFactor(fsrVelocityFactor);
     m_fsrOutputRT.Shutdown();
     m_fsrOutputRT.Init(dev, w, h, Rhi::Format::RGBA16_Float,

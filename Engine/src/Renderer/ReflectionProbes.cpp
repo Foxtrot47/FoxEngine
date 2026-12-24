@@ -1,5 +1,4 @@
 #include "Engine/Renderer/ReflectionProbes.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/EnvironmentLighting.h"
 #include "Engine/Renderer/Fullscreen.h"
@@ -12,11 +11,11 @@ bool ReflectionProbes::Init(Rhi::Device& device)
     m_toEquirect  = CreateFullscreenPipeline(device, "Engine/Shaders/CubeToEquirect.hlsl", {}, Format::RGBA16_Float);
     m_linearClamp = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Clamp,
                                              Rhi::AddressMode::Clamp });
-    if (!m_toEquirect || !m_linearClamp || !m_cb.Create(device))
+    if (!m_toEquirect || !m_linearClamp)
         return false;
 
     Rhi::TextureDesc desc;
-    desc.format = Format::RGBA16_Float;
+    desc.format = k_captureFormat;
     desc.usage  = Rhi::Usage::RenderTarget | Rhi::Usage::ShaderRead;
     desc.width  = desc.height = k_faceSize;
     desc.layers = 6;
@@ -37,30 +36,15 @@ bool ReflectionProbes::Init(Rhi::Device& device)
     desc.name      = "probe irradiance";
     m_irradiance = device.CreateTexture(desc);
     m_arraysReadable = false;
-    if (!m_cube || !m_specular || !m_irradiance ||
-        !m_depth.Init(device, k_faceSize, k_faceSize, Format::R8_UNorm, /*withDepth=*/true) ||
-        !m_equirectRT.Init(device, k_width, k_height, Format::RGBA16_Float, /*withDepth=*/false, /*generateMips=*/true))
-        return false;
 
-    const auto array = [&device](const Rhi::TexturePtr& texture) {
-        Rhi::TextureView view(texture);
-        view.type       = Rhi::ViewType::Texture2DArray;
-        view.layerCount = Rhi::k_all;
-        return D3D11(device, view);
-    };
-    m_specularSRV   = array(m_specular);
-    m_irradianceSRV = array(m_irradiance);
-    for (UINT f = 0; f < 6; ++f)
-    {
-        D3D11_RENDER_TARGET_VIEW_DESC rd = {};
-        rd.Format                         = DXGI_FORMAT_R16G16B16A16_FLOAT;
-        rd.ViewDimension                  = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
-        rd.Texture2DArray.FirstArraySlice = f;
-        rd.Texture2DArray.ArraySize       = 1;
-        if (FAILED(D3D11(device)->CreateRenderTargetView(D3D11(m_cube), &rd, &m_cubeRTV[f])))
-            return false;
-    }
-    return m_specularSRV && m_irradianceSRV;
+    Rhi::TextureDesc depth;
+    depth.width  = depth.height = k_faceSize;
+    depth.format = Format::D32_Float;
+    depth.usage  = Rhi::Usage::DepthStencil;
+    depth.name   = "probe depth";
+    m_depth = device.CreateTexture(depth);
+    return m_cube && m_specular && m_irradiance && m_depth &&
+           m_equirectRT.Init(device, k_width, k_height, Format::RGBA16_Float, /*withDepth=*/false, /*generateMips=*/true);
 }
 
 void ReflectionProbes::SetProbes(const std::vector<Probe>& probes)
@@ -73,23 +57,22 @@ void ReflectionProbes::SetProbes(const std::vector<Probe>& probes)
     }
 }
 
-void ReflectionProbes::BeginFace(ID3D11DeviceContext* ctx, int face)
+Rhi::RenderPassDesc ReflectionProbes::FacePass(Rhi::CommandList& commands, uint32_t face)
 {
-    // The probe arrays may still be bound as t8/t28 from the previous frame.
-    ID3D11ShaderResourceView* nullSRV = nullptr;
-    ctx->PSSetShaderResources(8, 1, &nullSRV);
-    ctx->PSSetShaderResources(28, 1, &nullSRV);
-
-    ID3D11RenderTargetView* rtv = m_cubeRTV[face].Get();
-    ctx->OMSetRenderTargets(1, &rtv, m_depth.GetDSV());
-    const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-    ctx->ClearRenderTargetView(rtv, black);
-    ctx->ClearDepthStencilView(m_depth.GetDSV(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-    D3D11_VIEWPORT vp = {};
-    vp.Width    = static_cast<float>(k_faceSize);
-    vp.Height   = static_cast<float>(k_faceSize);
-    vp.MaxDepth = 1.0f;
-    ctx->RSSetViewports(1, &vp);
+    using Rhi::State;
+    const Rhi::Barrier barriers[] = {
+        { m_cube.get(), nullptr, State::Undefined, State::RenderTarget, 0, 1, face, 1 },
+        { m_depth.get(), nullptr, State::Undefined, State::DepthWrite },
+    };
+    commands.Barriers(barriers, 2);
+    Rhi::RenderPassDesc pass;
+    Rhi::TextureView view(m_cube);
+    view.firstLayer = face;
+    pass.colors.Add({ view, Rhi::LoadOp::Clear, { 0.0f, 0.0f, 0.0f, 1.0f } });
+    pass.depth.view  = m_depth;
+    pass.depth.load  = Rhi::LoadOp::Clear;
+    pass.depth.store = Rhi::StoreOp::Discard;
+    return pass;
 }
 
 void ReflectionProbes::ResolveProbe(Rhi::Device& device, uint32_t probe, EnvironmentLighting& environment)
@@ -103,19 +86,19 @@ void ReflectionProbes::ResolveProbe(Rhi::Device& device, uint32_t probe, Environ
         commands.Barriers(barriers, 2);
         m_arraysReadable = true;
     }
-    const Rhi::Barrier captured = { m_cube.get(), nullptr, State::Undefined, State::ShaderRead }; // drawn natively
+    const Rhi::Barrier captured = { m_cube.get(), nullptr, State::RenderTarget, State::ShaderRead };
     commands.Barriers(&captured, 1);
 
     Rhi::TextureView cube(m_cube);
     cube.type       = Rhi::ViewType::Cube;
     cube.layerCount = Rhi::k_all;
-    DrawFullscreen(commands, m_toEquirect, m_equirectRT, Rhi::Bindings().Texture(0, cube).Sampler(1, m_linearClamp));
+    DrawFullscreen(commands, m_toEquirect, m_equirectRT, Rhi::Bindings().Texture(0, cube).Sampler(0, m_linearClamp));
     m_equirectRT.GenerateMips(commands);
     environment.FilterIrradiance(device, m_equirectRT.GetTexture(), *m_irradiance, probe);
     environment.FilterSpecular(device, m_equirectRT.GetTexture(), *m_specular, probe);
 }
 
-void ReflectionProbes::Bind(ID3D11DeviceContext* ctx, bool withProbes, float radianceScale)
+void ReflectionProbes::Bind(Rhi::Device& device, Rhi::Bindings& bindings, bool withProbes, float radianceScale) const
 {
     ProbeCBData data = {};
     const uint32_t count = withProbes ? GetCount() : 0;
@@ -126,12 +109,16 @@ void ReflectionProbes::Bind(ID3D11DeviceContext* ctx, bool withProbes, float rad
         data.extents[i] = { p.extents.x, p.extents.y, p.extents.z, p.blendDistance };
     }
     data.info = { static_cast<float>(count), static_cast<float>(k_mipCount), radianceScale, 0.0f };
-    m_cb.Update(ctx, data);
-    m_cb.BindPS(ctx, 9);
-    ID3D11ShaderResourceView* specSRV = count > 0 ? m_specularSRV : nullptr;
-    ID3D11ShaderResourceView* irrSRV  = count > 0 ? m_irradianceSRV : nullptr;
-    ctx->PSSetShaderResources(8, 1, &irrSRV);
-    ctx->PSSetShaderResources(28, 1, &specSRV);
+    bindings.Constants(9, device.Constants(data));
+    if (count == 0)
+        return;
+    const auto array = [](const Rhi::TexturePtr& texture) {
+        Rhi::TextureView view(texture);
+        view.type       = Rhi::ViewType::Texture2DArray;
+        view.layerCount = Rhi::k_all;
+        return view;
+    };
+    bindings.Texture(8, array(m_irradiance)).Texture(28, array(m_specular));
 }
 
 } // namespace SE

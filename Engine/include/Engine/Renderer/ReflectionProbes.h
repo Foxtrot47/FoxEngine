@@ -1,11 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
 #include <cstdint>
 #include <vector>
-#include "Engine/Renderer/ConstantBuffer.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/RenderTarget.h"
 
 namespace SE {
@@ -42,17 +39,18 @@ public:
     uint32_t     GetCount() const { return static_cast<uint32_t>(m_probes.size()); }
     const Probe& GetProbe(uint32_t index) const { return m_probes[index]; }
 
-    // Binds cube face (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z, LocalShadowAtlas::FaceView
-    // order) with the shared depth buffer, both cleared, and a k_faceSize viewport.
-    void BeginFace(ID3D11DeviceContext* ctx, int face);
+    // Render pass of cube face (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z, LocalShadowAtlas::FaceView
+    // order) with the shared depth buffer, both cleared; k_faceSize square, k_captureFormat.
+    static constexpr Rhi::Format k_captureFormat = Rhi::Format::RGBA16_Float;
+    Rhi::RenderPassDesc FacePass(Rhi::CommandList& commands, uint32_t face);
     // Converts the captured cube to equirect and prefilters it into slice `probe`.
     // Outside render passes.
     void ResolveProbe(Rhi::Device& device, uint32_t probe, EnvironmentLighting& environment);
 
-    // ReflectionProbeCB (b9) + probe array (t28). withProbes = false binds a zero
-    // probe count, so capture passes sample only the global environment.
+    // Adds ReflectionProbeCB (b9) and the probe arrays (t8, t28) of the lit pass. withProbes =
+    // false gives a zero probe count, so capture passes sample only the global environment.
     // radianceScale multiplies the captured probes (sky brightness now / at capture).
-    void Bind(ID3D11DeviceContext* ctx, bool withProbes, float radianceScale = 1.0f);
+    void Bind(Rhi::Device& device, Rhi::Bindings& bindings, bool withProbes, float radianceScale = 1.0f) const;
 
 private:
     // Mirrors Basic.hlsl ReflectionProbeCB (b9).
@@ -67,20 +65,16 @@ private:
     std::vector<Probe> m_probes;
 
     Rhi::TexturePtr m_cube;
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> m_cubeRTV[6];
-    RenderTarget    m_depth;      // its depth is shared by the faces, cleared per face
+    Rhi::TexturePtr m_depth;      // shared by the faces, cleared per face
     RenderTarget    m_equirectRT; // k_width x k_height, full mip chain (filter source)
 
     // One layer per probe.
-    Rhi::TexturePtr           m_specular;
-    Rhi::TexturePtr           m_irradiance;
-    bool                      m_arraysReadable = false; // brought into State::ShaderRead
-    ID3D11ShaderResourceView* m_specularSRV   = nullptr; // of m_specular, which keeps it
-    ID3D11ShaderResourceView* m_irradianceSRV = nullptr;
+    Rhi::TexturePtr m_specular;
+    Rhi::TexturePtr m_irradiance;
+    bool            m_arraysReadable = false; // brought into State::ShaderRead
 
-    Rhi::PipelinePtr            m_toEquirect;
-    Rhi::SamplerPtr             m_linearClamp;
-    ConstantBuffer<ProbeCBData> m_cb;
+    Rhi::PipelinePtr m_toEquirect;
+    Rhi::SamplerPtr  m_linearClamp;
 };
 
 } // namespace SE

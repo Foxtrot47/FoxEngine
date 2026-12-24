@@ -1,10 +1,7 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
 #include <cstdint>
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/ShaderLibrary.h"
+#include "Engine/RHI/Rhi.h"
 
 namespace SE {
 
@@ -15,11 +12,9 @@ class SpotLight
 public:
     static constexpr int k_maxSpotLights = 8;
 
-    bool Init(Rhi::Device& device);
-
-    // Bind up to k_maxSpotLights active spot lights to cbuffer (b5).
-    void BindMany(ID3D11DeviceContext* ctx, const SpotLight* lights,
-                  const int* shadowTileIndices, int count);
+    // Adds SpotLightCB (b5) with up to k_maxSpotLights active spot lights.
+    static void BindMany(Rhi::Device& device, Rhi::Bindings& bindings, const SpotLight* lights,
+                         const int* shadowTileIndices, int count);
 
     // Public parameters (tweak via ImGui)
     bool  enabled     = false;
@@ -48,8 +43,6 @@ private:
         DirectX::XMFLOAT3   _pad;
     };
     static_assert(sizeof(SpotLightCBData) == 528, "SpotLightCBData must match Basic.hlsl SpotLightCB");
-
-    ConstantBuffer<SpotLightCBData> m_lightCB;
 };
 
 } // namespace SE

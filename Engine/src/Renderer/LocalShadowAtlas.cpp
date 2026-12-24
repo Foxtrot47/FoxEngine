@@ -1,6 +1,5 @@
 #include "Engine/Renderer/LocalShadowAtlas.h"
-#include "Engine/RHI/D3D11Interop.h"
-#include "Engine/Core/HResult.h"
+#include "Engine/Core/Logger.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -101,24 +100,6 @@ bool LocalShadowAtlas::Init(Rhi::Device& device, uint32_t resolution)
     if (!m_atlas || !m_cmpSampler || !m_clearTile ||
         !m_pipelines.Create(device, Format::D32_Float, raster, Rhi::Compare::GreaterEqual))
         return false;
-    m_atlasSRV = D3D11(device, Rhi::TextureView(m_atlas));
-
-    // Dynamic StructuredBuffer for up to k_maxTiles tile descriptors (t6).
-    D3D11_BUFFER_DESC bd = {};
-    bd.ByteWidth           = k_maxTiles * sizeof(TileGPU);
-    bd.Usage               = D3D11_USAGE_DYNAMIC;
-    bd.BindFlags           = D3D11_BIND_SHADER_RESOURCE;
-    bd.CPUAccessFlags      = D3D11_CPU_ACCESS_WRITE;
-    bd.MiscFlags           = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-    bd.StructureByteStride = sizeof(TileGPU);
-    SE_HR(D3D11(device)->CreateBuffer(&bd, nullptr, m_tileBuffer.GetAddressOf()));
-
-    D3D11_SHADER_RESOURCE_VIEW_DESC bufSrv = {};
-    bufSrv.Format              = DXGI_FORMAT_UNKNOWN;
-    bufSrv.ViewDimension       = D3D11_SRV_DIMENSION_BUFFER;
-    bufSrv.Buffer.FirstElement = 0;
-    bufSrv.Buffer.NumElements  = k_maxTiles;
-    SE_HR(D3D11(device)->CreateShaderResourceView(m_tileBuffer.Get(), &bufSrv, m_tileSRV.GetAddressOf()));
 
     InvalidateCache();
     SE_LOG_INFO("LocalShadowAtlas: initialised %ux%u D32_FLOAT Reversed-Z atlas", resolution, resolution);
@@ -140,6 +121,7 @@ void LocalShadowAtlas::ResetFrameState()
         m_spotTileUVRects[i] = { 0.0f, 0.0f, 0.0f, 0.0f };
         m_spotViewProjs[i]   = XMMatrixIdentity();
     }
+    m_tiles = {};
     m_lastRenderedTiles = 0;
     m_lastCachedTiles   = 0;
 }
@@ -440,17 +422,8 @@ uint32_t LocalShadowAtlas::Render(Rhi::Device& device,
         gpu.biasParams = { t.normalBiasPerDist, t.depthBias, invAtlas, static_cast<float>(t.size) };
     }
 
-    // Upload tile buffer once.
     Rhi::CommandList& commands = device.Commands();
-    {
-        auto* ctx = static_cast<ID3D11DeviceContext*>(commands.Native());
-        D3D11_MAPPED_SUBRESOURCE mapped = {};
-        if (SUCCEEDED(ctx->Map(m_tileBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-        {
-            std::memcpy(mapped.pData, m_tilesCPU, plan.size() * sizeof(TileGPU));
-            ctx->Unmap(m_tileBuffer.Get(), 0);
-        }
-    }
+    m_tiles = device.Upload(m_tilesCPU, plan.size() * sizeof(TileGPU), Rhi::Usage::ShaderRead, sizeof(TileGPU));
 
     // Determine which tiles need re-rendering vs staying cached.
     const uint64_t staticHash = casters.StaticHash();
@@ -507,18 +480,11 @@ uint32_t LocalShadowAtlas::Render(Rhi::Device& device,
     return draws;
 }
 
-void LocalShadowAtlas::BindForLitPass(ID3D11DeviceContext* ctx)
+void LocalShadowAtlas::Bind(Rhi::CommandList& commands, Rhi::Bindings& bindings)
 {
-    ID3D11ShaderResourceView* srvs[2] = { m_atlasSRV, m_tileSRV.Get() };
-    ctx->PSSetShaderResources(5, 2, srvs);
-    auto* sampler = static_cast<ID3D11SamplerState*>(m_cmpSampler->Native());
-    ctx->PSSetSamplers(2, 1, &sampler);
-}
-
-void LocalShadowAtlas::Unbind(ID3D11DeviceContext* ctx)
-{
-    ID3D11ShaderResourceView* nullSRVs[2] = { nullptr, nullptr };
-    ctx->PSSetShaderResources(5, 2, nullSRVs);
+    bindings.Texture(5, ReadAtlas(commands)).Sampler(2, m_cmpSampler);
+    if (m_tiles.buffer) // without tiles no light refers to one
+        bindings.Buffer(6, m_tiles);
 }
 
 } // namespace SE

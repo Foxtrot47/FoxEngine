@@ -1,7 +1,7 @@
 #pragma once
 #include <DirectXMath.h>
 #include <array>
-#include "Engine/RHI/D3D11Interop.h"
+#include "Engine/RHI/Rhi.h"
 
 namespace SE {
 

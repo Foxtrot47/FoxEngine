@@ -149,7 +149,7 @@ void SceneRuntime::UpdateRuntimeDecals(float dt)
         m_runtimeDecals.end());
 }
 
-void SceneRuntime::PrepareDecals(ID3D11DeviceContext* ctx, XMFLOAT3 eye)
+void SceneRuntime::PrepareDecals(XMFLOAT3 eye)
 {
     m_frameDecals.clear();
     for (const LoadedDecal& decal : decals)
@@ -168,7 +168,7 @@ void SceneRuntime::PrepareDecals(ID3D11DeviceContext* ctx, XMFLOAT3 eye)
         m_frameDecals.push_back(MakeDecalInstance(decal.desc.decal, XMLoadFloat4x4(&decal.desc.world),
                                                   decal.albedo.get(), decal.normal.get(), fade));
     }
-    decalRenderer.Prepare(ctx, m_frameDecals, eye);
+    decalRenderer.Prepare(m_renderer->GetRhi(), m_frameDecals, eye);
 }
 
 } // namespace SE

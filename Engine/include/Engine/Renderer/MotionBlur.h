@@ -24,7 +24,7 @@ public:
     static constexpr uint32_t k_tileSize = 16;
 
     bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
-    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
+    bool Resize(Rhi::Device& device, uint32_t width, uint32_t height);
 
     // Reads from sceneHDR, velocity (render-res UV delta), and the depth of `depth` (render-res),
     // writes the motion-blurred HDR image back into sceneHDR.

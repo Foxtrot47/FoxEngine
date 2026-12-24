@@ -7,7 +7,6 @@ struct ID3D11Device;
 
 namespace SE {
 class SceneRuntime;
-class ShaderLibrary;
 }
 
 namespace Editor {
@@ -25,8 +24,7 @@ class PropertyUndoTracker
 {
 public:
     void Begin(SE::SceneRuntime& scene, const Selection& sel);
-    void End(SE::SceneRuntime& scene, UndoStack& undo, SE::Rhi::Device& device,
-             SE::ShaderLibrary& shaders);
+    void End(SE::SceneRuntime& scene, UndoStack& undo, SE::Rhi::Device& device);
     // Records an edit made outside an ImGui edit widget (buttons, popups);
     // call between Begin and End.
     void MarkEdited() { m_pending = m_before != nullptr; }

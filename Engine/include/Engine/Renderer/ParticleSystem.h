@@ -1,14 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
-#include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/Texture2D.h"
 #include "Engine/Assets/AssetManager.h"
-
-using Microsoft::WRL::ComPtr;
+#include "Engine/RHI/Rhi.h"
+#include "Engine/Renderer/Texture2D.h"
 
 namespace SE {
 
@@ -73,7 +67,7 @@ struct ParticleEmitterConfig
 class ParticleSystem
 {
 public:
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders, int maxParticles = 0);
+    bool Init(Rhi::Device& device, int maxParticles = 0);
 
     void SetPosition(const DirectX::XMFLOAT3& pos) { m_worldPos = pos; }
     void SetTexture(AssetHandle<Texture2D> tex) { m_texture = tex; }
@@ -82,16 +76,17 @@ public:
     // Emit a burst of particles on next Update()
     void Burst(int count) { m_emitAccum += static_cast<float>(count); }
 
-    // GPU compute update — dispatches emit + simulate on the GPU
-    void Update(ID3D11DeviceContext* ctx, float dt);
+    // Emits and simulates on the GPU; outside render passes.
+    void Update(Rhi::Device& device, float dt);
 
     // Indirect draw of all alive particles. Lit particles are written at
     // preExposure, unlit (self-lit) ones at selfLitScale (ToneMap::SelfLitScale).
-    void Render(ID3D11DeviceContext* ctx,
+    // Inside a pass on the RGBA16F scene colour with its depth read-only, which soft
+    // particles sample.
+    void Render(Rhi::Device& device,
                 const DirectX::XMMATRIX& view,
                 const DirectX::XMMATRIX& proj,
-                uint32_t screenWidth, uint32_t screenHeight,
-                ID3D11ShaderResourceView* depthSRV = nullptr,
+                const Rhi::TextureView& depth,
                 float nearZ = 0.1f, float farZ = 500.0f,
                 DirectX::XMFLOAT3 lightDirection = { 0.0f, 1.0f, 0.0f },
                 DirectX::XMFLOAT3 lightColor = { 1.0f, 1.0f, 1.0f },
@@ -170,43 +165,24 @@ private:
     float m_emitAccum = 0.0f;
     float m_time      = 0.0f;
 
-    // Compute shaders
-    const ComputeShader* m_csEmit      = nullptr;
-    const ComputeShader* m_csUpdate    = nullptr;
-    const ComputeShader* m_csResetArgs = nullptr;
+    Rhi::PipelinePtr m_emit;
+    Rhi::PipelinePtr m_simulate;
+    Rhi::PipelinePtr m_resetArgs;
+    Rhi::PipelinePtr m_drawAdditive;
+    Rhi::PipelinePtr m_drawAlpha;
+    Rhi::SamplerPtr  m_sampler;
 
-    // GPU buffers
-    ComPtr<ID3D11Buffer> m_particleBuffer;
-    ComPtr<ID3D11Buffer> m_deadListBuffer;
-    ComPtr<ID3D11Buffer> m_countersBuffer;
-    ComPtr<ID3D11Buffer> m_instanceBuffer;
-    ComPtr<ID3D11Buffer> m_drawArgsBuffer;
+    Rhi::BufferPtr m_particles;
+    Rhi::BufferPtr m_deadList;
+    Rhi::BufferPtr m_counters;
+    Rhi::BufferPtr m_instances; // read by the vertex shader
+    Rhi::BufferPtr m_drawArgs;
+    bool           m_drawable = false; // m_instances and m_drawArgs are ready to draw from
 
-    // UAVs
-    ComPtr<ID3D11UnorderedAccessView> m_particleUAV;
-    ComPtr<ID3D11UnorderedAccessView> m_deadListUAV;
-    ComPtr<ID3D11UnorderedAccessView> m_countersUAV;
-    ComPtr<ID3D11UnorderedAccessView> m_instanceUAV;
-    ComPtr<ID3D11UnorderedAccessView> m_drawArgsUAV;
-
-    // SRV for instance buffer (VS reads)
-    ComPtr<ID3D11ShaderResourceView> m_instanceSRV;
-
-    // Render resources
-    ComPtr<ID3D11Buffer>             m_quadVB;
-    ComPtr<ID3D11Buffer>             m_quadIB;
-    ComPtr<ID3D11InputLayout>        m_inputLayout;
-    ComPtr<ID3D11BlendState>         m_blendAdditive;
-    ComPtr<ID3D11BlendState>         m_blendAlpha;
-    ComPtr<ID3D11DepthStencilState>  m_depthState;
-    ComPtr<ID3D11RasterizerState>    m_rasterState;
-    ComPtr<ID3D11SamplerState>       m_sampler;
-    const ShaderPermutation*         m_renderPerm = nullptr;
-    ConstantBuffer<CameraCB>         m_cameraCB;
-    ConstantBuffer<EmitCB>           m_emitCB;
-    ConstantBuffer<UpdateCB>         m_updateCB;
-    ComPtr<ID3D11ShaderResourceView> m_defaultSRV;
-    AssetHandle<Texture2D>           m_texture;
+    Rhi::BufferPtr         m_quadVB;
+    Rhi::BufferPtr         m_quadIB;
+    Rhi::TexturePtr        m_white;
+    AssetHandle<Texture2D> m_texture;
 };
 
 } // namespace SE

@@ -13,7 +13,7 @@ public:
     static constexpr int k_numLevels = 5;
 
     bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
-    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
+    bool Resize(Rhi::Device& device, uint32_t width, uint32_t height);
 
     // Reads from hdrRT, additively blends the bloom result back into it.
     void Apply(Rhi::Device& device, RenderTarget& hdrRT);

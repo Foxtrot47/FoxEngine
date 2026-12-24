@@ -18,24 +18,25 @@ bool Bloom::Init(Rhi::Device& device, uint32_t width, uint32_t height)
     m_composite  = CreateFullscreenPipeline(device, shader, { { "BLOOM_COMPOSITE", "1" } }, format, additive);
     m_linearSampler = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Clamp,
                                              Rhi::AddressMode::Clamp });
-    if (!m_threshold || !m_downsample || !m_upsample || !m_composite || !m_linearSampler)
+    if (!m_threshold || !m_downsample || !m_upsample || !m_composite || !m_linearSampler ||
+        !Resize(device, width, height))
         return false;
-
-    Resize(device, width, height);
     SE_LOG_INFO("Bloom initialised — %d levels, %ux%u base", k_numLevels, width / 2, height / 2);
     return true;
 }
 
-void Bloom::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
+bool Bloom::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
+    bool ok = true;
     for (int k = 0; k < k_numLevels; ++k)
     {
         const uint32_t w = (std::max)(1u, width >> (k + 1));
         const uint32_t h = (std::max)(1u, height >> (k + 1));
-        m_downChain[k].Init(device, w, h, Rhi::Format::RGBA16_Float);
+        ok = m_downChain[k].Init(device, w, h, Rhi::Format::RGBA16_Float) && ok;
         if (k < k_numLevels - 1)
-            m_upChain[k].Init(device, w, h, Rhi::Format::RGBA16_Float);
+            ok = m_upChain[k].Init(device, w, h, Rhi::Format::RGBA16_Float) && ok;
     }
+    return ok;
 }
 
 Bloom::BloomCB Bloom::Constants(const RenderTarget& source, float scatterWeight) const

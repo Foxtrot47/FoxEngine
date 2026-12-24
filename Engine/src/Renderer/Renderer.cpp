@@ -49,7 +49,7 @@ bool Renderer::BeginFrame(float r, float g, float b, float a)
     BindBackBuffer(ctx);
     const float color[4] = { r, g, b, a };
     ctx->ClearRenderTargetView(m_rtv.Get(), color);
-    ctx->OMSetDepthStencilState(nullptr, 0);
+    m_rhi->Commands().InvalidateState(); // the native binding above
     return true;
 }
 

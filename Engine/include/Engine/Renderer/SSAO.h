@@ -13,7 +13,7 @@ class SSAO
 {
 public:
     bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
-    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
+    bool Resize(Rhi::Device& device, uint32_t width, uint32_t height);
 
     // Computes AO from the depth of hdrRT and the normal target, and multiplies it into hdrRT.
     void Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal, DirectX::XMMATRIX proj);

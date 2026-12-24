@@ -1,31 +1,26 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
-#include "Engine/Renderer/VertexBuffer.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/IndexBuffer.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/RenderStateCache.h"
-#include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Renderer/Texture2D.h"
+#include "Engine/Renderer/VertexBuffer.h"
 
 namespace SE {
 
 class SkyboxRenderer
 {
 public:
-    bool Init(Rhi::Device& device, RenderStateCache& cache, ShaderLibrary& shaders);
-    void SetPanorama(ID3D11ShaderResourceView* panorama);
+    bool Init(Rhi::Device& device);
+    // Not owned; empty draws no sky.
+    void SetPanorama(const Rhi::TextureView& panorama) { m_panorama = panorama; }
 
     // Strip translation from view, draw unit cube at far plane. Optional unjittered
     // current/previous view-proj matrices (translation already stripped) drive sky
-    // motion vectors so FSR/TAA reproject the sun, moon and stars cleanly.
-    void Draw(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
+    // motion vectors so FSR/TAA reproject the sun, moon and stars cleanly; with them the
+    // pass has the scene, normal and velocity targets, without them only the scene's.
+    void Draw(Rhi::Device& device, DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
               const DirectX::XMMATRIX* currViewProjNoJitter = nullptr,
               const DirectX::XMMATRIX* prevViewProjNoJitter = nullptr);
-
-    ID3D11ShaderResourceView* GetPanoramaSRV() const { return m_panoramaSRV.Get(); }
 
     float intensity       = 1.0f; // linear radiance scale (shared with EnvironmentLighting)
     float rotationDegrees = 0.0f; // yaw about +Y (shared with EnvironmentLighting)
@@ -74,18 +69,14 @@ private:
     };
     static_assert(sizeof(SkyboxCB) == 288, "SkyboxCB must match Skybox.hlsl");
 
-    const ShaderPermutation* m_shaderPerm = nullptr; // vs/ps read at bind time (hot reload)
-    Microsoft::WRL::ComPtr<ID3D11InputLayout>       m_layout;
-    ConstantBuffer<SkyboxCB>                         m_cb;
-    VertexBuffer                                     m_cubeVB;
-    IndexBuffer                                      m_cubeIB;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_panoramaSRV;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState>       m_sampler;
-    Texture2D                m_sunTexture;
-    Texture2D                m_moonTexture;
-    Texture2D                m_starsTexture;
-    ID3D11DepthStencilState* m_depthState = nullptr; // non-owning; owned by RenderStateCache
-    ID3D11RasterizerState*   m_rsState    = nullptr; // non-owning; owned by RenderStateCache
+    Rhi::PipelinePtr m_pipelines[2]; // [1] with normal and velocity targets
+    Rhi::SamplerPtr  m_sampler;
+    VertexBuffer     m_cubeVB;
+    IndexBuffer      m_cubeIB;
+    Rhi::TextureView m_panorama;
+    Texture2D        m_sunTexture;
+    Texture2D        m_moonTexture;
+    Texture2D        m_starsTexture;
 };
 
 } // namespace SE

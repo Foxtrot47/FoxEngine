@@ -80,7 +80,7 @@ public:
         // Window close goes through the unsaved-changes prompt.
         GetWindow().SetCloseInterception(true);
 
-        if (!m_scene.Init(GetRenderer(), GetShaders(), GetAssets(), GetInput(), GetAudio(),
+        if (!m_scene.Init(GetRenderer(), GetAssets(), GetInput(), GetAudio(),
                           GetWindow().GetWidth(), GetWindow().GetHeight()))
             return false;
         // Before the first scene load, which applies them.
@@ -235,15 +235,13 @@ private:
     void UpdateSceneViewport()
     {
         const float dt = GetClock().GetDeltaTime();
-        const float aspect = static_cast<float>(m_viewportRT.GetWidth()) /
-                             static_cast<float>(m_viewportRT.GetHeight());
         if (m_playState == PlayState::Playing)
         {
             m_scene.drawDebugHelpers = false;
             m_scene.simulatePhysics = true;
             UpdatePlayViewport(dt);
             m_scene.UpdateAudio(dt);
-            m_scene.Render(aspect);
+            m_scene.Render(m_viewportRT.GetWidth(), m_viewportRT.GetHeight());
             return;
         }
         if (IsPlaySession())
@@ -252,7 +250,7 @@ private:
             m_scene.drawDebugHelpers = false;
             m_scene.simulatePhysics = false;
             m_scene.Update(0.0f, m_previewTime);
-            m_scene.Render(aspect);
+            m_scene.Render(m_viewportRT.GetWidth(), m_viewportRT.GetHeight());
             return;
         }
         const bool blocked = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
@@ -270,7 +268,7 @@ private:
         if (!m_scene.IsLoading())
             m_scriptCatalog.RefreshActorPreviews(m_scene);
         m_scene.Update(sceneDt, m_previewTime);
-        m_scene.Render(aspect);
+        m_scene.Render(m_viewportRT.GetWidth(), m_viewportRT.GetHeight());
     }
 
     // Scripts see the viewport image as their game view; Simulate drives
@@ -763,7 +761,7 @@ private:
         }
         if (m_panels.details)
             Editor::DrawDetailsPanel(m_scene, m_selection, m_undo, m_propertyUndo, GetAssets(),
-                                     GetRenderer().GetRhi(), GetShaders(),
+                                     GetRenderer().GetRhi(),
                                      m_scriptCatalog, playing);
         if (m_panels.contentBrowser)
             m_contentBrowser.Draw(m_scene, m_selection, m_undo, GetAssets(),
@@ -1625,7 +1623,7 @@ private:
                 if (!Editor::RaycastViewport(m_scene, imageMin, imageMax, ImGui::GetMousePos(), position))
                     position = SpawnPosition();
                 m_contentBrowser.PlaceAsset(data, position, m_scene, m_selection, m_undo, GetAssets(),
-                                            GetRenderer().GetRhi(), GetShaders());
+                                            GetRenderer().GetRhi());
             }
         }
         ImGui::EndDragDropTarget();

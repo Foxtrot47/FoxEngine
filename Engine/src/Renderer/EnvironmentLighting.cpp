@@ -194,7 +194,6 @@ void EnvironmentLighting::Clear()
 {
     m_irradiance.reset();
     m_specular.reset();
-    m_brdfLut.reset();
     m_readbacks = {};
     m_averageIrradiance = { 0.0f, 0.0f, 0.0f };
 }

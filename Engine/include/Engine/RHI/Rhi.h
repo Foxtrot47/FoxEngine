@@ -71,7 +71,9 @@ constexpr bool Has(Usage set, Usage bit) { return (static_cast<uint32_t>(set) & 
 // What a resource is used for between two barriers.
 enum class State : uint8_t
 {
-    Undefined, // contents may be discarded
+    // Contents may be discarded. As `before` in a barrier it still waits for every earlier use
+    // of the resource, reads included, so a target can be rewritten each frame from Undefined.
+    Undefined,
     ShaderRead, Storage, RenderTarget, DepthWrite, DepthRead,
     VertexIndex, Indirect, CopySource, CopyDest, Present,
 };

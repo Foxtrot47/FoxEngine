@@ -76,18 +76,17 @@ bool SSAO::Init(Rhi::Device& device, uint32_t width, uint32_t height)
                                              Rhi::AddressMode::Clamp });
     m_wrapSampler  = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point });
     GenerateKernel();
-    if (!m_occlusion || !m_blur || !m_apply || !m_clampSampler || !m_wrapSampler || !CreateNoiseTexture(device))
+    if (!m_occlusion || !m_blur || !m_apply || !m_clampSampler || !m_wrapSampler || !CreateNoiseTexture(device) ||
+        !Resize(device, width, height))
         return false;
-
-    Resize(device, width, height);
     SE_LOG_INFO("SSAO initialised — %ux%u, %d samples", width, height, KERNEL_SIZE);
     return true;
 }
 
-void SSAO::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
+bool SSAO::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
-    m_aoRT.Init(device, width, height, Rhi::Format::R8_UNorm);
-    m_blurRT.Init(device, width, height, Rhi::Format::R8_UNorm);
+    return m_aoRT.Init(device, width, height, Rhi::Format::R8_UNorm) &&
+           m_blurRT.Init(device, width, height, Rhi::Format::R8_UNorm);
 }
 
 void SSAO::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal, XMMATRIX proj)

@@ -1,15 +1,10 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
 #include <vector>
 #include "Engine/Assets/AssetManager.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/VertexBuffer.h"
 #include "Engine/Renderer/IndexBuffer.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/SamplerState.h"
-#include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Renderer/RenderQueue.h"
 #include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/Mesh.h"
@@ -103,13 +98,19 @@ public:
         float     emissiveExposureWeight = ToneMap::k_defaultEmissiveExposureWeight;
     };
 
-    bool Init(Rhi::Device& device, AssetManager& assets, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device, AssetManager& assets);
 
-    // Bind shaders + shared pipeline state; cache view/proj for this frame.
-    // Also binds a default ForwardShadowCB (b4) with zero point shadow casters.
-    void Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, DirectX::XMMATRIX proj);
+    // Targets of a lit pass: the scene colour (RGBA16F) and D32 depth, with `motion` also
+    // the normal (RGBA16F) and velocity (RG16F) targets.
+    static void SetTargets(Rhi::GraphicsPipelineDesc& desc, bool motion);
 
-    // Projected decals of this frame (t30-t32), bound by every Begin(); null or an
+    // Starts drawing into the current render pass; the draws below stay inside it. `lighting`
+    // holds the b, t and s slots of lights, shadows, environment and probes. clipPlaneY: draw
+    // only what is above this height and both sides of it (planar reflection view).
+    void Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
+               const Rhi::Bindings& lighting, bool motion, const float* clipPlaneY = nullptr);
+
+    // Projected decals of this frame (t30-t32), used by every Begin(); null or an
     // empty renderer disables them. Draws submitted with receiveDecals shade the
     // decals whose bounds touch theirs.
     void SetDecals(const DecalRenderer* decals) { m_decals = decals; }
@@ -119,17 +120,14 @@ public:
     void SetTemporalMatrices(DirectX::XMMATRIX prevViewProj,
                              DirectX::XMMATRIX viewProjNoJitter);
 
-    // Bind equirectangular HDR panorama for IBL (t4). Pass nullptr to unbind.
-    void BindEnvironment(ID3D11DeviceContext* ctx,
-                         ID3D11ShaderResourceView* irradianceSRV,
-                         ID3D11ShaderResourceView* specularSRV,
-                         ID3D11ShaderResourceView* brdfLutSRV);
-    void SetReflectionPass(ID3D11DeviceContext* ctx, bool enabled, float planeY = 0.0f);
-    void BindPlanarReflection(ID3D11DeviceContext* ctx,
-                              ID3D11ShaderResourceView* reflectionSRV,
-                              DirectX::XMMATRIX reflectionViewProj,
-                              float planeY, float strength);
-    void ClearPlanarReflection(ID3D11DeviceContext* ctx);
+    // The reflection a horizontal plane shows instead of the environment.
+    struct PlanarReflection
+    {
+        Rhi::TextureView  image;
+        DirectX::XMMATRIX viewProj;
+        float             planeY;
+        float             strength;
+    };
 
     // Staggered cutout coverage (b4): alpha-tested pixels blend the threshold
     // with interleaved gradient noise by up to width, animated by frameIndex.
@@ -141,12 +139,6 @@ public:
     // maps (EnvironmentLighting::GetStorageScale). Planar reflections rendered this
     // frame are already pre-exposed. Applies from the next Begin().
     void SetRadianceScales(float preExposure, float envDecode);
-
-    // Upload and bind MaterialParamsCB (b3).
-    void SetMaterialParams(ID3D11DeviceContext* ctx,
-                           DirectX::XMFLOAT3 tint, float roughnessScale, float metallic,
-                           float debugShadow = 0.0f, float emissiveIntensity = 1.0f,
-                           DirectX::XMFLOAT3 emissiveColor = { 1.f, 1.f, 1.f });
 
     // Global overrides applied on top of per-submesh material values during Flush().
     // tint replaces AlbedoTint, roughnessScale/metallic multiply texture values,
@@ -166,35 +158,26 @@ public:
                     const std::vector<SubMat>& mats, bool transparent = false,
                     const DirectX::XMMATRIX* prevModel = nullptr, bool receiveDecals = true);
     // Opaque and cutout submeshes submitted at least k_minInstanceGroup times with
-    // identical GPU bindings are drawn first as one DrawIndexedInstanced each;
+    // identical GPU bindings are drawn first as one instanced draw each;
     // the rest follow in sorted order.
-    void Flush(ID3D11DeviceContext* ctx);
+    void Flush();
 
     // --- Immediate rendering ---
-    void DrawSphere(ID3D11DeviceContext* ctx,
-                    DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 tint,
+    void DrawSphere(DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 tint,
                     const DirectX::XMMATRIX* prevModel = nullptr);
 
     // Debug wire draws — unlit flat color, LINELIST topology.
-    void DrawWireSphere(ID3D11DeviceContext* ctx,
-                        DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 color);
-    void DrawWireAABB(ID3D11DeviceContext* ctx,
-                      DirectX::XMFLOAT3 min, DirectX::XMFLOAT3 max, DirectX::XMFLOAT3 color);
-    void DrawWireDisc(ID3D11DeviceContext* ctx,
-                      DirectX::XMFLOAT3 center, float radius, DirectX::XMFLOAT3 color);
-    void DrawWireBox(ID3D11DeviceContext* ctx,
-                     DirectX::XMMATRIX world, DirectX::XMFLOAT3 color);
-    void DrawLine(ID3D11DeviceContext* ctx,
-                  DirectX::XMFLOAT3 from, DirectX::XMFLOAT3 to, DirectX::XMFLOAT3 color);
+    void DrawWireSphere(DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 color);
+    void DrawWireBox(DirectX::XMMATRIX world, DirectX::XMFLOAT3 color);
+    void DrawLine(DirectX::XMFLOAT3 from, DirectX::XMFLOAT3 to, DirectX::XMFLOAT3 color);
     // Triangle edges of the mesh's opaque submeshes (what a static mesh
     // collider is built from), drawn over the shaded surface.
-    void DrawWireMesh(ID3D11DeviceContext* ctx, const Mesh& mesh,
+    void DrawWireMesh(const Mesh& mesh,
                       DirectX::XMMATRIX world, DirectX::XMFLOAT3 color);
 
     // Draw a sphere with explicit PBR textures and a metallic override scalar.
-    // Uses the SubMat's albedo/normal/roughness textures. Set metallic per-sphere via SetMaterialParams.
-    void DrawPBRSphere(ID3D11DeviceContext* ctx,
-                       DirectX::XMFLOAT3 position, float radius,
+    // Uses the SubMat's albedo/normal/roughness textures.
+    void DrawPBRSphere(DirectX::XMFLOAT3 position, float radius,
                        const SubMat& mat, float metallic, float roughnessScale = 1.0f,
                        DirectX::XMFLOAT3 tint = { 1.f, 1.f, 1.f },
                        float emissiveIntensity = 1.0f,
@@ -202,13 +185,13 @@ public:
                        const DirectX::XMMATRIX* prevModel = nullptr);
 
     // Draw a horizontal unit plane scaled to the given half-extents, with PBR textures.
-    void DrawPBRPlane(ID3D11DeviceContext* ctx,
-                      DirectX::XMFLOAT3 center, float halfSizeX, float halfSizeZ,
+    void DrawPBRPlane(DirectX::XMFLOAT3 center, float halfSizeX, float halfSizeZ,
                       const SubMat& mat, float metallic, float roughnessScale = 1.0f,
                       DirectX::XMFLOAT3 tint = { 1.f, 1.f, 1.f },
                       float emissiveIntensity = 1.0f,
                       DirectX::XMFLOAT3 emissiveColor = { 1.f, 1.f, 1.f },
-                      const DirectX::XMMATRIX* prevModel = nullptr);
+                      const DirectX::XMMATRIX* prevModel = nullptr,
+                      const PlanarReflection* reflection = nullptr);
 
     // Draws issued since the last Begin() (one per instanced group).
     uint32_t GetLastDrawCalls() const { return m_lastDrawCalls; }
@@ -282,8 +265,8 @@ private:
         float clipEnabled;
     };
 
-    // Everything BindSubMaterial sends to the GPU for one submesh: the MaterialCB
-    // contents, the texture at each material register (null = left unbound) and the
+    // Everything a draw sends to the GPU for the material of one submesh: the MaterialCB
+    // contents, the texture at each material register (null = reads zero) and the
     // alpha mode and material kind that select blend/raster state and the shader
     // permutation. Instancing groups draws whose bindings compare equal.
     static constexpr uint32_t k_materialTextureCount = 20;
@@ -329,45 +312,53 @@ private:
         uint64_t decalMask;     // union of the members' masks
     };
 
-    const ShaderPermutation*                   m_perm = nullptr;        // Basic.hlsl
-    const ShaderPermutation*                   m_terrainPerm = nullptr; // Basic.hlsl with FOX_TERRAIN=1
-    Microsoft::WRL::ComPtr<ID3D11InputLayout>  m_layout;
-    Microsoft::WRL::ComPtr<ID3D11Buffer>       m_lineBuffer;
-
-    ConstantBuffer<TransformCBData>           m_transformCB;
-    void ApplyDrawState(ID3D11DeviceContext* ctx, DrawState state);
     // Projected decals (SetDecals) whose bounds touch worldBounds, as DecalMask bits.
     uint64_t DecalMaskFor(const AABB& worldBounds) const;
     void BuildMaterialBinding(const SubMat& mat, MaterialBinding& out) const;
-    void BindMaterial(ID3D11DeviceContext* ctx, const MaterialBinding& binding);
-    // Uploads MaterialCB and binds it at b3 for the VS (billboards) and the PS.
-    void UploadMaterialCB(ID3D11DeviceContext* ctx, const MaterialParamsCBData& data);
-    void BindSubMaterial(ID3D11DeviceContext* ctx, const SubMat& mat);
-    void UploadTransformCB(ID3D11DeviceContext* ctx, DirectX::XMMATRIX model);
-    void UploadTransformCB(ID3D11DeviceContext* ctx, DirectX::XMMATRIX model,
-                           DirectX::XMMATRIX prevModel, uint64_t decalMask = 0);
-    void UploadInstancedTransformCB(ID3D11DeviceContext* ctx, uint32_t instanceBase,
-                                    uint64_t decalMask);
+    static void AddMaterial(Rhi::Device& device, Rhi::Bindings& bindings, const MaterialBinding& binding);
+    void SetPipeline(const Rhi::PipelinePtr& pipeline);
+    void SetPipeline(DrawState state, MaterialKind kind);
+    // TransformCB (b0) of a draw; instanceBase makes it read the instance buffer (t29) from there on.
+    Rhi::BufferSlice TransformConstants(DirectX::FXMMATRIX model, DirectX::CXMMATRIX prevModel, uint64_t decalMask,
+                                        const uint32_t* instanceBase = nullptr);
     // Groups the sorted queue's repeated opaque/cutout submeshes and draws each
     // group instanced; marks their items in m_instanced.
-    void DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& boundState, MaterialKind& boundKind);
-    void ApplyMaterialState(ID3D11DeviceContext* ctx, DrawState state, MaterialKind kind,
-                            DrawState& boundState, MaterialKind& boundKind);
-    bool UploadInstances(ID3D11DeviceContext* ctx);
+    void DrawInstancedGroups();
 
-    ConstantBuffer<MaterialParamsCBData>      m_materialCB;
+    // The built-in shapes: scalars for everything a SubMat would add.
+    MaterialParamsCBData ShapeMaterial(DirectX::XMFLOAT3 tint, float roughnessScale, float metallic,
+                                       float emissiveIntensity = 1.0f,
+                                       DirectX::XMFLOAT3 emissiveColor = { 1.f, 1.f, 1.f }) const;
+    void DrawShape(const SplitMeshVB& vertices, const IndexBuffer& indices, const SubMat& mat,
+                   const MaterialParamsCBData& params, DirectX::FXMMATRIX model,
+                   const DirectX::XMMATRIX* prevModel, uint64_t decalMask,
+                   const PlanarReflection* reflection = nullptr);
+    // Flat, unlit colour with `pipeline`.
+    void SetFlat(const Rhi::PipelinePtr& pipeline, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color);
+    void DrawLines(const SplitMeshVB& vertices, const IndexBuffer& indices, uint32_t indexCount,
+                   DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color);
+
+    // Basic.hlsl by [motion targets][material kind][draw state][wireframe].
+    Rhi::PipelinePtr m_pipelines[2][2][4][2];
+    Rhi::PipelinePtr m_linePipelines[2];        // [motion targets]
+    Rhi::PipelinePtr m_wireOverlayPipelines[2]; // triangle edges over the surface they lie on
+    Rhi::SamplerPtr  m_sampler;
+    Rhi::SamplerPtr  m_decalSampler; // s3: anisotropic clamp for the decal arrays
+
+    // Set by Begin.
+    Rhi::Device*     m_device = nullptr;
+    bool             m_motion = false;
+    bool             m_twoSided = false; // reflected views turn the winding around
+    Rhi::PipelinePtr m_boundPipeline;
+
     DirectX::XMFLOAT3 m_globalTint = { 1.0f, 1.0f, 1.0f };
     float m_globalRoughnessScale = 1.0f;
     float m_globalMetallic = 1.0f;
     float m_globalDebugShadow = 0.0f;
-    ConstantBuffer<ForwardShadowCBData>       m_shadowCB;
     uint32_t                                  m_cutoutFrameIndex  = 0;
     float                                     m_cutoutDitherWidth = 0.0f;
     float                                     m_preExposure = 1.0f;
     float                                     m_envDecode = 1.0f;
-    ConstantBuffer<PlanarReflectionCBData>    m_planarCB;
-    SamplerState                              m_sampler;
-    SamplerState                              m_decalSampler; // s3: anisotropic clamp for the decal arrays
     SplitMeshVB                          m_sphereVB;
     IndexBuffer                          m_sphereIB;
     SplitMeshVB                          m_wireSphereVB;
@@ -381,14 +372,7 @@ private:
     AssetHandle<Texture2D> m_defaultBlack;
     AssetHandle<Texture2D> m_defaultNormal;
 
-    Microsoft::WRL::ComPtr<ID3D11BlendState>        m_alphaBlend;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> m_transparentDepthState;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> m_decalDepthState;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState>   m_noCullRS;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState>   m_decalRS;
-    const DecalRenderer*                            m_decals = nullptr;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState>  m_wireframeRS;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState>  m_wireOverlayRS;
+    const DecalRenderer*   m_decals = nullptr;
 
     DirectX::XMMATRIX m_view = {};
     DirectX::XMMATRIX m_proj = {};
@@ -403,15 +387,12 @@ private:
     uint32_t                 m_lastInstancedDraws = 0;
     uint32_t                 m_lastInstancedItems = 0;
 
-    // Instancing (Flush scratch, reused across frames) and the VS t29 buffer.
+    // Instancing (Flush scratch, reused across frames).
     std::vector<InstanceCandidate>  m_candidates;
     std::vector<MaterialBinding>    m_bindings;
     std::vector<InstanceGroup>      m_groups;
     std::vector<InstanceData>       m_instanceData;
     std::vector<uint8_t>            m_instanced; // per sorted queue item
-    Microsoft::WRL::ComPtr<ID3D11Buffer>             m_instanceBuffer;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_instanceSRV;
-    uint32_t                                         m_instanceCapacity = 0;
 };
 
 } // namespace SE

@@ -45,6 +45,7 @@ public:
     // where the format has such a variant (authored colour).
     Rhi::TextureView View() const;
     Rhi::TextureView SrgbView() const;
+    const Rhi::TexturePtr& GetTexture() const { return m_texture; }
 
     uint32_t GetWidth() const { return m_width; }
     uint32_t GetHeight() const { return m_height; }

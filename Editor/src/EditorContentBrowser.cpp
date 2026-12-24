@@ -446,7 +446,7 @@ void ContentBrowser::PumpMeshAdd(SE::SceneRuntime& scene, SelectionSet& sel, Und
 bool ContentBrowser::AddPresetEmitter(const std::string& path, const DirectX::XMFLOAT3& position,
                                       SE::SceneRuntime& scene, SelectionSet& sel,
                                       UndoStack& undo, SE::AssetManager& assets,
-                                      SE::Rhi::Device& device, SE::ShaderLibrary& shaders)
+                                      SE::Rhi::Device& device)
 {
     SE::SceneDescriptor::ParticleEmitterDesc preset;
     if (!SE::SceneLoader::LoadParticlePreset(path, preset))
@@ -472,7 +472,7 @@ bool ContentBrowser::AddPresetEmitter(const std::string& path, const DirectX::XM
     if (!preset.texture.empty())
         ps.SetTexture(assets.FindTexture(preset.texture));
     if (oldMax != ps.config.maxParticles)
-        ps.Init(device, shaders);
+        ps.Init(device);
 
     // Show the preset in the emitter's Details preset picker.
     const std::string generic = fs::path(path).generic_string();
@@ -493,8 +493,7 @@ bool ContentBrowser::AddPresetEmitter(const std::string& path, const DirectX::XM
 
 bool ContentBrowser::PlaceAsset(const std::string& path, const DirectX::XMFLOAT3& position,
                                 SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                                SE::AssetManager& assets, SE::Rhi::Device& device,
-                                SE::ShaderLibrary& shaders)
+                                SE::AssetManager& assets, SE::Rhi::Device& device)
 {
     const bool canModify = scene.HasScene() && !scene.IsLoading() && !m_readOnly;
     switch (ClassifyFile(path))
@@ -503,7 +502,7 @@ bool ContentBrowser::PlaceAsset(const std::string& path, const DirectX::XMFLOAT3
         return canModify && StartMeshAdd(path, assets, &position);
     case FileKind::Preset:
         return canModify && AddPresetEmitter(path, position, scene, sel, undo, assets,
-                                             device, shaders);
+                                             device);
     case FileKind::Scene:
         if (scene.IsLoading())
             return false;

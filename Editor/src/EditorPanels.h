@@ -5,7 +5,6 @@
 namespace SE {
 class SceneRuntime;
 class AssetManager;
-class ShaderLibrary;
 }
 
 namespace Editor {
@@ -19,7 +18,7 @@ void DrawSunProps(SE::SceneRuntime& scene);
 void DrawSpotLightProps(SE::SceneRuntime& scene, int index);
 void DrawPointLightProps(SE::SceneRuntime& scene, int index);
 void DrawEmitterProps(SE::SceneRuntime& scene, int index, SE::AssetManager& assets,
-                      SE::Rhi::Device& device, SE::ShaderLibrary& shaders);
+                      SE::Rhi::Device& device);
 void DrawReflectionProbeProps(SE::SceneRuntime& scene, int index);
 
 } // namespace Editor

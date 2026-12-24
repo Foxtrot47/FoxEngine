@@ -1,6 +1,5 @@
 #include "Engine/Renderer/MirrorRenderer.h"
-#include "Engine/RHI/D3D11Interop.h"
-#include "Engine/Core/HResult.h"
+#include "Engine/Renderer/ForwardPipeline.h"
 #include <algorithm>
 
 using namespace DirectX;
@@ -101,43 +100,24 @@ XMFLOAT2 MirrorUV(const MirrorFrame& frame, const MirrorView& view, const XMFLOA
              0.5f - 0.5f * XMVectorGetY(clip) / XMVectorGetW(clip) };
 }
 
-bool MirrorRenderer::Init(Rhi::Device& device, RenderStateCache& cache, ShaderLibrary& shaders)
+bool MirrorRenderer::Init(Rhi::Device& device)
 {
-    const ShaderPermutation* perm = shaders.Get("Engine/Shaders/Mirror.hlsl");
-    if (!perm)
-    {
-        SE_LOG_ERROR("MirrorRenderer: failed to compile Mirror.hlsl via ShaderLibrary");
-        return false;
-    }
-    m_shaderPerm = perm;
-    if (!m_cb.Create(device))
-        return false;
-
-    D3D11_DEPTH_STENCIL_DESC depth = {};
-    depth.DepthEnable    = TRUE;
-    depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
-    depth.DepthFunc      = D3D11_COMPARISON_LESS;
-    m_depthState = cache.GetDepthStencilState(depth);
-
-    D3D11_RASTERIZER_DESC raster = {};
-    raster.FillMode        = D3D11_FILL_SOLID;
-    raster.CullMode        = D3D11_CULL_NONE;
-    raster.DepthClipEnable = TRUE;
-    m_rsState = cache.GetRasterizerState(raster);
-
-    D3D11_SAMPLER_DESC sampler = {};
-    sampler.Filter        = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    sampler.AddressU      = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sampler.AddressV      = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sampler.AddressW      = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sampler.MaxAnisotropy = 1;
-    sampler.MaxLOD        = D3D11_FLOAT32_MAX;
-    SE_HR(D3D11(device)->CreateSamplerState(&sampler, &m_sampler));
-    return true;
+    Rhi::GraphicsPipelineDesc desc;
+    desc.vertex      = { "Engine/Shaders/Mirror.hlsl", "VS_Main", {} };
+    desc.pixel       = { "Engine/Shaders/Mirror.hlsl", "PS_Main", {} };
+    desc.topology    = Rhi::Topology::TriangleStrip;
+    desc.raster.cull = Rhi::Cull::None;
+    desc.depth       = { true, true, Rhi::Compare::Less };
+    desc.name        = "mirror";
+    ForwardPipeline::SetTargets(desc, /*motion=*/true);
+    m_pipeline = device.CreatePipeline(desc);
+    m_sampler  = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Clamp,
+                                             Rhi::AddressMode::Clamp });
+    return m_pipeline && m_sampler;
 }
 
-void MirrorRenderer::Draw(ID3D11DeviceContext* ctx, XMMATRIX viewProj, const MirrorFrame& frame,
-                          const MirrorView& view, ID3D11ShaderResourceView* image, float reflectivity,
+void MirrorRenderer::Draw(Rhi::Device& device, XMMATRIX viewProj, const MirrorFrame& frame,
+                          const MirrorView& view, const Rhi::TextureView& image, float reflectivity,
                           const std::vector<XMFLOAT2>& outline)
 {
     MirrorCB cb = {};
@@ -169,25 +149,11 @@ void MirrorRenderer::Draw(ID3D11DeviceContext* ctx, XMMATRIX viewProj, const Mir
         slot[0] = outline[i].x;
         slot[1] = outline[i].y;
     }
-    m_cb.Update(ctx, cb);
-    m_cb.BindVS(ctx, 0);
-    m_cb.BindPS(ctx, 0);
 
-    ctx->OMSetDepthStencilState(m_depthState, 0);
-    ctx->RSSetState(m_rsState);
-    ctx->VSSetShader(m_shaderPerm->vs.Get(), nullptr, 0);
-    ctx->PSSetShader(m_shaderPerm->ps.Get(), nullptr, 0);
-    ctx->IASetInputLayout(nullptr);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-    ctx->PSSetShaderResources(0, 1, &image);
-    ctx->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
-    ctx->Draw(4, 0);
-
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx->OMSetDepthStencilState(nullptr, 0);
-    ctx->RSSetState(nullptr);
-    ID3D11ShaderResourceView* nullSrv = nullptr;
-    ctx->PSSetShaderResources(0, 1, &nullSrv);
+    Rhi::CommandList& commands = device.Commands();
+    commands.SetPipeline(m_pipeline);
+    commands.SetPassBindings(Rhi::Bindings().Constants(0, device.Constants(cb)).Texture(0, image).Sampler(0, m_sampler));
+    commands.Draw(4);
 }
 
 } // namespace SE

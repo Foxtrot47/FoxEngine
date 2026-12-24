@@ -53,13 +53,12 @@
 namespace SE {
 
 class Renderer;
-class ShaderLibrary;
 class InputManager;
 
 // Owns a fully loaded level and everything needed to simulate and render it:
 // forward pipeline, lights + shadow maps, post-process chain, physics, and
 // particles. Levels load asynchronously and commit transactionally. The final
-// tonemapped image lands wherever the caller binds in PostProcess, so the same
+// tonemapped image lands in the output given to PostProcess, so the same
 // runtime drives the game back buffer or an editor viewport render target.
 //
 // Tunable state is public in the style of the individual effect classes
@@ -122,7 +121,7 @@ public:
 
     ~SceneRuntime();
 
-    bool Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager& assets,
+    bool Init(Renderer& renderer, AssetManager& assets,
               InputManager& input, AudioDevice& audio, uint32_t width, uint32_t height);
 
     // Joins the async load worker. Call before the D3D device is released.
@@ -164,7 +163,8 @@ public:
     // late update. Silent while the last Update had dt 0 (paused).
     void UpdateAudio(float frameDt);
     // Shadow passes + forward PBR pass + particles into the internal HDR RT.
-    void Render(float aspect);
+    // width, height: the output PostProcess will be given this frame.
+    void Render(uint32_t width, uint32_t height);
     // AO (SSAO or GTAO) -> fog -> FSR/TAA -> bloom -> tonemap (-> FXAA) into all of `output`
     // (display format, State::RenderTarget): the back buffer or an offscreen target.
     void PostProcess(const Rhi::TextureView& output, float frameDt);
@@ -525,7 +525,6 @@ public:
     TireMarkSystem         tireMarks;
     CascadedShadowMap      shadowMap;
     LocalShadowAtlas       localShadowAtlas;
-    SpotLight              spotLightBinder;
     ContactShadows         contactShadows;
     ToneMap                toneMap;
     Bloom                  bloom;
@@ -676,38 +675,24 @@ private:
                           DirectX::XMMATRIX proj, float nearZ, float farZ);
     void RenderLocalShadowMaps(const Frustum* cameraFrustum,
                                DirectX::XMFLOAT3 cameraPos);
-    void RenderPlanarReflection(ID3D11DeviceContext* ctx,
-                                ID3D11ShaderResourceView* irradianceSRV,
-                                ID3D11ShaderResourceView* specularSRV,
-                                ID3D11ShaderResourceView* brdfLutSRV);
-    void RenderForwardPass(ID3D11DeviceContext* ctx,
-                           ID3D11ShaderResourceView* irradianceSRV,
-                           ID3D11ShaderResourceView* specularSRV,
-                           ID3D11ShaderResourceView* brdfLutSRV);
-    // Lit scene (skybox, meshes, balls, scene objects) into the bound target.
+    Rhi::Bindings LightingBindings(DirectX::XMFLOAT3 eye, bool temporalResolve, bool withProbes);
+    void RenderPlanarReflection();
+    void RenderForwardPass();
+    // Lit scene (skybox, meshes, balls, scene objects) into the current pass.
     // mainView also sets the motion-vector matrices, records previous transforms
     // and binds the planar reflector; probe captures pass false.
-    void RenderSceneToTarget(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view,
-                             DirectX::XMMATRIX proj, DirectX::XMFLOAT3 eye,
-                             ID3D11ShaderResourceView* irradianceSRV,
-                             ID3D11ShaderResourceView* specularSRV,
-                             ID3D11ShaderResourceView* brdfLutSRV, bool mainView);
-    void CaptureReflectionProbes(ID3D11DeviceContext* ctx,
-                                 ID3D11ShaderResourceView* irradianceSRV,
-                                 ID3D11ShaderResourceView* specularSRV,
-                                 ID3D11ShaderResourceView* brdfLutSRV);
-    void SubmitMeshInstances(ID3D11DeviceContext* ctx);
+    void RenderSceneToTarget(DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
+                             const Rhi::Bindings& lighting, bool mainView);
+    void CaptureReflectionProbes();
+    void SubmitMeshInstances();
     // Renders the view of every vehicle mirror that is near, facing and in front of
     // the camera; DrawMirrors puts the images on their surfaces in the lit pass.
-    void RenderMirrorViews(ID3D11DeviceContext* ctx,
-                           ID3D11ShaderResourceView* irradianceSRV,
-                           ID3D11ShaderResourceView* specularSRV,
-                           ID3D11ShaderResourceView* brdfLutSRV);
-    void DrawMirrors(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, DirectX::XMMATRIX proj);
-    void DrawBalls(ID3D11DeviceContext* ctx);
+    void RenderMirrorViews();
+    void DrawMirrors(DirectX::XMMATRIX view, DirectX::XMMATRIX proj);
+    void DrawBalls();
     void RecordPrevTransforms();
-    void RenderDebugShapes(ID3D11DeviceContext* ctx);
-    void RenderParticles(ID3D11DeviceContext* ctx);
+    void RenderDebugShapes();
+    void RenderParticles();
     void UpdateEnvironmentLighting(bool forceRebuild, bool markProbesDirty);
     void GetActiveDirectionalLight(DirectX::XMFLOAT3& outDir, DirectX::XMFLOAT3& outColor) const;
     // Sets skybox.{sunDir,sunColor,moonDir,moonColor,showDiscs} from the current sun
@@ -717,13 +702,13 @@ private:
 
     // Post-process helpers
     float FsrUpscaleRatio() const;
+    void  PrepareRenderTargets(uint32_t width, uint32_t height);
     void  ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uint32_t h);
     void  UpdateFsrLifetime(uint32_t rw, uint32_t rh, uint32_t w, uint32_t h);
     void  DispatchFsr(float frameDt);
     void  ApplyTemporalJitter(DirectX::XMMATRIX& proj);
 
     Renderer*      m_renderer = nullptr;
-    ShaderLibrary* m_shaders  = nullptr;
     AssetManager*  m_assets   = nullptr;
     InputManager*  m_input    = nullptr;
     AudioDevice*   m_audio    = nullptr;
@@ -744,6 +729,7 @@ private:
     RenderTarget      m_planarReflectionRT;
     int               m_planarObjectIndex        = -1;
     float             m_planarReflectionY        = 0.0f;
+    bool              m_planarReflectionReady    = false; // rendered this frame
     float             m_planarReflectionStrength = 1.0f;
     float             m_planarReflectionScale    = 0.5f;
     DirectX::XMMATRIX m_planarReflectionViewProj = DirectX::XMMatrixIdentity();
@@ -776,6 +762,7 @@ private:
     float                    m_skyStorageScale   = 1.0f; // scale the panorama and IBL maps are stored at
     float                    m_preExposure       = 1.0f; // this frame's (ToneMap::BeginFrame)
     float                    m_prevPreExposure   = 1.0f;
+    float                    m_probeRadianceScale = 1.0f; // of the captured probes, this frame
     float                    m_probePreExposure  = 1.0f; // pre-exposure the probes were captured at
     float                    m_probeSunElev      = 0.0f;
     float                    m_probeSunAzim      = 0.0f;
@@ -806,13 +793,13 @@ private:
     // Ages runtime decals and drops the expired ones.
     void UpdateRuntimeDecals(float dt);
     // Level and runtime decals of this frame into decalRenderer (before any lit pass).
-    void PrepareDecals(ID3D11DeviceContext* ctx, DirectX::XMFLOAT3 eye);
+    void PrepareDecals(DirectX::XMFLOAT3 eye);
 
     // Collect all enabled spot lights (scene spot lights + active vehicle headlights) up to k_maxSpotLights.
     int GatherActiveSpotLights(SpotLight* outLights, int maxCount) const;
     // Brake state and lamp visibility of every vehicle for this frame.
     void UpdateVehicleLamps();
-    void UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt);
+    void UpdateVehicleSmoke(float dt);
     void UpdateVehicleTireMarks();
 
     // Body + wheel meshes import on MeshAddOperation workers while the vehicle

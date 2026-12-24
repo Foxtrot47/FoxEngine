@@ -197,8 +197,7 @@ std::shared_ptr<const EntityState> Capture(SE::SceneRuntime& scene, const Select
     }
 }
 
-void Apply(SE::SceneRuntime& scene, const EntityState& s, SE::Rhi::Device& device,
-           SE::ShaderLibrary& shaders)
+void Apply(SE::SceneRuntime& scene, const EntityState& s, SE::Rhi::Device& device)
 {
     const int i = s.sel.index;
     switch (s.sel.kind)
@@ -263,7 +262,7 @@ void Apply(SE::SceneRuntime& scene, const EntityState& s, SE::Rhi::Device& devic
         ps.SetTexture(s.emitterTexture);
         // Preset loads can change the pool size; mirror their re-init.
         if (oldMax != ps.config.maxParticles)
-            ps.Init(device, shaders);
+            ps.Init(device);
         if (i < (int)scene.particleEmitterDescs.size())
             scene.particleEmitterDescs[i] = s.emitterDesc;
         if (i < (int)scene.selectedParticlePreset.size())
@@ -343,7 +342,7 @@ void PropertyUndoTracker::Begin(SE::SceneRuntime& scene, const Selection& sel)
 }
 
 void PropertyUndoTracker::End(SE::SceneRuntime& scene, UndoStack& undo,
-                              SE::Rhi::Device& device, SE::ShaderLibrary& shaders)
+                              SE::Rhi::Device& device)
 {
     if (!m_before)
         return;
@@ -364,10 +363,9 @@ void PropertyUndoTracker::End(SE::SceneRuntime& scene, UndoStack& undo,
     m_before = after;
     SE::SceneRuntime* scenePtr = &scene;
     SE::Rhi::Device* devicePtr = &device;
-    SE::ShaderLibrary* shaderPtr = &shaders;
     undo.Push({ EditLabel(before->sel.kind),
-                [scenePtr, before, devicePtr, shaderPtr] { Apply(*scenePtr, *before, *devicePtr, *shaderPtr); },
-                [scenePtr, after, devicePtr, shaderPtr]  { Apply(*scenePtr, *after, *devicePtr, *shaderPtr); } });
+                [scenePtr, before, devicePtr] { Apply(*scenePtr, *before, *devicePtr); },
+                [scenePtr, after, devicePtr]  { Apply(*scenePtr, *after, *devicePtr); } });
 }
 
 } // namespace Editor

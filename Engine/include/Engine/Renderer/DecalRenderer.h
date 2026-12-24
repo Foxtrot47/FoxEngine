@@ -1,15 +1,10 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
-#include <wrl/client.h>
 #include <array>
 #include <cstdint>
 #include <vector>
 #include "Engine/Physics/AABB.h"
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/SamplerState.h"
-#include "Engine/Renderer/ShaderLibrary.h"
+#include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/Texture2D.h"
 
 namespace SE {
@@ -48,18 +43,17 @@ public:
     static constexpr uint32_t k_maxTextures = 32;   // distinct textures per array
     static constexpr uint32_t k_textureSize = 1024; // slice resolution (full mip chain)
 
-    bool Init(Rhi::Device& device, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device);
 
-    // Decals of this frame, for every view (main, planar, mirrors, probes).
-    void Prepare(ID3D11DeviceContext* ctx, const std::vector<DecalInstance>& decals,
+    // Decals of this frame, for every view (main, planar, mirrors, probes). Outside render passes.
+    void Prepare(Rhi::Device& device, const std::vector<DecalInstance>& decals,
                  DirectX::XMFLOAT3 eye);
 
     uint32_t    GetCount() const { return m_count; }
     // World AABB of each uploaded decal, in upload (shading) order.
     const AABB* GetBounds() const { return m_bounds.data(); }
-    ID3D11ShaderResourceView* GetDataSRV() const { return m_dataSRV.Get(); }
-    ID3D11ShaderResourceView* GetAlbedoSRV() const { return m_albedoSRV.Get(); }
-    ID3D11ShaderResourceView* GetNormalSRV() const { return m_normalSRV.Get(); }
+    // Adds the decal data and texture arrays (t30-t32) of the lit pass.
+    void Bind(Rhi::Bindings& bindings) const;
 
 private:
     // Basic.hlsl DecalData (t30).
@@ -82,29 +76,22 @@ private:
         float pad[2];
     };
 
-    // A source texture of an array slice. Holding the view keeps it alive, so a
-    // view pointer identifies its texture for as long as it is in a set.
-    struct SliceSource
+    // The source textures of an array, in slice order. Holding them keeps a pointer unique to
+    // its texture for as long as it is in a set.
+    struct TextureArray
     {
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
-        uint32_t width = 0;
-        uint32_t height = 0;
+        std::vector<Rhi::TexturePtr> sources;
+        Rhi::TexturePtr              array;
     };
-    // Resamples every source into one slice of a new array (srgb: albedo views).
-    bool BuildArray(ID3D11DeviceContext* ctx, const std::vector<SliceSource>& sources, bool srgb,
-                    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& outSRV);
-    bool EnsureDataBuffer(Rhi::Device& device);
+    // Resamples every source into one slice of a new array (srgb: albedo).
+    Rhi::TexturePtr BuildArray(Rhi::Device& device, const std::vector<Rhi::TexturePtr>& sources, bool srgb);
 
-    const ShaderPermutation* m_blit = nullptr; // DecalBlit.hlsl
-    SamplerState             m_linearClamp;
-    ConstantBuffer<BlitCB>   m_blitCB;
-
-    Microsoft::WRL::ComPtr<ID3D11Buffer>             m_dataBuffer;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_dataSRV;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_albedoSRV;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_normalSRV;
-    std::vector<SliceSource> m_albedoSet; // slice order of m_albedoSRV
-    std::vector<SliceSource> m_normalSet; // slice order of m_normalSRV
+    Rhi::PipelinePtr m_blitAlbedo; // DecalBlit.hlsl for each array format
+    Rhi::PipelinePtr m_blitNormal;
+    Rhi::SamplerPtr  m_linearClamp;
+    TextureArray     m_albedo;
+    TextureArray     m_normal;
+    Rhi::BufferSlice m_data; // this frame's DecalGPU array
 
     uint32_t                          m_count = 0;
     std::array<AABB, k_maxVisible>    m_bounds = {};

@@ -571,14 +571,14 @@ void SceneRuntime::PumpVehicleSpawn()
         else
             SE_LOG_ERROR("Vehicle %s has no sound: %s", pending.desc.name.c_str(), soundError.c_str());
     }
-    if (m_renderer && m_shaders && m_assets)
+    if (m_renderer && m_assets)
     {
         const AssetHandle<Texture2D> smokeTex = LoadTextureByPath(*m_assets, m_renderer->GetRhi(), k_tireSmokeTexture);
         for (int w = 0; w < VehicleDesc::WheelCount; ++w)
         {
             auto ps = std::make_unique<ParticleSystem>();
             ConfigureTireSmokeEmitter(*ps, smokeTex);
-            if (ps->Init(m_renderer->GetRhi(), *m_shaders))
+            if (ps->Init(m_renderer->GetRhi()))
                 instance->tireSmoke[w] = std::move(ps);
         }
         if (tireMarks.GetSegmentCount() == 0 && vehicles.empty())
@@ -613,7 +613,7 @@ void SceneRuntime::UpdateVehicleLamps()
     }
 }
 
-void SceneRuntime::UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt)
+void SceneRuntime::UpdateVehicleSmoke(float dt)
 {
     using namespace DirectX;
     for (const auto& instance : vehicles)
@@ -660,7 +660,7 @@ void SceneRuntime::UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt)
                 ps->config.emitRate     = 0.0f;
                 ps->config.emitPerMeter = 0.0f;
             }
-            ps->Update(ctx, dt);
+            ps->Update(m_renderer->GetRhi(), dt);
         }
     }
 }

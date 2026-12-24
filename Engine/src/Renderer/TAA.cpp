@@ -22,15 +22,14 @@ bool TAA::Init(Rhi::Device& device, uint32_t width, uint32_t height)
                                             Rhi::AddressMode::Clamp });
     m_linearSampler = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Clamp,
                                              Rhi::AddressMode::Clamp });
-    Resize(device, width, height);
-    return m_pipeline && m_pointSampler && m_linearSampler;
+    return m_pipeline && m_pointSampler && m_linearSampler && Resize(device, width, height);
 }
 
-void TAA::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
+bool TAA::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
-    m_resolveRT.Init(device, width, height, Rhi::Format::RGBA16_Float);
-    m_historyRT.Init(device, width, height, Rhi::Format::RGBA16_Float);
     m_historyValid = false;
+    return m_resolveRT.Init(device, width, height, Rhi::Format::RGBA16_Float) &&
+           m_historyRT.Init(device, width, height, Rhi::Format::RGBA16_Float);
 }
 
 DirectX::XMFLOAT2 TAA::NextJitter(uint32_t width, uint32_t height)

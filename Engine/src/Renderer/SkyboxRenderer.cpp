@@ -1,31 +1,32 @@
 #include "Engine/Renderer/SkyboxRenderer.h"
-#include "Engine/RHI/D3D11Interop.h"
-#include "Engine/Renderer/ShaderLibrary.h"
-#include "Engine/Core/HResult.h"
+#include "Engine/Core/Logger.h"
 #include "Engine/Core/ProjectRoot.h"
-#include <d3dcompiler.h>
+#include "Engine/Renderer/ForwardPipeline.h"
 #include <algorithm>
 #include <cmath>
 
 namespace SE {
 
-bool SkyboxRenderer::Init(Rhi::Device& device, RenderStateCache& cache, ShaderLibrary& shaders)
+bool SkyboxRenderer::Init(Rhi::Device& device)
 {
-    const ShaderPermutation* perm = shaders.Get("Engine/Shaders/Skybox.hlsl");
-    if (!perm)
+    Rhi::GraphicsPipelineDesc desc;
+    desc.vertex      = { "Engine/Shaders/Skybox.hlsl", "VS_Main", {} };
+    desc.pixel       = { "Engine/Shaders/Skybox.hlsl", "PS_Main", {} };
+    desc.attributes  = { { "POSITION", 0, Rhi::Format::RGB32_Float, 0, 0 } };
+    desc.streams     = { { sizeof(DirectX::XMFLOAT3) } };
+    desc.raster.cull = Rhi::Cull::None; // the camera is inside the cube
+    desc.depth       = { true, false, Rhi::Compare::LessEqual }; // at NDC z = 1, over a cleared buffer
+    desc.name        = "skybox";
+    for (int motion = 0; motion < 2; ++motion)
     {
-        SE_LOG_ERROR("SkyboxRenderer: failed to compile Skybox.hlsl via ShaderLibrary");
-        return false;
+        ForwardPipeline::SetTargets(desc, motion != 0);
+        m_pipelines[motion] = device.CreatePipeline(desc);
     }
-    m_shaderPerm = perm;
-
-    D3D11_INPUT_ELEMENT_DESC layoutDesc[] = {
-        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-    };
-    SE_HR(D3D11(device)->CreateInputLayout(layoutDesc, 1,
-        perm->vsBlob->GetBufferPointer(), perm->vsBlob->GetBufferSize(), &m_layout));
-
-    if (!m_cb.Create(device)) return false;
+    // Wrap U (longitude), clamp V (avoid seam at poles)
+    m_sampler = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Wrap,
+                                       Rhi::AddressMode::Clamp });
+    if (!m_pipelines[0] || !m_pipelines[1] || !m_sampler)
+        return false;
 
     // Unit cube vertices — position only; camera is always inside this cube
     static const DirectX::XMFLOAT3 cubeVerts[8] = {
@@ -42,30 +43,6 @@ bool SkyboxRenderer::Init(Rhi::Device& device, RenderStateCache& cache, ShaderLi
     };
     if (!m_cubeVB.Create(device, cubeVerts, sizeof(cubeVerts), sizeof(DirectX::XMFLOAT3))) return false;
     if (!m_cubeIB.Create(device, cubeInds, 36)) return false;
-
-    // Depth: LESS_EQUAL (sky at NDC z=1 passes cleared buffer), no write
-    D3D11_DEPTH_STENCIL_DESC dsDesc = {};
-    dsDesc.DepthEnable    = TRUE;
-    dsDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-    dsDesc.DepthFunc      = D3D11_COMPARISON_LESS_EQUAL;
-    m_depthState = cache.GetDepthStencilState(dsDesc);
-
-    // CULL_NONE — camera is inside the cube so standard winding is backwards
-    D3D11_RASTERIZER_DESC rsDesc = {};
-    rsDesc.FillMode        = D3D11_FILL_SOLID;
-    rsDesc.CullMode        = D3D11_CULL_NONE;
-    rsDesc.DepthClipEnable = TRUE;
-    m_rsState = cache.GetRasterizerState(rsDesc);
-
-    // Bilinear: wrap U (longitude), clamp V (avoid seam at poles)
-    D3D11_SAMPLER_DESC sd = {};
-    sd.Filter        = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    sd.AddressU      = D3D11_TEXTURE_ADDRESS_WRAP;
-    sd.AddressV      = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.AddressW      = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.MaxAnisotropy = 1;
-    sd.MaxLOD        = D3D11_FLOAT32_MAX;
-    SE_HR(D3D11(device)->CreateSamplerState(&sd, &m_sampler));
 
     // Sun/moon disc and starfield textures (engine resources, shared by every
     // project; see Engine/Textures/Sky/ATTRIBUTION.md).
@@ -88,16 +65,11 @@ bool SkyboxRenderer::Init(Rhi::Device& device, RenderStateCache& cache, ShaderLi
     return true;
 }
 
-void SkyboxRenderer::SetPanorama(ID3D11ShaderResourceView* panorama)
-{
-    m_panoramaSRV = panorama;
-}
-
-void SkyboxRenderer::Draw(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
+void SkyboxRenderer::Draw(Rhi::Device& device, DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
                           const DirectX::XMMATRIX* currViewProjNoJitter,
                           const DirectX::XMMATRIX* prevViewProjNoJitter)
 {
-    if (!m_panoramaSRV) return;
+    if (!m_panorama.texture) return;
 
     // Remove camera translation from view — sky rotates with camera but doesn't translate
     DirectX::XMMATRIX viewRot = view;
@@ -129,36 +101,17 @@ void SkyboxRenderer::Draw(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Dire
         cb.starScale    = (std::max)(0.0f, starScale);
         cb.skyTurbidity = (std::max)(0.15f, skyTurbidity);
     }
-    m_cb.Update(ctx, cb);
-    m_cb.BindVS(ctx, 0);
-    m_cb.BindPS(ctx, 0);
 
-    ctx->OMSetDepthStencilState(m_depthState, 0);
-    ctx->RSSetState(m_rsState);
-    ctx->VSSetShader(m_shaderPerm->vs.Get(), nullptr, 0);
-    ctx->PSSetShader(m_shaderPerm->ps.Get(), nullptr, 0);
-    ctx->IASetInputLayout(m_layout.Get());
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    m_cubeVB.Bind(ctx, 0);
-    m_cubeIB.Bind(ctx);
-
-    ID3D11ShaderResourceView* srv = m_panoramaSRV.Get();
-    ctx->PSSetShaderResources(0, 1, &srv);
-    ctx->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
+    Rhi::Bindings bindings;
+    bindings.Constants(0, device.Constants(cb)).Texture(0, m_panorama).Sampler(0, m_sampler);
     if (showDiscs)
-    {
-        m_sunTexture.BindPSSrgb(ctx, 1);
-        m_moonTexture.BindPSSrgb(ctx, 2);
-        m_starsTexture.BindPSSrgb(ctx, 3);
-    }
-
-    ctx->DrawIndexed(36, 0, 0);
-
-    // Restore defaults so subsequent scene draws are unaffected
-    ctx->OMSetDepthStencilState(nullptr, 0);
-    ctx->RSSetState(nullptr);
-    ID3D11ShaderResourceView* nullSrvs[4] = {};
-    ctx->PSSetShaderResources(0, showDiscs ? 4u : 1u, nullSrvs);
+        bindings.Texture(1, m_sunTexture.SrgbView()).Texture(2, m_moonTexture.SrgbView()).Texture(3, m_starsTexture.SrgbView());
+    Rhi::CommandList& commands = device.Commands();
+    commands.SetPipeline(m_pipelines[currViewProjNoJitter ? 1 : 0]);
+    commands.SetPassBindings(bindings);
+    commands.SetVertexBuffer(0, m_cubeVB.Slice());
+    commands.SetIndexBuffer(m_cubeIB.Slice(), Rhi::Format::R32_UInt);
+    commands.DrawIndexed(m_cubeIB.GetCount());
 }
 
 } // namespace SE

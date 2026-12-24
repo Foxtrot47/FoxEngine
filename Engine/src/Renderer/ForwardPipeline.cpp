@@ -1,13 +1,10 @@
 #include "Engine/Renderer/ForwardPipeline.h"
-#include "Engine/RHI/D3D11Interop.h"
-#include "Engine/Core/HResult.h"
+#include "Engine/Core/Logger.h"
 #include "Engine/Renderer/DecalRenderer.h"
-#include "Engine/Renderer/MeshVertexLayout.h"
 #include "Engine/Renderer/PrimitiveMesh.h"
-#include <windows.h>
-#include <d3dcompiler.h>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <iterator>
 
@@ -94,34 +91,108 @@ constexpr MaterialTextureSlot k_materialTextureSlots[] = {
 
 } // anonymous namespace
 
-bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets, ShaderLibrary& shaders)
+void ForwardPipeline::SetTargets(Rhi::GraphicsPipelineDesc& desc, bool motion)
 {
-    const ShaderPermutation* perm = shaders.Get("Engine/Shaders/Basic.hlsl");
-    if (!perm)
+    desc.colorFormats[0] = Rhi::Format::RGBA16_Float;
+    desc.colorFormats[1] = motion ? Rhi::Format::RGBA16_Float : Rhi::Format::Unknown;
+    desc.colorFormats[2] = motion ? Rhi::Format::RG16_Float : Rhi::Format::Unknown;
+    desc.depthFormat     = Rhi::Format::D32_Float;
+}
+
+bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
+{
+    using Rhi::Format;
+    using Rhi::Compare;
+    Rhi::GraphicsPipelineDesc base;
+    base.streams = { { sizeof(MeshVertexPos) }, { sizeof(MeshVertexAttrs) } };
+    const auto attribute = [](const char* semantic, uint32_t index, Format format, size_t offset) {
+        return Rhi::VertexAttribute{ semantic, index, format, static_cast<uint32_t>(offset), 1 };
+    };
+    base.attributes = { { "POSITION", 0, Format::RGB32_Float, 0, 0 },
+                        attribute("NORMAL", 0, Format::RGB32_Float, offsetof(MeshVertexAttrs, nx)),
+                        attribute("TEXCOORD", 0, Format::RG32_Float, offsetof(MeshVertexAttrs, u)),
+                        attribute("TANGENT", 0, Format::RGB32_Float, offsetof(MeshVertexAttrs, tx)),
+                        attribute("BINORMAL", 0, Format::RGB32_Float, offsetof(MeshVertexAttrs, bx)),
+                        attribute("TEXCOORD", 1, Format::RG32_Float, offsetof(MeshVertexAttrs, u1)),
+                        attribute("TEXCOORD", 2, Format::RG32_Float, offsetof(MeshVertexAttrs, u2)),
+                        attribute("COLOR", 0, Format::RGBA8_UNorm, offsetof(MeshVertexAttrs, color)) };
+    bool ok = true;
+    const auto create = [&](Rhi::GraphicsPipelineDesc desc, bool motion, const char* name) {
+        SetTargets(desc, motion);
+        desc.name = name;
+        Rhi::PipelinePtr pipeline = device.CreatePipeline(desc);
+        ok = ok && pipeline;
+        return pipeline;
+    };
+    for (int kind = 0; kind < 2; ++kind)
     {
-        SE_LOG_ERROR("ForwardPipeline: failed to compile Basic.hlsl via ShaderLibrary");
-        return false;
+        Rhi::GraphicsPipelineDesc desc = base;
+        desc.vertex = { "Engine/Shaders/Basic.hlsl", "VS_Main", {} };
+        if (kind == static_cast<int>(MaterialKind::Terrain))
+            desc.vertex.defines = { { "FOX_TERRAIN", "1" } };
+        desc.pixel = desc.vertex;
+        desc.pixel.entry = "PS_Main";
+        for (int state = 0; state < 4; ++state)
+        {
+            const DrawState drawState = static_cast<DrawState>(state);
+            desc.raster      = {};
+            desc.raster.cull = drawState == DrawState::Opaque ? Rhi::Cull::Back : Rhi::Cull::None;
+            desc.depth       = { true, true, Compare::Less };
+            for (Rhi::BlendState& blend : desc.blend)
+                blend = {};
+            if (drawState == DrawState::Transparent || drawState == DrawState::Decal)
+            {
+                // Blends only the scene colour: normal and velocity stay those of the opaque
+                // scene behind, and depth is not written, so GTAO, fog, TAA/FSR and motion blur
+                // see through glass.
+                desc.blend[0].enable    = true;
+                desc.blend[0].srcColor  = Rhi::BlendFactor::SrcAlpha;
+                desc.blend[0].dstColor  = Rhi::BlendFactor::InvSrcAlpha;
+                desc.blend[1].writeMask = desc.blend[2].writeMask = 0;
+                desc.depth.write        = false;
+            }
+            if (drawState == DrawState::Decal)
+            {
+                // Mesh decals lie a centimetre or so above the surface they mark: equal depth
+                // passes, and the bias pulls them in front of it where depth precision is coarser
+                // than that gap (far away, grazing angles). Kept small: the bias also lets them
+                // through geometry just above the surface (tyres). In D32_FLOAT it counts units
+                // of 2^-24 for depths in [0.5, 1).
+                desc.depth.compare               = Compare::LessEqual;
+                desc.raster.depthBias            = -4;
+                desc.raster.slopeScaledDepthBias = -1.5f;
+            }
+            for (int motion = 0; motion < 2; ++motion)
+                m_pipelines[motion][kind][state][0] = create(desc, motion != 0, "forward");
+            desc.raster           = {};
+            desc.raster.cull      = Rhi::Cull::None;
+            desc.raster.wireframe = true;
+            for (int motion = 0; motion < 2; ++motion)
+                m_pipelines[motion][kind][state][1] = create(desc, motion != 0, "forward wireframe");
+        }
     }
-    m_perm = perm;
-    const ShaderPermutation* terrainPerm = shaders.Get("Engine/Shaders/Basic.hlsl", { { "FOX_TERRAIN", "1" } });
-    if (!terrainPerm)
+
+    base.vertex      = { "Engine/Shaders/Basic.hlsl", "VS_Main", {} };
+    base.pixel       = { "Engine/Shaders/Basic.hlsl", "PS_Main", {} };
+    base.raster.cull = Rhi::Cull::None;
+    base.depth       = { true, true, Compare::Less };
+    for (int motion = 0; motion < 2; ++motion)
     {
-        SE_LOG_ERROR("ForwardPipeline: failed to compile Basic.hlsl (FOX_TERRAIN) via ShaderLibrary");
-        return false;
+        Rhi::GraphicsPipelineDesc lines = base;
+        lines.topology = Rhi::Topology::LineList;
+        m_linePipelines[motion] = create(lines, motion != 0, "debug lines");
+        // Edges pulled toward the camera so they win the depth test against the shaded
+        // surface they lie on.
+        Rhi::GraphicsPipelineDesc overlay = base;
+        overlay.raster.wireframe            = true;
+        overlay.raster.depthBias            = -8;
+        overlay.raster.slopeScaledDepthBias = -1.5f;
+        m_wireOverlayPipelines[motion] = create(overlay, motion != 0, "wire overlay");
     }
-    m_terrainPerm = terrainPerm;
 
-    SE_HR(D3D11(device)->CreateInputLayout(k_meshInputLayout, static_cast<UINT>(std::size(k_meshInputLayout)),
-        perm->vsBlob->GetBufferPointer(), perm->vsBlob->GetBufferSize(), &m_layout));
-
-    if (!m_transformCB.Create(device)) return false;
-    if (!m_materialCB.Create(device))  return false;
-    if (!m_shadowCB.Create(device))    return false;
-    if (!m_planarCB.Create(device))    return false;
-
-    if (!m_sampler.Create(device, { FilterMode::Anisotropic, AddressMode::Wrap }))
-        return false;
-    if (!m_decalSampler.Create(device, { FilterMode::Anisotropic, AddressMode::Clamp, AddressMode::Clamp }))
+    m_sampler      = device.CreateSampler({ Rhi::Filter::Anisotropic, Rhi::Filter::Linear, Rhi::AddressMode::Wrap, Rhi::AddressMode::Wrap, 8 });
+    m_decalSampler = device.CreateSampler({ Rhi::Filter::Anisotropic, Rhi::Filter::Linear, Rhi::AddressMode::Clamp, Rhi::AddressMode::Clamp, 8 });
+    if (!ok || !m_sampler || !m_decalSampler)
         return false;
 
     {
@@ -153,92 +224,19 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets, ShaderLibr
         m_planeIB.Create(device, idx.data(), static_cast<uint32_t>(idx.size()));
     }
 
-    {
-        D3D11_BUFFER_DESC bd  = {};
-        bd.Usage              = D3D11_USAGE_DYNAMIC;
-        bd.ByteWidth          = sizeof(MeshVertexPos) * 2;
-        bd.BindFlags          = D3D11_BIND_VERTEX_BUFFER;
-        bd.CPUAccessFlags     = D3D11_CPU_ACCESS_WRITE;
-        SE_HR(D3D11(device)->CreateBuffer(&bd, nullptr, &m_lineBuffer));
-    }
-
     m_defaultWhite  = assets.GetDefaultWhite();
     m_defaultBlack  = assets.GetDefaultBlack();
     m_defaultNormal = assets.GetDefaultNormal();
 
-    // Alpha blend state for transparent materials: blend only HDR color (RT0) and
-    // leave normal/roughness (RT1) and velocity (RT2) owned by the opaque scene
-    // behind the glass so GTAO, TAA/FSR and motion blur see through it.
-    {
-        D3D11_BLEND_DESC bd = {};
-        bd.IndependentBlendEnable                = TRUE;
-        bd.RenderTarget[0].BlendEnable           = TRUE;
-        bd.RenderTarget[0].SrcBlend              = D3D11_BLEND_SRC_ALPHA;
-        bd.RenderTarget[0].DestBlend             = D3D11_BLEND_INV_SRC_ALPHA;
-        bd.RenderTarget[0].BlendOp               = D3D11_BLEND_OP_ADD;
-        bd.RenderTarget[0].SrcBlendAlpha         = D3D11_BLEND_ONE;
-        bd.RenderTarget[0].DestBlendAlpha        = D3D11_BLEND_ZERO;
-        bd.RenderTarget[0].BlendOpAlpha          = D3D11_BLEND_OP_ADD;
-        bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-        bd.RenderTarget[1].RenderTargetWriteMask = 0;
-        bd.RenderTarget[2].RenderTargetWriteMask = 0;
-        SE_HR(D3D11(device)->CreateBlendState(&bd, m_alphaBlend.GetAddressOf()));
-    }
-
-    // Depth-test without depth writes for transparent materials so post-process
-    // passes (GTAO, volumetric fog, TAA/FSR, motion blur) read opaque depth behind them.
-    {
-        D3D11_DEPTH_STENCIL_DESC dsd = {};
-        dsd.DepthEnable    = TRUE;
-        dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-        dsd.DepthFunc      = D3D11_COMPARISON_LESS;
-        SE_HR(D3D11(device)->CreateDepthStencilState(&dsd, m_transparentDepthState.GetAddressOf()));
-    }
-
-    // Mesh decals lie a centimetre or so above the surface they mark: equal depth
-    // passes, and the bias below pulls them in front of it where depth precision
-    // is coarser than that gap (far away, grazing angles). Kept small: the bias
-    // also lets them through geometry just above the surface (tyres).
-    {
-        D3D11_DEPTH_STENCIL_DESC dsd = {};
-        dsd.DepthEnable    = TRUE;
-        dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-        dsd.DepthFunc      = D3D11_COMPARISON_LESS_EQUAL;
-        SE_HR(D3D11(device)->CreateDepthStencilState(&dsd, m_decalDepthState.GetAddressOf()));
-    }
-    {
-        // D32_FLOAT: DepthBias counts units of 2^-24 for depths in [0.5, 1).
-        D3D11_RASTERIZER_DESC rd = {};
-        rd.FillMode = D3D11_FILL_SOLID;
-        rd.CullMode = D3D11_CULL_NONE;
-        rd.DepthClipEnable = TRUE;
-        rd.DepthBias = -4;
-        rd.SlopeScaledDepthBias = -1.5f;
-        SE_HR(D3D11(device)->CreateRasterizerState(&rd, m_decalRS.GetAddressOf()));
-    }
-
-    // Two-sided rasterizer for cutout/transparent foliage
-    {
-        D3D11_RASTERIZER_DESC rd = {};
-        rd.FillMode = D3D11_FILL_SOLID;
-        rd.CullMode = D3D11_CULL_NONE;
-        rd.FrontCounterClockwise = FALSE;
-        rd.DepthClipEnable = TRUE;
-        SE_HR(D3D11(device)->CreateRasterizerState(&rd, m_noCullRS.GetAddressOf()));
-        rd.FillMode = D3D11_FILL_WIREFRAME;
-        SE_HR(D3D11(device)->CreateRasterizerState(&rd, m_wireframeRS.GetAddressOf()));
-        // DrawWireMesh: edges pulled toward the camera so they win the depth
-        // test against the shaded surface they lie on.
-        rd.DepthBias = -8;
-        rd.SlopeScaledDepthBias = -1.5f;
-        SE_HR(D3D11(device)->CreateRasterizerState(&rd, m_wireOverlayRS.GetAddressOf()));
-    }
-
     return true;
 }
 
-void ForwardPipeline::Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, DirectX::XMMATRIX proj)
+void ForwardPipeline::Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
+                            const Rhi::Bindings& lighting, bool motion, const float* clipPlaneY)
 {
+    m_device   = &device;
+    m_motion   = motion;
+    m_twoSided = clipPlaneY != nullptr;
     m_view = view;
     m_proj = proj;
     // Zero-velocity defaults; SetTemporalMatrices() overrides for TAA frames.
@@ -251,87 +249,41 @@ void ForwardPipeline::Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Di
     m_lastCulled = 0;
     m_lastInstancedDraws = 0;
     m_lastInstancedItems = 0;
-    ApplyDrawState(ctx, DrawState::Opaque);
 
-    m_sampler.BindPS(ctx, 0);
-    m_decalSampler.BindPS(ctx, 3);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx->IASetInputLayout(m_layout.Get());
-    ctx->VSSetShader(m_perm->vs.Get(), nullptr, 0);
-    ctx->PSSetShader(m_perm->ps.Get(), nullptr, 0);
-
-    // Bind default black to t7 (metallic = 0 → dielectric). Draw calls with a metallic map override it.
-    m_defaultBlack->BindPS(ctx, 7);
-    // Bind default black to t9 (emissive = 0). Draw calls with an emissive map override it.
-    m_defaultBlack->BindPSSrgb(ctx, 9);
-
-    // Projected decals (t30 data, t31 albedo array, t32 normal array); DecalMask is
-    // zero for every draw without them, so stale views are never read.
-    ID3D11ShaderResourceView* decalSRVs[3] = {};
-    if (m_decals && m_decals->GetCount() > 0)
-    {
-        decalSRVs[0] = m_decals->GetDataSRV();
-        decalSRVs[1] = m_decals->GetAlbedoSRV();
-        decalSRVs[2] = m_decals->GetNormalSRV();
-    }
-    ctx->PSSetShaderResources(30, 3, decalSRVs);
-
-    ForwardShadowCBData defaultShadow = {
+    ForwardShadowCBData frame = {
         static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, m_preExposure, m_envDecode,
         ToneMap::SelfLitRefExposure(), { 0.0f, 0.0f, 0.0f } };
-    m_shadowCB.Update(ctx, defaultShadow);
-    m_shadowCB.BindPS(ctx, 4);
-
     PlanarReflectionCBData planar = {};
     DirectX::XMStoreFloat4x4(&planar.reflectionViewProj, DirectX::XMMatrixIdentity());
-    m_planarCB.Update(ctx, planar);
-    m_planarCB.BindPS(ctx, 7);
+    if (clipPlaneY)
+    {
+        planar.planeY      = *clipPlaneY;
+        planar.clipEnabled = 1.0f;
+    }
+    Rhi::Bindings pass = lighting;
+    pass.Constants(4, device.Constants(frame)).Constants(7, device.Constants(planar));
+    pass.Sampler(0, m_sampler).Sampler(3, m_decalSampler);
+    if (m_decals)
+        m_decals->Bind(pass);
+    m_boundPipeline.reset();
+    SetPipeline(DrawState::Opaque, MaterialKind::Standard);
+    device.Commands().SetPassBindings(pass);
 }
 
-void ForwardPipeline::BindEnvironment(ID3D11DeviceContext* ctx,
-                                       ID3D11ShaderResourceView* irradianceSRV,
-                                       ID3D11ShaderResourceView* specularSRV,
-                                       ID3D11ShaderResourceView* brdfLutSRV)
+void ForwardPipeline::SetPipeline(const Rhi::PipelinePtr& pipeline)
 {
-    ctx->PSSetShaderResources(4, 1, &irradianceSRV);
-    ctx->PSSetShaderResources(10, 1, &specularSRV);
-    ctx->PSSetShaderResources(11, 1, &brdfLutSRV);
+    if (pipeline == m_boundPipeline)
+        return;
+    m_device->Commands().SetPipeline(pipeline);
+    m_boundPipeline = pipeline;
 }
 
-void ForwardPipeline::SetReflectionPass(ID3D11DeviceContext* ctx, bool enabled, float planeY)
+void ForwardPipeline::SetPipeline(DrawState state, MaterialKind kind)
 {
-    PlanarReflectionCBData data = {};
-    DirectX::XMStoreFloat4x4(&data.reflectionViewProj, DirectX::XMMatrixIdentity());
-    data.planeY = planeY;
-    data.clipEnabled = enabled ? 1.0f : 0.0f;
-    m_planarCB.Update(ctx, data);
-    m_planarCB.BindPS(ctx, 7);
-    ctx->RSSetState(enabled ? m_noCullRS.Get() : nullptr);
-}
-
-void ForwardPipeline::BindPlanarReflection(ID3D11DeviceContext* ctx,
-                                            ID3D11ShaderResourceView* reflectionSRV,
-                                            DirectX::XMMATRIX reflectionViewProj,
-                                            float planeY, float strength)
-{
-    PlanarReflectionCBData data = {};
-    DirectX::XMStoreFloat4x4(&data.reflectionViewProj, reflectionViewProj);
-    data.planeY = planeY;
-    data.planarStrength = strength;
-    data.planarEnabled = reflectionSRV ? 1.0f : 0.0f;
-    m_planarCB.Update(ctx, data);
-    m_planarCB.BindPS(ctx, 7);
-    ctx->PSSetShaderResources(12, 1, &reflectionSRV);
-}
-
-void ForwardPipeline::ClearPlanarReflection(ID3D11DeviceContext* ctx)
-{
-    ID3D11ShaderResourceView* nullSRV = nullptr;
-    ctx->PSSetShaderResources(12, 1, &nullSRV);
-    PlanarReflectionCBData data = {};
-    DirectX::XMStoreFloat4x4(&data.reflectionViewProj, DirectX::XMMatrixIdentity());
-    m_planarCB.Update(ctx, data);
-    m_planarCB.BindPS(ctx, 7);
+    if (m_twoSided && state == DrawState::Opaque)
+        state = DrawState::Cutout; // the same but two-sided
+    SetPipeline(m_pipelines[m_motion ? 1 : 0][static_cast<int>(kind)][static_cast<int>(state)]
+                           [viewShading == ViewShading::Wireframe ? 1 : 0]);
 }
 
 void ForwardPipeline::SetCutoutDither(uint32_t frameIndex, float width)
@@ -353,13 +305,8 @@ void ForwardPipeline::SetTemporalMatrices(DirectX::XMMATRIX prevViewProj,
     m_viewProjNoJitter = viewProjNoJitter;
 }
 
-void ForwardPipeline::UploadTransformCB(ID3D11DeviceContext* ctx, DirectX::XMMATRIX model)
-{
-    UploadTransformCB(ctx, model, model);
-}
-
-void ForwardPipeline::UploadTransformCB(ID3D11DeviceContext* ctx, DirectX::XMMATRIX model,
-                                        DirectX::XMMATRIX prevModel, uint64_t decalMask)
+Rhi::BufferSlice ForwardPipeline::TransformConstants(DirectX::FXMMATRIX model, DirectX::CXMMATRIX prevModel,
+                                                     uint64_t decalMask, const uint32_t* instanceBase)
 {
     using namespace DirectX;
     TransformCBData cb = {};
@@ -369,27 +316,14 @@ void ForwardPipeline::UploadTransformCB(ID3D11DeviceContext* ctx, DirectX::XMMAT
     XMStoreFloat4x4(&cb.prevModel,        prevModel);
     XMStoreFloat4x4(&cb.viewProjNoJitter, m_viewProjNoJitter);
     XMStoreFloat4x4(&cb.prevViewProj,     m_prevViewProj);
+    if (instanceBase)
+    {
+        cb.instanceBase = *instanceBase;
+        cb.useInstances = 1;
+    }
     cb.decalMask[0] = static_cast<uint32_t>(decalMask);
     cb.decalMask[1] = static_cast<uint32_t>(decalMask >> 32);
-    m_transformCB.Update(ctx, cb);
-    m_transformCB.BindVS(ctx, 0); m_transformCB.BindPS(ctx, 0);
-}
-
-void ForwardPipeline::UploadInstancedTransformCB(ID3D11DeviceContext* ctx, uint32_t instanceBase,
-                                                 uint64_t decalMask)
-{
-    using namespace DirectX;
-    TransformCBData cb = {};
-    XMStoreFloat4x4(&cb.view,             m_view);
-    XMStoreFloat4x4(&cb.projection,       m_proj);
-    XMStoreFloat4x4(&cb.viewProjNoJitter, m_viewProjNoJitter);
-    XMStoreFloat4x4(&cb.prevViewProj,     m_prevViewProj);
-    cb.instanceBase = instanceBase;
-    cb.useInstances = 1;
-    cb.decalMask[0] = static_cast<uint32_t>(decalMask);
-    cb.decalMask[1] = static_cast<uint32_t>(decalMask >> 32);
-    m_transformCB.Update(ctx, cb);
-    m_transformCB.BindVS(ctx, 0); m_transformCB.BindPS(ctx, 0);
+    return m_device->Constants(cb);
 }
 
 uint64_t ForwardPipeline::DecalMaskFor(const AABB& worldBounds) const
@@ -460,36 +394,6 @@ void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
                                                            : Frustum::TransformAABB(mesh.GetBounds(), model));
         m_queue.Push(item);
     }
-}
-
-void ForwardPipeline::ApplyDrawState(ID3D11DeviceContext* ctx, DrawState state)
-{
-    const float blendFactor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    switch (state)
-    {
-    case DrawState::Opaque:
-        ctx->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFF);
-        ctx->OMSetDepthStencilState(nullptr, 0);
-        ctx->RSSetState(nullptr);
-        break;
-    case DrawState::Cutout:
-        ctx->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFF);
-        ctx->OMSetDepthStencilState(nullptr, 0);
-        ctx->RSSetState(m_noCullRS.Get());
-        break;
-    case DrawState::Transparent:
-        ctx->OMSetBlendState(m_alphaBlend.Get(), blendFactor, 0xFFFFFFFF);
-        ctx->OMSetDepthStencilState(m_transparentDepthState.Get(), 0);
-        ctx->RSSetState(m_noCullRS.Get());
-        break;
-    case DrawState::Decal:
-        // Colour only, like glass: normal and velocity stay the surface's below.
-        ctx->OMSetBlendState(m_alphaBlend.Get(), blendFactor, 0xFFFFFFFF);
-        ctx->OMSetDepthStencilState(m_decalDepthState.Get(), 0);
-        ctx->RSSetState(m_decalRS.Get());
-        break;
-    }
-    if (viewShading == ViewShading::Wireframe) ctx->RSSetState(m_wireframeRS.Get());
 }
 
 bool ForwardPipeline::MaterialBinding::operator==(const MaterialBinding& other) const
@@ -563,11 +467,12 @@ void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& o
                        static_cast<float>(mat.clearcoatRoughnessSlot.uvSet), 0.0f, 0.0f };
     mc.extraParams = { mat.billboard ? 1.0f : 0.0f, mat.emissiveExposureWeight, 0.0f, 0.0f };
 
-    // In k_materialTextureSlots order; null leaves the register unbound.
+    // In k_materialTextureSlots order; null leaves the register reading zero. Terrain does not
+    // read the first three.
     const Texture2D** t = out.textures;
-    t[0] = mat.albedo.get();
-    t[1] = mat.roughness.get();
-    t[2] = mat.normal.get();
+    t[0] = (mat.albedo || isTerrain ? mat.albedo : m_defaultWhite).get();
+    t[1] = (mat.roughness || isTerrain ? mat.roughness : m_defaultWhite).get();
+    t[2] = (mat.normal || isTerrain ? mat.normal : m_defaultNormal).get();
     t[3] = (mat.metallic ? mat.metallic : m_defaultBlack).get();
     t[4] = (mat.emissive ? mat.emissive : m_defaultBlack).get();
     t[5] = (mat.occlusion ? mat.occlusion : m_defaultWhite).get();
@@ -589,98 +494,18 @@ void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& o
     out.decal = mat.decal;
 }
 
-void ForwardPipeline::UploadMaterialCB(ID3D11DeviceContext* ctx, const MaterialParamsCBData& data)
-{
-    m_materialCB.Update(ctx, data);
-    m_materialCB.BindVS(ctx, 3);
-    m_materialCB.BindPS(ctx, 3);
-}
-
-void ForwardPipeline::BindMaterial(ID3D11DeviceContext* ctx, const MaterialBinding& binding)
+void ForwardPipeline::AddMaterial(Rhi::Device& device, Rhi::Bindings& bindings, const MaterialBinding& binding)
 {
     static_assert(std::size(k_materialTextureSlots) == k_materialTextureCount,
                   "k_materialTextureSlots must list every MaterialBinding texture");
-    UploadMaterialCB(ctx, binding.cb);
+    bindings.Constants(3, device.Constants(binding.cb));
     for (uint32_t i = 0; i < k_materialTextureCount; ++i)
-    {
-        const Texture2D* texture = binding.textures[i];
-        if (!texture)
-            continue;
-        if (k_materialTextureSlots[i].srgb)
-            texture->BindPSSrgb(ctx, k_materialTextureSlots[i].reg);
-        else
-            texture->BindPS(ctx, k_materialTextureSlots[i].reg);
-    }
+        if (const Texture2D* texture = binding.textures[i])
+            bindings.Texture(k_materialTextureSlots[i].reg,
+                             k_materialTextureSlots[i].srgb ? texture->SrgbView() : texture->View());
 }
 
-void ForwardPipeline::BindSubMaterial(ID3D11DeviceContext* ctx, const SubMat& mat)
-{
-    MaterialBinding binding;
-    BuildMaterialBinding(mat, binding);
-    BindMaterial(ctx, binding);
-}
-
-void ForwardPipeline::ApplyMaterialState(ID3D11DeviceContext* ctx, DrawState state, MaterialKind kind,
-                                         DrawState& boundState, MaterialKind& boundKind)
-{
-    if (state != boundState)
-    {
-        ApplyDrawState(ctx, state);
-        boundState = state;
-    }
-    if (kind != boundKind)
-    {
-        const bool terrain = kind == MaterialKind::Terrain;
-        ctx->VSSetShader(terrain ? m_terrainPerm->vs.Get() : m_perm->vs.Get(), nullptr, 0);
-        ctx->PSSetShader(terrain ? m_terrainPerm->ps.Get() : m_perm->ps.Get(), nullptr, 0);
-        boundKind = kind;
-    }
-}
-
-// Writes m_instanceData to the t29 structured buffer (grown by doubling) and binds it.
-bool ForwardPipeline::UploadInstances(ID3D11DeviceContext* ctx)
-{
-    const uint32_t needed = static_cast<uint32_t>(m_instanceData.size());
-    if (needed > m_instanceCapacity)
-    {
-        uint32_t capacity = (std::max)(m_instanceCapacity, 64u);
-        while (capacity < needed)
-            capacity *= 2;
-        Microsoft::WRL::ComPtr<ID3D11Device> device;
-        ctx->GetDevice(device.GetAddressOf());
-        D3D11_BUFFER_DESC bd = {};
-        bd.ByteWidth           = capacity * static_cast<uint32_t>(sizeof(InstanceData));
-        bd.Usage               = D3D11_USAGE_DYNAMIC;
-        bd.BindFlags           = D3D11_BIND_SHADER_RESOURCE;
-        bd.CPUAccessFlags      = D3D11_CPU_ACCESS_WRITE;
-        bd.MiscFlags           = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        bd.StructureByteStride = sizeof(InstanceData);
-        m_instanceSRV.Reset();
-        m_instanceBuffer.Reset();
-        m_instanceCapacity = 0;
-        if (FAILED(device->CreateBuffer(&bd, nullptr, m_instanceBuffer.GetAddressOf())))
-        {
-            SE_LOG_ERROR("ForwardPipeline: instance buffer (%u instances) creation failed", capacity);
-            return false;
-        }
-        D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
-        sd.Format              = DXGI_FORMAT_UNKNOWN;
-        sd.ViewDimension       = D3D11_SRV_DIMENSION_BUFFER;
-        sd.Buffer.NumElements  = capacity;
-        SE_HR(device->CreateShaderResourceView(m_instanceBuffer.Get(), &sd, m_instanceSRV.GetAddressOf()));
-        m_instanceCapacity = capacity;
-    }
-    D3D11_MAPPED_SUBRESOURCE mapped = {};
-    if (FAILED(ctx->Map(m_instanceBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-        return false;
-    std::memcpy(mapped.pData, m_instanceData.data(), m_instanceData.size() * sizeof(InstanceData));
-    ctx->Unmap(m_instanceBuffer.Get(), 0);
-    ctx->VSSetShaderResources(29, 1, m_instanceSRV.GetAddressOf());
-    return true;
-}
-
-void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& boundState,
-                                          MaterialKind& boundKind)
+void ForwardPipeline::DrawInstancedGroups()
 {
     using namespace DirectX;
     const std::vector<RenderItem>& items = m_queue.Items();
@@ -783,11 +608,8 @@ void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& b
     }
     if (m_groups.empty())
         return;
-    if (!UploadInstances(ctx))
-    {
-        std::fill(m_instanced.begin(), m_instanced.end(), uint8_t(0)); // draw them individually
-        return;
-    }
+    const Rhi::BufferSlice instances = m_device->Upload(m_instanceData.data(), m_instanceData.size() * sizeof(InstanceData),
+                                                        Rhi::Usage::ShaderRead, sizeof(InstanceData));
 
     // Front-to-back by each group's nearest member, like the sorted opaque path.
     std::sort(m_groups.begin(), m_groups.end(),
@@ -795,69 +617,45 @@ void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& b
     for (const InstanceGroup& group : m_groups)
     {
         const MaterialBinding& binding = m_bindings[group.binding];
-        ApplyMaterialState(ctx, StateOf(binding.alphaMode, binding.decal), binding.kind,
-                           boundState, boundKind);
-        BindMaterial(ctx, binding);
-        UploadInstancedTransformCB(ctx, group.firstInstance, group.decalMask);
         const RenderItem& item = items[group.item];
-        m_queuedDraws[item.meshIndex].mesh->DrawSubMeshInstanced(ctx, item.subMeshIndex, group.count);
+        SetPipeline(StateOf(binding.alphaMode, binding.decal), binding.kind);
+        Rhi::Bindings bindings;
+        bindings.Constants(0, TransformConstants(XMMatrixIdentity(), XMMatrixIdentity(), group.decalMask, &group.firstInstance))
+            .Buffer(29, instances);
+        AddMaterial(*m_device, bindings, binding);
+        m_device->Commands().SetBindings(bindings);
+        m_queuedDraws[item.meshIndex].mesh->DrawSubMesh(m_device->Commands(), item.subMeshIndex, group.count, 0,
+                                                        /*positionOnly=*/false);
         ++m_lastDrawCalls;
         ++m_lastInstancedDraws;
         m_lastInstancedItems += group.count;
     }
 }
 
-void ForwardPipeline::Flush(ID3D11DeviceContext* ctx)
+void ForwardPipeline::Flush()
 {
     m_queue.Sort();
+    DrawInstancedGroups();
 
-    DrawState boundState = DrawState::Opaque;
-    MaterialKind boundKind = MaterialKind::Standard; // Begin() binds the standard permutation
-
-    DrawInstancedGroups(ctx, boundState, boundKind);
-
+    MaterialBinding binding;
     const std::vector<RenderItem>& items = m_queue.Items();
     for (size_t i = 0; i < items.size(); ++i)
     {
-        if (i < m_instanced.size() && m_instanced[i])
+        if (m_instanced[i])
             continue;
         const RenderItem& item = items[i];
         const QueuedDraw& draw = m_queuedDraws[item.meshIndex];
         const SubMat& mat = (*draw.mats)[item.subMeshIndex];
 
-        UploadTransformCB(ctx, item.model, item.prevModel, item.decalMask);
-        ApplyMaterialState(ctx, item.decal ? DrawState::Decal : static_cast<DrawState>(mat.alphaMode),
-                           mat.kind, boundState, boundKind);
-        BindSubMaterial(ctx, mat);
-        draw.mesh->DrawSubMesh(ctx, item.subMeshIndex);
+        SetPipeline(StateOf(mat.alphaMode, item.decal), mat.kind);
+        BuildMaterialBinding(mat, binding);
+        Rhi::Bindings bindings;
+        bindings.Constants(0, TransformConstants(item.model, item.prevModel, item.decalMask));
+        AddMaterial(*m_device, bindings, binding);
+        m_device->Commands().SetBindings(bindings);
+        draw.mesh->DrawSubMesh(m_device->Commands(), item.subMeshIndex, 1, 0, /*positionOnly=*/false);
         ++m_lastDrawCalls;
     }
-
-    if (boundState != DrawState::Opaque)
-        ApplyDrawState(ctx, DrawState::Opaque);
-    if (boundKind != MaterialKind::Standard)
-    {
-        ctx->VSSetShader(m_perm->vs.Get(), nullptr, 0);
-        ctx->PSSetShader(m_perm->ps.Get(), nullptr, 0);
-    }
-}
-
-void ForwardPipeline::SetMaterialParams(ID3D11DeviceContext* ctx,
-                                         DirectX::XMFLOAT3 tint, float roughnessScale, float metallic,
-                                         float debugShadow, float emissiveIntensity,
-                                         DirectX::XMFLOAT3 emissiveColor)
-{
-    MaterialParamsCBData mc = {};
-    mc.albedoTint     = tint;
-    mc.roughnessScale = roughnessScale;
-    mc.metallic       = metallic;
-    mc.debugShadow    = debugShadow;
-    mc.unlit = viewShading == ViewShading::Lit ? 0.0f : static_cast<float>(viewShading) + 1.0f;
-    mc.emissiveIntensity = emissiveIntensity;
-    mc.emissiveColor  = emissiveColor;
-    mc.receiveShadows = 1.0f; // slot transforms, occlusion, detail, vertex tint, terrain, clearcoat and billboard keep their neutral defaults
-    mc.extraParams = { 0.0f, ToneMap::k_defaultEmissiveExposureWeight, 0.0f, 0.0f };
-    UploadMaterialCB(ctx, mc);
 }
 
 void ForwardPipeline::SetGlobalMaterialParams(DirectX::XMFLOAT3 tint, float roughnessScale,
@@ -869,239 +667,145 @@ void ForwardPipeline::SetGlobalMaterialParams(DirectX::XMFLOAT3 tint, float roug
     m_globalDebugShadow = debugShadow;
 }
 
-void ForwardPipeline::DrawSphere(ID3D11DeviceContext* ctx,
-                                  DirectX::XMFLOAT3 position, float radius,
-                                  DirectX::XMFLOAT3 tint,
-                                  const DirectX::XMMATRIX* prevModel)
+ForwardPipeline::MaterialParamsCBData ForwardPipeline::ShapeMaterial(
+    DirectX::XMFLOAT3 tint, float roughnessScale, float metallic, float emissiveIntensity,
+    DirectX::XMFLOAT3 emissiveColor) const
 {
-    using namespace DirectX;
-
-    SetMaterialParams(ctx, tint, 0.7f, 0.0f);
-
-    m_defaultWhite->BindPSSrgb(ctx, 0);
-    m_defaultWhite->BindPS(ctx, 1);
-    m_defaultNormal->BindPS(ctx, 2);
-    m_defaultBlack->BindPS(ctx, 7);
-    m_defaultBlack->BindPSSrgb(ctx, 9);
-
-    const XMMATRIX model =
-        XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z);
-    UploadTransformCB(ctx, model, prevModel ? *prevModel : model);
-
-    m_sphereVB.Bind(ctx);
-    m_sphereIB.Bind(ctx);
-    ctx->DrawIndexed(m_sphereIB.GetCount(), 0, 0);
+    // Slot transforms, occlusion, detail, vertex tint, terrain, clearcoat and billboard keep
+    // their neutral defaults.
+    MaterialParamsCBData mc = {};
+    mc.albedoTint     = tint;
+    mc.roughnessScale = roughnessScale;
+    mc.metallic       = metallic;
+    mc.unlit = viewShading == ViewShading::Lit ? 0.0f : static_cast<float>(viewShading) + 1.0f;
+    mc.emissiveIntensity = emissiveIntensity;
+    mc.emissiveColor  = emissiveColor;
+    mc.receiveShadows = 1.0f;
+    mc.extraParams = { 0.0f, ToneMap::k_defaultEmissiveExposureWeight, 0.0f, 0.0f };
+    return mc;
 }
 
-void ForwardPipeline::DrawWireSphere(ID3D11DeviceContext* ctx,
-                                      DirectX::XMFLOAT3 position, float radius,
-                                      DirectX::XMFLOAT3 color)
+void ForwardPipeline::DrawShape(const SplitMeshVB& vertices, const IndexBuffer& indices, const SubMat& mat,
+                                const MaterialParamsCBData& params, DirectX::FXMMATRIX model,
+                                const DirectX::XMMATRIX* prevModel, uint64_t decalMask,
+                                const PlanarReflection* reflection)
 {
-    using namespace DirectX;
-
-    MaterialParamsCBData mc = {};
-    mc.albedoTint = color; mc.roughnessScale = 1.0f; mc.unlit = 1.0f;
-    UploadMaterialCB(ctx, mc);
-
-    m_defaultWhite->BindPSSrgb(ctx, 0);
-    m_defaultWhite->BindPS(ctx, 1);
-    m_defaultNormal->BindPS(ctx, 2);
-    m_defaultBlack->BindPS(ctx, 7);
-    m_defaultBlack->BindPSSrgb(ctx, 9);
-
-    UploadTransformCB(ctx, XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z));
-
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
-    m_wireSphereVB.Bind(ctx);
-    m_wireSphereIB.Bind(ctx);
-    ctx->DrawIndexed(m_wireSphereIB.GetCount(), 0, 0);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-}
-
-void ForwardPipeline::DrawWireAABB(ID3D11DeviceContext* ctx,
-                                    DirectX::XMFLOAT3 mn, DirectX::XMFLOAT3 mx,
-                                    DirectX::XMFLOAT3 color)
-{
-    using namespace DirectX;
-
-    MaterialParamsCBData mc = {};
-    mc.albedoTint = color; mc.roughnessScale = 1.0f; mc.unlit = 1.0f;
-    UploadMaterialCB(ctx, mc);
-
-    m_defaultWhite->BindPSSrgb(ctx, 0);
-    m_defaultWhite->BindPS(ctx, 1);
-    m_defaultNormal->BindPS(ctx, 2);
-
-    // Unit cube spans -1..1; scale by half-extents then translate to center.
-    float hx = (mx.x - mn.x) * 0.5f, cx = (mn.x + mx.x) * 0.5f;
-    float hy = (mx.y - mn.y) * 0.5f, cy = (mn.y + mx.y) * 0.5f;
-    float hz = (mx.z - mn.z) * 0.5f, cz = (mn.z + mx.z) * 0.5f;
-
-    UploadTransformCB(ctx, XMMatrixScaling(hx, hy, hz) * XMMatrixTranslation(cx, cy, cz));
-
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
-    m_wireAABBVB.Bind(ctx);
-    m_wireAABBIB.Bind(ctx);
-    ctx->DrawIndexed(m_wireAABBIB.GetCount(), 0, 0);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-}
-
-void ForwardPipeline::DrawWireBox(ID3D11DeviceContext* ctx,
-                                   DirectX::XMMATRIX world, DirectX::XMFLOAT3 color)
-{
-    using namespace DirectX;
-
-    MaterialParamsCBData mc = {};
-    mc.albedoTint = color; mc.roughnessScale = 1.0f; mc.unlit = 1.0f;
-    UploadMaterialCB(ctx, mc);
-
-    m_defaultWhite->BindPSSrgb(ctx, 0);
-    m_defaultWhite->BindPS(ctx, 1);
-    m_defaultNormal->BindPS(ctx, 2);
-
-    UploadTransformCB(ctx, world);
-
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
-    m_wireAABBVB.Bind(ctx);
-    m_wireAABBIB.Bind(ctx);
-    ctx->DrawIndexed(m_wireAABBIB.GetCount(), 0, 0);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-}
-
-void ForwardPipeline::DrawWireMesh(ID3D11DeviceContext* ctx, const Mesh& mesh,
-                                   DirectX::XMMATRIX world, DirectX::XMFLOAT3 color)
-{
-    MaterialParamsCBData mc = {};
-    mc.albedoTint = color; mc.roughnessScale = 1.0f; mc.unlit = 1.0f;
-    UploadMaterialCB(ctx, mc);
-
-    m_defaultWhite->BindPSSrgb(ctx, 0);
-    m_defaultWhite->BindPS(ctx, 1);
-    m_defaultNormal->BindPS(ctx, 2);
-
-    UploadTransformCB(ctx, world);
-
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState> previous;
-    ctx->RSGetState(previous.GetAddressOf());
-    ctx->RSSetState(m_wireOverlayRS.Get());
-    for (uint32_t i = 0; i < mesh.GetSubMeshCount(); ++i)
-        if (mesh.GetSubMeshAlphaMode(i) == AlphaMode::Opaque)
-            mesh.DrawSubMesh(ctx, i);
-    ctx->RSSetState(previous.Get());
-}
-
-void ForwardPipeline::DrawLine(ID3D11DeviceContext* ctx,
-                               DirectX::XMFLOAT3 from, DirectX::XMFLOAT3 to,
-                               DirectX::XMFLOAT3 color)
-{
-    using namespace DirectX;
-
-    MaterialParamsCBData mc = {};
-    mc.albedoTint = color; mc.roughnessScale = 1.0f; mc.unlit = 1.0f;
-    UploadMaterialCB(ctx, mc);
-
-    m_defaultWhite->BindPSSrgb(ctx, 0);
-    m_defaultWhite->BindPS(ctx, 1);
-    m_defaultNormal->BindPS(ctx, 2);
-
-    // Identity model — vertices are supplied in world space.
-    UploadTransformCB(ctx, XMMatrixIdentity());
-
-    MeshVertexPos verts[2] = {
-        { from.x, from.y, from.z },
-        { to.x,   to.y,   to.z }
+    const auto or_ = [](const AssetHandle<Texture2D>& texture, const AssetHandle<Texture2D>& fallback) -> const Texture2D& {
+        return texture ? *texture : *fallback;
     };
-
-    D3D11_MAPPED_SUBRESOURCE mapped = {};
-    SE_HR(ctx->Map(m_lineBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
-    memcpy(mapped.pData, verts, sizeof(verts));
-    ctx->Unmap(m_lineBuffer.Get(), 0);
-
-    UINT stride = sizeof(MeshVertexPos), offset = 0;
-    ctx->IASetVertexBuffers(0, 1, m_lineBuffer.GetAddressOf(), &stride, &offset);
-    m_wireAABBVB.attr.Bind(ctx, 1);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
-    ctx->Draw(2, 0);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    Rhi::Bindings bindings;
+    bindings.Constants(0, TransformConstants(model, prevModel ? *prevModel : model, decalMask))
+        .Constants(3, m_device->Constants(params))
+        .Texture(0, or_(mat.albedo, m_defaultWhite).SrgbView())
+        .Texture(1, or_(mat.roughness, m_defaultWhite).View())
+        .Texture(2, or_(mat.normal, m_defaultNormal).View())
+        .Texture(7, or_(mat.metallic, m_defaultBlack).View())
+        .Texture(9, or_(mat.emissive, m_defaultBlack).SrgbView());
+    if (reflection)
+    {
+        PlanarReflectionCBData planar = {};
+        DirectX::XMStoreFloat4x4(&planar.reflectionViewProj, reflection->viewProj);
+        planar.planeY         = reflection->planeY;
+        planar.planarStrength = reflection->strength;
+        planar.planarEnabled  = 1.0f;
+        bindings.Constants(7, m_device->Constants(planar)).Texture(12, reflection->image);
+    }
+    Rhi::CommandList& commands = m_device->Commands();
+    SetPipeline(DrawState::Opaque, MaterialKind::Standard);
+    commands.SetBindings(bindings);
+    commands.SetVertexBuffer(0, vertices.pos.Slice());
+    commands.SetVertexBuffer(1, vertices.attr.Slice());
+    commands.SetIndexBuffer(indices.Slice(), Rhi::Format::R32_UInt);
+    commands.DrawIndexed(indices.GetCount());
 }
 
-void ForwardPipeline::DrawWireDisc(ID3D11DeviceContext* ctx,
-                                    DirectX::XMFLOAT3 center, float radius,
-                                    DirectX::XMFLOAT3 color)
+void ForwardPipeline::DrawSphere(DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 tint,
+                                 const DirectX::XMMATRIX* prevModel)
 {
     using namespace DirectX;
-
-    MaterialParamsCBData mc = {};
-    mc.albedoTint = color; mc.roughnessScale = 1.0f; mc.unlit = 1.0f;
-    UploadMaterialCB(ctx, mc);
-
-    m_defaultWhite->BindPSSrgb(ctx, 0);
-    m_defaultWhite->BindPS(ctx, 1);
-    m_defaultNormal->BindPS(ctx, 2);
-
-    UploadTransformCB(ctx, XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(center.x, center.y, center.z));
-
-    // Reuse ring 0 of the wire sphere mesh — it sits in the XZ plane (y=0).
-    // 32 segments × 2 indices per line = 64 indices.
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
-    m_wireSphereVB.Bind(ctx);
-    m_wireSphereIB.Bind(ctx);
-    ctx->DrawIndexed(64, 0, 0);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    DrawShape(m_sphereVB, m_sphereIB, {}, ShapeMaterial(tint, 0.7f, 0.0f),
+              XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z),
+              prevModel, 0);
 }
 
-void ForwardPipeline::DrawPBRSphere(ID3D11DeviceContext* ctx,
-                                     DirectX::XMFLOAT3 position, float radius,
-                                     const SubMat& mat, float metallic, float roughnessScale,
-                                     DirectX::XMFLOAT3 tint, float emissiveIntensity,
-                                     DirectX::XMFLOAT3 emissiveColor,
-                                     const DirectX::XMMATRIX* prevModel)
-{
-    using namespace DirectX;
-
-    SetMaterialParams(ctx, tint, roughnessScale, metallic, 0.0f, emissiveIntensity, emissiveColor);
-
-    mat.albedo    ? mat.albedo->BindPSSrgb(ctx, 0) : m_defaultWhite->BindPSSrgb(ctx, 0);
-    mat.roughness ? mat.roughness->BindPS(ctx, 1) : m_defaultWhite->BindPS(ctx, 1);
-    mat.normal    ? mat.normal->BindPS(ctx, 2)    : m_defaultNormal->BindPS(ctx, 2);
-    mat.metallic  ? mat.metallic->BindPS(ctx, 7)  : m_defaultBlack->BindPS(ctx, 7);
-    mat.emissive  ? mat.emissive->BindPSSrgb(ctx, 9)  : m_defaultBlack->BindPSSrgb(ctx, 9);
-
-    const XMMATRIX model =
-        XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z);
-    UploadTransformCB(ctx, model, prevModel ? *prevModel : model,
-                      DecalMaskFor(AABB::FromCenterExtents(position, { radius, radius, radius })));
-
-    m_sphereVB.Bind(ctx);
-    m_sphereIB.Bind(ctx);
-    ctx->DrawIndexed(m_sphereIB.GetCount(), 0, 0);
-}
-
-void ForwardPipeline::DrawPBRPlane(ID3D11DeviceContext* ctx,
-                                    DirectX::XMFLOAT3 center, float halfSizeX, float halfSizeZ,
+void ForwardPipeline::DrawPBRSphere(DirectX::XMFLOAT3 position, float radius,
                                     const SubMat& mat, float metallic, float roughnessScale,
                                     DirectX::XMFLOAT3 tint, float emissiveIntensity,
                                     DirectX::XMFLOAT3 emissiveColor,
                                     const DirectX::XMMATRIX* prevModel)
 {
     using namespace DirectX;
+    DrawShape(m_sphereVB, m_sphereIB, mat, ShapeMaterial(tint, roughnessScale, metallic, emissiveIntensity, emissiveColor),
+              XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z),
+              prevModel, DecalMaskFor(AABB::FromCenterExtents(position, { radius, radius, radius })));
+}
 
-    SetMaterialParams(ctx, tint, roughnessScale, metallic, 0.0f, emissiveIntensity, emissiveColor);
+void ForwardPipeline::DrawPBRPlane(DirectX::XMFLOAT3 center, float halfSizeX, float halfSizeZ,
+                                   const SubMat& mat, float metallic, float roughnessScale,
+                                   DirectX::XMFLOAT3 tint, float emissiveIntensity,
+                                   DirectX::XMFLOAT3 emissiveColor,
+                                   const DirectX::XMMATRIX* prevModel, const PlanarReflection* reflection)
+{
+    using namespace DirectX;
+    DrawShape(m_planeVB, m_planeIB, mat, ShapeMaterial(tint, roughnessScale, metallic, emissiveIntensity, emissiveColor),
+              XMMatrixScaling(halfSizeX, 1.0f, halfSizeZ) * XMMatrixTranslation(center.x, center.y, center.z),
+              prevModel, DecalMaskFor(AABB::FromCenterExtents(center, { halfSizeX, 0.0f, halfSizeZ })), reflection);
+}
 
-    mat.albedo    ? mat.albedo->BindPSSrgb(ctx, 0) : m_defaultWhite->BindPSSrgb(ctx, 0);
-    mat.roughness ? mat.roughness->BindPS(ctx, 1) : m_defaultWhite->BindPS(ctx, 1);
-    mat.normal    ? mat.normal->BindPS(ctx, 2)    : m_defaultNormal->BindPS(ctx, 2);
-    mat.metallic  ? mat.metallic->BindPS(ctx, 7)  : m_defaultBlack->BindPS(ctx, 7);
-    mat.emissive  ? mat.emissive->BindPSSrgb(ctx, 9)  : m_defaultBlack->BindPSSrgb(ctx, 9);
+void ForwardPipeline::SetFlat(const Rhi::PipelinePtr& pipeline, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color)
+{
+    MaterialParamsCBData mc = {};
+    mc.albedoTint = color; mc.roughnessScale = 1.0f; mc.unlit = 1.0f;
+    SetPipeline(pipeline);
+    m_device->Commands().SetBindings(Rhi::Bindings()
+                                         .Constants(0, TransformConstants(world, world, 0))
+                                         .Constants(3, m_device->Constants(mc))
+                                         .Texture(0, m_defaultWhite->SrgbView())
+                                         .Texture(1, m_defaultWhite->View())
+                                         .Texture(2, m_defaultNormal->View())
+                                         .Texture(7, m_defaultBlack->View())
+                                         .Texture(9, m_defaultBlack->SrgbView()));
+}
 
-    const XMMATRIX model =
-        XMMatrixScaling(halfSizeX, 1.0f, halfSizeZ) * XMMatrixTranslation(center.x, center.y, center.z);
-    UploadTransformCB(ctx, model, prevModel ? *prevModel : model,
-                      DecalMaskFor(AABB::FromCenterExtents(center, { halfSizeX, 0.0f, halfSizeZ })));
+void ForwardPipeline::DrawLines(const SplitMeshVB& vertices, const IndexBuffer& indices, uint32_t indexCount,
+                                DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color)
+{
+    SetFlat(m_linePipelines[m_motion ? 1 : 0], world, color);
+    Rhi::CommandList& commands = m_device->Commands();
+    commands.SetVertexBuffer(0, vertices.pos.Slice());
+    commands.SetVertexBuffer(1, vertices.attr.Slice());
+    commands.SetIndexBuffer(indices.Slice(), Rhi::Format::R32_UInt);
+    commands.DrawIndexed(indexCount);
+}
 
-    m_planeVB.Bind(ctx);
-    m_planeIB.Bind(ctx);
-    ctx->DrawIndexed(m_planeIB.GetCount(), 0, 0);
+void ForwardPipeline::DrawWireSphere(DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 color)
+{
+    using namespace DirectX;
+    DrawLines(m_wireSphereVB, m_wireSphereIB, m_wireSphereIB.GetCount(),
+              XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z), color);
+}
+
+void ForwardPipeline::DrawWireBox(DirectX::XMMATRIX world, DirectX::XMFLOAT3 color)
+{
+    DrawLines(m_wireAABBVB, m_wireAABBIB, m_wireAABBIB.GetCount(), world, color);
+}
+
+void ForwardPipeline::DrawWireMesh(const Mesh& mesh, DirectX::XMMATRIX world, DirectX::XMFLOAT3 color)
+{
+    SetFlat(m_wireOverlayPipelines[m_motion ? 1 : 0], world, color);
+    for (uint32_t i = 0; i < mesh.GetSubMeshCount(); ++i)
+        if (mesh.GetSubMeshAlphaMode(i) == AlphaMode::Opaque)
+            mesh.DrawSubMesh(m_device->Commands(), i, 1, 0, /*positionOnly=*/false);
+}
+
+void ForwardPipeline::DrawLine(DirectX::XMFLOAT3 from, DirectX::XMFLOAT3 to, DirectX::XMFLOAT3 color)
+{
+    SetFlat(m_linePipelines[m_motion ? 1 : 0], DirectX::XMMatrixIdentity(), color);
+    const MeshVertexPos vertices[2] = { { from.x, from.y, from.z }, { to.x, to.y, to.z } };
+    Rhi::CommandList& commands = m_device->Commands();
+    commands.SetVertexBuffer(0, m_device->Upload(vertices, sizeof(vertices), Rhi::Usage::Vertex));
+    commands.SetVertexBuffer(1, m_wireAABBVB.attr.Slice());
+    commands.Draw(2);
 }
 
 } // namespace SE

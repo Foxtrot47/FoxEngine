@@ -15,7 +15,6 @@
 namespace SE {
 class AssetManager;
 class SceneRuntime;
-class ShaderLibrary;
 }
 
 namespace Editor {
@@ -46,7 +45,7 @@ public:
     // request. Returns false for asset kinds that cannot be placed.
     bool PlaceAsset(const std::string& path, const DirectX::XMFLOAT3& position,
                     SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                    SE::AssetManager& assets, SE::Rhi::Device& device, SE::ShaderLibrary& shaders);
+                    SE::AssetManager& assets, SE::Rhi::Device& device);
 
     // Scene path the user asked to open since the last call, or empty.
     std::string TakeSceneOpenRequest() { return std::exchange(m_sceneOpenRequest, {}); }
@@ -79,8 +78,7 @@ private:
     // Adds an emitter configured from the preset at position, selected and undoable.
     bool AddPresetEmitter(const std::string& path, const DirectX::XMFLOAT3& position,
                           SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
-                          SE::AssetManager& assets, SE::Rhi::Device& device,
-                          SE::ShaderLibrary& shaders);
+                          SE::AssetManager& assets, SE::Rhi::Device& device);
     void DrawStatusLine();
     void NavigateTo(const std::string& dir);
     // placeAt null: the mesh lands at the spawn position current when it finishes.

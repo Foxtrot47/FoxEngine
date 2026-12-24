@@ -1,5 +1,4 @@
 #include "Engine/Renderer/CascadedShadowMap.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include <cfloat>
 #include <cmath>
@@ -19,13 +18,15 @@ bool CascadedShadowMap::CreateDepth(Rhi::Device& device, DepthArray& depth, uint
     desc.usage  = Rhi::Usage::DepthStencil | Rhi::Usage::ShaderRead;
     desc.name   = name;
     depth = { device.CreateTexture(desc) };
-    if (!depth.texture)
-        return false;
-    Rhi::TextureView view(depth.texture);
+    return depth.texture != nullptr;
+}
+
+Rhi::TextureView CascadedShadowMap::DepthArray::View() const
+{
+    Rhi::TextureView view(texture);
     view.type       = Rhi::ViewType::Texture2DArray;
     view.layerCount = Rhi::k_all;
-    depth.srv = D3D11(device, view);
-    return depth.srv != nullptr;
+    return view;
 }
 
 bool CascadedShadowMap::Init(Rhi::Device& device, uint32_t resolution)
@@ -47,7 +48,7 @@ bool CascadedShadowMap::Init(Rhi::Device& device, uint32_t resolution)
     m_shadowSampler = device.CreateSampler(sampler);
     if (!m_shadowSampler || !m_pipelines.Create(device, Rhi::Format::D16_UNorm, raster, Rhi::Compare::Less) ||
         !CreateDepth(device, m_cascades, resolution, CSM_NUM_CASCADES, "shadow cascades") ||
-        !CreateDepth(device, m_probe, k_probeResolution, 1, "probe shadow") || !m_csmCB.Create(device))
+        !CreateDepth(device, m_probe, k_probeResolution, 1, "probe shadow"))
         return false;
     SE_LOG_INFO("CSM: initialised %d cascades @ %ux%u (D16_UNORM)", CSM_NUM_CASCADES, resolution, resolution);
     return true;
@@ -67,7 +68,6 @@ void CascadedShadowMap::Update(XMFLOAT3 lightDir,
 {
     const bool orthographic = XMVectorGetW(cameraProj.r[3]) != 0.0f;
     m_orthographic = orthographic;
-    m_probeMode    = false;
     if (orthographic)
     {
         const float depthScale = XMVectorGetZ(cameraProj.r[2]);
@@ -234,10 +234,7 @@ Rhi::TextureView CascadedShadowMap::ReadCascades(Rhi::CommandList& commands)
         }
         Transition(commands, m_cascades, Rhi::State::ShaderRead);
     }
-    Rhi::TextureView view(m_cascades.texture);
-    view.type       = Rhi::ViewType::Texture2DArray;
-    view.layerCount = Rhi::k_all;
-    return view;
+    return m_cascades.View();
 }
 
 uint32_t CascadedShadowMap::RenderProbeShadow(Rhi::Device& device, ShadowBatcher& batcher,
@@ -291,10 +288,10 @@ uint32_t CascadedShadowMap::RenderProbeShadow(Rhi::Device& device, ShadowBatcher
     return draws;
 }
 
-void CascadedShadowMap::BindForLitPass(ID3D11DeviceContext* ctx, bool temporalActive)
+void CascadedShadowMap::Bind(Rhi::Device& device, Rhi::Bindings& bindings, bool temporalActive)
 {
     CSMCBData data = {};
-    auto* sampler = static_cast<ID3D11SamplerState*>(m_shadowSampler->Native());
+    bindings.Sampler(1, m_shadowSampler);
     if (m_probeMode)
     {
         for (int i = 0; i < CSM_NUM_CASCADES; ++i)
@@ -309,11 +306,7 @@ void CascadedShadowMap::BindForLitPass(ID3D11DeviceContext* ctx, bool temporalAc
         data.csmInfo[2] = m_probeFar;
         data.csmInfo[3] = 0.0f;
 
-        m_csmCB.Update(ctx, data);
-        m_csmCB.BindPS(ctx, 6);
-        ID3D11ShaderResourceView* srv = m_probe.srv;
-        ctx->PSSetShaderResources(3, 1, &srv);
-        ctx->PSSetSamplers(1, 1, &sampler);
+        bindings.Constants(6, device.Constants(data)).Texture(3, m_probe.View());
         return;
     }
 
@@ -333,19 +326,7 @@ void CascadedShadowMap::BindForLitPass(ID3D11DeviceContext* ctx, bool temporalAc
     data.csmInfo[2] = fadeEnd;
     data.csmInfo[3] = temporalActive ? 1.0f : 0.0f;
 
-    m_csmCB.Update(ctx, data);
-    m_csmCB.BindPS(ctx, 6);
-
-    // Bind shadow array and sampler
-    ID3D11ShaderResourceView* srv = m_cascades.srv;
-    ctx->PSSetShaderResources(3, 1, &srv);
-    ctx->PSSetSamplers(1, 1, &sampler);
-}
-
-void CascadedShadowMap::Unbind(ID3D11DeviceContext* ctx)
-{
-    ID3D11ShaderResourceView* nullSrv = nullptr;
-    ctx->PSSetShaderResources(3, 1, &nullSrv);
+    bindings.Constants(6, device.Constants(data)).Texture(3, ReadCascades(device.Commands()));
 }
 
 } // namespace SE

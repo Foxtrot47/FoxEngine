@@ -7,7 +7,6 @@
 #include "Engine/Scene/SceneLoader.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Renderer/ReflectionProbes.h"
-#include "Engine/Renderer/ShaderLibrary.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -238,7 +237,7 @@ namespace {
 
 void LoadPresetIntoEmitter(SE::SceneRuntime& scene, int i, SE::ParticleSystem& ps,
                            const std::string& presetPath, SE::AssetManager& assets,
-                           SE::Rhi::Device& device, SE::ShaderLibrary& shaders)
+                           SE::Rhi::Device& device)
 {
     SE::SceneDescriptor::ParticleEmitterDesc preset;
     if (!SE::SceneLoader::LoadParticlePreset(presetPath, preset))
@@ -251,12 +250,11 @@ void LoadPresetIntoEmitter(SE::SceneRuntime& scene, int i, SE::ParticleSystem& p
         ps.SetTexture(assets.FindTexture(preset.texture));
     }
     if (oldMax != ps.config.maxParticles)
-        ps.Init(device, shaders);
+        ps.Init(device);
 }
 
 void DrawEmitterPreset(SE::SceneRuntime& scene, int i, SE::ParticleSystem& ps,
-                       SE::AssetManager& assets, SE::Rhi::Device& device,
-                       SE::ShaderLibrary& shaders)
+                       SE::AssetManager& assets, SE::Rhi::Device& device)
 {
     if (!PG::BeginCategory("Preset", { ICON_MD_DESCRIPTION, "Assets/Particles/Presets" }))
     {
@@ -293,7 +291,7 @@ void DrawEmitterPreset(SE::SceneRuntime& scene, int i, SE::ParticleSystem& ps,
     if (selected >= 0 && selected < static_cast<int>(scene.particlePresetFiles.size()))
     {
         if (PG::EditButton("Load", ICON_MD_FOLDER_OPEN "  Load Preset", "Replace every emitter setting with the preset."))
-            LoadPresetIntoEmitter(scene, i, ps, scene.particlePresetFiles[selected], assets, device, shaders);
+            LoadPresetIntoEmitter(scene, i, ps, scene.particlePresetFiles[selected], assets, device);
     }
     if (PG::Button("Rescan", ICON_MD_REFRESH "  Rescan Presets"))
         scene.RefreshParticlePresets();
@@ -396,13 +394,13 @@ void DrawEmitterConfig(SE::SceneRuntime& scene, int index, SE::ParticleSystem& p
 } // namespace
 
 void DrawEmitterProps(SE::SceneRuntime& scene, int index, SE::AssetManager& assets,
-                      SE::Rhi::Device& device, SE::ShaderLibrary& shaders)
+                      SE::Rhi::Device& device)
 {
     if (index < 0 || index >= static_cast<int>(scene.particleSystems.size()))
         return;
     auto& ps = *scene.particleSystems[index];
     DrawEmitterConfig(scene, index, ps);
-    DrawEmitterPreset(scene, index, ps, assets, device, shaders);
+    DrawEmitterPreset(scene, index, ps, assets, device);
 }
 
 void DrawReflectionProbeProps(SE::SceneRuntime& scene, int index)

@@ -454,8 +454,7 @@ bool DrawActorPartDetails(SE::SceneRuntime& scene, int index, int partIndex, Scr
 }
 
 void DrawSelectionDetails(SE::SceneRuntime& scene, const Selection& sel,
-                          SE::AssetManager& assets, SE::Rhi::Device& device,
-                          SE::ShaderLibrary& shaders)
+                          SE::AssetManager& assets, SE::Rhi::Device& device)
 {
     switch (sel.kind)
     {
@@ -466,7 +465,7 @@ void DrawSelectionDetails(SE::SceneRuntime& scene, const Selection& sel,
     case Kind::PointLight:      DrawPointLightProps(scene, sel.index); break;
     case Kind::Mesh:            DrawMeshDetails(scene, sel.index); break;
     case Kind::Object:          DrawObjectDetails(scene, sel.index); break;
-    case Kind::Emitter:         DrawEmitterProps(scene, sel.index, assets, device, shaders); break;
+    case Kind::Emitter:         DrawEmitterProps(scene, sel.index, assets, device); break;
     case Kind::Empty:           DrawEmptyDetails(scene, sel.index); break;
     case Kind::Decal:           DrawDecalDetails(scene, sel.index); break;
     case Kind::ReflectionProbe: DrawReflectionProbeProps(scene, sel.index); break;
@@ -489,8 +488,7 @@ void ApplyPendingActorRebuild(SE::SceneRuntime& scene)
 
 void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& undo,
                       PropertyUndoTracker& propertyUndo,
-                      SE::AssetManager& assets, SE::Rhi::Device& device,
-                      SE::ShaderLibrary& shaders, ScriptCatalog& scripts, bool playing)
+                      SE::AssetManager& assets, SE::Rhi::Device& device, ScriptCatalog& scripts, bool playing)
 {
     ImGui::Begin("Details");
     if (!scene.HasScene())
@@ -526,7 +524,7 @@ void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& und
         ImGui::BeginDisabled();
     propertyUndo.Begin(scene, primary);
     PG::Begin("details", &s_detailsFilter);
-    DrawSelectionDetails(scene, primary, assets, device, shaders);
+    DrawSelectionDetails(scene, primary, assets, device);
     if (primary.kind == Kind::Actor && DrawActorDetails(scene, primary.index, scripts))
         propertyUndo.MarkEdited();
     else if (primary.kind == Kind::ActorPart &&
@@ -535,7 +533,7 @@ void DrawDetailsPanel(SE::SceneRuntime& scene, SelectionSet& sel, UndoStack& und
     PG::End();
     // Before End, so the undo entry's "after" state is the rebuilt actor.
     ApplyPendingActorRebuild(scene);
-    propertyUndo.End(scene, undo, device, shaders);
+    propertyUndo.End(scene, undo, device);
     if (playing)
         ImGui::EndDisabled();
     ImGui::EndChild();

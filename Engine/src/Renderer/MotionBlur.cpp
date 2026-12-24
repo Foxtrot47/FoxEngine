@@ -15,24 +15,23 @@ bool MotionBlur::Init(Rhi::Device& device, uint32_t width, uint32_t height)
                                              Rhi::AddressMode::Clamp });
     m_linearSampler = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Clamp,
                                              Rhi::AddressMode::Clamp });
-    if (!m_tileMax || !m_neighborMax || !m_gather || !m_pointSampler || !m_linearSampler)
+    if (!m_tileMax || !m_neighborMax || !m_gather || !m_pointSampler || !m_linearSampler ||
+        !Resize(device, width, height))
         return false;
-
-    Resize(device, width, height);
     SE_LOG_INFO("MotionBlur initialised — %ux%u (%ux%u tiles)",
                 width, height, m_tileMaxRT.GetWidth(), m_tileMaxRT.GetHeight());
     return true;
 }
 
-void MotionBlur::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
+bool MotionBlur::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
 {
     const uint32_t w = (std::max)(1u, width);
     const uint32_t h = (std::max)(1u, height);
     const uint32_t tileW = (w + k_tileSize - 1u) / k_tileSize;
     const uint32_t tileH = (h + k_tileSize - 1u) / k_tileSize;
-    m_tileMaxRT.Init(device, tileW, tileH, Rhi::Format::RG16_Float);
-    m_neighborMaxRT.Init(device, tileW, tileH, Rhi::Format::RG16_Float);
-    m_blurRT.Init(device, w, h, Rhi::Format::RGBA16_Float);
+    return m_tileMaxRT.Init(device, tileW, tileH, Rhi::Format::RG16_Float) &&
+           m_neighborMaxRT.Init(device, tileW, tileH, Rhi::Format::RG16_Float) &&
+           m_blurRT.Init(device, w, h, Rhi::Format::RGBA16_Float);
 }
 
 void MotionBlur::Apply(Rhi::Device& device, RenderTarget& sceneHDR, RenderTarget& velocity, RenderTarget& depth,

@@ -123,7 +123,7 @@ void ProceduralSky::Render(Rhi::Device& device,
     m_msLut.To(commands, Rhi::State::ShaderRead);
     // The sky itself; sun and moon discs are drawn separately, in screen space, by SkyboxRenderer.
     DrawFullscreen(commands, m_sky, m_target,
-                   Rhi::Bindings().Constants(0, constants).Texture(0, m_msLut.GetTexture()).Sampler(1, m_sampler));
+                   Rhi::Bindings().Constants(0, constants).Texture(0, m_msLut.GetTexture()).Sampler(0, m_sampler));
     m_target.GenerateMips(commands);
 }
 

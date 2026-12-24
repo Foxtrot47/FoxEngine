@@ -10,7 +10,7 @@ using namespace DirectX;
 
 namespace {
 
-constexpr float k_surfaceOffset   = 0.040f; // m above the road surface (pairs with m_decalRS bias)
+constexpr float k_surfaceOffset   = 0.040f; // m above the road surface (pairs with the decal pipeline's depth bias)
 constexpr float k_minSegmentLen   = 0.18f;  // m between emitted ribbon quads
 constexpr float k_maxSegmentLen   = 4.0f;   // m; larger jumps (reset/teleport) break the trail
 constexpr float k_vTilesPerMeter  = 1.25f;

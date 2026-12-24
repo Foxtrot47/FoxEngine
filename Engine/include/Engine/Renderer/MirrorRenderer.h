@@ -1,13 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
 #include <DirectXMath.h>
 #include <cstdint>
 #include <vector>
-#include <wrl/client.h>
-#include "Engine/Renderer/ConstantBuffer.h"
-#include "Engine/Renderer/RenderStateCache.h"
-#include "Engine/Renderer/ShaderLibrary.h"
+#include "Engine/RHI/Rhi.h"
 
 namespace SE {
 
@@ -59,17 +54,17 @@ DirectX::XMFLOAT2 MirrorUV(const MirrorFrame& frame, const MirrorView& view, con
 class MirrorRenderer
 {
 public:
-    bool Init(Rhi::Device& device, RenderStateCache& cache, ShaderLibrary& shaders);
+    bool Init(Rhi::Device& device);
 
     // Draws the mirror's rectangle, lifted a few millimetres toward the viewer so it
     // wins the depth test against the glass mesh it covers. Depth-tested and
-    // depth-writing, so draw it before the transparent geometry. Leaves the pipeline's
-    // input assembler state as it found it for the caller to rebind. `outline` is the
+    // depth-writing, so draw it before the transparent geometry, in the pass with the
+    // scene, normal and velocity targets. `outline` is the
     // glass's shape as corners (right, up) in metres from the frame's centre, at most
     // k_maxMirrorOutline of them; pixels outside it are not drawn, so the body's own
     // bezel shows. Empty: the whole rectangle.
-    void Draw(ID3D11DeviceContext* ctx, DirectX::XMMATRIX viewProj, const MirrorFrame& frame,
-              const MirrorView& view, ID3D11ShaderResourceView* image, float reflectivity,
+    void Draw(Rhi::Device& device, DirectX::XMMATRIX viewProj, const MirrorFrame& frame,
+              const MirrorView& view, const Rhi::TextureView& image, float reflectivity,
               const std::vector<DirectX::XMFLOAT2>& outline);
 
 private:
@@ -84,11 +79,8 @@ private:
         DirectX::XMFLOAT4   outline[k_maxMirrorOutline / 2]; // two corners (xy, zw) each
     };
 
-    const ShaderPermutation* m_shaderPerm = nullptr; // vs/ps read at bind time (hot reload)
-    Microsoft::WRL::ComPtr<ID3D11SamplerState> m_sampler;
-    ConstantBuffer<MirrorCB>                   m_cb;
-    ID3D11DepthStencilState* m_depthState = nullptr; // non-owning; owned by RenderStateCache
-    ID3D11RasterizerState*   m_rsState    = nullptr;
+    Rhi::PipelinePtr m_pipeline;
+    Rhi::SamplerPtr  m_sampler;
 };
 
 } // namespace SE

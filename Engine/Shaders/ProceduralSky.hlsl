@@ -24,7 +24,7 @@ cbuffer ProceduralSkyCB : register(b0)
 };
 
 Texture2D    g_msLut  : register(t0); // multiple-scattering transfer (not bound while building it)
-SamplerState g_linear : register(s1); // s0 is FullscreenQuad's point sampler
+SamplerState g_linear : register(s0);
 
 #include "Fullscreen.hlsli"
 

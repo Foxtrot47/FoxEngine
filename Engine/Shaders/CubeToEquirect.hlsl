@@ -1,7 +1,7 @@
 // CubeToEquirect.hlsl — resamples a captured reflection probe cube into the
 // equirectangular layout used by the IBL maps (same mapping as EnvironmentFilter).
 TextureCube  Source        : register(t0);
-SamplerState LinearSampler : register(s1); // s0 is the fullscreen quad's point sampler
+SamplerState LinearSampler : register(s0);
 
 #include "Fullscreen.hlsli"
 
