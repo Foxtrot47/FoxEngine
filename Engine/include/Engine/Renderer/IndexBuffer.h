@@ -1,5 +1,4 @@
 #pragma once
-#include <d3d11.h>
 #include <cstdint>
 #include "Engine/RHI/Rhi.h"
 
@@ -13,9 +12,6 @@ public:
 
     Rhi::BufferSlice Slice() const { return { m_buffer.get(), 0, m_buffer ? m_buffer->Desc().size : 0 }; }
     uint32_t GetCount() const { return m_count; }
-
-    // For passes not yet on the RHI.
-    void Bind(ID3D11DeviceContext* ctx) const;
 
 private:
     Rhi::BufferPtr m_buffer;

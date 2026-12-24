@@ -1,5 +1,5 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
+#include "Engine/RHI/Rhi.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -11,7 +11,6 @@
 #include <unordered_map>
 #include <vector>
 
-#include <d3d11.h>
 #include "Engine/Renderer/Texture2D.h"
 
 namespace Editor {
@@ -27,9 +26,9 @@ public:
     ThumbnailCache(const ThumbnailCache&) = delete;
     ThumbnailCache& operator=(const ThumbnailCache&) = delete;
 
-    // Returns the thumbnail SRV, or nullptr while it loads or when decoding
+    // Returns the thumbnail's ImTextureID, or 0 while it loads or when decoding
     // failed. The first call for a path queues it on the worker thread.
-    ID3D11ShaderResourceView* Get(const std::string& path);
+    uint64_t Get(const std::string& path);
     void Update(SE::Rhi::Device& device);
 
 private:
@@ -44,7 +43,12 @@ private:
 
     void WorkerLoop();
 
-    std::unordered_map<std::string, std::unique_ptr<SE::Texture2D>> m_textures;
+    struct Thumb
+    {
+        SE::Texture2D texture;
+        uint64_t      id = 0; // 0 = failed
+    };
+    std::unordered_map<std::string, Thumb> m_textures;
     std::unordered_map<std::string, bool> m_requested; // true once GPU-resident or failed
 
     std::mutex m_mutex;

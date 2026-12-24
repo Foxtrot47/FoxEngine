@@ -4,8 +4,6 @@
 #include <memory>
 #include <string>
 
-struct ID3D11Device;
-
 namespace Editor {
 
 struct SystemTelemetry
@@ -38,7 +36,7 @@ public:
     virtual ~SystemProbe() = default;
     // elapsedSec is the time since the previous sample, 0 for the first.
     // Returns whether the platform measures GPU load.
-    virtual bool Sample(ID3D11Device* device, double elapsedSec, SystemTelemetry& data) = 0;
+    virtual bool Sample(uint64_t adapterLuid, double elapsedSec, SystemTelemetry& data) = 0;
 };
 std::unique_ptr<SystemProbe> CreateSystemProbe(); // EditorSystemProbeWindows.cpp, EditorSystemProbeLinux.cpp
 
@@ -46,7 +44,7 @@ std::unique_ptr<SystemProbe> CreateSystemProbe(); // EditorSystemProbeWindows.cp
 class SystemMonitor
 {
 public:
-    void Update(ID3D11Device* device, float frameMs, float gpuFrameMs);
+    void Update(uint64_t adapterLuid, float frameMs, float gpuFrameMs);
     const SystemTelemetry& Data() const { return m_data; }
 
 private:

@@ -1,6 +1,5 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
+#include "Engine/RHI/Rhi.h"
 #include <string>
 #include <vector>
 #include "Engine/Renderer/ForwardPipeline.h"

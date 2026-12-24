@@ -18,7 +18,7 @@ int main()
 {
     using Clock = std::chrono::steady_clock;
     SystemMonitor monitor;
-    monitor.Update(nullptr, 10.0f, 5.0f);
+    monitor.Update(0, 10.0f, 5.0f);
     const SystemTelemetry& data = monitor.Data();
     Require(data.ramTotalBytes > (uint64_t(1) << 28) && data.ramUsedBytes > 0 && data.ramUsedBytes < data.ramTotalBytes,
             "system memory is read");
@@ -31,7 +31,7 @@ int main()
     volatile uint64_t spin = 0;
     for (const auto start = Clock::now(); Clock::now() - start < std::chrono::milliseconds(600);)
         spin = spin + 1;
-    monitor.Update(nullptr, 0.0f, 0.0f);
+    monitor.Update(0, 0.0f, 0.0f);
     const float oneThread = 100.0f / static_cast<float>(std::thread::hardware_concurrency());
     Require(data.processCpuPercent > oneThread * 0.4f && data.processCpuPercent < oneThread * 1.6f,
             "a busy thread shows as one processor of load");

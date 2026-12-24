@@ -1,5 +1,4 @@
 #include "EditorContentBrowser.h"
-#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -317,12 +316,11 @@ void ContentBrowser::DrawTile(const Entry& entry, float tileSize, float labelHei
     else if (hovered || selected)
         dl->AddRectFilled(pos, tileMax, IM_COL32(255, 255, 255, selected ? 18 : 12), rounding);
 
-    ID3D11ShaderResourceView* srv =
-        entry.kind == FileKind::Texture ? m_thumbs.Get(entry.path) : nullptr;
-    if (srv)
+    const uint64_t thumbnail = entry.kind == FileKind::Texture ? m_thumbs.Get(entry.path) : 0;
+    if (thumbnail)
     {
         const float inset = 4.0f;
-        dl->AddImage((ImTextureID)srv, { pos.x + inset, pos.y + inset },
+        dl->AddImage(thumbnail, { pos.x + inset, pos.y + inset },
                      { thumbMax.x - inset, thumbMax.y - inset });
     }
     else

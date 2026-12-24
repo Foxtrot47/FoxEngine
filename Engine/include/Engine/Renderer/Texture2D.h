@@ -1,12 +1,8 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
-#include <wrl/client.h>
 #include <cstdint>
 #include <string>
 #include <vector>
-
-using Microsoft::WRL::ComPtr;
+#include "Engine/RHI/Rhi.h"
 
 namespace SE {
 
@@ -52,20 +48,8 @@ public:
     bool IsValid() const { return m_texture != nullptr; }
     bool HasAlpha() const { return m_hasAlpha; }
 
-    // --- For passes not yet on the RHI ---
-    // Bind the linear interpretation (normal/roughness/metallic/data maps).
-    void BindPS(ID3D11DeviceContext* ctx, uint32_t slot) const;
-    // Bind the sRGB interpretation so hardware converts authored colour to linear.
-    void BindPSSrgb(ID3D11DeviceContext* ctx, uint32_t slot) const;
-    ID3D11ShaderResourceView* GetSRV() const { return m_srv.Get(); }
-    ID3D11ShaderResourceView* GetSrgbSRV() const { return m_srvSrgb ? m_srvSrgb.Get() : m_srv.Get(); }
-
 private:
-    bool InitViews(Rhi::Device& device);
-
     Rhi::TexturePtr m_texture;
-    ComPtr<ID3D11ShaderResourceView> m_srv;
-    ComPtr<ID3D11ShaderResourceView> m_srvSrgb;
     uint32_t m_width = 0;
     uint32_t m_height = 0;
     bool m_hasAlpha = false;

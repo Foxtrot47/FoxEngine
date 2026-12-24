@@ -1,5 +1,4 @@
 #include "Engine/Scene/LevelLoadOperation.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Scene/MeshMaterialUtil.h"
 #include "Engine/Scene/SceneLoader.h"
@@ -414,10 +413,8 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
     }
 }
 
-void LevelLoadOperation::PumpUploads(Rhi::Device& device, ID3D11DeviceContext* context,
-                                     AssetManager& assets)
+void LevelLoadOperation::PumpUploads(Rhi::Device& device, AssetManager& assets)
 {
-    (void)context;
     using Clock = std::chrono::steady_clock;
     const auto frameStart = Clock::now();
     std::lock_guard lock(m_mutex);

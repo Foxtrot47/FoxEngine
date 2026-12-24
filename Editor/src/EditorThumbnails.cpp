@@ -1,5 +1,4 @@
 #include "EditorThumbnails.h"
-#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -118,13 +117,13 @@ ThumbnailCache::~ThumbnailCache()
         m_worker.join();
 }
 
-ID3D11ShaderResourceView* ThumbnailCache::Get(const std::string& path)
+uint64_t ThumbnailCache::Get(const std::string& path)
 {
     const auto texture = m_textures.find(path);
     if (texture != m_textures.end())
-        return texture->second ? texture->second->GetSRV() : nullptr;
+        return texture->second.id;
     if (m_requested.find(path) != m_requested.end())
-        return nullptr; // in flight
+        return 0; // in flight
     m_requested[path] = false;
     {
         std::lock_guard lock(m_mutex);
@@ -133,7 +132,7 @@ ID3D11ShaderResourceView* ThumbnailCache::Get(const std::string& path)
             m_worker = std::thread([this] { WorkerLoop(); });
     }
     m_wake.notify_one();
-    return nullptr;
+    return 0;
 }
 
 void ThumbnailCache::WorkerLoop()
@@ -166,16 +165,10 @@ void ThumbnailCache::Update(SE::Rhi::Device& device)
     }
     for (auto& thumb : finished)
     {
-        std::unique_ptr<SE::Texture2D> texture;
-        if (thumb.ok)
-        {
-            texture = std::make_unique<SE::Texture2D>();
-            if (!texture->CreateFromMemory(device, thumb.rgba.data(),
-                                           thumb.width, thumb.height))
-                texture.reset();
-        }
         m_requested[thumb.path] = true;
-        m_textures[thumb.path] = std::move(texture); // nullptr = failed marker
+        Thumb& entry = m_textures[thumb.path];
+        if (thumb.ok && entry.texture.CreateFromMemory(device, thumb.rgba.data(), thumb.width, thumb.height))
+            entry.id = device.ImGuiTexture(entry.texture.View());
     }
 }
 

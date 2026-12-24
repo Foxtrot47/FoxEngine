@@ -192,8 +192,6 @@ class Sampler : Counted
 {
 public:
     virtual ~Sampler() = default;
-    // ID3D11SamplerState*, or VkSampler.
-    virtual void* Native() const = 0;
 };
 using SamplerPtr = std::shared_ptr<Sampler>;
 
@@ -453,7 +451,7 @@ public:
     virtual void BeginScope(const char* name) = 0;
     virtual void EndScope() = 0;
 
-    // ID3D11DeviceContext*, or VkCommandBuffer: for FSR and ImGui. Call InvalidateState when the
+    // ID3D11DeviceContext*, or VkCommandBuffer: for FSR. Call InvalidateState when the
     // outside code is done; the pipeline, bindings, buffers, viewport and scissor must then be set again. Inside a
     // render pass its attachments stay.
     virtual void* Native() = 0;
@@ -530,9 +528,18 @@ public:
     virtual float GpuFrameMs() const = 0;
     virtual std::string AdapterName() const = 0;
 
+    // Windows' id of the adapter (a LUID), for the system's own GPU counters; 0 when unknown.
+    virtual uint64_t AdapterLuid() const = 0;
+
+    // Dear ImGui's renderer. DrawImGui draws ImGui::GetDrawData inside a render pass on a
+    // target of BackBufferFormat; the pipeline and bindings must then be set again.
+    virtual bool InitImGui() = 0;
+    virtual void ShutdownImGui() = 0;
+    virtual void BeginImGuiFrame() = 0;
+    virtual void DrawImGui() = 0;
     // ImTextureID for ImGui::Image: ID3D11ShaderResourceView*, or VkDescriptorSet.
     virtual uint64_t ImGuiTexture(const TextureView& view) = 0;
-    // ID3D11Device*, or a VulkanNative struct: for FSR and ImGui.
+    // ID3D11Device*, or a VulkanNative struct: for FSR.
     virtual void* Native() = 0;
 };
 

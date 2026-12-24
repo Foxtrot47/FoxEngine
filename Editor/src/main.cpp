@@ -160,8 +160,6 @@ protected:
             m_viewportRT.To(GetRenderer().GetRhi().Commands(), SE::Rhi::State::ShaderRead); // for ImGui
             if (m_mcp) m_mcp->OnViewportRendered();
         }
-        // Bind the swap chain so ImGui draws over a known background.
-        GetRenderer().BindBackBuffer(GetRenderer().GetContext());
     }
 
     void OnPrePresent() override
@@ -1141,7 +1139,7 @@ private:
             break;
         }
         info.console   = &m_console;
-        info.device    = GetRenderer().GetDevice();
+        info.adapterLuid = GetRenderer().GetRhi().AdapterLuid();
         info.loading   = m_scene.IsLoading();
         if (info.loading)
         {
@@ -1565,7 +1563,7 @@ private:
         // show the error and Retry instead of that image.
         const bool restoreFailed = m_playState == PlayState::Stopping &&
             !m_scene.sceneLoadError.empty();
-        if (sceneActive && m_viewportRT.GetSRV() && !restoreFailed) DrawViewportImage(avail);
+        if (sceneActive && m_viewportRT.IsValid() && !restoreFailed) DrawViewportImage(avail);
         else DrawViewportLoadingOverlay();
 
         ImGui::End();
@@ -1573,7 +1571,7 @@ private:
 
     void DrawViewportImage(ImVec2 size)
     {
-        ImGui::Image(reinterpret_cast<ImTextureID>(m_viewportRT.GetSRV()), size);
+        ImGui::Image(GetRenderer().GetRhi().ImGuiTexture(m_viewportRT.GetTexture()), size);
         const ImVec2 imageMin = ImGui::GetItemRectMin();
         const ImVec2 imageMax = ImGui::GetItemRectMax();
         m_imageMin = imageMin;

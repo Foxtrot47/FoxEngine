@@ -1,5 +1,4 @@
 #include "Engine/Renderer/Texture2D.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include <DirectXTex.h>
 #include <algorithm>
 #include <cctype>
@@ -191,7 +190,7 @@ bool Texture2D::Upload(Rhi::Device& device, const TextureSourceData& source)
     m_width = source.width;
     m_height = source.height;
     m_hasAlpha = source.hasAlpha;
-    return m_texture && InitViews(device);
+    return IsValid();
 }
 
 bool Texture2D::CreateFromMemory(Rhi::Device& device, const uint8_t* rgba, uint32_t width, uint32_t height)
@@ -211,7 +210,7 @@ bool Texture2D::CreateFromMemory(Rhi::Device& device, const uint8_t* rgba, uint3
     m_width = width;
     m_height = height;
     m_hasAlpha = true;
-    return InitViews(device);
+    return true;
 }
 
 Rhi::TextureView Texture2D::View() const
@@ -231,25 +230,6 @@ Rhi::TextureView Texture2D::SrgbView() const
     Rhi::TextureView view = View();
     view.format = Rhi::ToSrgb(view.format);
     return view;
-}
-
-bool Texture2D::InitViews(Rhi::Device& device)
-{
-    m_srv     = reinterpret_cast<ID3D11ShaderResourceView*>(device.ImGuiTexture(View()));
-    m_srvSrgb = reinterpret_cast<ID3D11ShaderResourceView*>(device.ImGuiTexture(SrgbView()));
-    if (!m_srv || !m_srvSrgb)
-        m_texture.reset();
-    return IsValid();
-}
-
-void Texture2D::BindPS(ID3D11DeviceContext* ctx, uint32_t slot) const
-{
-    ctx->PSSetShaderResources(slot, 1, m_srv.GetAddressOf());
-}
-
-void Texture2D::BindPSSrgb(ID3D11DeviceContext* ctx, uint32_t slot) const
-{
-    ctx->PSSetShaderResources(slot, 1, m_srvSrgb.GetAddressOf());
 }
 
 } // namespace SE

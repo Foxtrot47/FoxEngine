@@ -97,7 +97,7 @@ if(BUILD_TESTING)
     add_executable(EditorSystemMonitorTests Tests/EditorSystemMonitorTests.cpp
         Editor/src/EditorSystemMonitor.cpp Editor/src/EditorSystemProbeLinux.cpp Editor/src/EditorSystemProbeWindows.cpp)
     target_include_directories(EditorSystemMonitorTests PRIVATE Editor/src)
-    target_link_libraries(EditorSystemMonitorTests PRIVATE FoxCore)
+    target_link_libraries(EditorSystemMonitorTests PRIVATE FoxCore $<$<PLATFORM_ID:Windows>:dxgi>)
     fox_compile_options(EditorSystemMonitorTests)
     add_test(NAME EditorSystemMonitorTests COMMAND EditorSystemMonitorTests)
     set_tests_properties(EditorSystemMonitorTests PROPERTIES RUN_SERIAL TRUE)

@@ -1,5 +1,4 @@
 #include "EditorDetails.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include "EditorEntityOps.h"
 #include "EditorIcons.h"
 #include "EditorOutliner.h"

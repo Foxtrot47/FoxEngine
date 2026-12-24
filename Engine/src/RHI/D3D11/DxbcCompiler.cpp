@@ -88,7 +88,7 @@ bool CompileDxbc(const std::string& file, const char* entryPoint, const char* ta
                                           entryPoint, target, flags, 0, &outBlob, &errBlob);
     if (FAILED(hr))
     {
-        SE_LOG_ERROR("ShaderLibrary %s [%s@%s]: %s", target, file.c_str(), entryPoint,
+        SE_LOG_ERROR("Shader %s [%s@%s]: %s", target, file.c_str(), entryPoint,
                      errBlob ? (const char*)errBlob->GetBufferPointer() : "compile failed");
         return false;
     }

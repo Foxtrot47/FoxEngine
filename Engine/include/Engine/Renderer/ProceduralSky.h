@@ -49,8 +49,7 @@ public:
                                                      float turbidity = 1.0f);
 
     // The panorama, in State::ShaderRead after Render.
-    const Rhi::TexturePtr&    GetPanorama() const { return m_target.GetTexture(); }
-    ID3D11ShaderResourceView* GetSRV() const { return m_target.GetSRV(); }
+    const Rhi::TexturePtr& GetPanorama() const { return m_target.GetTexture(); }
 
 private:
     struct CBData

@@ -16,7 +16,7 @@ cmake --build build --config Debug
 
 Source-tree default: `Projects/Showcase/project.json`; CMake `FOX_DEFAULT_PROJECT` can select another default. FoxPlayer, FoxEditor, FoxProject and FoxCook accept `--project <directory-or-project.json>` (or `--project=<path>`). Selection order: explicit path, project beside the executable, nearest `project.json` above cwd, configured default. Invalid explicit paths fail. The selected project becomes cwd; `Assets/...` and `Cache/Meshes` stay project-relative.
 
-Engine resources are separate: `SE::EnginePath("Engine/...")` / `EnginePath("ThirdParty/...")` resolve from `GetEngineRoot()`, discovered above the executable then from the configured source root. ShaderLibrary resolves relative shader paths centrally, only on cache misses. API stubs always remain engine-owned. Published games include their own `Engine/` resources and select their adjacent `project.json` without relying on the checkout.
+Engine resources are separate: `SE::EnginePath("Engine/...")` / `EnginePath("ThirdParty/...")` resolve from `GetEngineRoot()`, discovered above the executable then from the configured source root. The RHI resolves relative shader paths centrally, only on cache misses. API stubs always remain engine-owned. Published games include their own `Engine/` resources and select their adjacent `project.json` without relying on the checkout.
 
 Linux builds the portable part of the engine (`FoxCore`) and its tests so far, with GCC or Clang:
 
@@ -31,7 +31,7 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` into `Fo
 
 **Audio backend**: `FOX_AUDIO=auto` (default) means `fmod` when the FMOD Engine SDK (tested with 2.04) is found at `FOX_FMOD_ROOT` (default: the Windows installer's directory), else `null`, which builds without the SDK and runs silent. The SDK is proprietary: never commit it or ship it with the engine; `publish` ships `fmod.dll` with a game, which then needs its own FMOD licence and attribution.
 
-**Shader/asset/script iteration**: Edit shaders in `Engine/Shaders/` or assets/scripts in the selected project's `Assets/` and re-run the exe; no rebuild needed. Lua scripts hot reload while FoxPlayer or editor Play mode runs. Only C++ changes require a build.
+**Shader/asset/script iteration**: Edit shaders in `Engine/Shaders/` or assets/scripts in the selected project's `Assets/` ; no rebuild needed. Shaders, their `.hlsli` includes and Lua scripts hot reload while FoxPlayer or the editor runs (scripts only in Play mode); assets need a restart. Only C++ changes require a build.
 
 **Render captures**: `FoxPlayer --capture <spec.json> [--capture-out <dir>]` renders the spec's views with a fixed time step, restarted temporal state and blocking GPU readbacks, writes a PNG (display) and DDS (HDR before tone mapping) per view plus `capture.json` (camera, pre-exposure, GPU timings), and exits non-zero on failure (reason in the project's `FoxEngine.log`). `Tests/Captures/parity.json` holds the reference views; spec fields are documented in `Player/src/CaptureSession.h`. The `RenderParity` CTest captures it and compares with `<project>/Cache/Goldens/d3d11`, and is skipped until references exist. Record them before a renderer change, from the same build configuration and GPU:
 
@@ -82,8 +82,8 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | `GTAO` | Ground-truth AO (Jimenez 2016, after XeGTAO): view-Z mip chain, 2-slice horizon search with Hilbert/R2 spatio-temporal noise and an analytic cosine-weighted arc integral, temporal accumulation (linear unclamped visibility, reprojected through the velocity RT with the TAA/FSR jitter delta and a Catmull-Rom fetch, depth-rejected in the previous camera space and neighbourhood-clipped; `temporalFrames`, 1 = off; contrast power applied after accumulation), edge-aware 3×3 denoise (0–3 passes, default 1), multi-bounce, multiply composite weighted down where the sun lights the pixel (normal RT alpha; `directLightAO`); noise rotates every frame; `SceneRuntime::aoEnabled` / `aoTechnique` (editor dropdown SSAO/GTAO, default GTAO), the `ssao`/`gtao` parameters are project settings (`graphics.ambientOcclusion`); Lua `fox.graphics.ambient_occlusion` toggles AO |
 | `FXAA` | Post-process anti-aliasing |
 | `ParticleSystem` | GPU compute emit/update, billboard render, flipbook atlas, soft particles |
-| `ShaderLibrary` | Compile + cache shader permutations |
-| `RenderStateCache` | Deduplicate blend/raster/depth-stencil states |
+| `RenderTarget` | Colour texture with optional depth; remembers their states, so a pass only names the one it needs (`To`, `DepthTo`) |
+| `Fullscreen` | `CreateFullscreenPipeline` / `DrawFullscreen` for passes built on `Fullscreen.hlsli` |
 |`Rhi::GpuScope`|Named GPU scope: a RenderDoc marker and a timestamp pair; `SceneRuntime::GetGpuTimings()`, editor stats overlay and MCP `editor_status.stats.gpu_ms`|
 | `AssetManager` | Path-keyed cache, ref-counted handles |
 | `ScriptSystem` | Lua session: sandboxed VM, script instances + lifecycle, coroutines, hot reload, REPL, tests, API stub generation |
@@ -100,6 +100,9 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | b2 | PointLightCB | PointLight[8] (pos, radius, color, per-face atlas tile indices), NumPointLights |
 | b3 | MaterialCB | AlbedoTint, RoughnessScale, Metallic, Unlit, DebugShadow, AlphaCutoff, emissive, workflow, OcclusionStrength, per-slot UV set/scale/offset (`SlotST`, `SlotUVA/B`, UV set 3 = world X/Z), slot flags, tint/detail params (`TintParams.w` = `1 / detailAlbedoNeutral` overlay neutral), terrain layer scales and params (`TerrainScale`, `TerrainParams`, `TerrainParams2`, `TerrainST`), clearcoat params (`Clearcoat`, `ClearcoatST`, `ClearcoatUV`), `ExtraParams` (x = 1 cylindrical billboard, read by the VS; y emissive exposure weight; b3 is bound to VS and PS) (`MaterialParamsCBData` mirrors it, size asserted) |
 | b4 | ForwardShadowCB | FrameIndex, CutoutDitherWidth (temporal cutout dither), PreExposure (lit output multiplier), EnvDecode (1 / global IBL storage scale), SelfLitRefExposure |
+| b5 | SpotLightCB | Active spot lights (position, direction, cone, colour, atlas tile) |
+| b6 | CSMCB | Cascade view-projections, splits and bias of t3 |
+| b7 | PlanarReflectionCB | Reflection view-projection, plane height, strength, clip switch |
 | b9 | ReflectionProbeCB | ProbeCenter[8], ProbeExtents[8] (xyz half extents, w blendDistance), ProbeInfo (x count, y mip count, z radiance scale: global sky brightness now / at capture) |
 
 ### Texture Slots (Basic.hlsl)
@@ -114,6 +117,7 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | t5 | Unified Reversed-Z local shadow atlas (`Texture2D`, spot + point tiles, hardware PCF on s2) |
 | t6 | Local shadow tile metadata (`StructuredBuffer<LocalShadowTile>`, VP/UV rect/bias per tile) |
 | t7 | Metallic map |
+| t8 | Reflection probe irradiance array (one equirect slice per probe) |
 | t9 | Emissive map |
 | t10 | Prefiltered specular environment |
 | t11 | BRDF integration LUT |
@@ -129,6 +133,17 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | t27 | Clearcoat roughness (`KHR_materials_clearcoat` `clearcoatRoughnessTexture`, G channel) |
 | t28 | Reflection probe array (Texture2DArray, 8 slices of 256×128 equirect, 8 GGX mips; box-projected, weighted over t10) |
 | t29 (VS) | Instance buffer (`StructuredBuffer<InstanceData { Model; PrevModel; }>`, instanced forward/planar draws) |
+| t30 | Projected decals (`StructuredBuffer<DecalData>`) |
+| t31, t32 | Decal albedo and normal arrays |
+
+| Sampler | Use |
+|---|---|
+| s0 | Material textures (anisotropic, wrap) |
+| s1 | Cascaded shadow map (comparison) |
+| s2 | Local shadow atlas (Reversed-Z comparison) |
+| s3 | Decal arrays (anisotropic, clamp) |
+| s4 | Equirectangular maps (U wraps, V clamps) |
+| s5 | BRDF LUT and planar reflection (clamp) |
 
 ## Scripting
 
@@ -232,7 +247,7 @@ Gameplay loop: edit the script → `FoxProject check` → `FoxProject test` → 
 - **COM pointers**: Always `ComPtr<T>`. Never raw `Release()`.
 - **No singletons**: Subsystems owned by top-level `Engine` class, passed by reference.
 - **Comments**: Only when the *why* is non-obvious.
-- **HLSL**: One file per shader. Entry points: `VS_Main` / `PS_Main` / `CS_Main`.
+- **HLSL**: One file per shader, shared code in `.hlsli` headers. Entry points: `VS_Main` / `PS_Main` / `CS_Main`.
 - **Headers**: Public at `Engine/include/Engine/<Subsystem>/Name.h`, impl at `Engine/src/<Subsystem>/Name.cpp`.
 - **Lua**: `snake_case` functions, fields and script properties; `PascalCase` script classes and their files (`Assets/Scripts/Game/PlayerController.lua`); one class per file, returned from the module; tests in `<Name>_test.lua` beside it.
 - **Strings and paths**: every `std::string` is UTF-8 on both platforms (executables carry `Engine/Fox.exe.manifest`). Asset paths use `/` and the exact case on disk; `FoxProject check` reports the rest.
@@ -257,7 +272,7 @@ No deferred pass. All geometry in a single HDR forward pass into `m_forwardHDR_R
 - Cook-Torrance BRDF: GGX NDF, Smith-Schlick geometry, Schlick Fresnel
 - IBL from equirectangular panorama: cosine-weighted irradiance, GGX-prefiltered specular, and BRDF LUT
 - One authored horizontal planar reflector can supplement IBL without screen-space reflection artifacts
-- Reflection probes (`settings.reflectionProbes`: `[{ "position": [x,y,z], "extents": [hx,hy,hz], "blendDistance": 5 }]`, first 8 used): captured once after a level loads (sun CSM refit per face, current point/spot shadows, global IBL only, no probe recursion) and blended in `IBL()` specular by `saturate(distance inside the box / blendDistance)`, the remainder from the global map; diffuse irradiance stays global and the planar reflector still overrides on its plane
+- Reflection probes (`settings.reflectionProbes`: `[{ "position": [x,y,z], "extents": [hx,hy,hz], "blendDistance": 5 }]`, first 8 used): captured once after a level loads (sun CSM refit per face, current point/spot shadows, global IBL only, no probe recursion) and blended in `IBL()` specular by `saturate(distance inside the box / blendDistance)`, the remainder from the global map; diffuse irradiance uses the same weights (t8), the remainder from the global map, and the planar reflector still overrides on its plane
 - Panorama loaded as R16G16B16A16_FLOAT and filtered on the GPU during level preparation
 
 ### Depth Buffer

@@ -1,8 +1,13 @@
 #include "Engine/Renderer/FSRUpscaler.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <vector>
+#include <FidelityFX/host/ffx_fsr3upscaler.h>
 #include <FidelityFX/host/backends/dx11/ffx_dx11.h>
+
+using Microsoft::WRL::ComPtr;
 
 namespace SE {
 
@@ -19,15 +24,58 @@ void FfxMessageCallback(FfxMsgType type, const wchar_t* message)
         SE_LOG_WARN("[FSR] %s", buf);
 }
 
+ID3D11Resource* Raw(Rhi::Texture* texture)
+{
+    return static_cast<ID3D11Texture2D*>(texture->Native());
+}
+
 FfxResource WrapResource(ID3D11Resource* resource, const wchar_t* name,
                          FfxResourceStates state = FFX_RESOURCE_STATE_COMPUTE_READ)
 {
-    if (!resource)
-        return {};
     return ffxGetResourceDX11_Fsr31(resource, GetFfxResourceDescriptionDX11(resource), name, state);
 }
 
+bool CreateSharedTexture(ID3D11Device* device, const FfxCreateResourceDescription& desc,
+                         UINT bindFlags, DXGI_FORMAT format, ComPtr<ID3D11Texture2D>& outTex)
+{
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width            = desc.resourceDescription.width;
+    td.Height           = desc.resourceDescription.height;
+    td.MipLevels        = 1;
+    td.ArraySize        = 1;
+    td.Format           = format;
+    td.SampleDesc.Count = 1;
+    td.Usage            = D3D11_USAGE_DEFAULT;
+    td.BindFlags        = bindFlags;
+
+    HRESULT hr = device->CreateTexture2D(&td, nullptr, outTex.ReleaseAndGetAddressOf());
+    if (FAILED(hr))
+    {
+        SE_LOG_ERROR("FSR: failed to create shared texture (%ux%u)", td.Width, td.Height);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
+
+struct FSRUpscaler::Impl
+{
+    FfxInterface            backend = {};
+    FfxFsr3UpscalerContext  context = {};
+    std::vector<uint8_t>    scratch;
+    bool                    contextValid = false;
+    ComPtr<ID3D11Texture2D> dilatedDepth, dilatedMotionVectors, reconstructedPrevDepth;
+
+    ~Impl()
+    {
+        if (contextValid)
+            ffxFsr3UpscalerContextDestroy(&context);
+    }
+};
+
+FSRUpscaler::FSRUpscaler() = default;
+FSRUpscaler::~FSRUpscaler() = default;
 
 bool FSRUpscaler::Init(Rhi::Device& device, uint32_t renderWidth, uint32_t renderHeight,
                        uint32_t displayWidth, uint32_t displayHeight)
@@ -39,11 +87,13 @@ bool FSRUpscaler::Init(Rhi::Device& device, uint32_t renderWidth, uint32_t rende
     m_displayWidth  = displayWidth;
     m_displayHeight = displayHeight;
 
+    auto impl = std::make_unique<Impl>();
+    auto* native = static_cast<ID3D11Device*>(device.Native());
     const size_t scratchSize = ffxGetScratchMemorySizeDX11(FFX_FSR3UPSCALER_CONTEXT_COUNT);
-    m_scratch.resize(scratchSize);
+    impl->scratch.resize(scratchSize);
 
-    FfxErrorCode err = ffxGetInterfaceDX11(&m_backend, ffxGetDeviceDX11_Fsr31(D3D11(device)),
-                                           m_scratch.data(), scratchSize,
+    FfxErrorCode err = ffxGetInterfaceDX11(&impl->backend, ffxGetDeviceDX11_Fsr31(native),
+                                           impl->scratch.data(), scratchSize,
                                            FFX_FSR3UPSCALER_CONTEXT_COUNT);
     if (err != FFX_OK)
     {
@@ -60,35 +110,33 @@ bool FSRUpscaler::Init(Rhi::Device& device, uint32_t renderWidth, uint32_t rende
     desc.maxRenderSize  = { renderWidth, renderHeight };
     desc.maxUpscaleSize = { displayWidth, displayHeight };
     desc.fpMessage      = FfxMessageCallback;
-    desc.backendInterface = m_backend;
+    desc.backendInterface = impl->backend;
 
-    err = ffxFsr3UpscalerContextCreate(&m_context, &desc);
+    err = ffxFsr3UpscalerContextCreate(&impl->context, &desc);
     if (err != FFX_OK)
     {
         SE_LOG_ERROR("FSR: context create failed (%d)", static_cast<int>(err));
         return false;
     }
-    m_contextValid = true;
+    impl->contextValid = true;
 
     // FSR 3.1 requires the app to allocate three shared intermediate textures.
     FfxFsr3UpscalerSharedResourceDescriptions shared = {};
-    ffxFsr3UpscalerGetSharedResourceDescriptions(&m_context, &shared);
+    ffxFsr3UpscalerGetSharedResourceDescriptions(&impl->context, &shared);
 
     bool ok = true;
-    ok &= CreateSharedTexture(device, shared.dilatedDepth,
+    ok &= CreateSharedTexture(native, shared.dilatedDepth,
                               D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE,
-                              DXGI_FORMAT_R32_FLOAT, m_dilatedDepth);
-    ok &= CreateSharedTexture(device, shared.dilatedMotionVectors,
+                              DXGI_FORMAT_R32_FLOAT, impl->dilatedDepth);
+    ok &= CreateSharedTexture(native, shared.dilatedMotionVectors,
                               D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE,
-                              DXGI_FORMAT_R16G16_FLOAT, m_dilatedMotionVectors);
-    ok &= CreateSharedTexture(device, shared.reconstructedPrevNearestDepth,
+                              DXGI_FORMAT_R16G16_FLOAT, impl->dilatedMotionVectors);
+    ok &= CreateSharedTexture(native, shared.reconstructedPrevNearestDepth,
                               D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE,
-                              DXGI_FORMAT_R32_UINT, m_reconstructedPrevDepth);
+                              DXGI_FORMAT_R32_UINT, impl->reconstructedPrevDepth);
     if (!ok)
-    {
-        Shutdown();
         return false;
-    }
+    m_impl = std::move(impl);
 
     m_jitterIndex = 0;
     m_reset       = true;
@@ -97,47 +145,16 @@ bool FSRUpscaler::Init(Rhi::Device& device, uint32_t renderWidth, uint32_t rende
     return true;
 }
 
-bool FSRUpscaler::CreateSharedTexture(Rhi::Device& device, const FfxCreateResourceDescription& desc,
-                                      UINT bindFlags, DXGI_FORMAT format, ComPtr<ID3D11Texture2D>& outTex)
-{
-    D3D11_TEXTURE2D_DESC td = {};
-    td.Width            = desc.resourceDescription.width;
-    td.Height           = desc.resourceDescription.height;
-    td.MipLevels        = 1;
-    td.ArraySize        = 1;
-    td.Format           = format;
-    td.SampleDesc.Count = 1;
-    td.Usage            = D3D11_USAGE_DEFAULT;
-    td.BindFlags        = bindFlags;
-
-    HRESULT hr = D3D11(device)->CreateTexture2D(&td, nullptr, outTex.ReleaseAndGetAddressOf());
-    if (FAILED(hr))
-    {
-        SE_LOG_ERROR("FSR: failed to create shared texture (%ux%u)", td.Width, td.Height);
-        return false;
-    }
-    return true;
-}
-
 void FSRUpscaler::Shutdown()
 {
-    if (m_contextValid)
-    {
-        ffxFsr3UpscalerContextDestroy(&m_context);
-        m_contextValid = false;
-    }
-    m_dilatedDepth.Reset();
-    m_dilatedMotionVectors.Reset();
-    m_reconstructedPrevDepth.Reset();
-    m_scratch.clear();
-    m_backend = {};
+    m_impl.reset();
 }
 
 void FSRUpscaler::SetVelocityFactor(float factor)
 {
-    if (!m_contextValid)
+    if (!m_impl)
         return;
-    ffxFsr3UpscalerSetConstant(&m_context,
+    ffxFsr3UpscalerSetConstant(&m_impl->context,
         FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FVELOCITYFACTOR, &factor);
 }
 
@@ -156,26 +173,26 @@ DirectX::XMFLOAT2 FSRUpscaler::NextJitter()
              -2.0f * jy / static_cast<float>(m_renderHeight) };
 }
 
-void FSRUpscaler::Dispatch(ID3D11DeviceContext* ctx, const DispatchParams& params)
+void FSRUpscaler::Dispatch(Rhi::CommandList& commands, const DispatchParams& params)
 {
-    if (!m_contextValid)
+    if (!m_impl)
         return;
 
     FfxFsr3UpscalerDispatchDescription d = {};
-    d.commandList   = ffxGetCommandListDX11(ctx);
-    d.color         = WrapResource(params.color, L"FSR_Color");
-    d.depth         = WrapResource(params.depth, L"FSR_Depth");
-    d.motionVectors = WrapResource(params.motionVectors, L"FSR_Velocity");
+    d.commandList   = ffxGetCommandListDX11(static_cast<ID3D11DeviceContext*>(commands.Native()));
+    d.color         = WrapResource(Raw(params.color), L"FSR_Color");
+    d.depth         = WrapResource(Raw(params.depth), L"FSR_Depth");
+    d.motionVectors = WrapResource(Raw(params.motionVectors), L"FSR_Velocity");
     d.exposure      = {};
     d.reactive      = {};
     d.transparencyAndComposition = {};
-    d.dilatedDepth = WrapResource(m_dilatedDepth.Get(), L"FSR_DilatedDepth",
+    d.dilatedDepth = WrapResource(m_impl->dilatedDepth.Get(), L"FSR_DilatedDepth",
                                   FFX_RESOURCE_STATE_UNORDERED_ACCESS);
-    d.dilatedMotionVectors = WrapResource(m_dilatedMotionVectors.Get(), L"FSR_DilatedMVs",
+    d.dilatedMotionVectors = WrapResource(m_impl->dilatedMotionVectors.Get(), L"FSR_DilatedMVs",
                                           FFX_RESOURCE_STATE_UNORDERED_ACCESS);
-    d.reconstructedPrevNearestDepth = WrapResource(m_reconstructedPrevDepth.Get(), L"FSR_ReconPrevDepth",
+    d.reconstructedPrevNearestDepth = WrapResource(m_impl->reconstructedPrevDepth.Get(), L"FSR_ReconPrevDepth",
                                                    FFX_RESOURCE_STATE_UNORDERED_ACCESS);
-    d.output = WrapResource(params.output, L"FSR_Output", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
+    d.output = WrapResource(Raw(params.output), L"FSR_Output", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
 
     d.jitterOffset = { m_jitterPixels.x, m_jitterPixels.y };
     // Velocity buffer stores (currUV - prevUV); FSR wants pixels pointing
@@ -195,10 +212,11 @@ void FSRUpscaler::Dispatch(ID3D11DeviceContext* ctx, const DispatchParams& param
     d.cameraFovAngleVertical = params.cameraFovY;
     d.viewSpaceToMetersFactor = 1.0f;
 
-    const FfxErrorCode err = ffxFsr3UpscalerContextDispatch(&m_context, &d);
+    const FfxErrorCode err = ffxFsr3UpscalerContextDispatch(&m_impl->context, &d);
     if (err != FFX_OK)
         SE_LOG_ERROR("FSR: dispatch failed (%d)", static_cast<int>(err));
 
+    commands.InvalidateState();
     m_reset = false;
 }
 

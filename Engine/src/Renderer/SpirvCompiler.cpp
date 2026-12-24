@@ -97,7 +97,7 @@ bool SpirvCompiler::Compile(const std::filesystem::path& file, const char* entry
     desc.targets                 = &target;
     desc.targetCount             = 1;
     // Slang 2026.5 ignores row_major on matrix arrays, so it has to be the default;
-    // ShaderLibrary gives FXC the same one.
+    // DxbcCompiler gives FXC the same one.
     desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_ROW_MAJOR;
     desc.preprocessorMacros      = macros.data();
     desc.preprocessorMacroCount  = static_cast<SlangInt>(macros.size());

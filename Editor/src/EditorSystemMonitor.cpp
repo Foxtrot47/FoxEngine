@@ -11,7 +11,7 @@ constexpr double k_initialSampleDelaySec  = 0.15;
 
 } // namespace
 
-void SystemMonitor::Update(ID3D11Device* device, float frameMs, float gpuFrameMs)
+void SystemMonitor::Update(uint64_t adapterLuid, float frameMs, float gpuFrameMs)
 {
     const auto now = std::chrono::steady_clock::now();
     double elapsedSec = 0.0;
@@ -25,7 +25,7 @@ void SystemMonitor::Update(ID3D11Device* device, float frameMs, float gpuFrameMs
     m_hasBaseline = true;
     m_lastSampleTime = now;
 
-    if (!m_probe->Sample(device, elapsedSec, m_data) && frameMs > 0.0f)
+    if (!m_probe->Sample(adapterLuid, elapsedSec, m_data) && frameMs > 0.0f)
     {
         const float busyPct = std::clamp(100.0f * gpuFrameMs / frameMs, 0.0f, 100.0f);
         m_data.gpuPercent = busyPct;

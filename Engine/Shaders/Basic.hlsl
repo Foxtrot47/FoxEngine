@@ -497,7 +497,7 @@ float3 ClearcoatIBL(float3 Nv, float3 V, float3 worldPos, float coatRough)
 struct PSOut
 {
     float4 color    : SV_TARGET0;
-    float4 normal   : SV_TARGET1;  // view-space normal (xyz) + roughness (w)
+    float4 normal   : SV_TARGET1;  // view-space normal (xyz) + direct-sun luminance fraction (w)
     float2 velocity : SV_TARGET2;  // UV-space motion, current - previous
 };
 

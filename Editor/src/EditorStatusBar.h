@@ -3,8 +3,6 @@
 #include <string>
 #include <imgui.h>
 
-struct ID3D11Device;
-
 namespace Editor {
 
 class Console;
@@ -18,7 +16,7 @@ struct StatusBarInfo
     const char*         playState = "Edit";  // Edit / Starting / Playing / Stopping
     ImU32               playColor = 0;       // 0 = default text colour
     const Console*      console = nullptr;
-    ID3D11Device*       device = nullptr;    // D3D11 device for GPU / VRAM queries
+    uint64_t            adapterLuid = 0;     // Rhi::Device::AdapterLuid, for GPU / VRAM queries
     bool                loading = false;
     const char*         loadPhase = "";
     float               loadProgress = 0.0f; // 0..1

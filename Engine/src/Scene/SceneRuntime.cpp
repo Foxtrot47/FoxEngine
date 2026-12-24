@@ -1,5 +1,4 @@
 #include "Engine/Scene/SceneRuntime.h"
-#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -302,7 +301,7 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
 
     if (!startedLoadThisFrame && !m_loadingScenePath.empty())
     {
-        m_levelLoad.PumpUploads(m_renderer->GetRhi(), m_renderer->GetContext(), *m_assets);
+        m_levelLoad.PumpUploads(m_renderer->GetRhi(), *m_assets);
         const LevelLoadStatus operationStatus = m_levelLoad.GetStatus();
         if (operationStatus.state == LevelLoadState::Failed ||
             operationStatus.state == LevelLoadState::Cancelled)
@@ -2746,7 +2745,6 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
             toneMap.Apply(device, outRT, output);
         }
     }
-    commands.InvalidateState(); // ImGui and the editor's helpers draw natively next
 }
 
 const std::vector<Rhi::Device::ScopeTiming>& SceneRuntime::GetGpuTimings() const
@@ -2860,10 +2858,10 @@ void SceneRuntime::DispatchFsr(float frameDt)
     m_fsrOutputRT.To(commands, State::Storage);
 
     FSRUpscaler::DispatchParams p;
-    p.color            = D3D11(m_forwardHDR_RT.GetTexture());
-    p.depth            = D3D11(m_forwardHDR_RT.GetDepthTexture());
-    p.motionVectors    = D3D11(m_velocityRT.GetTexture());
-    p.output           = D3D11(m_fsrOutputRT.GetTexture());
+    p.color            = m_forwardHDR_RT.GetTexture().get();
+    p.depth            = m_forwardHDR_RT.GetDepthTexture().get();
+    p.motionVectors    = m_velocityRT.GetTexture().get();
+    p.output           = m_fsrOutputRT.GetTexture().get();
     p.frameTimeSeconds = frameDt;
     p.cameraNear       = camera->nearZ;
     p.cameraFar        = camera->farZ;
@@ -2872,8 +2870,7 @@ void SceneRuntime::DispatchFsr(float frameDt)
     p.sharpness        = fsrSharpness;
     p.preExposure      = m_preExposure;
     // FSR leaves every texture in the state it got it in.
-    fsr.Dispatch(static_cast<ID3D11DeviceContext*>(commands.Native()), p);
-    commands.InvalidateState();
+    fsr.Dispatch(commands, p);
 }
 
 // Sub-pixel projection jitter for FSR (its own sequence) or TAA.

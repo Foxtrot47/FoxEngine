@@ -1,13 +1,14 @@
 #include "Engine/Core/ImGuiLayer.h"
 #include "Engine/Core/Logger.h"
+#include "Engine/RHI/Rhi.h"
 #include <imgui.h>
-#include <imgui_impl_dx11.h>
 #include <imgui_impl_sdl3.h>
 
 namespace SE {
 
-bool ImGuiLayer::Init(SDL_Window* window, ID3D11Device* device, ID3D11DeviceContext* ctx)
+bool ImGuiLayer::Init(SDL_Window* window, Rhi::Device& device)
 {
+    m_device = &device;
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -20,9 +21,9 @@ bool ImGuiLayer::Init(SDL_Window* window, ID3D11Device* device, ID3D11DeviceCont
         SE_LOG_ERROR("ImGui SDL3 backend init failed");
         return false;
     }
-    if (!ImGui_ImplDX11_Init(device, ctx))
+    if (!device.InitImGui())
     {
-        SE_LOG_ERROR("ImGui DX11 backend init failed");
+        SE_LOG_ERROR("ImGui renderer init failed");
         return false;
     }
 
@@ -32,14 +33,14 @@ bool ImGuiLayer::Init(SDL_Window* window, ID3D11Device* device, ID3D11DeviceCont
 
 void ImGuiLayer::Shutdown()
 {
-    ImGui_ImplDX11_Shutdown();
+    m_device->ShutdownImGui();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
 }
 
 void ImGuiLayer::BeginFrame(uint32_t width, uint32_t height)
 {
-    ImGui_ImplDX11_NewFrame();
+    m_device->BeginImGuiFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGuiIO& io = ImGui::GetIO();
     if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f)
@@ -50,7 +51,16 @@ void ImGuiLayer::BeginFrame(uint32_t width, uint32_t height)
 void ImGuiLayer::EndFrame()
 {
     ImGui::Render();
-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+
+    using Rhi::State;
+    Rhi::CommandList& commands = m_device->Commands();
+    const Rhi::Barrier afterScene = { m_device->BackBuffer(), nullptr, State::RenderTarget, State::RenderTarget };
+    commands.Barriers(&afterScene, 1);
+    Rhi::RenderPassDesc pass;
+    pass.colors.Add({ m_device->BackBuffer() });
+    commands.BeginRenderPass(pass);
+    m_device->DrawImGui();
+    commands.EndRenderPass();
 }
 
 void ImGuiLayer::HandleEvent(const SDL_Event& event)

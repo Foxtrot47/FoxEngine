@@ -77,7 +77,6 @@ const std::vector<Permutation> k_permutations = {
     { "Bloom", { { "BLOOM_COMPOSITE", "1" } }, {} },
     { "FXAA", {}, {} },
     { "ToneMap", {}, {} },
-    { "Fullscreen", {}, {} },
     { "Particle", {}, {} },
     { "EditorLines", {}, {} },
     { "EditorGrid", {}, {} },

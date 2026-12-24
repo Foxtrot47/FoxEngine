@@ -7,12 +7,12 @@
 #include <windows.h>
 #include <winternl.h>
 #include <psapi.h>
-#include <d3d11.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 #include <d3dkmthk.h>
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 namespace Editor {
@@ -40,24 +40,26 @@ std::string WideToUtf8(const wchar_t* wide)
 class WindowsProbe final : public SystemProbe
 {
 public:
-    bool Sample(ID3D11Device* device, double elapsedSec, SystemTelemetry& data) override
+    bool Sample(uint64_t adapterLuid, double elapsedSec, SystemTelemetry& data) override
     {
-        if (device && !m_dxgiInitialized)
-            InitDxgi(device, data);
+        if (adapterLuid && !m_dxgiInitialized)
+            InitDxgi(adapterLuid, data);
         SampleCpu(elapsedSec, data);
         SampleRam(data);
         return SampleGpuAndVram(elapsedSec, data);
     }
 
 private:
-    void InitDxgi(ID3D11Device* device, SystemTelemetry& data)
+    void InitDxgi(uint64_t adapterLuid, SystemTelemetry& data)
     {
         m_dxgiInitialized = true;
 
-        Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
+        LUID luid = {};
+        std::memcpy(&luid, &adapterLuid, sizeof(luid));
+        Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
         Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-        if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgiDevice))) ||
-            FAILED(dxgiDevice->GetAdapter(&adapter)))
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
+            FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter))))
             return;
 
         DXGI_ADAPTER_DESC desc = {};

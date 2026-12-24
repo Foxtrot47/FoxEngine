@@ -14,6 +14,8 @@
 #include <d3d11_1.h>
 #include <d3d11sdklayers.h>
 #include <dxgi1_2.h>
+#include <imgui.h>
+#include <imgui_impl_dx11.h>
 #include <wrl/client.h>
 #include "Engine/Core/Logger.h"
 #include "RHI/D3D11/DxbcCompiler.h"
@@ -141,7 +143,6 @@ public:
 class D3D11Sampler final : public Sampler
 {
 public:
-    void* Native() const override { return state.Get(); }
     ComPtr<ID3D11SamplerState> state;
 };
 
@@ -1171,6 +1172,8 @@ public:
             char name[sizeof(ad.Description) / sizeof(wchar_t) * 3 + 1] = {};
             WideCharToMultiByte(CP_UTF8, 0, ad.Description, -1, name, sizeof(name), nullptr, nullptr);
             m_adapterName = name;
+            static_assert(sizeof(ad.AdapterLuid) == sizeof(m_adapterLuid));
+            std::memcpy(&m_adapterLuid, &ad.AdapterLuid, sizeof(m_adapterLuid));
         }
         return !desc.window || CreateSwapChain(desc.window, desc.width, desc.height);
     }
@@ -1461,6 +1464,16 @@ public:
     {
         return reinterpret_cast<uint64_t>(GetSrv(m_device.Get(), view));
     }
+    uint64_t AdapterLuid() const override { return m_adapterLuid; }
+
+    bool InitImGui() override { return ImGui_ImplDX11_Init(m_device.Get(), m_context.Get()); }
+    void ShutdownImGui() override { ImGui_ImplDX11_Shutdown(); }
+    void BeginImGuiFrame() override { ImGui_ImplDX11_NewFrame(); }
+    void DrawImGui() override
+    {
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        m_commands.InvalidateState();
+    }
     void* Native() override { return m_device.Get(); }
 
 private:
@@ -1748,6 +1761,7 @@ private:
     SDL_Window*                                  m_window = nullptr;
     std::shared_ptr<D3D11Texture>                m_backBuffer;
     std::string                                  m_adapterName;
+    uint64_t                                     m_adapterLuid = 0;
     std::map<std::string, CachedShader>          m_shaders;
     std::vector<std::weak_ptr<D3D11Pipeline>>    m_pipelines;
     float                                        m_reloadTimer = 0.0f;

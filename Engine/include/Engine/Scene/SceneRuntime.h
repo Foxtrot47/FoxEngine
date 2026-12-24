@@ -1,5 +1,5 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
+#include "Engine/RHI/Rhi.h"
 #include <array>
 #include <DirectXMath.h>
 #include <functional>

@@ -15,7 +15,7 @@ namespace {
 class LinuxProbe final : public SystemProbe
 {
 public:
-    bool Sample(ID3D11Device*, double elapsedSec, SystemTelemetry& data) override
+    bool Sample(uint64_t, double elapsedSec, SystemTelemetry& data) override
     {
         SampleCpu(elapsedSec, data);
         SampleRam(data);

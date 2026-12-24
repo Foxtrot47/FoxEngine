@@ -111,7 +111,7 @@ void StatusBar::Draw(const StatusBarInfo& info)
 {
     if (!m_monitor)
         m_monitor = std::make_unique<SystemMonitor>();
-    m_monitor->Update(info.device, info.frameMs, info.gpuFrameMs);
+    m_monitor->Update(info.adapterLuid, info.frameMs, info.gpuFrameMs);
     const SystemTelemetry& tel = m_monitor->Data();
 
     const ImGuiStyle& style = ImGui::GetStyle();

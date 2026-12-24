@@ -113,7 +113,7 @@ public:
         m_title = project.window.title.empty() ? project.name : project.window.title;
         // Development runs show frame timings in the title; published games do not.
         SetTitleStats(!project.published && !capture);
-        GetShaders().hotReload = !project.published && !capture;
+        SetShaderHotReload(!project.published && !capture);
         SetTitleBase(m_title);
         if (project.window.fullscreen && !capture)
             GetWindow().ToggleFullscreen();
@@ -218,14 +218,8 @@ protected:
 
     void OnPostProcess() override
     {
-        if (!m_scene.HasScene() || m_scene.IsLoading())
-        {
-            // The loading UI draws directly over the cleared back buffer.
-            GetRenderer().BindBackBuffer(GetRenderer().GetContext());
-            return;
-        }
-        m_scene.PostProcess(GetRenderer().GetRhi().BackBuffer(), GetClock().GetDeltaTime());
-        GetRenderer().BindBackBuffer(GetRenderer().GetContext());
+        if (m_scene.HasScene() && !m_scene.IsLoading()) // else the loading UI draws over the cleared back buffer
+            m_scene.PostProcess(GetRenderer().GetRhi().BackBuffer(), GetClock().GetDeltaTime());
     }
 
     void OnPrePresent() override

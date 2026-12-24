@@ -1,9 +1,7 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
+#include "Engine/RHI/Rhi.h"
 #include <memory>
 #include "EditorSelection.h"
-
-struct ID3D11Device;
 
 namespace SE {
 class SceneRuntime;

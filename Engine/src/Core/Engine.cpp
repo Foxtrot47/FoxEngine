@@ -24,11 +24,8 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
     }
 
     m_assets.Init(m_renderer.GetRhi());
-    m_shaders.Init(m_renderer.GetRhi());
 
-    if (!m_imgui.Init(m_window.GetSDL(),
-                      m_renderer.GetDevice(),
-                      m_renderer.GetContext()))
+    if (!m_imgui.Init(m_window.GetSDL(), m_renderer.GetRhi()))
     {
         SE_LOG_FATAL("Failed to initialise ImGui");
         return false;
@@ -67,8 +64,7 @@ void Engine::Run()
         }
 
         m_clock.Tick();
-        m_shaders.PollHotReload(m_clock.GetDeltaTime());
-        if (m_shaders.hotReload)
+        if (m_shaderHotReload)
             m_renderer.GetRhi().PollShaderReload(m_clock.GetDeltaTime());
 
         if (!m_renderer.BeginFrame(0.1f, 0.15f, 0.25f))
@@ -130,7 +126,6 @@ void Engine::Shutdown()
 
 Engine::~Engine()
 {
-    m_shaders = ShaderLibrary{};
     m_assets = AssetManager{};
     m_renderer.Shutdown();
     m_window.Close();

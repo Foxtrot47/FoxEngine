@@ -1,10 +1,6 @@
 #pragma once
-#include <d3d11.h>
-#include <wrl/client.h>
 #include <cstdint>
 #include "Engine/RHI/Rhi.h"
-
-using Microsoft::WRL::ComPtr;
 
 namespace SE {
 
@@ -30,42 +26,14 @@ public:
     uint32_t GetHeight() const { return m_height; }
     bool     IsValid()   const { return m_color != nullptr; }
 
-    // --- For passes not yet on the RHI ---
-    // After they wrote the target (D3D11 tracks no state): both textures are in ShaderRead now.
-    void AfterNative(Rhi::CommandList& commands);
-    // Save current RTV/DSV/viewport, bind this target, optionally clear.
-    void Begin(ID3D11DeviceContext* ctx, const float clearColor[4] = nullptr);
-    // Restore the previously saved RTV/DSV/viewport.
-    void End(ID3D11DeviceContext* ctx);
-    void GenerateMips(ID3D11DeviceContext* ctx) const;
-
-    ID3D11ShaderResourceView* GetSRV()      const { return m_srv.Get(); }
-    ID3D11ShaderResourceView* GetDepthSRV() const { return m_depthSrv.Get(); }
-    ID3D11RenderTargetView*   GetRTV()      const { return m_rtv.Get(); }
-    ID3D11DepthStencilView*   GetDSV()      const { return m_dsv.Get(); }
-    ID3D11DepthStencilView*   GetReadOnlyDSV() const { return m_dsvReadOnly.Get(); }
-
 private:
-    bool InitViews(Rhi::Device& device);
-
     Rhi::TexturePtr m_color;
     Rhi::TexturePtr m_depth;
     Rhi::State      m_colorState = Rhi::State::Undefined;
     Rhi::State      m_depthState = Rhi::State::Undefined;
 
-    ComPtr<ID3D11RenderTargetView>   m_rtv;
-    ComPtr<ID3D11ShaderResourceView> m_srv;
-    ComPtr<ID3D11DepthStencilView>   m_dsv;
-    ComPtr<ID3D11DepthStencilView>   m_dsvReadOnly;  // read-only DSV for simultaneous SRV binding
-    ComPtr<ID3D11ShaderResourceView> m_depthSrv;
-
     uint32_t m_width  = 0;
     uint32_t m_height = 0;
-
-    // State saved by Begin(), restored by End()
-    ID3D11RenderTargetView*  m_savedRtv = nullptr;
-    ID3D11DepthStencilView*  m_savedDsv = nullptr;
-    D3D11_VIEWPORT           m_savedVP  = {};
 };
 
 } // namespace SE
