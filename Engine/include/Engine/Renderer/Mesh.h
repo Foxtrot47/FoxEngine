@@ -1,6 +1,5 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
+#include "Engine/RHI/Rhi.h"
 #include <vector>
 #include <string>
 #include <cstdint>
@@ -12,7 +11,7 @@
 namespace SE {
 
 // Vertex layout used for all mesh geometry.
-// Matches k_meshInputLayout (MeshVertexLayout.h) and Basic.hlsl VSIn.
+// Matches the vertex attributes in ForwardPipeline.cpp and Basic.hlsl VSIn.
 struct MeshVertex
 {
     float x = 0.0f,  y = 0.0f,  z = 0.0f;    // POSITION
@@ -53,10 +52,9 @@ struct SplitMeshVB
 
     bool Create(Rhi::Device& device, const MeshVertex* verts, size_t count);
     bool CreateDynamic(Rhi::Device& device, size_t maxVertices);
-    void Update(Rhi::Device& device, const MeshVertexPos* positions,
+    // Replaces the vertices from `first` on; positions and attrs point at the first new one.
+    void Update(Rhi::Device& device, size_t first, const MeshVertexPos* positions,
                 const MeshVertexAttrs* attrs, size_t count);
-    void Bind(ID3D11DeviceContext* ctx) const;
-    void BindPositionOnly(ID3D11DeviceContext* ctx) const;
 };
 
 // Per-submesh material as extracted from the source file.
@@ -194,17 +192,10 @@ public:
     static std::string SourceDirectory(const std::string& path);
     bool Upload(Rhi::Device& device, MeshSourceData&& source);
     bool CreateDynamicQuadMesh(Rhi::Device& device, uint32_t maxQuads, const SubMeshInfo& info);
-    void UpdateDynamicSubMesh(Rhi::Device& device, const MeshVertexPos* positions,
-                              const MeshVertexAttrs* attrs, uint32_t vertexCount,
-                              uint32_t activeIndexCount, const AABB& bounds);
-    void Draw(ID3D11DeviceContext* ctx) const;
-    void DrawSubMesh(ID3D11DeviceContext* ctx, uint32_t index) const;
-    // Draws instanceCount instances of the submesh (both streams: slot 0 pos + slot 1 attrs).
-    void DrawSubMeshInstanced(ID3D11DeviceContext* ctx, uint32_t index, uint32_t instanceCount,
-                              uint32_t startInstance = 0) const;
-    // The same with positions only, for the editor's outline mask.
-    void DrawSubMeshPositionOnlyInstanced(ID3D11DeviceContext* ctx, uint32_t index,
-                                          uint32_t instanceCount, uint32_t startInstance = 0) const;
+    // Replaces vertexCount vertices from firstVertex on; positions and attrs point at the first new one.
+    void UpdateDynamicVertices(Rhi::Device& device, uint32_t firstVertex, const MeshVertexPos* positions,
+                               const MeshVertexAttrs* attrs, uint32_t vertexCount);
+    void SetDynamicRange(uint32_t activeIndexCount, const AABB& bounds);
     // Streams 0 and 1, or only the 12-byte positions of stream 0 (opaque shadows).
     void DrawSubMesh(Rhi::CommandList& commands, uint32_t index, uint32_t instanceCount, uint32_t firstInstance,
                      bool positionOnly) const;

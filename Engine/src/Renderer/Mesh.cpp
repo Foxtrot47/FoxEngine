@@ -1,5 +1,4 @@
 #include "Engine/Renderer/Mesh.h"
-#include "Engine/RHI/D3D11Interop.h"
 #include "Engine/Core/Logger.h"
 #include "Renderer/GltfImport.h"
 #include <assimp/Importer.hpp>
@@ -438,22 +437,13 @@ bool SplitMeshVB::CreateDynamic(Rhi::Device& device, size_t maxVertices)
                               sizeof(MeshVertexAttrs));
 }
 
-void SplitMeshVB::Update(Rhi::Device& device, const MeshVertexPos* positions,
+void SplitMeshVB::Update(Rhi::Device& device, size_t first, const MeshVertexPos* positions,
                          const MeshVertexAttrs* attrs, size_t count)
 {
-    pos.Update(device, positions, static_cast<uint32_t>(count * sizeof(MeshVertexPos)));
-    attr.Update(device, attrs, static_cast<uint32_t>(count * sizeof(MeshVertexAttrs)));
-}
-
-void SplitMeshVB::Bind(ID3D11DeviceContext* ctx) const
-{
-    pos.Bind(ctx, 0);
-    attr.Bind(ctx, 1);
-}
-
-void SplitMeshVB::BindPositionOnly(ID3D11DeviceContext* ctx) const
-{
-    pos.Bind(ctx, 0);
+    pos.Update(device, static_cast<uint32_t>(first * sizeof(MeshVertexPos)), positions,
+               static_cast<uint32_t>(count * sizeof(MeshVertexPos)));
+    attr.Update(device, static_cast<uint32_t>(first * sizeof(MeshVertexAttrs)), attrs,
+                static_cast<uint32_t>(count * sizeof(MeshVertexAttrs)));
 }
 
 bool Mesh::Upload(Rhi::Device& device, MeshSourceData&& source)
@@ -507,58 +497,18 @@ bool Mesh::CreateDynamicQuadMesh(Rhi::Device& device, uint32_t maxQuads, const S
     return true;
 }
 
-void Mesh::UpdateDynamicSubMesh(Rhi::Device& device, const MeshVertexPos* positions,
-                                const MeshVertexAttrs* attrs, uint32_t vertexCount,
-                                uint32_t activeIndexCount, const AABB& bounds)
+void Mesh::UpdateDynamicVertices(Rhi::Device& device, uint32_t firstVertex, const MeshVertexPos* positions,
+                                 const MeshVertexAttrs* attrs, uint32_t vertexCount)
 {
-    if (m_subMeshes.empty())
-        return;
+    m_subMeshes[0].vb.Update(device, firstVertex, positions, attrs, vertexCount);
+}
+
+void Mesh::SetDynamicRange(uint32_t activeIndexCount, const AABB& bounds)
+{
     SubMesh& sm = m_subMeshes[0];
-    if (vertexCount > 0)
-        sm.vb.Update(device, positions, attrs, vertexCount);
     sm.drawIndexCount = (std::min)(activeIndexCount, sm.ib.GetCount());
     sm.bounds = bounds;
     m_bounds = bounds;
-}
-
-void Mesh::Draw(ID3D11DeviceContext* ctx) const
-{
-    for (const auto& sm : m_subMeshes)
-    {
-        if (sm.drawIndexCount == 0)
-            continue;
-        sm.vb.Bind(ctx);
-        sm.ib.Bind(ctx);
-        ctx->DrawIndexed(sm.drawIndexCount, 0, 0);
-    }
-}
-
-void Mesh::DrawSubMesh(ID3D11DeviceContext* ctx, uint32_t index) const
-{
-    const SubMesh& sm = m_subMeshes[index];
-    if (sm.drawIndexCount == 0)
-        return;
-    sm.vb.Bind(ctx);
-    sm.ib.Bind(ctx);
-    ctx->DrawIndexed(sm.drawIndexCount, 0, 0);
-}
-
-void Mesh::DrawSubMeshInstanced(ID3D11DeviceContext* ctx, uint32_t index, uint32_t instanceCount,
-                                uint32_t startInstance) const
-{
-    const SubMesh& sm = m_subMeshes[index];
-    sm.vb.Bind(ctx);
-    sm.ib.Bind(ctx);
-    ctx->DrawIndexedInstanced(sm.ib.GetCount(), instanceCount, 0, 0, startInstance);
-}
-
-void Mesh::DrawSubMeshPositionOnlyInstanced(ID3D11DeviceContext* ctx, uint32_t index,
-                                            uint32_t instanceCount, uint32_t startInstance) const
-{
-    const SubMesh& sm = m_subMeshes[index];
-    sm.vb.BindPositionOnly(ctx);
-    sm.ib.Bind(ctx);
-    ctx->DrawIndexedInstanced(sm.ib.GetCount(), instanceCount, 0, 0, startInstance);
 }
 
 void Mesh::DrawSubMesh(Rhi::CommandList& commands, uint32_t index, uint32_t instanceCount, uint32_t firstInstance,

@@ -1,5 +1,4 @@
 #include "Engine/Renderer/TireMarkSystem.h"
-#include "Engine/RHI/D3D11Interop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -54,6 +53,7 @@ bool TireMarkSystem::Init(Rhi::Device& device, AssetHandle<Texture2D> texture)
     m_positions.assign(static_cast<size_t>(k_maxSegments) * 4, MeshVertexPos{});
     m_attrs.assign(static_cast<size_t>(k_maxSegments) * 4, MeshVertexAttrs{});
     m_head  = 0;
+    m_uploaded = 0;
     m_count = 0;
     m_dirty = false;
     m_ready = true;
@@ -63,6 +63,7 @@ bool TireMarkSystem::Init(Rhi::Device& device, AssetHandle<Texture2D> texture)
 void TireMarkSystem::Clear()
 {
     m_head  = 0;
+    m_uploaded = 0;
     m_count = 0;
     m_dirty = true;
 }
@@ -213,7 +214,7 @@ void TireMarkSystem::Flush(Rhi::Device& device)
     m_dirty = false;
     if (m_count == 0)
     {
-        m_mesh.UpdateDynamicSubMesh(device, nullptr, nullptr, 0, 0, AABB{});
+        m_mesh.SetDynamicRange(0, AABB{});
         return;
     }
     const uint32_t vertCount = m_count * 4;
@@ -230,8 +231,19 @@ void TireMarkSystem::Flush(Rhi::Device& device)
         bounds.max.y = (std::max)(bounds.max.y, p.y);
         bounds.max.z = (std::max)(bounds.max.z, p.z);
     }
-    m_mesh.UpdateDynamicSubMesh(device, m_positions.data(), m_attrs.data(),
-                                vertCount, m_count * 6, bounds);
+    m_mesh.SetDynamicRange(m_count * 6, bounds);
+
+    // Only the new ring slots, in two parts when they wrap around.
+    uint32_t pending = (std::min)(m_head - m_uploaded, k_maxSegments);
+    m_uploaded = m_head;
+    while (pending > 0)
+    {
+        const uint32_t slot  = (m_head - pending) % k_maxSegments;
+        const uint32_t count = (std::min)(pending, k_maxSegments - slot);
+        m_mesh.UpdateDynamicVertices(device, slot * 4, &m_positions[size_t(slot) * 4], &m_attrs[size_t(slot) * 4],
+                                     count * 4);
+        pending -= count;
+    }
 }
 
 void TireMarkSystem::Submit(ForwardPipeline& pipeline) const

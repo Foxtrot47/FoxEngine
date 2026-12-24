@@ -1,6 +1,5 @@
 #pragma once
-#include "Engine/RHI/D3D11Interop.h"
-#include <d3d11.h>
+#include "Engine/RHI/Rhi.h"
 #include <DirectXMath.h>
 #include <cstdint>
 #include <vector>
@@ -61,6 +60,7 @@ private:
     std::vector<MeshVertexPos>           m_positions;
     std::vector<MeshVertexAttrs>         m_attrs;
     uint32_t                             m_head  = 0;
+    uint32_t                             m_uploaded = 0; // m_head at the last upload
     uint32_t                             m_count = 0;
     bool                                 m_dirty = false;
     bool                                 m_ready = false;
