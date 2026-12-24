@@ -7,23 +7,18 @@ using namespace DirectX;
 
 bool ContactShadows::Init(Rhi::Device& device)
 {
-    // Multiplied by the blender, because a pass cannot read the target it writes.
-    Rhi::BlendState multiply;
-    multiply.enable   = true;
-    multiply.srcColor = Rhi::BlendFactor::DstColor;
-    multiply.srcAlpha = Rhi::BlendFactor::Zero;
-    multiply.dstAlpha = Rhi::BlendFactor::One;
-    m_pipeline = CreateFullscreenPipeline(device, "Engine/Shaders/ContactShadows.hlsl", {}, Rhi::Format::RGBA16_Float, multiply);
+    m_pipeline = CreateFullscreenPipeline(device, "Engine/Shaders/ContactShadows.hlsl", {}, Rhi::Format::R8_UNorm);
     m_pointSampler = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
                                             Rhi::AddressMode::Clamp });
     return m_pipeline && m_pointSampler;
 }
 
-void ContactShadows::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal,
-                           XMMATRIX view, XMMATRIX proj, XMFLOAT3 lightDirWorld, uint32_t frameIndex)
+Rhi::TexturePtr ContactShadows::Compute(Rhi::Device& device, RenderTarget& scene, RenderTarget& normal,
+                                        XMMATRIX view, XMMATRIX proj, XMFLOAT3 lightDirWorld, uint32_t frameIndex)
 {
-    if (!enabled || strength <= 0.001f)
-        return;
+    if ((m_visibility.GetWidth() != scene.GetWidth() || m_visibility.GetHeight() != scene.GetHeight()) &&
+        !m_visibility.Init(device, scene.GetWidth(), scene.GetHeight(), Rhi::Format::R8_UNorm))
+        return nullptr;
 
     const XMVECTOR lWorld = XMVector3Normalize(XMLoadFloat3(&lightDirWorld));
     const XMVECTOR lView  = XMVector3Normalize(XMVector3TransformNormal(lWorld, view));
@@ -34,7 +29,7 @@ void ContactShadows::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarge
     XMStoreFloat4x4(&cb.invProj, invProj);
     XMStoreFloat3(&cb.lightDirView, lView);
     cb.rayLength  = rayLength;
-    cb.screenSize = { static_cast<float>(hdrRT.GetWidth()), static_cast<float>(hdrRT.GetHeight()) };
+    cb.screenSize = { static_cast<float>(scene.GetWidth()), static_cast<float>(scene.GetHeight()) };
     cb.thickness  = thickness;
     cb.strength   = strength;
     cb.fadeStart  = fadeStart;
@@ -43,15 +38,16 @@ void ContactShadows::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarge
     cb.frameIndex = static_cast<float>(frameIndex);
 
     Rhi::CommandList& commands = device.Commands();
-    hdrRT.DepthTo(commands, Rhi::State::ShaderRead);
+    scene.DepthTo(commands, Rhi::State::ShaderRead);
     normal.To(commands, Rhi::State::ShaderRead);
-    DrawFullscreen(commands, m_pipeline, hdrRT,
+    DrawFullscreen(commands, m_pipeline, m_visibility,
                    Rhi::Bindings()
                        .Constants(0, device.Constants(cb))
-                       .Texture(0, hdrRT.GetDepthTexture())
+                       .Texture(0, scene.GetDepthTexture())
                        .Texture(1, normal.GetTexture())
-                       .Sampler(0, m_pointSampler),
-                   Rhi::LoadOp::Load);
+                       .Sampler(0, m_pointSampler));
+    m_visibility.To(commands, Rhi::State::ShaderRead);
+    return m_visibility.GetTexture();
 }
 
 } // namespace SE

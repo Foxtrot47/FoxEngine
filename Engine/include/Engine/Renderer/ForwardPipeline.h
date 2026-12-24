@@ -103,11 +103,22 @@ public:
     // the normal (RGBA16F) and velocity (RG16F) targets.
     static void SetTargets(Rhi::GraphicsPipelineDesc& desc, bool motion);
 
+    // How a view is drawn: in one pass, or as a prepass (depth, normal, roughness and velocity of
+    // opaque and cutout surfaces) and a lit pass that shades only what is visible.
+    enum class Stage : uint8_t { Full, Prepass, Lit };
+
+    // What the lit pass darkens ambient light and sunlight with, made from the prepass; null = nothing.
+    void SetScreenOcclusion(const Rhi::TexturePtr& ambientVisibility, const Rhi::TexturePtr& contactShadow)
+    {
+        m_ambientVisibility = ambientVisibility;
+        m_contactShadow     = contactShadow;
+    }
+
     // Starts drawing into the current render pass; the draws below stay inside it. `lighting`
     // holds the b, t and s slots of lights, shadows, environment and probes. clipPlaneY: draw
     // only what is above this height and both sides of it (planar reflection view).
     void Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
-               const Rhi::Bindings& lighting, bool motion, const float* clipPlaneY = nullptr);
+               const Rhi::Bindings& lighting, bool motion, const float* clipPlaneY = nullptr, Stage stage = Stage::Full);
 
     // Projected decals of this frame (t30-t32), used by every Begin(); null or an
     // empty renderer disables them. Draws submitted with receiveDecals shade the
@@ -192,7 +203,7 @@ public:
                       const DirectX::XMMATRIX* prevModel = nullptr,
                       const PlanarReflection* reflection = nullptr);
 
-    // Submesh draws since the last Begin(), one per instanced group; several go out in one indirect call.
+    // Submesh draws since the last Begin(), one per instanced group; several go out in one indirect call. Of the main view's stages, the lit one.
     uint32_t GetLastDrawCalls() const { return m_lastDrawCalls; }
     uint32_t GetLastCulledCount() const { return m_lastCulled; }
     // Instanced draws issued since the last Begin() and the submeshes they covered.
@@ -329,6 +340,8 @@ private:
 
     // Basic.hlsl by [motion targets][material kind][draw state][wireframe].
     Rhi::PipelinePtr m_pipelines[2][2][4][2];
+    Rhi::PipelinePtr m_prepassPipelines[2][2]; // [material kind][opaque, cutout]
+    Rhi::PipelinePtr m_litPipelines[2][4];     // [material kind][draw state] after a prepass
     Rhi::PipelinePtr m_linePipelines[2];        // [motion targets]
     Rhi::PipelinePtr m_wireOverlayPipelines[2]; // triangle edges over the surface they lie on
     Rhi::SamplerPtr  m_sampler;
@@ -339,6 +352,9 @@ private:
     // Set by Begin.
     Rhi::Device*     m_device = nullptr;
     bool             m_motion = false;
+    Stage            m_stage = Stage::Full;
+    Rhi::TexturePtr  m_ambientVisibility;
+    Rhi::TexturePtr  m_contactShadow;
     bool             m_twoSided = false; // reflected views turn the winding around
     Rhi::PipelinePtr m_boundPipeline;
 

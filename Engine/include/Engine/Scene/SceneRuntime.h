@@ -688,12 +688,15 @@ private:
     // mainView also sets the motion-vector matrices, records previous transforms
     // and binds the planar reflector; probe captures pass false.
     void RenderSceneToTarget(DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
-                             const Rhi::Bindings& lighting, bool mainView);
+                             const Rhi::Bindings& lighting, bool mainView,
+                             ForwardPipeline::Stage stage = ForwardPipeline::Stage::Full);
     void CaptureReflectionProbes();
     void SubmitMeshInstances();
     // Renders the view of every vehicle mirror that is near, facing and in front of
     // the camera; DrawMirrors puts the images on their surfaces in the lit pass.
     void RenderMirrorViews();
+    // Ambient occlusion and contact shadows for the lit pass, from the prepass.
+    void ComputeScreenOcclusion();
     void DrawMirrors(DirectX::XMMATRIX view, DirectX::XMMATRIX proj);
     void DrawBalls();
     void RecordPrevTransforms();

@@ -168,6 +168,28 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
             }
             for (int motion = 0; motion < 2; ++motion)
                 m_pipelines[motion][kind][state][0] = create(desc, motion != 0, "forward");
+            const auto createStage = [&](const char* define, const char* name) {
+                Rhi::GraphicsPipelineDesc stage = desc;
+                stage.vertex.defines.push_back({ define, "1" });
+                stage.pixel.defines = stage.vertex.defines;
+                const bool solid = drawState == DrawState::Opaque || drawState == DrawState::Cutout;
+                if (std::strcmp(define, "FOX_PREPASS") == 0)
+                {
+                    stage.blend[0].writeMask = 0;
+                    stage.depth.compare = Compare::LessEqual; // of coincident surfaces the last wins, as with EQUAL
+                }
+                else if (solid)
+                {
+                    stage.depth = { true, false, Compare::Equal };
+                    stage.blend[1].writeMask = stage.blend[2].writeMask = 0;
+                }
+                return create(stage, /*motion=*/true, name);
+            };
+            if (drawState == DrawState::Opaque || drawState == DrawState::Cutout)
+                m_prepassPipelines[kind][state] = createStage("FOX_PREPASS", "prepass");
+            // Glass keeps the ordinary shader: the occlusion belongs to what is behind it.
+            m_litPipelines[kind][state] = drawState == DrawState::Transparent ? m_pipelines[1][kind][state][0]
+                                                                              : createStage("FOX_PREPASSED", "lit");
             desc.raster           = {};
             desc.raster.cull      = Rhi::Cull::None;
             desc.raster.wireframe = true;
@@ -237,10 +259,11 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
 }
 
 void ForwardPipeline::Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
-                            const Rhi::Bindings& lighting, bool motion, const float* clipPlaneY)
+                            const Rhi::Bindings& lighting, bool motion, const float* clipPlaneY, Stage stage)
 {
     m_device   = &device;
     m_motion   = motion;
+    m_stage    = stage;
     m_twoSided = clipPlaneY != nullptr;
     m_view = view;
     m_proj = proj;
@@ -270,6 +293,9 @@ void ForwardPipeline::Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX
     pass.Sampler(0, m_sampler).Sampler(3, m_decalSampler).Sampler(4, m_envSampler).Sampler(5, m_clampSampler);
     if (m_decals)
         m_decals->Bind(pass);
+    if (stage == Stage::Lit)
+        pass.Texture(13, m_ambientVisibility ? Rhi::TextureView(m_ambientVisibility) : m_defaultWhite->View())
+            .Texture(14, m_contactShadow ? Rhi::TextureView(m_contactShadow) : m_defaultWhite->View());
     m_boundPipeline.reset();
     SetPipeline(DrawState::Opaque, MaterialKind::Standard);
     device.Commands().SetPassBindings(pass);
@@ -287,6 +313,9 @@ void ForwardPipeline::SetPipeline(DrawState state, MaterialKind kind)
 {
     if (m_twoSided && state == DrawState::Opaque)
         state = DrawState::Cutout; // the same but two-sided
+    if (m_stage != Stage::Full)
+        return SetPipeline(m_stage == Stage::Prepass ? m_prepassPipelines[static_cast<int>(kind)][static_cast<int>(state)]
+                                                     : m_litPipelines[static_cast<int>(kind)][static_cast<int>(state)]);
     SetPipeline(m_pipelines[m_motion ? 1 : 0][static_cast<int>(kind)][static_cast<int>(state)]
                            [viewShading == ViewShading::Wireframe ? 1 : 0]);
 }
@@ -616,6 +645,8 @@ void ForwardPipeline::Flush()
         const RenderItem& item = items[i];
         const QueuedDraw& queued = m_queuedDraws[item.meshIndex];
         const SubMat& mat = (*queued.mats)[item.subMeshIndex];
+        if (m_stage == Stage::Prepass && (item.transparent || item.decal))
+            continue;
         m_draws.push_back({ queued.mesh, item.subMeshIndex, static_cast<uint32_t>(m_instanceData.size()), 1,
                             StateOf(mat.alphaMode, item.decal), mat.kind, item.sortDepth });
         m_instanceData.push_back(MakeInstance(item.model, item.prevModel, item.decalMask, MaterialIndexOf(mat)));

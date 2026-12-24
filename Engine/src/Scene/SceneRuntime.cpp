@@ -567,7 +567,6 @@ void SceneRuntime::ApplyGraphicsSettings()
     gtao.thinOccluder = ao.gtao.thinOccluder;
     gtao.temporalFrames = ao.gtao.temporalFrames;
     gtao.denoisePasses = ao.gtao.denoisePasses;
-    gtao.directLightAO = ao.gtao.directLightAO;
     gtao.bounceAlbedo = ao.gtao.bounceAlbedo;
 
     using Method = GraphicsSettings::AntiAliasing::Method;
@@ -2189,28 +2188,78 @@ void SceneRuntime::RenderForwardPass()
         (fsrEnabled && !camera->orthographic && fsr.IsInitialized());
     const Rhi::Bindings lighting = LightingBindings(camera->eye, temporalResolve, true);
 
+    // Unlit and wireframe views have nothing to occlude.
+    const bool prepass = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
     Rhi::RenderPassDesc pass = ClearedPass(commands, m_forwardHDR_RT, Rhi::StoreOp::Store);
     m_normalRT.To(commands, State::RenderTarget);
     m_velocityRT.To(commands, State::RenderTarget);
     pass.colors.Add({ m_normalRT.GetTexture(), LoadOp::Clear, { 0.5f, 0.5f, 0.5f, 1.0f } });
     pass.colors.Add({ m_velocityRT.GetTexture(), LoadOp::Clear, { 0.0f, 0.0f, 0.0f, 0.0f } });
+    if (prepass)
+    {
+        {
+            Rhi::GpuScope scope(commands, "prepass");
+            commands.BeginRenderPass(pass);
+            RenderSceneToTarget(m_cachedView, m_cachedProj, lighting, true, ForwardPipeline::Stage::Prepass);
+            commands.EndRenderPass();
+        }
+        ComputeScreenOcclusion();
+
+        m_forwardHDR_RT.To(commands, State::RenderTarget);
+        m_forwardHDR_RT.DepthTo(commands, State::DepthWrite);
+        m_normalRT.To(commands, State::RenderTarget);
+        m_velocityRT.To(commands, State::RenderTarget);
+        pass = {};
+        for (RenderTarget* target : { &m_forwardHDR_RT, &m_normalRT, &m_velocityRT })
+            pass.colors.Add({ target->GetTexture() });
+        pass.depth.view = m_forwardHDR_RT.GetDepthTexture();
+    }
+    Rhi::GpuScope scope(commands, "lit");
     commands.BeginRenderPass(pass);
-    RenderSceneToTarget(m_cachedView, m_cachedProj, lighting, true);
+    RenderSceneToTarget(m_cachedView, m_cachedProj, lighting, true,
+                        prepass ? ForwardPipeline::Stage::Lit : ForwardPipeline::Stage::Full);
     if (drawDebugHelpers) RenderDebugShapes();
     commands.EndRenderPass();
 }
 
-void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::Bindings& lighting, bool mainView)
+void SceneRuntime::ComputeScreenOcclusion()
 {
     Rhi::Device& device = m_renderer->GetRhi();
-    if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe)
+    Rhi::CommandList& commands = device.Commands();
+    Rhi::TexturePtr ambient, contact;
+    // Both reconstruct perspective rays, so orthographic utility views go without.
+    if (contactShadows.enabled && contactShadows.strength > 0.001f && lights.sunEnabled && !camera->orthographic)
+    {
+        Rhi::GpuScope scope(commands, "contact_shadows");
+        XMFLOAT3 activeDir, activeColor;
+        GetActiveDirectionalLight(activeDir, activeColor);
+        contact = contactShadows.Compute(device, m_forwardHDR_RT, m_normalRT, m_cachedView, m_cachedProj, activeDir,
+                                         m_cutoutFrameIndex);
+    }
+    if (aoEnabled && !camera->orthographic)
+    {
+        Rhi::GpuScope scope(commands, "ao");
+        ambient = aoTechnique == AOTechnique::SSAO
+            ? ssao.Compute(device, m_forwardHDR_RT, m_normalRT, m_cachedProj)
+            : gtao.Compute(device, m_forwardHDR_RT, m_normalRT, m_velocityRT, m_cachedView, m_cachedProj, m_cutoutFrameIndex);
+    }
+    pipeline.SetScreenOcclusion(ambient, contact);
+}
+
+void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::Bindings& lighting, bool mainView,
+                                       ForwardPipeline::Stage stage)
+{
+    using Stage = ForwardPipeline::Stage;
+    Rhi::Device& device = m_renderer->GetRhi();
+    // The prepass draws the sky and mirrors for good: what covers them is shaded over them.
+    if (stage != Stage::Lit && pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe)
         skybox.Draw(device, view, proj,
                     mainView ? &m_skyViewProjNoJitter : nullptr,
                     mainView ? &m_prevSkyViewProjNoJitter : nullptr);
-    if (mainView)
+    if (mainView && stage != Stage::Lit)
         DrawMirrors(view, proj);
 
-    pipeline.Begin(device, view, proj, lighting, /*motion=*/mainView);
+    pipeline.Begin(device, view, proj, lighting, /*motion=*/mainView, nullptr, stage);
     if (mainView)
         pipeline.SetTemporalMatrices(m_prevViewProjNoJitter, m_viewProjNoJitter);
     pipeline.SetGlobalMaterialParams(
@@ -2218,7 +2267,8 @@ void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::
         mainView && debugShadow ? 1.0f : 0.0f);
     SubmitMeshInstances();
     DrawBalls();
-    if (mainView)
+    const bool lastStage = mainView && stage != Stage::Prepass;
+    if (lastStage)
         RecordPrevTransforms();
 
     // JSON-driven scene objects — texture maps drive all PBR values (scalars = 1.0)
@@ -2252,7 +2302,7 @@ void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::
                                       &objectPrev, planar ? &reflection : nullptr);
             }
         }
-        if (mainView)
+        if (lastStage)
         {
             XMStoreFloat4x4(&lo.prevWorld, objectModel);
             lo.prevWorldValid = true;
@@ -2633,31 +2683,6 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
     RenderTarget& hdrRT = m_forwardHDR_RT;
 
     const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
-    // Screen-space contact shadows (near-field grounding along active directional light).
-    if (contactShadows.enabled && lights.sunEnabled && litView && !camera->orthographic)
-    {
-        Rhi::GpuScope scope(commands, "contact_shadows");
-        XMFLOAT3 activeDir, activeColor;
-        GetActiveDirectionalLight(activeDir, activeColor);
-        contactShadows.Apply(device, hdrRT, m_normalRT,
-                             m_cachedView, m_cachedProj, activeDir, m_cutoutFrameIndex);
-    }
-
-    // These effects currently reconstruct perspective rays. Utility ortho
-    // views omit them rather than applying an incorrect depth interpretation.
-    if (aoEnabled && litView && !camera->orthographic)
-    {
-        Rhi::GpuScope scope(commands, "ao");
-        if (aoTechnique == AOTechnique::SSAO)
-        {
-            ssao.Apply(device, hdrRT, m_normalRT, m_cachedProj);
-        }
-        else
-        {
-            gtao.Apply(device, hdrRT, m_normalRT, m_velocityRT, m_cachedView, m_cachedProj, m_cutoutFrameIndex);
-        }
-    }
-
     // Volumetric fog / god rays (in-scatter into hdrRT before bloom picks up shafts)
     if (volFog.enabled && litView && !camera->orthographic)
     {

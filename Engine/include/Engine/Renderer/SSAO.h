@@ -6,17 +6,15 @@
 
 namespace SE {
 
-// Screen-Space Ambient Occlusion post-process.
-// Call Apply() after the forward pass but before bloom/tone mapping.
-// Reads depth + normal MRT buffers; outputs AO-darkened HDR scene.
+// Screen-Space Ambient Occlusion from the depth and normals of the prepass.
 class SSAO
 {
 public:
     bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
     bool Resize(Rhi::Device& device, uint32_t width, uint32_t height);
 
-    // Computes AO from the depth of hdrRT and the normal target, and multiplies it into hdrRT.
-    void Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal, DirectX::XMMATRIX proj);
+    // The visibility (1 = open) of each pixel.
+    const Rhi::TexturePtr& Compute(Rhi::Device& device, RenderTarget& scene, RenderTarget& normal, DirectX::XMMATRIX proj);
 
     float radius  = 0.5f;   // sampling radius in view-space units
     float bias    = 0.025f; // depth bias to prevent self-occlusion
@@ -51,7 +49,6 @@ private:
     RenderTarget      m_blurRT; // blur intermediate
     Rhi::PipelinePtr  m_occlusion;
     Rhi::PipelinePtr  m_blur;
-    Rhi::PipelinePtr  m_apply;
     Rhi::TexturePtr   m_noise;
     Rhi::SamplerPtr   m_clampSampler;
     Rhi::SamplerPtr   m_wrapSampler;

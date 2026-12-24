@@ -66,18 +66,13 @@ bool SSAO::CreateNoiseTexture(Rhi::Device& device)
 
 bool SSAO::Init(Rhi::Device& device, uint32_t width, uint32_t height)
 {
-    Rhi::BlendState multiply;
-    multiply.enable   = true;
-    multiply.srcColor = Rhi::BlendFactor::Zero;
-    multiply.dstColor = Rhi::BlendFactor::SrcColor;
     m_occlusion = CreateFullscreenPipeline(device, "Engine/Shaders/SSAO.hlsl", {}, Rhi::Format::R8_UNorm);
     m_blur      = CreateFullscreenPipeline(device, "Engine/Shaders/SSAOBlur.hlsl", {}, Rhi::Format::R8_UNorm);
-    m_apply     = CreateFullscreenPipeline(device, "Engine/Shaders/SSAOApply.hlsl", {}, Rhi::Format::RGBA16_Float, multiply);
     m_clampSampler = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
                                              Rhi::AddressMode::Clamp });
     m_wrapSampler  = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point });
     GenerateKernel();
-    if (!m_occlusion || !m_blur || !m_apply || !m_clampSampler || !m_wrapSampler || !CreateNoiseTexture(device) ||
+    if (!m_occlusion || !m_blur || !m_clampSampler || !m_wrapSampler || !CreateNoiseTexture(device) ||
         !Resize(device, width, height))
         return false;
     SE_LOG_INFO("SSAO initialised — %ux%u, %d samples", width, height, KERNEL_SIZE);
@@ -90,7 +85,7 @@ bool SSAO::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
            m_blurRT.Init(device, width, height, Rhi::Format::R8_UNorm);
 }
 
-void SSAO::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal, XMMATRIX proj)
+const Rhi::TexturePtr& SSAO::Compute(Rhi::Device& device, RenderTarget& scene, RenderTarget& normal, XMMATRIX proj)
 {
     const float width = static_cast<float>(m_aoRT.GetWidth()), height = static_cast<float>(m_aoRT.GetHeight());
     XMMATRIX invProj = XMMatrixInverse(nullptr, proj);
@@ -110,12 +105,12 @@ void SSAO::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal,
 
     using Rhi::State;
     Rhi::CommandList& commands = device.Commands();
-    hdrRT.DepthTo(commands, State::ShaderRead);
+    scene.DepthTo(commands, State::ShaderRead);
     normal.To(commands, State::ShaderRead);
     DrawFullscreen(commands, m_occlusion, m_aoRT,
                    Rhi::Bindings()
                        .Constants(0, device.Constants(cbData))
-                       .Texture(0, hdrRT.GetDepthTexture())
+                       .Texture(0, scene.GetDepthTexture())
                        .Texture(1, normal.GetTexture())
                        .Texture(2, m_noise)
                        .Sampler(0, m_clampSampler)
@@ -127,16 +122,14 @@ void SSAO::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal,
                        Rhi::Bindings()
                            .Constants(0, device.Constants(BlurCBData{ 1.0f / width, 1.0f / height, x, y }))
                            .Texture(0, source.GetTexture())
-                           .Texture(1, hdrRT.GetDepthTexture())
+                           .Texture(1, scene.GetDepthTexture())
                            .Sampler(0, m_clampSampler));
     };
     blur(m_aoRT, m_blurRT, 1.0f, 0.0f);
     blur(m_blurRT, m_aoRT, 0.0f, 1.0f);
 
-    // Multiplied into the scene by the blender.
     m_aoRT.To(commands, State::ShaderRead);
-    DrawFullscreen(commands, m_apply, hdrRT,
-                   Rhi::Bindings().Texture(0, m_aoRT.GetTexture()).Sampler(0, m_clampSampler), Rhi::LoadOp::Load);
+    return m_aoRT.GetTexture();
 }
 
 } // namespace SE

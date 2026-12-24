@@ -43,6 +43,10 @@ struct Permutation
 const std::vector<Permutation> k_permutations = {
     { "Basic", {}, {} },
     { "Basic", { { "FOX_TERRAIN", "1" } }, {} },
+    { "Basic", { { "FOX_PREPASS", "1" } }, {} },
+    { "Basic", { { "FOX_PREPASS", "1" }, { "FOX_TERRAIN", "1" } }, {} },
+    { "Basic", { { "FOX_PREPASSED", "1" } }, {} },
+    { "Basic", { { "FOX_PREPASSED", "1" }, { "FOX_TERRAIN", "1" } }, {} },
     { "ShadowDepth", {}, {} },
     { "ShadowDepth", { { "SHADOW_ALPHA_TEST", "1" } }, {} },
     { "DepthClear", {}, {} },
@@ -56,7 +60,6 @@ const std::vector<Permutation> k_permutations = {
     { "ContactShadows", {}, {} },
     { "SSAO", {}, {} },
     { "SSAOBlur", {}, {} },
-    { "SSAOApply", {}, {} },
     { "GTAO", { { "GTAO_PASS", "0" } }, {} },
     { "GTAO", { { "GTAO_PASS", "1" } }, {} },
     { "GTAO", { { "GTAO_PASS", "2" } }, {} },
@@ -169,6 +172,16 @@ struct Module
             return false;
         value = it->second.values.at(decoration);
         return true;
+    }
+
+    bool PositionIsInvariant() const
+    {
+        const auto marked = [](const Decorations& d) {
+            const auto builtIn = d.values.find(spv::DecorationBuiltIn);
+            return builtIn != d.values.end() && builtIn->second == spv::BuiltInPosition && d.values.count(spv::DecorationInvariant);
+        };
+        return std::any_of(decorations.begin(), decorations.end(), [&](const auto& d) { return marked(d.second); }) ||
+               std::any_of(members.begin(), members.end(), [&](const auto& m) { return marked(m.second); });
     }
 
     char ScalarKind(uint32_t id) const
@@ -458,6 +471,9 @@ void TestPermutation(SpirvCompiler& compiler, const Permutation& permutation)
                 if (!reported.count(location))
                     Fail("%s: vertex attribute %u has no semantic", label.c_str(), location);
             vertexOutputs = outputs;
+            // Passes that test depth with EQUAL rely on it.
+            if (!module.PositionIsInvariant())
+                Fail("%s: SV_Position is not invariant", label.c_str());
             vertexFlat    = FlatLocations(module, spv::StorageClassOutput);
             break;
         }

@@ -11,25 +11,18 @@ namespace SE {
 bool GTAO::Init(Rhi::Device& device, uint32_t width, uint32_t height)
 {
     using Rhi::Format;
-    const auto pass = [&device](const char* index, Format format, const Rhi::BlendState& blend = {}) {
-        return CreateFullscreenPipeline(device, "Engine/Shaders/GTAO.hlsl", { { "GTAO_PASS", index } }, format, blend);
+    const auto pass = [&device](const char* index, Format format) {
+        return CreateFullscreenPipeline(device, "Engine/Shaders/GTAO.hlsl", { { "GTAO_PASS", index } }, format);
     };
-    // Multiplied by the blender, because a pass cannot read the target it writes.
-    Rhi::BlendState multiply;
-    multiply.enable   = true;
-    multiply.srcColor = Rhi::BlendFactor::Zero;
-    multiply.dstColor = Rhi::BlendFactor::SrcColor;
-    multiply.srcAlpha = Rhi::BlendFactor::Zero;
-    multiply.dstAlpha = Rhi::BlendFactor::One;
     m_linearize  = pass("0", Format::R32_Float);
     m_downsample = pass("1", Format::R32_Float);
     m_main       = pass("2", Format::R16_Float);
     m_denoise    = pass("3", Format::R16_Float);
-    m_apply      = pass("4", Format::RGBA16_Float, multiply);
+    m_finish     = pass("4", Format::R16_Float);
     m_temporal   = pass("5", Format::RGBA16_Float);
     m_pointSampler = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
                                             Rhi::AddressMode::Clamp });
-    if (!m_linearize || !m_downsample || !m_main || !m_denoise || !m_apply || !m_temporal || !m_pointSampler ||
+    if (!m_linearize || !m_downsample || !m_main || !m_denoise || !m_finish || !m_temporal || !m_pointSampler ||
         !Resize(device, width, height))
         return false;
     SE_LOG_INFO("GTAO initialised — %ux%u", width, height);
@@ -58,8 +51,8 @@ bool GTAO::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
            m_history[1].Init(device, width, height, Format::RGBA16_Float);
 }
 
-void GTAO::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal, RenderTarget& velocity,
-                 XMMATRIX view, XMMATRIX proj, uint32_t frameIndex)
+const Rhi::TexturePtr& GTAO::Compute(Rhi::Device& device, RenderTarget& scene, RenderTarget& normal, RenderTarget& velocity,
+                                     XMMATRIX view, XMMATRIX proj, uint32_t frameIndex)
 {
     const bool accumulate = temporalFrames > 1;
     // History is only meaningful when this is the frame right after the last one drawn.
@@ -86,7 +79,6 @@ void GTAO::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal,
     cb.mipOffset       = 3.3f;
     cb.maxScreenRadius = 0.25f * cb.viewportH;
     cb.bounceAlbedo    = bounceAlbedo;
-    cb.directLightAO   = directLightAO;
     cb.sliceCount      = slices;
     cb.stepCount       = steps;
     cb.noiseIndex      = frameIndex;
@@ -109,7 +101,7 @@ void GTAO::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal,
     Rhi::CommandList& commands = device.Commands();
     const Rhi::BufferSlice constants = device.Constants(cb);
     const auto bindings = [&] { return Rhi::Bindings().Constants(0, constants).Sampler(0, m_pointSampler); };
-    hdrRT.DepthTo(commands, State::ShaderRead);
+    scene.DepthTo(commands, State::ShaderRead);
     normal.To(commands, State::ShaderRead);
 
     // Prefilter: linear view Z, then the mip chain, each level read by the next.
@@ -123,7 +115,7 @@ void GTAO::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal,
     commands.Barriers(&discard, 1);
     for (uint32_t mip = 0; mip < m_viewZ->Desc().mipLevels; ++mip)
     {
-        const Rhi::TextureView source = mip == 0 ? Rhi::TextureView(hdrRT.GetDepthTexture()) : level(mip - 1);
+        const Rhi::TextureView source = mip == 0 ? Rhi::TextureView(scene.GetDepthTexture()) : level(mip - 1);
         DrawFullscreen(commands, mip == 0 ? m_linearize : m_downsample, level(mip), bindings().Texture(0, source));
         const Rhi::Barrier written = { m_viewZ.get(), nullptr, State::RenderTarget, State::ShaderRead, mip, 1 };
         commands.Barriers(&written, 1);
@@ -159,16 +151,18 @@ void GTAO::Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal,
     const auto filtered = [&] {
         return bindings().Texture(0, ao->GetTexture()).Texture(1, m_viewZ).Texture(2, normal.GetTexture());
     };
-    // Standalone denoise passes; the composite below is the last filter pass. The ping-pong
+    // Standalone denoise passes; the finishing pass filters too. The ping-pong
     // targets are never the accumulated history.
-    for (int i = 1; i < denoisePasses; ++i)
-    {
+    const auto draw = [&](const Rhi::PipelinePtr& pipeline) {
         RenderTarget& target = ao == &m_aoA ? m_aoB : m_aoA;
-        DrawFullscreen(commands, m_denoise, target, filtered());
+        DrawFullscreen(commands, pipeline, target, filtered());
         target.To(commands, State::ShaderRead);
         ao = &target;
-    }
-    DrawFullscreen(commands, m_apply, hdrRT, filtered(), Rhi::LoadOp::Load);
+    };
+    for (int i = 1; i < denoisePasses; ++i)
+        draw(m_denoise);
+    draw(m_finish);
+    return ao->GetTexture();
 }
 
 } // namespace SE

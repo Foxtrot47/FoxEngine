@@ -1,5 +1,5 @@
 // ContactShadows.hlsl — near-field screen-space contact shadows along the sun direction.
-// Outputs a multiplicative visibility factor (composited with DestColor * SrcColor) to
+// Outputs the visibility of the sun, which the lit pass multiplies into its shadow, to
 // ground fine contact details (tires, curbs, bolts, foliage) below CSM texel resolution.
 
 Texture2D    g_depth  : register(t0);
@@ -40,11 +40,9 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     if (viewZ >= FadeEnd)
         return float4(1.0f, 1.0f, 1.0f, 1.0f);
 
-    // Mirror/unlit/wireframe pixels write encoded (0,0,0) normals; pixels without direct sun
-    // (in CSM shadow, sky, emissive-only, point/spot-only) have sunFrac == 0.
+    // Mirror and unlit pixels write encoded (0,0,0) normals.
     float4 encData = g_normal.SampleLevel(g_point, input.uv, 0);
-    float  sunFrac = saturate(encData.w);
-    if (sunFrac <= 0.001f || dot(encData.xyz, encData.xyz) < 0.01f)
+    if (dot(encData.xyz, encData.xyz) < 0.01f)
         return float4(1.0f, 1.0f, 1.0f, 1.0f);
 
     float3 viewN = encData.xyz * 2.0f - 1.0f;
@@ -102,6 +100,6 @@ float4 PS_Main(VSOutput input) : SV_TARGET
 
     float distFade  = 1.0f - smoothstep(FadeStart, FadeEnd, viewZ);
     float angleFade = smoothstep(0.02f, 0.18f, NdotL);
-    float factor    = 1.0f - occluded * Strength * distFade * angleFade * sunFrac;
+    float factor    = 1.0f - occluded * Strength * distFade * angleFade;
     return float4(factor, factor, factor, 1.0f);
 }

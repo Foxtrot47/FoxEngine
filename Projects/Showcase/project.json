@@ -106,7 +106,6 @@
         "thinOccluder": 0.0,
         "temporalFrames": 24,
         "denoisePasses": 1,
-        "directLightAO": 0.5,
         "bounceAlbedo": 0.4
       }
     },

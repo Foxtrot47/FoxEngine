@@ -226,7 +226,6 @@ bool DrawAoCategory(Graphics::AmbientOcclusion& ao)
             changed |= PG::SliderInt("Temporal Frames", gtao.temporalFrames, dg.temporalFrames, 1, 32,
                                      "History length of the temporal accumulation (1 = off).");
             changed |= PG::SliderInt("Denoise Passes", gtao.denoisePasses, dg.denoisePasses, 0, 3);
-            changed |= PG::Slider("Direct Light AO", gtao.directLightAO, dg.directLightAO, 0.0f, 1.0f, "%.2f");
             changed |= PG::Slider("Bounce Albedo", gtao.bounceAlbedo, dg.bounceAlbedo, 0.0f, 0.95f, "%.2f");
         }
         ImGui::EndDisabled();

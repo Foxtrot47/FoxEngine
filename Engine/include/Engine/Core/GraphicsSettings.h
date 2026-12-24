@@ -79,7 +79,6 @@ struct GraphicsSettings
             float thinOccluder    = 0.0f;
             int   temporalFrames  = 24;
             int   denoisePasses   = 1;
-            float directLightAO   = 0.5f;
             float bounceAlbedo    = 0.4f;
         };
         GTAO gtao;

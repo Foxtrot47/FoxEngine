@@ -6,7 +6,7 @@
 //   1  downsample the Z chain (weighted so far samples do not smear over near ones)
 //   2  horizon search + analytic cosine-weighted arc integral -> visibility
 //   3  edge-aware 3x3 denoise of the visibility
-//   4  last denoise (optional) + composite into the HDR scene (multiply blend)
+//   4  last denoise (optional) + contrast and multi-bounce -> visibility of ambient light
 //   5  temporal accumulation: reproject last frame's visibility (velocity buffer), reject
 //      by depth, clip to the neighbourhood, blend. The search noise rotates per frame, so
 //      the history converges on the noise-free value; the spatial filter only cleans up
@@ -37,7 +37,7 @@ cbuffer GTAOCB : register(b0)
     float  MipOffset;       // depth chain mip = log2(pixel offset) - MipOffset
     float  MaxScreenRadius; // pixels
     float  BounceAlbedo;    // multi-bounce albedo, 0 = off
-    float  DirectLightAO;   // share of the AO kept on pixels lit by the sun
+    float  _gtaoPad;
     int    SliceCount;
     int    StepCount;      // per side of a slice
     uint   NoiseIndex;
@@ -115,7 +115,7 @@ float PS_Main(VSOutput input) : SV_TARGET
 #elif GTAO_PASS == 2
 
 Texture2D<float>  g_viewZ  : register(t0); // prefiltered view-space Z, full mip chain
-Texture2D<float4> g_normal : register(t1); // view normal * 0.5 + 0.5 (xyz), sun fraction (w)
+Texture2D<float4> g_normal : register(t1); // view normal * 0.5 + 0.5 (xyz), roughness (w)
 
 // Index along a Hilbert curve over a 64x64 tile: neighbouring indices are neighbouring
 // pixels, so the R2 sequence below gives a blue-noise-like spatial distribution.
@@ -413,7 +413,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
 }
 
 // ---------------------------------------------------------------------------------
-#else // GTAO_PASS == 3 (denoise) or 4 (denoise + composite)
+#else // GTAO_PASS == 3 (denoise) or 4 (denoise + finish)
 
 Texture2D<float>  g_ao     : register(t0);
 Texture2D<float>  g_viewZ  : register(t1);
@@ -479,13 +479,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     ao = max(0.03f, pow(saturate(ao), FinalPower));
     if (BounceAlbedo > 0.0f)
         ao = MultiBounce(ao, BounceAlbedo);
-
-    // The image is multiplied as a whole, but AO belongs to ambient light only. Where the
-    // sun supplies most of the light, keep just DirectLightAO of the occlusion.
-    float sunFrac = saturate(enc.w);
-    float keep    = 1.0f - sunFrac * (1.0f - DirectLightAO);
-    float f       = 1.0f - (1.0f - ao) * keep;
-    return float4(f, f, f, 1.0f);
+    return float4(ao, ao, ao, 1.0f);
 #endif
 }
 

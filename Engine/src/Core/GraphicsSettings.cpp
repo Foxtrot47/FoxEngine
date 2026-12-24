@@ -212,7 +212,7 @@ void ReadAmbientOcclusion(const Reader& r, const json& value, const std::string&
         const std::string path = r.Path(where, "gtao");
         const json& g = value["gtao"];
         if (r.Object(g, path, { "radius", "falloff", "power", "slices", "steps", "thinOccluder",
-                                "temporalFrames", "denoisePasses", "directLightAO", "bounceAlbedo" }))
+                                "temporalFrames", "denoisePasses", "bounceAlbedo" }))
         {
             r.Number(g, "radius", path, ao.gtao.radius, 0.01f, 50.0f);
             r.Number(g, "falloff", path, ao.gtao.falloff, 0.0f, 1.0f);
@@ -222,7 +222,6 @@ void ReadAmbientOcclusion(const Reader& r, const json& value, const std::string&
             r.Number(g, "thinOccluder", path, ao.gtao.thinOccluder, 0.0f, 0.7f);
             r.Integer(g, "temporalFrames", path, ao.gtao.temporalFrames, 1, 32);
             r.Integer(g, "denoisePasses", path, ao.gtao.denoisePasses, 0, 3);
-            r.Number(g, "directLightAO", path, ao.gtao.directLightAO, 0.0f, 1.0f);
             r.Number(g, "bounceAlbedo", path, ao.gtao.bounceAlbedo, 0.0f, 0.95f);
         }
     }
@@ -364,7 +363,6 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
                 { "thinOccluder", ao.gtao.thinOccluder },
                 { "temporalFrames", ao.gtao.temporalFrames },
                 { "denoisePasses", ao.gtao.denoisePasses },
-                { "directLightAO", ao.gtao.directLightAO },
                 { "bounceAlbedo", ao.gtao.bounceAlbedo } } } } },
         { "antiAliasing", {
             { "method", k_methodNames[static_cast<int>(aa.method)] },

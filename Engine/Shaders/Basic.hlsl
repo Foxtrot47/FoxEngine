@@ -2,7 +2,7 @@
 // Registers: b0=ViewCB, b1=LightCB, b2=PointLightCB, b4=ForwardShadowCB, b5=SpotLightCB, b6=CSMCB,
 //            b7=PlanarReflectionCB, b9=ReflectionProbeCB
 //            t3=shadowMap, t4=irradiance, t5-t6=local shadows, t8=probe irradiance, t10=prefiltered environment,
-//            t11=BRDF LUT, t12=planar reflection, t28=reflection probe array, t29=instances, t30=projected decals,
+//            t11=BRDF LUT, t12=planar reflection, t13=ambient visibility, t14=contact shadow (FOX_PREPASSED), t28=reflection probe array, t29=instances, t30=projected decals,
 //            t31=decal albedo array, t32=decal normal array, t33=materials; set 1=every material texture
 //            s0=sampler, s1=shadowSampler(cmp), s2=local shadow sampler(cmp), s3=decal sampler (clamp),
 //            s4=equirect sampler (U wrap, V clamp), s5=clamp sampler (BRDF LUT, planar reflection)
@@ -11,6 +11,15 @@
 
 #ifndef FOX_TERRAIN
 #define FOX_TERRAIN 0
+#endif
+
+// FOX_PREPASS=1: writes only the normal, roughness and velocity of opaque surfaces, and depth.
+// FOX_PREPASSED=1: shades what the prepass left visible and reads the screen-space occlusion made from it.
+#ifndef FOX_PREPASS
+#define FOX_PREPASS 0
+#endif
+#ifndef FOX_PREPASSED
+#define FOX_PREPASSED 0
 #endif
 
 #include "Billboard.hlsli"
@@ -176,6 +185,10 @@ Texture2DArray                 g_probeIrradiance    : register(t8);  // local di
 Texture2D                      g_prefilteredEnv     : register(t10);
 Texture2D                      g_brdfLut            : register(t11);
 Texture2D                      g_planarReflection   : register(t12);
+#if FOX_PREPASSED
+Texture2D<float>               g_ambientVisibility  : register(t13); // GTAO or SSAO: ambient light only
+Texture2D<float>               g_contactShadow      : register(t14); // sunlight only
+#endif
 Texture2DArray                 g_reflectionProbes   : register(t28);
 SamplerState                   g_sampler            : register(s0);
 SamplerComparisonState         g_shadowSampler      : register(s1);  // CSM LESS_EQUAL
@@ -496,7 +509,7 @@ float3 ClearcoatIBL(float3 Nv, float3 V, float3 worldPos, float coatRough)
 struct PSOut
 {
     float4 color    : SV_TARGET0;
-    float4 normal   : SV_TARGET1;  // view-space normal (xyz) + direct-sun luminance fraction (w)
+    float4 normal   : SV_TARGET1;  // view-space normal (xyz) + roughness (w)
     float2 velocity : SV_TARGET2;  // UV-space motion, current - previous
 };
 
@@ -764,6 +777,16 @@ bool ApplyDecals(float3 worldPos, float3 gN, bool specGloss, inout float3 albedo
     return applied;
 }
 
+#if FOX_PREPASSED
+// Clamped, because a 1x1 white texture stands in for an effect that is off.
+float LoadVisibility(Texture2D<float> map, float2 position)
+{
+    uint width, height;
+    map.GetDimensions(width, height);
+    return map.Load(int3(min(uint2(position), uint2(width, height) - 1), 0));
+}
+#endif
+
 PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
 {
     g_materialIndex = input.MaterialIndex;
@@ -934,6 +957,12 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         roughness = sqrt(saturate(roughness * roughness + kernelRoughness));
     }
 
+#if FOX_PREPASS
+    o.color  = float4(0.0f, 0.0f, 0.0f, 0.0f); // masked
+    o.normal = float4(normalize(mul(N, (float3x3)View)) * 0.5f + 0.5f, roughness);
+    return o;
+#else
+
     // Clearcoat (KHR_materials_clearcoat): dielectric coat over the base PBR lobe using the
     // interpolated vertex normal. Branching on Clearcoat.x > 0 is uniform across the draw call.
     float3 Nv        = normalize(input.N) * faceSign;
@@ -1052,11 +1081,12 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
             }
         }
     }
+#if FOX_PREPASSED
+    shadow *= LoadVisibility(g_contactShadow, input.Position.xy);
+#endif
     if (DebugLightMode > 0.5f) shadow = 1.0f;
 
-    // IBL ambient, darkened by baked occlusion (never the direct light terms; GTAO
-    // multiplies the image afterwards, weighted down where the sun lights the pixel,
-    // so the two combine by product).
+    // IBL ambient, darkened by baked and screen-space occlusion; direct light never is.
     float ao = 1.0f;
     if (Mat.SlotFlags.x > 0.5f)
     {
@@ -1066,10 +1096,12 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     float3 ibl = IBL(N, V, input.WorldPos, albedo.rgb, roughness, metallic, F0);
     if (Mat.Clearcoat.x > 0.0f)
         ibl = ibl * baseAtten + coat * ClearcoatIBL(Nv, V, input.WorldPos, coatRough);
+#if FOX_PREPASSED
+    ao *= LoadVisibility(g_ambientVisibility, input.Position.xy);
+#endif
     float3 color = ibl * ao;
 
-    // Directional light (Cook-Torrance) — tracked separately so ContactShadows
-    // only attenuates the direct sun share instead of darkening IBL/emissive/local lights.
+    // Directional light (Cook-Torrance)
     float3 sunBase = CookTorrance(N, V, L, albedo.rgb, roughness, metallic, F0);
     float3 sunTerm = LightColor * (Mat.Clearcoat.x > 0.0f
         ? (sunBase * baseAtten + coat * ClearcoatSpecular(Nv, V, L, coatRough))
@@ -1082,8 +1114,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         float wrap = saturate(dot(N, L) * 0.5f + 0.5f);
         sunTerm += LightColor * albedo.rgb * (1.0f - metallic) / PI * (wrap - NdotL);
     }
-    float3 sunDirect = shadow * sunTerm;
-    color += sunDirect;
+    color += shadow * sunTerm;
 
     float localRotAngle = InterleavedGradientNoise(
         input.Position.xy + ((CascadeInfo.w > 0.5f) ? (FrameIndex * 5.588238f) : 0.0f)) * 6.2831853f;
@@ -1192,14 +1223,8 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         color += emissive * Mat.EmissiveColor * (Mat.EmissiveIntensity * selfLit);
     }
 
-    // Store view-space normal (xyz) for GTAO/ContactShadows and direct-sun luminance
-    // fraction (w) so ContactShadows only attenuates direct sun light and GTAO keeps
-    // less of its occlusion where the sun lights the pixel.
-    float3 viewN = normalize(mul(N, (float3x3)View));
-    static const float3 LUMA = float3(0.2126f, 0.7152f, 0.0722f);
-    float sunFrac = saturate(dot(sunDirect, LUMA) / max(dot(color, LUMA), 1e-4f));
-
     o.color  = float4(color * PreExposure, albedo.a);
-    o.normal = float4(viewN * 0.5f + 0.5f, sunFrac);
+    o.normal = float4(normalize(mul(N, (float3x3)View)) * 0.5f + 0.5f, roughness);
     return o;
+#endif
 }

@@ -7,21 +7,22 @@
 namespace SE {
 
 // Near-field screen-space contact shadows: 6-8 step ray march along the sun direction
-// against the forward depth buffer for sub-centimetre contact grounding.
+// against the prepass depth for sub-centimetre contact grounding.
 class ContactShadows
 {
 public:
     bool Init(Rhi::Device& device);
 
-    // Multiplies the shadow into the colour of hdrRT, reading its depth and the normal target.
-    void Apply(Rhi::Device& device, RenderTarget& hdrRT, RenderTarget& normal,
-               DirectX::XMMATRIX view, DirectX::XMMATRIX proj, DirectX::XMFLOAT3 lightDirWorld,
-               uint32_t frameIndex);
+    // How much of the sun each pixel sees (1 = all), from the depth of `scene` and its normals.
+    // Null when it cannot be made.
+    Rhi::TexturePtr Compute(Rhi::Device& device, RenderTarget& scene, RenderTarget& normal,
+                            DirectX::XMMATRIX view, DirectX::XMMATRIX proj, DirectX::XMFLOAT3 lightDirWorld,
+                            uint32_t frameIndex);
 
     bool  enabled   = true;
     float rayLength = 0.25f;  // base world-space march distance (metres)
     float thickness = 0.06f;  // depth-band thickness to prevent false hits behind thin geometry
-    float strength  = 0.55f;  // maximum darkening (keeps IBL ambient intact)
+    float strength  = 0.55f;  // maximum darkening of the sunlight
     float fadeStart = 25.0f;  // view-space distance where contact shadows begin fading
     float fadeEnd   = 45.0f;  // view-space distance where contact shadows reach zero
     int   steps     = 8;
@@ -37,6 +38,7 @@ private:
     };
     static_assert(sizeof(ContactShadowCBData) == 176, "ContactShadowCBData must match ContactShadows.hlsl");
 
+    RenderTarget     m_visibility;
     Rhi::PipelinePtr m_pipeline;
     Rhi::SamplerPtr  m_pointSampler;
 };

@@ -15,7 +15,7 @@ namespace SE {
 namespace {
 
 // Raise it when the options in CompileSource or the entry layout change.
-constexpr int k_cacheVersion = 1;
+constexpr int k_cacheVersion = 2;
 
 SlangStage ToSlang(ShaderStage stage)
 {
@@ -145,6 +145,31 @@ void WriteEntry(const std::filesystem::path& file, const std::string& key, const
     }
     out.Blob(shader.code.data(), shader.code.size() * sizeof(uint32_t));
     WriteCacheFile(file, out.bytes);
+}
+
+// Passes that test depth with EQUAL need the same position from every shader built from this code.
+// Slang drops `precise` and has no spelling for this in HLSL.
+void MarkPositionInvariant(std::vector<uint32_t>& code)
+{
+    enum : uint32_t { Decorate = 71, MemberDecorate = 72, BuiltIn = 11, Position = 0, Invariant = 18 };
+    for (size_t i = 5; i < code.size(); i += code[i] >> 16)
+    {
+        const uint32_t op = code[i] & 0xFFFF, words = code[i] >> 16;
+        if (words == 0)
+            return;
+        if (op == Decorate && code[i + 2] == BuiltIn && code[i + 3] == Position)
+        {
+            const uint32_t mark[] = { (3u << 16) | Decorate, code[i + 1], Invariant };
+            code.insert(code.begin() + i, std::begin(mark), std::end(mark));
+            return;
+        }
+        if (op == MemberDecorate && code[i + 3] == BuiltIn && code[i + 4] == Position)
+        {
+            const uint32_t mark[] = { (4u << 16) | MemberDecorate, code[i + 1], code[i + 2], Invariant };
+            code.insert(code.begin() + i, std::begin(mark), std::end(mark));
+            return;
+        }
+    }
 }
 
 } // namespace
@@ -289,6 +314,8 @@ bool SpirvCompiler::CompileSource(const std::filesystem::path& path, const std::
     out.code.resize(code->getBufferSize() / sizeof(uint32_t));
     std::memcpy(out.code.data(), code->getBufferPointer(), out.code.size() * sizeof(uint32_t));
     out.inputs.clear();
+    if (stage == ShaderStage::Vertex)
+        MarkPositionInvariant(out.code);
     if (stage == ShaderStage::Vertex)
         if (slang::EntryPointReflection* reflection = linked->getLayout()->getEntryPointByIndex(0))
             for (unsigned i = 0; i < reflection->getParameterCount(); ++i)

@@ -58,10 +58,11 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 
 ### Renderer Pipeline (forward-only)
 
+0. The main view is drawn in two stages (`ForwardPipeline::Stage`): the **prepass** (sky and mirrors for good; depth, normal, roughness and velocity of opaque and cutout surfaces, `FOX_PREPASS`), then contact shadows and AO from it (`SceneRuntime::ComputeScreenOcclusion`), then the **lit** pass (`FOX_PREPASSED`), whose opaque draws test depth with `EQUAL` and darken sunlight by the contact shadow (t14) and ambient light by the AO (t13). `EQUAL` relies on `SpirvCompiler` marking every `SV_Position` `Invariant`. Probes, mirrors, the planar reflection and unlit views use one pass (`Stage::Full`) without screen-space occlusion.
 1. `ForwardPipeline::Begin()` → caches view/proj, extracts frustum
 2. `SubmitMesh()` → frustum cull the mesh, then each submesh's own AABB; push one queue item per visible submesh (sort depth = its bounds centre)
 3. `Flush()` → opaque/cutout submeshes submitted ≥ 4 times with the same material (mesh, submesh, material table entry, alpha mode, permutation) draw first as one `DrawIndexed` each; the rest sort (opaque front-to-back, transparent back-to-front). All draws of a flush share one set of bindings: the instance (t29) and material (t33) tables. Shadow passes cull mesh then submesh AABBs via `ShadowBatcher` (instanced opaque 12 B/vert position-only `PS = nullptr` fast-Z, then two-sided cutout/billboard)
-4. Post-process chain: **Contact Shadows → GTAO/SSAO → Volumetric Fog → TAA/FSR → Motion Blur → Bloom → FXAA → ToneMap → Present**
+4. Post-process chain: **Volumetric Fog → TAA/FSR → Motion Blur → Bloom → FXAA → ToneMap → Present**
 
 ### Key Classes
 
@@ -73,7 +74,7 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | `CascadedShadowMap` | Stabilized 4-cascade `D16_UNORM` directional CSM (bounding-sphere texel snap, pancaking, `512²` probe-capture mode) |
 | `LocalShadowAtlas` | Unified `2048²` `D32_FLOAT` Reversed-Z local shadow atlas (spot + up to 8 point lights, hardware PCF, frustum culling, static tile caching) |
 | `ShadowBatcher` | Shared instanced shadow draw executor (position-only `PS = nullptr` fast-Z opaque vs cutout/billboard, instances from the per-frame upload ring, far small-caster cull) |
-| `ContactShadows` | Near-field screen-space contact shadows ray-marched along `LightDir`, scaled by RT1 direct-sun fraction (project `graphics.shadows.contactShadows`, Lua `fox.graphics.contact_shadows`) |
+| `ContactShadows` | Near-field screen-space contact shadows ray-marched along `LightDir`; darkens the sunlight only (project `graphics.shadows.contactShadows`, Lua `fox.graphics.contact_shadows`) |
 | `SpotLight` | Spot light cone/attenuation parameters (b5; shadow tile in `LocalShadowAtlas`) |
 | `VolumetricFog` | Single-scattering fog, god rays, IBL ambient |
 | `MotionBlur` | Velocity-buffer motion blur (tile/neighbour max, depth-aware gather); project `graphics.motionBlur`, Lua `fox.graphics.motion_blur` |
@@ -82,7 +83,7 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | `EnvironmentLighting` | Exact cosine-convolved irradiance (with average luminance readback), filtered-importance-sampled GGX specular IBL, BRDF LUT; shares `skyIntensity` & `skyRotation` with `SkyboxRenderer` |
 | `ReflectionProbes` | Box-projected reflection probes from level `settings.reflectionProbes` (max 8): 128² HDR cube capture at load or on editor Recapture (under the procedural sky also every 5° of sun movement, scaled in between by the global sky's brightness change since the capture), equirect + GGX prefilter into a probe array (b9, t28) |
 | `SSAO` | Legacy hemisphere-sampling AO with bilateral blur, kept as the alternative technique |
-| `GTAO` | Ground-truth AO (Jimenez 2016, after XeGTAO): view-Z mip chain, 2-slice horizon search with Hilbert/R2 spatio-temporal noise and an analytic cosine-weighted arc integral, temporal accumulation (linear unclamped visibility, reprojected through the velocity RT with the TAA/FSR jitter delta and a Catmull-Rom fetch, depth-rejected in the previous camera space and neighbourhood-clipped; `temporalFrames`, 1 = off; contrast power applied after accumulation), edge-aware 3×3 denoise (0–3 passes, default 1), multi-bounce, multiply composite weighted down where the sun lights the pixel (normal RT alpha; `directLightAO`); noise rotates every frame; `SceneRuntime::aoEnabled` / `aoTechnique` (editor dropdown SSAO/GTAO, default GTAO), the `ssao`/`gtao` parameters are project settings (`graphics.ambientOcclusion`); Lua `fox.graphics.ambient_occlusion` toggles AO |
+| `GTAO` | Ground-truth AO (Jimenez 2016, after XeGTAO): view-Z mip chain, 2-slice horizon search with Hilbert/R2 spatio-temporal noise and an analytic cosine-weighted arc integral, temporal accumulation (linear unclamped visibility, reprojected through the velocity RT with the TAA/FSR jitter delta and a Catmull-Rom fetch, depth-rejected in the previous camera space and neighbourhood-clipped; `temporalFrames`, 1 = off; contrast power applied after accumulation), edge-aware 3×3 denoise (0–3 passes, default 1), multi-bounce, computed from the prepass and applied by the lit pass to ambient light only; noise rotates every frame; `SceneRuntime::aoEnabled` / `aoTechnique` (editor dropdown SSAO/GTAO, default GTAO), the `ssao`/`gtao` parameters are project settings (`graphics.ambientOcclusion`); Lua `fox.graphics.ambient_occlusion` toggles AO |
 | `FXAA` | Post-process anti-aliasing |
 | `ParticleSystem` | GPU compute emit/update, billboard render, flipbook atlas, soft particles |
 | `RenderTarget` | Colour texture with optional depth; remembers their states, so a pass only names the one it needs (`To`, `DepthTo`) |
@@ -274,7 +275,7 @@ Gameplay loop: edit the script → `FoxProject check` → `FoxProject test` → 
 ## Design Decisions
 
 ### Forward-Only Rendering
-No deferred pass. All geometry in a single HDR forward pass into `m_forwardHDR_RT` (R16G16B16A16_FLOAT). MRT output: RT0 = HDR color, RT1 = view-space normal (xyz) + direct-sun luminance fraction (w, for `ContactShadows`), RT2 = UV velocity (for TAA/FSR/MotionBlur).
+No deferred pass. All geometry in a single HDR forward pass into `m_forwardHDR_RT` (R16G16B16A16_FLOAT). MRT output: RT0 = HDR color, RT1 = view-space normal (xyz) + roughness (w), RT2 = UV velocity (for TAA/FSR/MotionBlur).
 
 ### PBR / IBL
 - Cook-Torrance BRDF: GGX NDF, Smith-Schlick geometry, Schlick Fresnel
@@ -292,7 +293,7 @@ No deferred pass. All geometry in a single HDR forward pass into `m_forwardHDR_R
 - Auto-detected from glTF metadata or Assimp opacity texture; scene JSON `alphaCutoff` override
 
 ### Reading and Writing One Target
-When a pass needs to both read and write the same RT (e.g. GTAO apply), use a multiply blend state so the target is never also bound as a texture.
+When a pass needs to both read and write the same RT, use a multiply blend state so the target is never also bound as a texture.
 
 ### GPU Particle System
 - **Compute shaders** for emit/update/reset — fully GPU-driven, no CPU readback
