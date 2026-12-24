@@ -16,11 +16,9 @@ bool VolumetricFog::Init(Rhi::Device& device, uint32_t width, uint32_t height)
     m_march    = CreateFullscreenPipeline(device, "Engine/Shaders/VolumetricFog.hlsl", {}, Rhi::Format::RGBA16_Float);
     m_upsample = CreateFullscreenPipeline(device, "Engine/Shaders/VolumetricFogUpsample.hlsl", {},
                                           Rhi::Format::RGBA16_Float, composite);
-    m_pointSampler = device.CreateSampler({ Rhi::Filter::Point, Rhi::Filter::Point, Rhi::AddressMode::Clamp,
-                                            Rhi::AddressMode::Clamp });
     m_skySampler   = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Wrap,
                                        Rhi::AddressMode::Clamp });
-    return m_march && m_upsample && m_pointSampler && m_skySampler && Resize(device, width, height);
+    return m_march && m_upsample && m_skySampler && Resize(device, width, height);
 }
 
 bool VolumetricFog::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
@@ -111,22 +109,19 @@ void VolumetricFog::Apply(Rhi::Device& device,
                        .Texture(1, cascades)
                        .Texture(2, sky)
                        .Texture(3, spotShadow)
-                       .Sampler(0, m_pointSampler)
                        .Sampler(1, cascadeSampler)
                        .Sampler(2, m_skySampler)
                        .Sampler(3, spotShadowSampler));
 
     // Depth-aware upsample + composite into the HDR buffer.
     UpsampleCBData up = {};
-    up.lowResSize    = cb.screenSize;
-    up.invLowResSize = { 1.0f / cb.screenSize.x, 1.0f / cb.screenSize.y };
+    up.lowResSize = cb.screenSize;
     m_fogRT.To(commands, State::ShaderRead);
     DrawFullscreen(commands, m_upsample, hdrRT,
                    Rhi::Bindings()
                        .Constants(0, device.Constants(up))
                        .Texture(0, m_fogRT.GetTexture())
-                       .Texture(1, hdrRT.GetDepthTexture())
-                       .Sampler(0, m_pointSampler),
+                       .Texture(1, hdrRT.GetDepthTexture()),
                    Rhi::LoadOp::Load);
 }
 

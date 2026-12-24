@@ -98,13 +98,12 @@ private:
     struct alignas(16) UpsampleCBData
     {
         DirectX::XMFLOAT2 lowResSize;
-        DirectX::XMFLOAT2 invLowResSize;
+        DirectX::XMFLOAT2 _pad;
     };
 
     RenderTarget               m_fogRT;   // half-res: RGB=in-scatter, A=transmittance
     Rhi::PipelinePtr m_march;
     Rhi::PipelinePtr m_upsample;
-    Rhi::SamplerPtr  m_pointSampler;
     Rhi::SamplerPtr  m_skySampler;
     float            m_noiseTime = 0.0f;
 };

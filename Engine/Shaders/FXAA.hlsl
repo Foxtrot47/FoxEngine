@@ -26,11 +26,11 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     float2 uv = input.uv;
 
     // Sample center and 4 neighbors
-    float3 rgbM  = g_scene.Sample(g_sampler, uv).rgb;
-    float3 rgbN  = g_scene.Sample(g_sampler, uv + float2( 0, -1) * RcpFrame).rgb;
-    float3 rgbS  = g_scene.Sample(g_sampler, uv + float2( 0,  1) * RcpFrame).rgb;
-    float3 rgbW  = g_scene.Sample(g_sampler, uv + float2(-1,  0) * RcpFrame).rgb;
-    float3 rgbE  = g_scene.Sample(g_sampler, uv + float2( 1,  0) * RcpFrame).rgb;
+    float3 rgbM  = g_scene.SampleLevel(g_sampler, uv, 0).rgb;
+    float3 rgbN  = g_scene.SampleLevel(g_sampler, uv + float2( 0, -1) * RcpFrame, 0).rgb;
+    float3 rgbS  = g_scene.SampleLevel(g_sampler, uv + float2( 0,  1) * RcpFrame, 0).rgb;
+    float3 rgbW  = g_scene.SampleLevel(g_sampler, uv + float2(-1,  0) * RcpFrame, 0).rgb;
+    float3 rgbE  = g_scene.SampleLevel(g_sampler, uv + float2( 1,  0) * RcpFrame, 0).rgb;
 
     float lumaM = Luma(rgbM);
     float lumaN = Luma(rgbN);
@@ -47,10 +47,10 @@ float4 PS_Main(VSOutput input) : SV_TARGET
         return float4(rgbM, 1.0f);
 
     // Sample diagonal neighbors
-    float3 rgbNW = g_scene.Sample(g_sampler, uv + float2(-1, -1) * RcpFrame).rgb;
-    float3 rgbNE = g_scene.Sample(g_sampler, uv + float2( 1, -1) * RcpFrame).rgb;
-    float3 rgbSW = g_scene.Sample(g_sampler, uv + float2(-1,  1) * RcpFrame).rgb;
-    float3 rgbSE = g_scene.Sample(g_sampler, uv + float2( 1,  1) * RcpFrame).rgb;
+    float3 rgbNW = g_scene.SampleLevel(g_sampler, uv + float2(-1, -1) * RcpFrame, 0).rgb;
+    float3 rgbNE = g_scene.SampleLevel(g_sampler, uv + float2( 1, -1) * RcpFrame, 0).rgb;
+    float3 rgbSW = g_scene.SampleLevel(g_sampler, uv + float2(-1,  1) * RcpFrame, 0).rgb;
+    float3 rgbSE = g_scene.SampleLevel(g_sampler, uv + float2( 1,  1) * RcpFrame, 0).rgb;
 
     float lumaNW = Luma(rgbNW);
     float lumaNE = Luma(rgbNE);
@@ -105,8 +105,8 @@ float4 PS_Main(VSOutput input) : SV_TARGET
 
     float2 uvP = uvEdge + edgeStep;
     float2 uvN = uvEdge - edgeStep;
-    float lumaEndP = Luma(g_scene.Sample(g_sampler, uvP).rgb) - lumaLocalAvg;
-    float lumaEndN = Luma(g_scene.Sample(g_sampler, uvN).rgb) - lumaLocalAvg;
+    float lumaEndP = Luma(g_scene.SampleLevel(g_sampler, uvP, 0).rgb) - lumaLocalAvg;
+    float lumaEndN = Luma(g_scene.SampleLevel(g_sampler, uvN, 0).rgb) - lumaLocalAvg;
 
     bool reachedP = abs(lumaEndP) >= gradientScaled;
     bool reachedN = abs(lumaEndN) >= gradientScaled;
@@ -118,13 +118,13 @@ float4 PS_Main(VSOutput input) : SV_TARGET
         if (!reachedP)
         {
             uvP += edgeStep;
-            lumaEndP = Luma(g_scene.Sample(g_sampler, uvP).rgb) - lumaLocalAvg;
+            lumaEndP = Luma(g_scene.SampleLevel(g_sampler, uvP, 0).rgb) - lumaLocalAvg;
             reachedP = abs(lumaEndP) >= gradientScaled;
         }
         if (!reachedN)
         {
             uvN -= edgeStep;
-            lumaEndN = Luma(g_scene.Sample(g_sampler, uvN).rgb) - lumaLocalAvg;
+            lumaEndN = Luma(g_scene.SampleLevel(g_sampler, uvN, 0).rgb) - lumaLocalAvg;
             reachedN = abs(lumaEndN) >= gradientScaled;
         }
         if (reachedP && reachedN) break;
@@ -151,5 +151,5 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     if (isHorizontal) finalUV.y += finalOffset * stepLength;
     else              finalUV.x += finalOffset * stepLength;
 
-    return float4(g_scene.Sample(g_sampler, finalUV).rgb, 1.0f);
+    return float4(g_scene.SampleLevel(g_sampler, finalUV, 0).rgb, 1.0f);
 }

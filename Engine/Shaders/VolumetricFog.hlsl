@@ -7,7 +7,6 @@ Texture2D                 g_depth     : register(t0);
 Texture2DArray            g_shadow    : register(t1);
 Texture2D                 g_sky       : register(t2);
 Texture2D                 g_spotShadow: register(t3);
-SamplerState              g_point        : register(s0);
 SamplerComparisonState    g_shadowCmp    : register(s1);
 SamplerState              g_skySampler   : register(s2);
 SamplerComparisonState    g_spotShadowCmp: register(s3); // Reversed-Z GREATER_EQUAL for local atlas
@@ -15,6 +14,7 @@ SamplerComparisonState    g_spotShadowCmp: register(s3); // Reversed-Z GREATER_E
 static const float PI = 3.14159265359f;
 
 #include "Equirect.hlsli"
+#include "FogDepth.hlsli"
 
 cbuffer FogCB : register(b0)
 {
@@ -240,7 +240,7 @@ float3 SampleSpotScattering(float3 worldPos, float3 rayDir)
 
 float4 PS_Main(VSOutput input) : SV_TARGET
 {
-    float rawDepth = g_depth.SampleLevel(g_point, input.uv, 0).r;
+    float rawDepth = FogDepth(g_depth, int2(input.pos.xy), int2(ScreenSize));
 
     // Ray from camera through this pixel.
     float3 worldPos = WorldPosFromDepth(input.uv, min(rawDepth, 0.999999f));

@@ -10,31 +10,27 @@
 
 Texture2D    g_fog   : register(t0); // half-res fog
 Texture2D    g_depth : register(t1); // full-res scene depth
-SamplerState g_point : register(s0);
 
 cbuffer UpsampleCB : register(b0)
 {
     float2 LowResSize;
-    float2 InvLowResSize;
+    float2 _pad;
 };
 
 #include "Fullscreen.hlsli"
+#include "FogDepth.hlsli"
 
 float4 PS_Main(VSOutput input) : SV_TARGET
 {
-    float zFull = g_depth.SampleLevel(g_point, input.uv, 0).r;
+    float zFull = g_depth.Load(int3(input.pos.xy, 0)).r;
 
     // Locate the 2x2 low-res neighbourhood around this pixel.
     float2 p    = input.uv * LowResSize - 0.5f;
     float2 base = floor(p);
     float2 f    = p - base;
-    float2 uv00 = (base + 0.5f) * InvLowResSize;
 
-    const float2 halfTexel = 0.5f * InvLowResSize;
-    const float2 offsets[4] = {
-        float2(0.0f, 0.0f), float2(1.0f, 0.0f),
-        float2(0.0f, 1.0f), float2(1.0f, 1.0f)
-    };
+    const int2  lowResSize = int2(LowResSize);
+    const int2  offsets[4] = { int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1) };
     const float bilinear[4] = {
         (1.0f - f.x) * (1.0f - f.y), f.x * (1.0f - f.y),
         (1.0f - f.x) * f.y,          f.x * f.y
@@ -46,16 +42,14 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     [unroll]
     for (int i = 0; i < 4; ++i)
     {
-        float2 uvi = clamp(uv00 + offsets[i] * InvLowResSize,
-                           halfTexel, 1.0f - halfTexel);
+        int2 texel = clamp(int2(base) + offsets[i], 0, lowResSize - 1);
 
-        // Depth the low-res texel marched against (its centre maps onto the
-        // full-res depth buffer). Taps on the far side of a silhouette get a
-        // large depth mismatch and drop out of the blend.
-        float zi = g_depth.SampleLevel(g_point, uvi, 0).r;
+        // Taps on the far side of a silhouette get a large depth mismatch and
+        // drop out of the blend.
+        float zi = FogDepth(g_depth, texel, lowResSize);
         float w  = bilinear[i] / (1e-5f + abs(zFull - zi));
 
-        result += g_fog.SampleLevel(g_point, uvi, 0) * w;
+        result += g_fog.Load(int3(texel, 0)) * w;
         total  += w;
     }
 
