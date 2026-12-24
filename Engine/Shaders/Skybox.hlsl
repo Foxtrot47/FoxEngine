@@ -50,6 +50,8 @@ struct PSOut
 
 static const float PI = 3.14159265359f;
 
+#include "Equirect.hlsli"
+
 VSOut VS_Main(VSIn input)
 {
     VSOut o;
@@ -94,7 +96,7 @@ float4 SampleDisc(float3 d, float3 n, float cosRadius, Texture2D<float4> tex,
     // z = cosine of the angle from disc centre on the orthographic sphere model;
     // reconstructs the front-hemisphere depth so the texture foreshortens at the limb.
     float z = sqrt(saturate(1.0f - r2));
-    float lon = atan2(x, z);
+    float lon = atan2(x, max(z, 1e-4f));
     float lat = asin(clamp(y, -1.0f, 1.0f));
     float2 uv = float2(lon * (0.5f / PI) + 0.5f, 0.5f - lat / PI);
 
@@ -113,8 +115,7 @@ float3 SampleStars(float3 d, float starScale, float turbidity)
     const float3 galSide   = cross(galUp, galCenter);
 
     float3 g = float3(dot(d, galCenter), dot(d, galUp), dot(d, galSide));
-    float2 uv = float2(atan2(g.z, g.x) * (0.5f / PI) + 0.5f,
-                       0.5f - asin(clamp(g.y, -1.0f, 1.0f)) / PI);
+    float2 uv = DirectionToEquirect(g);
 
     // Compute wrapped UV derivatives before any branch so 2x2 quad lanes stay
     // valid and the U = 0/1 wrap seam never triggers coarse mip selection.
@@ -143,9 +144,7 @@ PSOut PS_Main(VSOut input)
     // Match EnvironmentFilter.hlsl ToSource() so visible sky and IBL stay aligned.
     float3 s = float3(RotationCos * d.x + RotationSin * d.z, d.y,
                       -RotationSin * d.x + RotationCos * d.z);
-    float  u = atan2(s.z, s.x) * (0.5f / PI) + 0.5f;
-    float  v = 0.5f - asin(clamp(s.y, -1.0f, 1.0f)) / PI;
-    float3 color = g_panorama.SampleLevel(g_sampler, float2(u, v), 0).rgb * (Intensity * PanoramaScale);
+    float3 color = g_panorama.SampleLevel(g_sampler, DirectionToEquirect(s), 0).rgb * (Intensity * PanoramaScale);
 
     if (ShowDiscs > 0.5f)
     {

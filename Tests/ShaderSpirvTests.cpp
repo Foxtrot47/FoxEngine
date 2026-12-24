@@ -609,8 +609,8 @@ int main()
         std::set<std::string> sources;
         for (const auto& source : basic.sources)
             sources.insert(source.filename().string());
-        if (sources != std::set<std::string>{ "Basic.hlsl", "Billboard.hlsli" })
-            Fail("Basic.hlsl reports %zu sources instead of itself and Billboard.hlsli", sources.size());
+        if (sources != std::set<std::string>{ "Basic.hlsl", "Billboard.hlsli", "Equirect.hlsli" })
+            Fail("Basic.hlsl reports %zu sources instead of itself, Billboard.hlsli and Equirect.hlsli", sources.size());
     }
     SpirvShader missing;
     if (compiler.Compile("Engine/Shaders/DoesNotExist.hlsl", "VS_Main", ShaderStage::Vertex, {}, missing) ||

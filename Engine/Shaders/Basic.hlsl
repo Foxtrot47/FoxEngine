@@ -6,7 +6,8 @@
 //            FOX_TERRAIN only: t16-t19=layer albedo A-D, t20=splat, t21=overlay, t22-t25=layer normal A-D,
 //            t26=clearcoat, t27=clearcoat roughness, t28=reflection probe array,
 //            t30=projected decals, t31=decal albedo array, t32=decal normal array
-//            s0=sampler, s1=shadowSampler(cmp), s2=cubeSampler, s3=decal sampler (clamp)
+//            s0=sampler, s1=shadowSampler(cmp), s2=local shadow sampler(cmp), s3=decal sampler (clamp),
+//            s4=equirect sampler (U wrap, V clamp), s5=clamp sampler (BRDF LUT, planar reflection)
 // FOX_TERRAIN=1 (layered terrain permutation) replaces albedo, roughness and normal sampling.
 // VS reads b1 (CameraPos) and b3 (ExtraParams) for cylindrical billboards.
 
@@ -197,6 +198,10 @@ StructuredBuffer<DecalData>    g_decals             : register(t30);
 Texture2DArray                 g_decalAlbedo        : register(t31);
 Texture2DArray                 g_decalNormal        : register(t32);
 SamplerState                   g_decalSampler       : register(s3);
+SamplerState                   g_envSampler         : register(s4);  // equirect maps: U wraps, V clamps
+SamplerState                   g_clampSampler       : register(s5);  // BRDF LUT, planar reflection
+
+#include "Equirect.hlsli"
 
 struct VSIn
 {
@@ -352,16 +357,6 @@ float ClearcoatSpecular(float3 Nv, float3 V, float3 L, float coatRough)
 
 // ---- IBL helpers ----
 
-// dir: any length but zero. atan2(0, 0) is undefined in SPIR-V, hence the nudge at the poles.
-float2 DirToEnvUV(float3 dir)
-{
-    dir = normalize(dir);
-    if (dot(dir.xz, dir.xz) < 1e-12f)
-        dir.x = 1e-6f;
-    return float2(atan2(dir.z, dir.x) * (0.5f / PI) + 0.5f,
-                  0.5f - asin(clamp(dir.y, -1.0f, 1.0f)) / PI);
-}
-
 // Environment specular for reflection direction R at worldPos: probes whose box contains
 // the pixel are sampled with a box-projected (parallax-corrected) direction and weighted by
 // saturate(distance inside the box / blendDistance); weights above 1 are normalised and
@@ -371,7 +366,7 @@ float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness)
     float envW, envH, envMips;
     g_prefilteredEnv.GetDimensions(0, envW, envH, envMips);
     float3 envColor = g_prefilteredEnv.SampleLevel(
-        g_sampler, DirToEnvUV(R), roughness * (envMips - 1.0f)).rgb * EnvDecode;
+        g_envSampler, DirectionToEquirect(R), roughness * (envMips - 1.0f)).rgb * EnvDecode;
 
     int probeCount = (int)ProbeInfo.x;
     if (probeCount > 0)
@@ -398,7 +393,7 @@ float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness)
             float  t    = min(tFar.x, min(tFar.y, tFar.z));
             float3 dir  = worldPos + R * t - center;
             probeSum  += w * g_reflectionProbes.SampleLevel(
-                g_sampler, float3(DirToEnvUV(dir), (float)p), probeLod).rgb;
+                g_envSampler, float3(DirectionToEquirect(dir), (float)p), probeLod).rgb;
             weightSum += w;
         }
         if (weightSum > 1.0f)
@@ -420,7 +415,7 @@ float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness)
         g_planarReflection.GetDimensions(0, planarW, planarH, planarMips);
         // Rendered this frame, already pre-exposed.
         float3 planar = g_planarReflection.SampleLevel(
-            g_sampler, reflectedUV, roughness * (planarMips - 1.0f)).rgb / max(PreExposure, 1e-8f);
+            g_clampSampler, reflectedUV, roughness * (planarMips - 1.0f)).rgb / max(PreExposure, 1e-8f);
         envColor = lerp(envColor, planar, confidence);
     }
     return envColor;
@@ -429,8 +424,8 @@ float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness)
 // Global irradiance blended with probe irradiance slices, weighted like the specular probes.
 float3 SampleDiffuseEnv(float3 N, float3 worldPos)
 {
-    float2 uv = DirToEnvUV(N);
-    float3 irradiance = g_irradiance.SampleLevel(g_sampler, uv, 0).rgb * EnvDecode;
+    float2 uv = DirectionToEquirect(N);
+    float3 irradiance = g_irradiance.SampleLevel(g_envSampler, uv, 0).rgb * EnvDecode;
 
     int probeCount = (int)ProbeInfo.x;
     if (probeCount > 0)
@@ -447,7 +442,7 @@ float3 SampleDiffuseEnv(float3 N, float3 worldPos)
                 continue;
             float w = saturate(margin / max(ProbeExtents[p].w, 1e-3f));
             probeSum  += w * g_probeIrradiance.SampleLevel(
-                g_sampler, float3(uv, (float)p), 0).rgb;
+                g_envSampler, float3(uv, (float)p), 0).rgb;
             weightSum += w;
         }
         if (weightSum > 1.0f)
@@ -480,7 +475,7 @@ float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,
     float3 envColor = SampleSpecularEnv(R, worldPos, roughness);
 
     float2 brdf = g_brdfLut.SampleLevel(
-        g_sampler, float2(NdotV, 1.0f - roughness), 0).rg;
+        g_clampSampler, float2(NdotV, 1.0f - roughness), 0).rg;
 
     float3 specular = envColor * (F0 * brdf.x + brdf.y) * IBLIntensity;
 
@@ -493,7 +488,7 @@ float3 ClearcoatIBL(float3 Nv, float3 V, float3 worldPos, float coatRough)
     float3 R        = reflect(-V, Nv);
     float3 envColor = SampleSpecularEnv(R, worldPos, coatRough);
     float2 brdf     = g_brdfLut.SampleLevel(
-        g_sampler, float2(NdotV, 1.0f - coatRough), 0).rg;
+        g_clampSampler, float2(NdotV, 1.0f - coatRough), 0).rg;
     return envColor * (0.04f * brdf.x + brdf.y) * IBLIntensity;
 }
 

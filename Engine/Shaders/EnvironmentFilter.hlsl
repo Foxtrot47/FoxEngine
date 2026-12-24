@@ -25,6 +25,7 @@ cbuffer FilterCB : register(b0)
 };
 
 #include "Fullscreen.hlsli"
+#include "Equirect.hlsli"
 
 static const float PI = 3.14159265359;
 
@@ -40,21 +41,6 @@ float RadicalInverse(uint bits)
 
 float2 Hammersley(uint i, uint count) { return float2(float(i) / count, RadicalInverse(i)); }
 
-float3 UVToDirection(float2 uv)
-{
-    float longitude = (uv.x - 0.5) * 2.0 * PI;
-    float latitude = (0.5 - uv.y) * PI;
-    float cosLat = cos(latitude);
-    return float3(cosLat * cos(longitude), sin(latitude), cosLat * sin(longitude));
-}
-
-float2 DirectionToUV(float3 d)
-{
-    d = normalize(d);
-    return float2(atan2(d.z, d.x) * (0.5 / PI) + 0.5,
-                  0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI);
-}
-
 // World direction -> source panorama direction (SkyboxRenderer uses the same rotation).
 float3 ToSource(float3 d)
 {
@@ -64,7 +50,7 @@ float3 ToSource(float3 d)
 
 float3 SampleSource(float3 worldDir, float lod)
 {
-    return Source.SampleLevel(LinearSampler, DirectionToUV(ToSource(worldDir)), lod).rgb * Intensity;
+    return Source.SampleLevel(LinearSampler, DirectionToEquirect(ToSource(worldDir)), lod).rgb * Intensity;
 }
 
 float3 TangentSampleToWorld(float3 sampleDir, float3 n)
@@ -167,7 +153,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     if (Mode == 2)
         return float4(IntegrateBRDF(saturate(input.uv.x), saturate(1.0 - input.uv.y)), 0, 1);
 
-    float3 n = UVToDirection(input.uv);
+    float3 n = EquirectToDirection(input.uv);
     if (Mode == 1)
         return float4(ConvolveIrradiance(n), 1);
 

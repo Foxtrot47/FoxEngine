@@ -27,6 +27,7 @@ Texture2D    g_msLut  : register(t0); // multiple-scattering transfer (not bound
 SamplerState g_linear : register(s0);
 
 #include "Fullscreen.hlsli"
+#include "Equirect.hlsli"
 
 static const float PI = 3.14159265359f;
 
@@ -40,14 +41,6 @@ static const float3 BETA_RAYLEIGH = float3(5.802e-3f, 13.558e-3f, 33.100e-3f);
 static const float3 BETA_MIE_SCAT = float3(3.996e-3f,  3.996e-3f,  3.996e-3f);
 static const float3 BETA_MIE_EXT  = float3(4.440e-3f,  4.440e-3f,  4.440e-3f);
 static const float3 BETA_OZONE    = float3(0.650e-3f,  1.881e-3f,  0.085e-3f);
-
-float3 UVToDirection(float2 uv)
-{
-    float longitude = (uv.x - 0.5f) * 2.0f * PI;
-    float latitude  = (0.5f - uv.y) * PI;
-    float cosLat    = cos(latitude);
-    return float3(cosLat * cos(longitude), sin(latitude), cosLat * sin(longitude));
-}
 
 // Ray-sphere intersection from origin ro along unit rd; returns (tNear, tFar).
 float2 IntersectSphere(float3 ro, float3 rd, float radius)
@@ -248,7 +241,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
 
 float4 PS_Main(VSOutput input) : SV_TARGET
 {
-    float3 dir = UVToDirection(input.uv);
+    float3 dir = EquirectToDirection(input.uv);
     float mieScale = Turbidity;
 
     float3 sunDir  = SunDir;

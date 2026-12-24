@@ -14,6 +14,8 @@ SamplerComparisonState    g_spotShadowCmp: register(s3); // Reversed-Z GREATER_E
 
 static const float PI = 3.14159265359f;
 
+#include "Equirect.hlsli"
+
 cbuffer FogCB : register(b0)
 {
     row_major matrix InvViewProj;
@@ -55,23 +57,14 @@ float DistanceFogWeight(float dist, float maxDistance)
     return smoothstep(0.05f, 0.85f, x);
 }
 
-float2 DirToEnvUV(float3 dir)
-{
-    dir = normalize(dir);
-    if (dot(dir.xz, dir.xz) < 1e-6f)
-        dir.x = 1e-3f;
-    return float2(atan2(dir.z, dir.x) * (0.5f / PI) + 0.5f,
-                  0.5f - asin(clamp(dir.y, -1.0f, 1.0f)) / PI);
-}
-
 float3 SampleSkyAmbient(float3 rayDir)
 {
     float w, h, mips;
     g_sky.GetDimensions(0, w, h, mips);
     float mip = max(mips - 1.0f, 0.0f);
 
-    float3 upColor = g_sky.SampleLevel(g_skySampler, DirToEnvUV(float3(0.0f, 1.0f, 0.0f)), mip).rgb;
-    float3 rayColor = g_sky.SampleLevel(g_skySampler, DirToEnvUV(rayDir), mip).rgb;
+    float3 upColor = g_sky.SampleLevel(g_skySampler, DirectionToEquirect(float3(0.0f, 1.0f, 0.0f)), mip).rgb;
+    float3 rayColor = g_sky.SampleLevel(g_skySampler, DirectionToEquirect(rayDir), mip).rgb;
     float horizon = 1.0f - abs(normalize(rayDir).y);
     return max(lerp(upColor, rayColor, 0.35f + 0.35f * horizon), 0.0f);
 }

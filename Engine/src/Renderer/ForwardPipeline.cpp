@@ -192,7 +192,9 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
 
     m_sampler      = device.CreateSampler({ Rhi::Filter::Anisotropic, Rhi::Filter::Linear, Rhi::AddressMode::Wrap, Rhi::AddressMode::Wrap, 8 });
     m_decalSampler = device.CreateSampler({ Rhi::Filter::Anisotropic, Rhi::Filter::Linear, Rhi::AddressMode::Clamp, Rhi::AddressMode::Clamp, 8 });
-    if (!ok || !m_sampler || !m_decalSampler)
+    m_envSampler   = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Wrap, Rhi::AddressMode::Clamp });
+    m_clampSampler = device.CreateSampler({ Rhi::Filter::Linear, Rhi::Filter::Linear, Rhi::AddressMode::Clamp, Rhi::AddressMode::Clamp });
+    if (!ok || !m_sampler || !m_decalSampler || !m_envSampler || !m_clampSampler)
         return false;
 
     {
@@ -262,7 +264,7 @@ void ForwardPipeline::Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX
     }
     Rhi::Bindings pass = lighting;
     pass.Constants(4, device.Constants(frame)).Constants(7, device.Constants(planar));
-    pass.Sampler(0, m_sampler).Sampler(3, m_decalSampler);
+    pass.Sampler(0, m_sampler).Sampler(3, m_decalSampler).Sampler(4, m_envSampler).Sampler(5, m_clampSampler);
     if (m_decals)
         m_decals->Bind(pass);
     m_boundPipeline.reset();

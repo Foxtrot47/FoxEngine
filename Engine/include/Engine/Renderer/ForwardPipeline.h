@@ -344,6 +344,8 @@ private:
     Rhi::PipelinePtr m_wireOverlayPipelines[2]; // triangle edges over the surface they lie on
     Rhi::SamplerPtr  m_sampler;
     Rhi::SamplerPtr  m_decalSampler; // s3: anisotropic clamp for the decal arrays
+    Rhi::SamplerPtr  m_envSampler;   // s4: equirect maps, U wraps and V clamps
+    Rhi::SamplerPtr  m_clampSampler; // s5: BRDF LUT and planar reflection
 
     // Set by Begin.
     Rhi::Device*     m_device = nullptr;
