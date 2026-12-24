@@ -87,7 +87,7 @@ function(fox_compile_options _tgt)
     else()
         target_compile_options(${_tgt} PRIVATE -Wall -Wextra -Werror)
     endif()
-    # `D3D11_SUBRESOURCE_DATA data = { pointer };` deliberately zeroes the rest.
+    # `VkSubmitInfo2 submit = { type };` deliberately zeroes the rest.
     target_compile_options(${_tgt} PRIVATE $<$<CXX_COMPILER_ID:Clang,GNU>:-Wno-missing-field-initializers>)
 endfunction()
 
@@ -180,12 +180,8 @@ if(BUILD_TESTING)
     add_executable(RhiTests Tests/RhiTests.cpp)
     target_link_libraries(RhiTests PRIVATE FoxEngine)
     fox_compile_options(RhiTests)
-    add_test(NAME RhiVulkanTests COMMAND RhiTests vulkan)
-    set_tests_properties(RhiVulkanTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" SKIP_REGULAR_EXPRESSION "RhiTests skipped")
-    if(WIN32)
-        add_test(NAME RhiD3D11Tests COMMAND RhiTests)
-        set_tests_properties(RhiD3D11Tests PROPERTIES SKIP_REGULAR_EXPRESSION "RhiTests skipped")
-    endif()
+    add_test(NAME RhiTests COMMAND RhiTests)
+    set_tests_properties(RhiTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" SKIP_REGULAR_EXPRESSION "RhiTests skipped")
 
     add_executable(MirrorTests Tests/MirrorTests.cpp)
     target_link_libraries(MirrorTests PRIVATE FoxEngine)
@@ -197,15 +193,13 @@ if(BUILD_TESTING)
     fox_compile_options(InputManagerTests)
     add_test(NAME InputManagerTests COMMAND InputManagerTests)
 
-    if(WIN32) # compares with FXC
-    # Vulkan shaders: every permutation as validated SPIR-V with the D3D11 buffer layouts.
+    # Shaders: every permutation as validated SPIR-V with HLSL's buffer packing.
     find_package(SPIRV-Tools CONFIG REQUIRED)
     find_package(slang CONFIG REQUIRED)
     add_executable(ShaderSpirvTests Tests/ShaderSpirvTests.cpp)
     target_link_libraries(ShaderSpirvTests PRIVATE FoxEngine SPIRV-Tools-static)
     fox_compile_options(ShaderSpirvTests)
     add_test(NAME ShaderSpirvTests COMMAND ShaderSpirvTests)
-    endif()
 
     # The LuaLS reference is generated from the bindings; fail when it drifts.
     add_test(NAME LuaApiStubs COMMAND FoxProject api --check)
@@ -216,9 +210,9 @@ if(BUILD_TESTING)
         COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ActorCheckProject" check)
     set_tests_properties(ActorPlacementCheck PROPERTIES PASS_REGULAR_EXPRESSION "check: 9 error\\(s\\), 0 warning\\(s\\)")
     # Render reference views and compare them; see Tests/RenderParity.cmake.
-    function(fox_add_render_test _name _rhi _project _spec _goldens _driver)
+    function(fox_add_render_test _name _project _spec _goldens _driver)
         add_test(NAME ${_name} COMMAND ${CMAKE_COMMAND}
-            -DPLAYER=$<TARGET_FILE:Player> -DFOXPROJECT=$<TARGET_FILE:FoxProject> -DRHI=${_rhi}
+            -DPLAYER=$<TARGET_FILE:Player> -DFOXPROJECT=$<TARGET_FILE:FoxProject>
             -DPROJECT=${_project} -DSPEC=${CMAKE_SOURCE_DIR}/Tests/Captures/${_spec} -DGOLDENS=${_goldens}
             -DOUTPUT=${CMAKE_BINARY_DIR}/${_name} -DDRIVER=${_driver}
             -P ${CMAKE_SOURCE_DIR}/Tests/RenderParity.cmake)
@@ -228,11 +222,10 @@ if(BUILD_TESTING)
     if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
         # Every feature; needs a GPU, all sample assets and references recorded on this machine.
         # MSVC only: vehicle physics rounds differently under other compilers, which moves the cars.
-        fox_add_render_test(RenderParity d3d11 "${FOX_DEFAULT_PROJECT}" parity.json "${FOX_DEFAULT_PROJECT}/Cache/Goldens/d3d11" "")
-        fox_add_render_test(RenderParityVulkan vulkan "${FOX_DEFAULT_PROJECT}" parity.json "${FOX_DEFAULT_PROJECT}/Cache/Goldens/vulkan" "")
+        fox_add_render_test(RenderParity "${FOX_DEFAULT_PROJECT}" parity.json "${FOX_DEFAULT_PROJECT}/Cache/Goldens/vulkan" "")
     elseif(NOT WIN32)
         # Scenes with few assets, on Mesa's CPU driver, with references in the repository.
-        fox_add_render_test(RenderLavapipe vulkan "${FOX_DEFAULT_PROJECT}" lavapipe.json "${CMAKE_SOURCE_DIR}/Tests/Captures/lavapipe" "*lvp*")
+        fox_add_render_test(RenderLavapipe "${FOX_DEFAULT_PROJECT}" lavapipe.json "${CMAKE_SOURCE_DIR}/Tests/Captures/lavapipe" "*lvp*")
     endif()
     foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests VehicleSoundTests InputManagerTests RhiTests ShaderSpirvTests)
         if(TARGET ${_test_tgt})

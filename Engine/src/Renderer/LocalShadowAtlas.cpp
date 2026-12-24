@@ -11,7 +11,7 @@ using namespace DirectX;
 
 namespace {
 
-// D3D11 TextureCube face look/up directions (left-handed coordinate system).
+// Cube map face look/up directions (left-handed coordinate system).
 // Faces: 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z
 constexpr XMFLOAT3 k_lookDirs[6] = {
     { +1,  0,  0 }, { -1,  0,  0 },
@@ -423,7 +423,7 @@ uint32_t LocalShadowAtlas::Render(Rhi::Device& device,
     }
 
     Rhi::CommandList& commands = device.Commands();
-    m_tiles = device.Upload(m_tilesCPU, plan.size() * sizeof(TileGPU), Rhi::Usage::ShaderRead, sizeof(TileGPU));
+    m_tiles = device.Upload(m_tilesCPU, plan.size() * sizeof(TileGPU), Rhi::Usage::ShaderRead);
 
     // Determine which tiles need re-rendering vs staying cached.
     const uint64_t staticHash = casters.StaticHash();

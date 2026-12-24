@@ -3,7 +3,7 @@
 
 namespace SE {
 
-// One graphics API's FSR context, for fixed sizes.
+// An FSR context for fixed sizes: AMD's signed library or their source, chosen by the build.
 struct FSRUpscaler::Impl
 {
     virtual ~Impl() = default;
@@ -14,10 +14,8 @@ struct FSRUpscaler::Impl
     uint32_t renderWidth = 0, renderHeight = 0, displayWidth = 0, displayHeight = 0;
 
     // Null (and a log entry) when FSR cannot run.
-    static std::unique_ptr<Impl> CreateD3D11(Rhi::Device& device, uint32_t renderWidth, uint32_t renderHeight,
-                                             uint32_t displayWidth, uint32_t displayHeight);
-    static std::unique_ptr<Impl> CreateVulkan(Rhi::Device& device, uint32_t renderWidth, uint32_t renderHeight,
-                                              uint32_t displayWidth, uint32_t displayHeight, bool machineLearning);
+    static std::unique_ptr<Impl> Create(Rhi::Device& device, uint32_t renderWidth, uint32_t renderHeight,
+                                        uint32_t displayWidth, uint32_t displayHeight, bool machineLearning);
 };
 
 } // namespace SE

@@ -942,7 +942,7 @@ void ViewportRenderer::Render(SE::Rhi::Device& device, SE::SceneRuntime& scene, 
     if (!m.lines.empty())
         draw(m.linePipeline,
              Rhi::Bindings(shared).Buffer(1, device.Upload(m.lines.data(), m.lines.size() * sizeof(GpuLine),
-                                                           Rhi::Usage::ShaderRead, sizeof(GpuLine))),
+                                                           Rhi::Usage::ShaderRead)),
              6, static_cast<uint32_t>(m.lines.size()));
     commands.EndRenderPass();
 }

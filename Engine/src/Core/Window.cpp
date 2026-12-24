@@ -14,10 +14,8 @@ bool Window::Open(const WindowDesc& desc)
 {
     // Mouse-look follows the system pointer speed.
     SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "1");
-    const bool vulkan = Rhi::SelectedApi() == Rhi::Api::Vulkan;
-    const bool offscreen = desc.offscreen && vulkan;
     bool ready = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
-    if (!ready && offscreen) // no display server either
+    if (!ready && desc.offscreen) // no display server either
     {
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
         ready = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
@@ -31,7 +29,7 @@ bool Window::Open(const WindowDesc& desc)
     m_width  = desc.width;
     m_height = desc.height;
     m_window = SDL_CreateWindow(desc.title.c_str(), static_cast<int>(desc.width), static_cast<int>(desc.height),
-                                offscreen ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE | (vulkan ? SDL_WINDOW_VULKAN : 0));
+                                desc.offscreen ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
     if (!m_window)
     {
         SE_LOG_ERROR("SDL_CreateWindow failed: %s", SDL_GetError());

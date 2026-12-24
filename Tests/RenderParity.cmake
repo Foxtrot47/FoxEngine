@@ -1,12 +1,11 @@
-# Captures SPEC with FoxPlayer on the backend RHI and compares it with the reference images in
+# Captures SPEC with FoxPlayer and compares it with the reference images in
 # GOLDENS. Skipped (see SKIP_REGULAR_EXPRESSION) without references; record them with:
-#   FoxPlayer --capture <spec> --capture-out <goldens>        (FOX_RHI selects the backend)
+#   FoxPlayer --capture <spec> --capture-out <goldens>
 # DRIVER limits the Vulkan loader to one driver, e.g. "*lvp*" for Mesa's CPU driver.
 if(NOT EXISTS "${GOLDENS}/capture.json")
     message("RenderParity: no reference images in ${GOLDENS}")
     return()
 endif()
-set(ENV{FOX_RHI} "${RHI}")
 if(DRIVER)
     set(ENV{VK_LOADER_DRIVERS_SELECT} "${DRIVER}")
 endif()

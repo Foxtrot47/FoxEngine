@@ -1,4 +1,4 @@
-#include "RHI/Backends.h"
+#include "Engine/RHI/Rhi.h"
 #include "RHI/Vulkan/SpirvReflection.h"
 #include "RHI/Vulkan/VulkanNative.h"
 
@@ -8,7 +8,6 @@
 #include <filesystem>
 #include <functional>
 #include <map>
-#include <numeric>
 #include <optional>
 #include <tuple>
 #include <utility>
@@ -466,7 +465,6 @@ public:
     VulkanDevice() : m_commands(*this), m_context(std::make_shared<Context>()) {}
     ~VulkanDevice() override;
 
-    Api GetApi() const override { return Api::Vulkan; }
     bool Init(const DeviceDesc& desc);
 
     BufferPtr   CreateBuffer(const BufferDesc& desc, const void* data) override;
@@ -475,7 +473,7 @@ public:
     PipelinePtr CreatePipeline(const GraphicsPipelineDesc& desc) override { return Create(desc); }
     PipelinePtr CreatePipeline(const ComputePipelineDesc& desc) override { return Create(desc); }
     void        PollShaderReload(float deltaTime) override;
-    BufferSlice Upload(const void* data, uint64_t size, Usage usage, uint32_t stride) override;
+    BufferSlice Upload(const void* data, uint64_t size, Usage usage) override;
     CommandList& Commands() override { return m_commands; }
     void        Submit() override { Flush(false); }
     bool        BeginFrame() override;
@@ -770,7 +768,7 @@ void VulkanCommandList::EndRenderPass()
     Unbind();
 }
 
-// Upside down, so clip space points up as it does in D3D11.
+// Upside down, so clip space points up.
 void VulkanCommandList::SetViewport(const Viewport& v)
 {
     const VkViewport viewport = { v.x, v.y + v.height, v.width, -v.height, v.minDepth, v.maxDepth };
@@ -1267,7 +1265,7 @@ bool VulkanDevice::CreateLogicalDevice()
     vkGetPhysicalDeviceFeatures2(m_physical, &features);
     const std::pair<VkBool32, const char*> needed[] = {
         { robustness.nullDescriptor, "nullDescriptor" },              // empty slots
-        { robustness.robustBufferAccess2, "robustBufferAccess2" },    // reads past the end are zero, as in D3D11
+        { robustness.robustBufferAccess2, "robustBufferAccess2" },    // reads past the end are zero
         { features.features.robustBufferAccess, "robustBufferAccess" },
         { v13.dynamicRendering, "dynamicRendering" },
         { v13.synchronization2, "synchronization2" },
@@ -1780,12 +1778,9 @@ std::shared_ptr<VulkanBuffer> VulkanDevice::CreateHostBuffer(uint64_t size, bool
     return buffer;
 }
 
-BufferSlice VulkanDevice::Upload(const void* data, uint64_t size, Usage usage, uint32_t stride)
+BufferSlice VulkanDevice::Upload(const void* data, uint64_t size, Usage usage)
 {
-    // Structured slices also start at whole elements, as the D3D11 backend needs.
-    const uint64_t alignment = usage == Usage::Constant ? k_sliceAlignment
-                             : usage == Usage::ShaderRead ? std::lcm(k_sliceAlignment, uint64_t(stride ? stride : 4))
-                             : 16;
+    const uint64_t alignment = usage == Usage::Constant || usage == Usage::ShaderRead ? k_sliceAlignment : 16;
     Frame& frame = m_frames[m_frame];
     for (;; ++frame.page)
     {
@@ -1827,7 +1822,7 @@ BufferPtr VulkanDevice::CreateBuffer(const BufferDesc& desc, const void* data)
     m_context->Name(VK_OBJECT_TYPE_BUFFER, Handle(buffer->buffer), desc.name);
     if (data)
     {
-        const BufferSlice staged = Upload(data, desc.size, Usage::CopySource, 0);
+        const BufferSlice staged = Upload(data, desc.size, Usage::CopySource);
         if (!staged.buffer)
             return nullptr;
         Begin();
@@ -1902,7 +1897,7 @@ TexturePtr VulkanDevice::CreateTexture(const TextureDesc& desc, const std::vecto
                                 static_cast<const uint8_t*>(source.pixels) + size_t(y) * source.rowPitch, row);
                 pixels = tight.data();
             }
-            const BufferSlice staged = Upload(pixels, uint64_t(row) * rows, Usage::CopySource, 0);
+            const BufferSlice staged = Upload(pixels, uint64_t(row) * rows, Usage::CopySource);
             if (!staged.buffer)
                 return nullptr;
             Copy copy = { Raw(*staged.buffer), {} };
@@ -2362,7 +2357,7 @@ uint64_t VulkanDevice::ImGuiTexture(const TextureView& view)
 
 } // namespace
 
-std::unique_ptr<Device> CreateVulkanDevice(const DeviceDesc& desc)
+std::unique_ptr<Device> CreateDevice(const DeviceDesc& desc)
 {
     auto device = std::make_unique<VulkanDevice>();
     if (!device->Init(desc))

@@ -133,7 +133,7 @@ void TestNullSlots(Fixture& f)
     desc.format = Format::RGBA8_UNorm;
     const TexturePtr image = f.device.CreateTexture(desc, { { white, 4, 4 } });
     const Float4 colors[2] = { { 0, 0, 0, 0 }, { 1, 0, 0, 0 } };
-    const BufferSlice slice = f.device.Upload(colors, sizeof(colors), Usage::ShaderRead, sizeof(Float4));
+    const BufferSlice slice = f.device.Upload(colors, sizeof(colors), Usage::ShaderRead);
     const PipelinePtr pipeline = f.Fullscreen("PS_Null");
     f.Begin();
     f.commands.SetPipeline(pipeline);
@@ -434,14 +434,12 @@ void TestCopies(Fixture& f)
     std::memcpy(result, data, sizeof(result));
     Require(result[1] == 20 && result[2] == 99 && result[3] == 40, "a copy changes only its range");
 
-    // Structured slices of different strides start at whole elements and at aligned offsets.
+    // Structured slices start at aligned offsets.
     struct Float3 { float x, y, z; };
     const Float3 three = {};
-    const Float4 four = {};
-    f.device.Upload(&three, sizeof(three), Usage::ShaderRead, sizeof(three));
-    const BufferSlice slice = f.device.Upload(&three, sizeof(three), Usage::ShaderRead, sizeof(three));
-    f.device.Upload(&four, sizeof(four), Usage::ShaderRead, sizeof(four));
-    Require(slice.offset % sizeof(Float3) == 0 && slice.offset % k_sliceAlignment == 0, "slice alignment");
+    f.device.Upload(&three, sizeof(three), Usage::ShaderRead);
+    const BufferSlice slice = f.device.Upload(&three, sizeof(three), Usage::ShaderRead);
+    Require(slice.offset % k_sliceAlignment == 0, "slice alignment");
 }
 
 void TestLifetime(Fixture& f)
@@ -601,18 +599,16 @@ void TestErrors(Fixture& f)
 
 } // namespace
 
-int main(int argc, char** argv)
+int main()
 {
-    const Api api = argc > 1 && std::strcmp(argv[1], "vulkan") == 0 ? Api::Vulkan : Api::D3D11;
     DeviceDesc desc;
     desc.debug = true;
-    const std::unique_ptr<Device> device = CreateDevice(api, desc);
+    const std::unique_ptr<Device> device = CreateDevice(desc);
     if (!device)
     {
         std::puts("RhiTests skipped: no device");
         return 0;
     }
-    Require(device->GetApi() == api, "the requested API");
     Fixture fixture(*device);
     for (int frame = 0; frame < 6; ++frame) // later frames reuse the upload pages and collect timings
     {
@@ -649,11 +645,11 @@ int main(int argc, char** argv)
         std::puts("RhiTests: no validation layer");
     Require(messages <= 0, "the validation layer has no complaints");
 
-    // A missing barrier must be noticed: by the D3D11 backend itself, by the layer on Vulkan.
-    if (messages == 0 || api == Api::D3D11)
+    // A missing barrier must be noticed: by the layer.
+    if (messages == 0)
     {
         fixture.commands.ReadTexture(*device->CreateTexture(fixture.target->Desc()));
-        device->WaitIdle(); // Vulkan's layer checks layouts when the submission finishes
+        device->WaitIdle(); // the layer checks layouts when the submission finishes
         Require(device->ValidationMessages() > 0, "a use in the wrong state is reported");
         std::puts("(the message above is expected)");
     }

@@ -611,7 +611,7 @@ void ForwardPipeline::DrawInstancedGroups()
     if (m_groups.empty())
         return;
     const Rhi::BufferSlice instances = m_device->Upload(m_instanceData.data(), m_instanceData.size() * sizeof(InstanceData),
-                                                        Rhi::Usage::ShaderRead, sizeof(InstanceData));
+                                                        Rhi::Usage::ShaderRead);
 
     // Front-to-back by each group's nearest member, like the sorted opaque path.
     std::sort(m_groups.begin(), m_groups.end(),

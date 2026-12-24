@@ -131,7 +131,7 @@ void DecalRenderer::Prepare(Rhi::Device& device, const std::vector<DecalInstance
     if (m_upload.empty())
         return;
 
-    m_data  = device.Upload(m_upload.data(), m_upload.size() * sizeof(DecalGPU), Rhi::Usage::ShaderRead, sizeof(DecalGPU));
+    m_data  = device.Upload(m_upload.data(), m_upload.size() * sizeof(DecalGPU), Rhi::Usage::ShaderRead);
     m_count = static_cast<uint32_t>(m_upload.size());
 }
 

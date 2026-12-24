@@ -51,7 +51,7 @@ public:
     static bool HasAnyCaster(const LightEnvironment& lights, const bool lightCastsShadow[8],
                              const SpotLight* spotLights, int spotCount);
 
-    // Left-handed view matrix for one cube face from pos (D3D11 TextureCube face order:
+    // Left-handed view matrix for one cube face from pos (cube map face order:
     // 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z).
     static DirectX::XMMATRIX FaceView(DirectX::XMFLOAT3 pos, int face);
 

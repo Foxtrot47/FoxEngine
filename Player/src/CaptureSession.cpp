@@ -289,7 +289,7 @@ bool CaptureSession::WriteShot(SE::Renderer& renderer, SE::SceneRuntime& scene)
 
 bool CaptureSession::WriteManifest()
 {
-    json root = { { "format", "FoxCaptureResult" }, { "version", 1 }, { "backend", SE::Rhi::SelectedApi() == SE::Rhi::Api::Vulkan ? "vulkan" : "d3d11" },
+    json root = { { "format", "FoxCaptureResult" }, { "version", 1 },
                   { "adapter", m_images[0]["adapter"] }, { "width", m_width }, { "height", m_height },
                   { "settleFrames", m_settleFrames } };
     m_images[0].erase("adapter");

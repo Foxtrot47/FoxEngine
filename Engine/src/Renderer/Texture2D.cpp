@@ -118,8 +118,8 @@ bool Texture2D::Decode(const std::string& path, TextureSourceData& output,
         image = std::move(decompressed);
     }
 
-    // D3D11 only takes block-compressed textures of whole blocks; tiny ones (1x1 flat normals)
-    // cost nothing uncompressed. Signed BC variants have no GPU format here.
+    // Compressed textures start with whole blocks; tiny ones (1x1 flat normals) cost nothing
+    // uncompressed. Signed BC variants have no GPU format here.
     if (IsCompressed(image.GetMetadata().format) &&
         (image.GetMetadata().width % 4 || image.GetMetadata().height % 4 ||
          FromDxgi(image.GetMetadata().format) == Rhi::Format::Unknown))

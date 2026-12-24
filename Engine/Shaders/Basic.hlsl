@@ -617,7 +617,7 @@ float SampleCascadeVogelPCF(int cascade, float3 worldPos, float3 gN, float NdotL
     return sum * 0.125f;
 }
 
-// Selects D3D11 TextureCube face index (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z) for direction v.
+// Selects the cube map face index (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z) for direction v.
 int PointShadowFaceIndex(float3 v)
 {
     float3 a = abs(v);

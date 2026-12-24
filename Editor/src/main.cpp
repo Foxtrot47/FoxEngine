@@ -1313,7 +1313,7 @@ private:
         if (!ImGui::BeginPopupModal(k_popup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
             return;
         ImGui::TextUnformatted("FoxEditor");
-        ImGui::TextDisabled("Level editor of FoxEngine (DirectX 11 forward PBR renderer, Lua scripting)");
+        ImGui::TextDisabled("Level editor of FoxEngine (Vulkan forward PBR renderer, Lua scripting)");
         ImGui::Separator();
         ImGui::Text("Project: %s", std::filesystem::current_path().string().c_str());
         if (m_mcp)

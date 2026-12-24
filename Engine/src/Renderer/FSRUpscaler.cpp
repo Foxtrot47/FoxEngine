@@ -32,12 +32,7 @@ bool FSRUpscaler::Init(Rhi::Device& device, uint32_t renderWidth, uint32_t rende
     m_machineLearning = machineLearning;
     m_jitterIndex   = 0;
     m_reset         = true;
-#ifdef FOX_FSR_D3D11
-    if (device.GetApi() == Rhi::Api::D3D11)
-        m_impl = Impl::CreateD3D11(device, renderWidth, renderHeight, displayWidth, displayHeight);
-#endif
-    if (device.GetApi() == Rhi::Api::Vulkan)
-        m_impl = Impl::CreateVulkan(device, renderWidth, renderHeight, displayWidth, displayHeight, machineLearning);
+    m_impl = Impl::Create(device, renderWidth, renderHeight, displayWidth, displayHeight, machineLearning);
     return m_impl != nullptr;
 }
 

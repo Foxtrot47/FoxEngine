@@ -1,6 +1,5 @@
 {
   "adapter": "llvmpipe (LLVM 19.1.7, 256 bits)",
-  "backend": "vulkan",
   "format": "FoxCaptureResult",
   "height": 270,
   "images": [

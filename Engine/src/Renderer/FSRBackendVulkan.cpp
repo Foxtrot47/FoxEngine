@@ -163,7 +163,7 @@ struct Backend final : FSRUpscaler::Impl
 
 } // namespace
 
-std::unique_ptr<FSRUpscaler::Impl> FSRUpscaler::Impl::CreateVulkan(Rhi::Device& device, uint32_t renderWidth,
+std::unique_ptr<FSRUpscaler::Impl> FSRUpscaler::Impl::Create(Rhi::Device& device, uint32_t renderWidth,
                                                                    uint32_t renderHeight, uint32_t displayWidth,
                                                                    uint32_t displayHeight, bool machineLearning)
 {

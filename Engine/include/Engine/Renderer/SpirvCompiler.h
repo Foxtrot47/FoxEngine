@@ -8,8 +8,8 @@
 
 namespace SE {
 
-// Vulkan has one binding range per descriptor set where D3D11 has a register file
-// per resource kind, so each kind is shifted: b3 is binding 3, t3 is 103, s3 is
+// HLSL has registers per resource kind where Vulkan has one binding range per
+// descriptor set, so each kind is shifted: b3 is binding 3, t3 is 103, s3 is
 // 203 and u3 is 303, all in set 0.
 constexpr uint32_t k_vulkanCbvShift     = 0;
 constexpr uint32_t k_vulkanSrvShift     = 100;
@@ -37,12 +37,11 @@ struct SpirvOptions
 };
 
 // Compiles the engine's HLSL to SPIR-V 1.6 (Vulkan 1.3) through Slang. Use one
-// instance per thread. The shaders keep their D3D11 conventions, so the device needs
-// - scalarBlockLayout (buffers keep the D3D11 layout),
+// instance per thread. The shaders keep HLSL's conventions, so the device needs
+// - scalarBlockLayout (buffers keep HLSL's packing),
 // - shaderDemoteToHelperInvocation (clip() keeps derivatives alive),
 // - shaderDrawParameters (SV_InstanceID and SV_VertexID start at 0),
 // and every pass a negative-height viewport (clip space is Y up).
-// Vertex input locations equal the D3D11 input registers.
 class SpirvCompiler
 {
 public:

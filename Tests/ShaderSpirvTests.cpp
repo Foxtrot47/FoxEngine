@@ -1,14 +1,10 @@
 // Compiles every engine shader permutation to SPIR-V, validates it for Vulkan 1.3 and
-// checks it against FXC's reflection: the renderer fills buffers in the D3D11 layout.
+// checks what the renderer relies on: HLSL's buffer packing, the binding ranges and matching stages.
 #include "Engine/Core/ProjectRoot.h"
 #include "Engine/Renderer/SpirvCompiler.h"
-#include <d3d11shader.h>
-#include <d3dcompiler.h>
-#include <wrl/client.h>
 #include <spirv-tools/libspirv.hpp>
 #include <spirv/unified1/spirv.hpp>
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -20,7 +16,6 @@
 #include <tuple>
 #include <vector>
 
-using Microsoft::WRL::ComPtr;
 using namespace SE;
 
 namespace {
@@ -89,17 +84,12 @@ const std::vector<Permutation> k_permutations = {
     { "AutoExposure", {}, { "CS_Histogram", "CS_Adapt" } },
 };
 
+// The files that declare their matrices column_major; the others declare row_major.
+const std::set<std::string> k_columnMajor = { "Mirror", "Skybox" };
+
 // One vector or scalar in memory: byte offset, component count, 'f'/'i'/'u', and
 // whether it is a row or a column when it is part of a matrix ('-' otherwise).
 using Leaf = std::tuple<uint32_t, uint32_t, char, char>;
-
-uint32_t End(const std::vector<Leaf>& leaves, size_t first, uint32_t base)
-{
-    uint32_t end = base;
-    for (size_t i = first; i < leaves.size(); ++i)
-        end = std::max(end, std::get<0>(leaves[i]) + std::get<1>(leaves[i]) * 4);
-    return end;
-}
 
 std::string Describe(const std::vector<Leaf>& leaves)
 {
@@ -136,7 +126,6 @@ struct Module
     std::set<uint32_t>                                   capabilities;
     std::string                                          entryPoint;
     uint32_t                                             model = ~0u;
-    std::array<uint32_t, 3>                              localSize{};
 
     explicit Module(const std::vector<uint32_t>& code)
     {
@@ -153,10 +142,6 @@ struct Module
             case spv::OpEntryPoint:
                 model = w[1];
                 entryPoint = reinterpret_cast<const char*>(w + 3);
-                break;
-            case spv::OpExecutionMode:
-                if (w[2] == spv::ExecutionModeLocalSize)
-                    localSize = { w[3], w[4], w[5] };
                 break;
             case spv::OpVariable: variables.push_back({ w[2], w[1], w[3] }); break;
             case spv::OpDecorate: decorations[w[1]].values[w[2]] = length > 3 ? w[3] : 0; break;
@@ -240,157 +225,61 @@ struct Module
     }
 };
 
-// ---- FXC -------------------------------------------------------------------
+// ---- HLSL packing ----------------------------------------------------------
 
-void FlattenFxc(ID3D11ShaderReflectionType* type, uint32_t base, bool constantBuffer, std::vector<Leaf>& out)
+// Where HLSL puts a value of this type that follows `offset`, which moves past it. Constant buffers
+// keep vectors inside 16-byte registers and start arrays, matrices and structs on one; structured
+// buffers are packed tightly. `rows`: matrices are declared row_major.
+void Pack(const Module& module, uint32_t id, bool constantBuffer, bool rows, uint32_t& offset, std::vector<Leaf>& out)
 {
-    D3D11_SHADER_TYPE_DESC desc;
-    type->GetDesc(&desc);
-    const char kind = desc.Type == D3D_SVT_FLOAT ? 'f' : desc.Type == D3D_SVT_INT ? 'i' : 'u';
-    uint32_t stride = 0;
-    for (uint32_t element = 0; element < std::max(desc.Elements, 1u); ++element)
+    const auto align = [&] { if (constantBuffer) offset = (offset + 15) & ~15u; };
+    const Module::Type& type = module.types.at(id);
+    switch (type.op)
     {
-        const uint32_t start = base + element * stride;
-        const size_t   first = out.size();
-        switch (desc.Class)
-        {
-        case D3D_SVC_STRUCT:
-            for (uint32_t i = 0; i < desc.Members; ++i)
-            {
-                ID3D11ShaderReflectionType* member = type->GetMemberTypeByIndex(i);
-                D3D11_SHADER_TYPE_DESC memberDesc;
-                member->GetDesc(&memberDesc);
-                FlattenFxc(member, start + memberDesc.Offset, constantBuffer, out);
-            }
-            break;
-        case D3D_SVC_MATRIX_ROWS:
-        case D3D_SVC_MATRIX_COLUMNS:
-        {
-            const bool rows = desc.Class == D3D_SVC_MATRIX_ROWS;
-            const uint32_t width = rows ? desc.Columns : desc.Rows;
-            for (uint32_t i = 0; i < (rows ? desc.Rows : desc.Columns); ++i)
-                out.emplace_back(start + i * (constantBuffer ? 16 : width * 4), width, kind, rows ? 'r' : 'c');
-            break;
-        }
-        default: out.emplace_back(start, desc.Columns, kind, '-'); break;
-        }
-        if (element == 0)
-        {
-            stride = End(out, first, start) - start;
-            if (constantBuffer)
-                stride = (stride + 15) & ~15u;
-        }
-    }
-}
-
-struct FxcResource
-{
-    std::string       name;
-    std::string       kind;   // as Kind() names SPIR-V variables
-    bool              layout; // constant and structured buffers
-    std::vector<Leaf> leaves;
-    uint32_t          size;
-};
-
-struct FxcShader
-{
-    std::map<uint32_t, FxcResource>               resources; // by Vulkan binding
-    std::map<uint32_t, std::pair<uint32_t, char>> inputs;    // vertex attributes by register
-    std::set<uint32_t>                            targets;   // SV_Target indices
-    std::array<uint32_t, 3>                       localSize{};
-};
-
-bool ReflectFxc(const std::filesystem::path& path, const Permutation& permutation, const char* entry,
-                const char* target, FxcShader& out)
-{
-    std::vector<D3D_SHADER_MACRO> macros;
-    for (const ShaderDefine& define : permutation.defines)
-        macros.push_back({ define.name.c_str(), define.value.c_str() });
-    macros.push_back({});
-    ComPtr<ID3DBlob> code, errors;
-    if (FAILED(D3DCompileFromFile(path.c_str(), macros.data(), D3D_COMPILE_STANDARD_FILE_INCLUDE,
-                                  entry, target,
-                                  D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_SKIP_OPTIMIZATION |
-                                      D3DCOMPILE_PACK_MATRIX_ROW_MAJOR,
-                                  0, &code, &errors)))
+    case spv::OpTypeInt:
+    case spv::OpTypeFloat:
+        out.emplace_back(offset, 1, module.ScalarKind(id), '-');
+        offset += 4;
+        break;
+    case spv::OpTypeVector:
+        if (constantBuffer && offset % 16 + type.operands[1] * 4 > 16)
+            align();
+        out.emplace_back(offset, type.operands[1], module.ScalarKind(type.operands[0]), '-');
+        offset += type.operands[1] * 4;
+        break;
+    case spv::OpTypeMatrix:
     {
-        Fail("FXC %s@%s: %s", path.string().c_str(), entry, errors ? static_cast<const char*>(errors->GetBufferPointer()) : "?");
-        return false;
-    }
-    ComPtr<ID3D11ShaderReflection> reflection;
-    D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection));
-    D3D11_SHADER_DESC shader;
-    reflection->GetDesc(&shader);
-    for (UINT i = 0; i < shader.BoundResources; ++i)
-    {
-        D3D11_SHADER_INPUT_BIND_DESC bind;
-        reflection->GetResourceBindingDesc(i, &bind);
-        const bool constantBuffer = bind.Type == D3D_SIT_CBUFFER;
-        uint32_t    shift = k_vulkanSrvShift;
-        FxcResource result{ bind.Name, "srv buffer", false, {}, 0 };
-        switch (bind.Type)
+        const Module::Type& column = module.types.at(type.operands[0]);
+        const uint32_t vectors = rows ? type.operands[1] : column.operands[1];
+        const uint32_t width   = rows ? column.operands[1] : type.operands[1];
+        for (uint32_t i = 0; i < vectors; ++i)
         {
-        case D3D_SIT_CBUFFER: shift = k_vulkanCbvShift; result.kind = "cbuffer"; break;
-        case D3D_SIT_SAMPLER: shift = k_vulkanSamplerShift; result.kind = "sampler"; break;
-        case D3D_SIT_TEXTURE:
-            result.kind = bind.Dimension == D3D_SRV_DIMENSION_TEXTURE2D ? "texture 2D"
-                        : bind.Dimension == D3D_SRV_DIMENSION_TEXTURE2DARRAY ? "texture 2DArray"
-                        : bind.Dimension == D3D_SRV_DIMENSION_TEXTURECUBE ? "texture Cube" : "unknown texture";
-            break;
-        case D3D_SIT_STRUCTURED:
-        case D3D_SIT_BYTEADDRESS: break;
-        case D3D_SIT_UAV_RWSTRUCTURED:
-        case D3D_SIT_UAV_RWBYTEADDRESS: shift = k_vulkanUavShift; result.kind = "uav buffer"; break;
-        default: result.kind = "unknown"; break;
+            align();
+            out.emplace_back(offset, width, module.ScalarKind(column.operands[0]), rows ? 'r' : 'c');
+            offset += width * 4;
         }
-        result.layout = constantBuffer || bind.Type == D3D_SIT_STRUCTURED || bind.Type == D3D_SIT_UAV_RWSTRUCTURED;
-        if (!result.layout)
+        break;
+    }
+    case spv::OpTypeArray:
+        for (uint32_t i = 0; i < module.constants.at(type.operands[1]); ++i)
         {
-            out.resources[shift + bind.BindPoint] = std::move(result);
-            continue;
+            align();
+            Pack(module, type.operands[0], constantBuffer, rows, offset, out);
         }
-        ID3D11ShaderReflectionConstantBuffer* buffer = reflection->GetConstantBufferByName(bind.Name);
-        D3D11_SHADER_BUFFER_DESC desc;
-        buffer->GetDesc(&desc);
-        result.size = desc.Size;
-        for (UINT v = 0; v < desc.Variables; ++v)
-        {
-            ID3D11ShaderReflectionVariable* variable = buffer->GetVariableByIndex(v);
-            D3D11_SHADER_VARIABLE_DESC variableDesc;
-            variable->GetDesc(&variableDesc);
-            FlattenFxc(variable->GetType(), variableDesc.StartOffset, constantBuffer, result.leaves);
-        }
-        std::sort(result.leaves.begin(), result.leaves.end());
-        out.resources[shift + bind.BindPoint] = std::move(result);
+        break;
+    case spv::OpTypeStruct:
+        align();
+        for (const uint32_t member : type.operands)
+            Pack(module, member, constantBuffer, rows, offset, out);
+        break;
+    default: Fail("unexpected type in a buffer (op %d)", type.op); break;
     }
-
-    for (UINT i = 0; i < shader.InputParameters; ++i)
-    {
-        D3D11_SIGNATURE_PARAMETER_DESC input;
-        reflection->GetInputParameterDesc(i, &input);
-        if (input.SystemValueType != D3D_NAME_UNDEFINED)
-            continue;
-        uint32_t components = 0;
-        for (uint32_t mask = input.Mask; mask; mask >>= 1)
-            components += mask & 1;
-        out.inputs[input.Register] = { components, input.ComponentType == D3D_REGISTER_COMPONENT_FLOAT32 ? 'f'
-                                                 : input.ComponentType == D3D_REGISTER_COMPONENT_SINT32 ? 'i' : 'u' };
-    }
-    for (UINT i = 0; i < shader.OutputParameters; ++i)
-    {
-        D3D11_SIGNATURE_PARAMETER_DESC output;
-        reflection->GetOutputParameterDesc(i, &output);
-        if (output.SystemValueType == D3D_NAME_TARGET)
-            out.targets.insert(output.SemanticIndex);
-    }
-    reflection->GetThreadGroupSize(&out.localSize[0], &out.localSize[1], &out.localSize[2]);
-    return true;
 }
 
 // ---- Checks ----------------------------------------------------------------
 
-int g_resourcesCompared = 0;
-int g_buffersCompared = 0;
+int g_resourcesChecked = 0;
+int g_buffersChecked = 0;
 
 std::string Kind(const Module& module, const Module::Variable& variable)
 {
@@ -409,8 +298,7 @@ std::string Kind(const Module& module, const Module::Variable& variable)
 }
 
 // `bindings` spans the permutation's stages: a pipeline shares one descriptor set.
-void CheckResources(const std::string& label, const Module& module, const std::map<uint32_t, FxcResource>& fxc,
-                    std::map<uint32_t, std::string>& bindings)
+void CheckResources(const std::string& label, const Module& module, bool rowMajor, std::map<uint32_t, std::string>& bindings)
 {
     std::set<uint32_t> used;
     for (const Module::Variable& variable : module.variables)
@@ -432,37 +320,39 @@ void CheckResources(const std::string& label, const Module& module, const std::m
         const uint32_t      pointee = module.types.at(variable.pointerType).operands[1];
         const Module::Type& type    = module.types.at(pointee);
         const std::string   kind    = Kind(module, variable);
-        const auto expected = fxc.find(binding);
-        if (expected == fxc.end() || expected->second.name != name || expected->second.kind != kind)
+        const uint32_t      shift   = kind == "cbuffer" ? k_vulkanCbvShift
+                                    : kind == "sampler" ? k_vulkanSamplerShift
+                                    : kind == "uav buffer" ? k_vulkanUavShift : k_vulkanSrvShift;
+        if (binding < shift || binding >= shift + 100)
+            Fail("%s: %s (%s) has binding %u", label.c_str(), name.c_str(), kind.c_str(), binding);
+        ++g_resourcesChecked;
+        if (type.op != spv::OpTypeStruct)
+            continue;
+
+        const bool        constantBuffer = variable.storage == spv::StorageClassUniform;
+        std::vector<Leaf> leaves, expected;
+        uint32_t          size = 0;
+        if (constantBuffer)
         {
-            Fail("%s: binding %u is %s (%s), D3D11 has %s (%s)", label.c_str(), binding, name.c_str(), kind.c_str(),
-                 expected == fxc.end() ? "nothing" : expected->second.name.c_str(),
-                 expected == fxc.end() ? "-" : expected->second.kind.c_str());
-            continue;
-        }
-        ++g_resourcesCompared;
-        if (!expected->second.layout)
-            continue;
-        std::vector<Leaf> leaves;
-        if (variable.storage == spv::StorageClassUniform)
             module.Flatten(pointee, 0, {}, leaves);
+            Pack(module, pointee, true, rowMajor, size, expected);
+        }
         else
         {
             const uint32_t runtimeArray = type.operands[0];
-            module.Flatten(module.types.at(runtimeArray).operands[0], 0, module.members.at({ pointee, 0 }), leaves);
+            const uint32_t element      = module.types.at(runtimeArray).operands[0];
+            const auto&    member       = module.members.at({ pointee, 0 });
+            module.Flatten(element, 0, member, leaves);
+            Pack(module, element, false, rowMajor, size, expected);
             const uint32_t stride = module.decorations.at(runtimeArray).values.at(spv::DecorationArrayStride);
-            if (stride != expected->second.size)
-                Fail("%s: %s has stride %u, D3D11 has %u", label.c_str(), name.c_str(), stride, expected->second.size);
+            if (stride != size)
+                Fail("%s: %s has stride %u instead of %u", label.c_str(), name.c_str(), stride, size);
         }
-        std::sort(leaves.begin(), leaves.end());
-        if (leaves != expected->second.leaves)
-            Fail("%s: layout of %s differs\n  SPIR-V %s\n  D3D11  %s", label.c_str(), name.c_str(),
-                 Describe(leaves).c_str(), Describe(expected->second.leaves).c_str());
-        ++g_buffersCompared;
+        if (leaves != expected)
+            Fail("%s: layout of %s differs\n  SPIR-V %s\n  HLSL   %s", label.c_str(), name.c_str(),
+                 Describe(leaves).c_str(), Describe(expected).c_str());
+        ++g_buffersChecked;
     }
-    for (const auto& [binding, resource] : fxc)
-        if (!used.count(binding))
-            Fail("%s: SPIR-V lost %s (binding %u)", label.c_str(), resource.name.c_str(), binding);
 }
 
 std::map<uint32_t, std::pair<uint32_t, char>> Interface(const Module& module, spv::StorageClass storage)
@@ -499,12 +389,12 @@ std::set<uint32_t> FlatLocations(const Module& module, spv::StorageClass storage
 
 void TestPermutation(SpirvCompiler& compiler, const Permutation& permutation)
 {
-    struct Stage { const char* entry; ShaderStage stage; const char* target; };
+    struct Stage { const char* entry; ShaderStage stage; };
     std::vector<Stage> stages;
     for (const char* entry : permutation.compute)
-        stages.push_back({ entry, ShaderStage::Compute, "cs_5_0" });
+        stages.push_back({ entry, ShaderStage::Compute });
     if (stages.empty())
-        stages = { { "VS_Main", ShaderStage::Vertex, "vs_5_0" }, { "PS_Main", ShaderStage::Pixel, "ps_5_0" } };
+        stages = { { "VS_Main", ShaderStage::Vertex }, { "PS_Main", ShaderStage::Pixel } };
 
     const std::filesystem::path file = std::string("Engine/Shaders/") + permutation.file + ".hlsl";
     std::map<uint32_t, std::string> bindings;
@@ -535,13 +425,10 @@ void TestPermutation(SpirvCompiler& compiler, const Permutation& permutation)
             continue;
         }
 
-        FxcShader fxc;
-        if (!ReflectFxc(EnginePath(file), permutation, stage.entry, stage.target, fxc))
-            continue;
         const Module module(shader.code);
         if (stage.stage == ShaderStage::Compute)
             bindings.clear(); // every compute entry point is its own pipeline
-        CheckResources(label, module, fxc.resources, bindings);
+        CheckResources(label, module, !k_columnMajor.count(permutation.file), bindings);
 
         // The device features SpirvCompiler.h asks for; anything else needs a decision there.
         for (const uint32_t capability : module.capabilities)
@@ -559,12 +446,18 @@ void TestPermutation(SpirvCompiler& compiler, const Permutation& permutation)
         switch (stage.stage)
         {
         case ShaderStage::Vertex:
+        {
+            // The backend finds attributes by the semantics the compiler reports.
+            std::set<uint32_t> reported;
+            for (const SpirvInput& input : shader.inputs)
+                reported.insert(input.location);
             for (const auto& [location, type] : inputs)
-                if (const auto it = fxc.inputs.find(location); it == fxc.inputs.end() || it->second != type)
-                    Fail("%s: vertex attribute %u does not match D3D11's register", label.c_str(), location);
+                if (!reported.count(location))
+                    Fail("%s: vertex attribute %u has no semantic", label.c_str(), location);
             vertexOutputs = outputs;
             vertexFlat    = FlatLocations(module, spv::StorageClassOutput);
             break;
+        }
         case ShaderStage::Pixel:
         {
             for (const auto& [location, type] : inputs)
@@ -574,17 +467,11 @@ void TestPermutation(SpirvCompiler& compiler, const Permutation& permutation)
             for (const uint32_t location : vertexFlat)
                 if (inputs.count(location) && !flat.count(location))
                     Fail("%s: input location %u lost nointerpolation", label.c_str(), location);
-            std::set<uint32_t> targets;
-            for (const auto& [location, type] : outputs)
-                targets.insert(location);
-            if (targets != fxc.targets)
-                Fail("%s: writes %zu render targets, D3D11 writes %zu", label.c_str(), targets.size(), fxc.targets.size());
+            if (!outputs.empty() && outputs.rbegin()->first + 1 != outputs.size())
+                Fail("%s: leaves out a render target below %u", label.c_str(), outputs.rbegin()->first);
             break;
         }
-        case ShaderStage::Compute:
-            if (module.localSize != fxc.localSize)
-                Fail("%s: thread group size differs from D3D11", label.c_str());
-            break;
+        case ShaderStage::Compute: break;
         }
     }
 }
@@ -637,6 +524,35 @@ void TestCache()
     fs::remove_all(directory);
 }
 
+// The packing cases the engine's own buffers avoid today, and a matrix array: Slang ignores row_major there.
+void TestPacking()
+{
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "fox_spirv_packing.hlsl";
+    std::ofstream(file) << "struct S { float3 e; };\n"
+                           "cbuffer Packing : register(b0) { float3 a; float2 b; float c[2]; float d; S s; float f; row_major float4x4 m[2]; };\n"
+                           "float4 VS_Main() : SV_Position { return float4(a, d) + b.xyxy + c[1] + s.e.xyzx + f + m[1][2]; }\n";
+    SpirvShader shader;
+    const bool compiled = SpirvCompiler().Compile(file, "VS_Main", ShaderStage::Vertex, {}, shader);
+    fs::remove(file);
+    if (!compiled)
+        return Fail("the packing test shader does not compile");
+    const Module module(shader.code);
+    std::map<uint32_t, std::string> bindings;
+    CheckResources("packing", module, true, bindings);
+    for (const Module::Variable& variable : module.variables)
+        if (variable.storage == spv::StorageClassUniform)
+        {
+            std::vector<Leaf> leaves;
+            module.Flatten(module.types.at(variable.pointerType).operands[1], 0, {}, leaves);
+            if (Describe(leaves) != "0:f3 16:f2 32:f1 48:f1 52:f1 64:f3 76:f1 "
+                                    "80:f4r 96:f4r 112:f4r 128:f4r 144:f4r 160:f4r 176:f4r 192:f4r ")
+                Fail("HLSL packs the test buffer differently: %s", Describe(leaves).c_str());
+        }
+    if (bindings.size() != 1)
+        Fail("the packing test has one buffer");
+}
+
 } // namespace
 
 int main()
@@ -649,6 +565,7 @@ int main()
             Fail("%s is missing from k_permutations", entry.path().filename().string().c_str());
 
     TestCache();
+    TestPacking();
     SpirvCompiler compiler;
     for (const Permutation& permutation : k_permutations)
         TestPermutation(compiler, permutation);
@@ -668,7 +585,7 @@ int main()
         compiler.Compile("Engine/Shaders/Basic.hlsl", "NoSuchEntry", ShaderStage::Vertex, {}, missing))
         Fail("a missing file or entry point must not compile");
 
-    std::printf("%zu permutations, %d resources and %d buffer layouts compared, %d failure(s)\n",
-                k_permutations.size(), g_resourcesCompared, g_buffersCompared, g_failures);
+    std::printf("%zu permutations, %d resources and %d buffer layouts checked, %d failure(s)\n",
+                k_permutations.size(), g_resourcesChecked, g_buffersChecked, g_failures);
     return g_failures ? 1 : 0;
 }

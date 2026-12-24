@@ -6,7 +6,7 @@
 
 namespace SE {
 
-// FSR upscaler: 3.1 on D3D11 (community backend), AMD's FidelityFX API on Vulkan. Consumes the render-resolution
+// FSR upscaler: AMD's FidelityFX API, or FSR 3.1 from source. Consumes the render-resolution
 // HDR scene, depth, and velocity buffers and produces a display-resolution
 // HDR image. Owns the FFX backend interface and the shared intermediate
 // textures the 3.1 API requires the app to allocate.

@@ -14,10 +14,10 @@ bool Renderer::Initialize(SDL_Window* window, uint32_t width, uint32_t height, b
 #ifdef SE_DEBUG
     desc.debug = true;
 #endif
-    m_rhi = Rhi::CreateDevice(Rhi::SelectedApi(), desc);
+    m_rhi = Rhi::CreateDevice(desc);
     if (!m_rhi)
         return false;
-    SE_LOG_INFO("Renderer: %s on %s, %ux%u", m_rhi->GetApi() == Rhi::Api::Vulkan ? "Vulkan" : "D3D11", m_rhi->AdapterName().c_str(), width, height);
+    SE_LOG_INFO("Renderer: %s, %ux%u", m_rhi->AdapterName().c_str(), width, height);
     return true;
 }
 

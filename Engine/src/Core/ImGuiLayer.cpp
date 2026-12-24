@@ -16,7 +16,7 @@ bool ImGuiLayer::Init(SDL_Window* window, Rhi::Device& device)
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     ImGui::StyleColorsDark();
 
-    if (!(device.GetApi() == Rhi::Api::Vulkan ? ImGui_ImplSDL3_InitForVulkan(window) : ImGui_ImplSDL3_InitForD3D(window)))
+    if (!ImGui_ImplSDL3_InitForVulkan(window))
     {
         SE_LOG_ERROR("ImGui SDL3 backend init failed");
         return false;

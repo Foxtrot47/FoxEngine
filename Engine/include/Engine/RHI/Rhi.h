@@ -79,8 +79,8 @@ enum class State : uint8_t
     VertexIndex, Indirect, CopySource, CopyDest, Present,
 };
 
-// Counts what the application still holds. A device reports leftovers when it is destroyed:
-// D3D11 would quietly outlive its owner, Vulkan would crash.
+// Counts what the application still holds. A device reports leftovers when it is destroyed,
+// before they crash.
 class Counted
 {
 public:
@@ -109,7 +109,7 @@ class Buffer : Counted
 public:
     virtual ~Buffer() = default;
     const BufferDesc& Desc() const { return m_desc; }
-    // ID3D11Buffer*, or VkBuffer.
+    // VkBuffer.
     virtual void* Native() const = 0;
 protected:
     explicit Buffer(const BufferDesc& desc) : m_desc(desc) {}
@@ -141,7 +141,7 @@ class Texture : Counted
 public:
     virtual ~Texture() = default;
     const TextureDesc& Desc() const { return m_desc; }
-    // ID3D11Texture2D*, or VkImage: for FSR.
+    // VkImage: for FSR.
     virtual void* Native() const = 0;
 protected:
     explicit Texture(const TextureDesc& desc) : m_desc(desc) {}
@@ -452,7 +452,7 @@ public:
     virtual void BeginScope(const char* name) = 0;
     virtual void EndScope() = 0;
 
-    // ID3D11DeviceContext*, or VkCommandBuffer: for FSR. Call InvalidateState when the
+    // VkCommandBuffer: for FSR. Call InvalidateState when the
     // outside code is done; the pipeline, bindings, buffers, viewport and scissor must then be set again. Inside a
     // render pass its attachments stay.
     virtual void* Native() = 0;
@@ -473,13 +473,10 @@ private:
 
 // --- Device ----------------------------------------------------------------------
 
-enum class Api : uint8_t { D3D11, Vulkan };
-
 class Device
 {
 public:
     virtual ~Device() = default;
-    virtual Api GetApi() const = 0;
 
     // Starts in State::Storage with that usage, else ShaderRead, else VertexIndex.
     virtual BufferPtr   CreateBuffer(const BufferDesc& desc, const void* data = nullptr) = 0;
@@ -497,7 +494,7 @@ public:
     virtual void PollShaderReload(float deltaTime) = 0;
 
     // Copies `data` into this frame's ring for one of Constant, ShaderRead, Vertex, Index or CopySource.
-    virtual BufferSlice Upload(const void* data, uint64_t size, Usage usage, uint32_t stride = 0) = 0;
+    virtual BufferSlice Upload(const void* data, uint64_t size, Usage usage) = 0;
     template <class T>
     BufferSlice Constants(const T& value)
     {
@@ -539,9 +536,9 @@ public:
     virtual void ShutdownImGui() = 0;
     virtual void BeginImGuiFrame() = 0;
     virtual void DrawImGui() = 0;
-    // ImTextureID for ImGui::Image: ID3D11ShaderResourceView*, or VkDescriptorSet.
+    // ImTextureID for ImGui::Image: a VkDescriptorSet.
     virtual uint64_t ImGuiTexture(const TextureView& view) = 0;
-    // ID3D11Device*, or VulkanNative* (RHI/Vulkan/VulkanNative.h): for FSR.
+    // VulkanNative* (RHI/Vulkan/VulkanNative.h): for FSR.
     virtual void* Native() = 0;
 };
 
@@ -556,16 +553,13 @@ struct DeviceDesc
     SDL_Window* window = nullptr; // null = no swap chain (tests)
     uint32_t    width  = 0;
     uint32_t    height = 0;
-    bool        offscreen = false; // Vulkan: the back buffer is an image of this size, not the window's
-    bool        debug  = false; // the API's validation layer
-    // Where Vulkan keeps compiled shaders and pipelines for the next run; empty = nowhere.
+    bool        offscreen = false; // the back buffer is an image of this size, not the window's
+    bool        debug  = false; // Vulkan's validation layer
+    // Where to keep compiled shaders and pipelines for the next run; empty = nowhere.
     std::filesystem::path cacheDirectory;
 };
 
-// Vulkan, except on Windows, where D3D11 stays the default until Vulkan matches it;
-// the environment variable FOX_RHI=vulkan selects it there.
-Api SelectedApi();
-// Null (and a log entry) when the machine cannot run it. For Vulkan the window needs SDL_WINDOW_VULKAN.
-std::unique_ptr<Device> CreateDevice(Api api, const DeviceDesc& desc);
+// Null (and a log entry) when the machine cannot run it. The window needs SDL_WINDOW_VULKAN.
+std::unique_ptr<Device> CreateDevice(const DeviceDesc& desc);
 
 } // namespace SE::Rhi

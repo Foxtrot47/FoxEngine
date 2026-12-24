@@ -70,20 +70,15 @@ endif()
 # FoxEngine: the renderer, windowing, audio output, scripting and the scene runtime.
 file(GLOB_RECURSE ENGINE_SOURCES "src/*.cpp")
 list(REMOVE_ITEM ENGINE_SOURCES ${CORE_SOURCES})
-if(NOT WIN32)
-    list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/RHI/D3D11/")
-endif()
 
-# FSR on Vulkan: AMD's signed libraries on Windows, FSR 3.1 from their published source elsewhere.
+# FSR: AMD's signed libraries on Windows, FSR 3.1 from their published source elsewhere.
 if(WIN32)
     option(FOX_FSR_SOURCE "Build FSR 3.1 from source instead of using AMD's signed libraries" OFF)
 else()
     set(FOX_FSR_SOURCE ON)
 endif()
 if(FOX_FSR_SOURCE)
-    # The D3D11 libraries define the same functions, so this build has no FSR on D3D11.
-    list(REMOVE_ITEM ENGINE_SOURCES
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendVulkan.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendD3D11.cpp")
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendVulkan.cpp")
     set(_fsr ${CMAKE_SOURCE_DIR}/ThirdParty/fsr)
     # Objects, not an archive: it calls back into FSRShaders.cpp, and linkers read archives once.
     add_library(fox_fsr3 OBJECT
@@ -167,7 +162,7 @@ endif()
 add_library(FoxEngine STATIC ${ENGINE_SOURCES})
 
 target_include_directories(FoxEngine PRIVATE src)
-target_include_directories(FoxEngine SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/include ${CMAKE_SOURCE_DIR}/ThirdParty/fsr)
+target_include_directories(FoxEngine SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/ThirdParty/fsr)
 
 find_package(assimp CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
@@ -192,21 +187,6 @@ target_link_libraries(FoxEngine PUBLIC
     SDL3::SDL3
     Microsoft::DirectXTex
 )
-if(WIN32)
-    target_link_libraries(FoxEngine PUBLIC
-        d3d11.lib
-        dxgi.lib
-        d3dcompiler.lib
-        dxguid.lib
-    )
-    if(NOT FOX_FSR_SOURCE)
-        target_compile_definitions(FoxEngine PRIVATE FOX_FSR_D3D11)
-        target_link_libraries(FoxEngine PUBLIC
-            ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64.lib
-            ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_backend_dx11_x64.lib
-        )
-    endif()
-endif()
 
 target_link_libraries(FoxEngine PRIVATE zstd::libzstd)
 if(TARGET FMOD::fmod)

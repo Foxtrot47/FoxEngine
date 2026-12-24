@@ -4,7 +4,7 @@
   "dependencies": [
     "assimp",
     "cgltf",
-    { "name": "imgui", "features": ["sdl3-binding", "vulkan-binding", "docking-experimental", "freetype", { "name": "dx11-binding", "platform": "windows" }] },
+    { "name": "imgui", "features": ["sdl3-binding", "vulkan-binding", "docking-experimental", "freetype"] },
     "directxmath",
     "imguizmo",
     "directxtex",
