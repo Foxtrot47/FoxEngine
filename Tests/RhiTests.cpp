@@ -149,6 +149,77 @@ void TestNullSlots(Fixture& f)
     Require(Near(f.Read(3, 3), 255, 0, 0, 255), "a slot missing from the bindings reads zero");
 }
 
+void TestBindless(Fixture& f)
+{
+    const PipelinePtr pipeline = f.Fullscreen("PS_Bindless");
+    const auto create = [&](Pixel color) {
+        TextureDesc desc;
+        desc.format = Format::RGBA8_UNorm;
+        return f.device.CreateTexture(desc, { { &color, 4, 4 } });
+    };
+    const auto draw = [&](uint32_t index) {
+        f.Begin();
+        f.commands.SetPipeline(pipeline);
+        f.commands.SetBindings(Bindings().Constants(1, f.device.Constants(Float4{ float(index), 0, 0, 0 })));
+        f.commands.Draw(3);
+        f.End();
+    };
+    const TexturePtr red = create({ 255, 0, 0, 255 });
+    TexturePtr green = create({ 0, 255, 0, 255 });
+    const uint32_t redIndex = f.device.TextureIndex(red), greenIndex = f.device.TextureIndex(green);
+    Require(redIndex && greenIndex && redIndex != greenIndex && f.device.TextureIndex(red) == redIndex, "each view keeps one index");
+    TextureView srgb = red;
+    srgb.format = Format::RGBA8_UNorm_sRGB;
+    Require(f.device.TextureIndex(srgb) != redIndex, "another view has another index");
+    Require(f.device.TextureIndex({}) == 0, "no texture is index 0");
+
+    draw(greenIndex);
+    // Destroyed while the draw is still to run: its index stays taken, so blue gets another.
+    green.reset();
+    const TexturePtr blue = create({ 0, 0, 255, 255 });
+    const uint32_t blueIndex = f.device.TextureIndex(blue);
+    Require(blueIndex != greenIndex, "an index in use is not given away");
+    Require(Near(f.Read(3, 3), 0, 255, 0, 255), "a destroyed texture stays readable until the GPU is done");
+    draw(redIndex);
+    Require(Near(f.Read(3, 3), 255, 0, 0, 255), "red by index");
+    draw(blueIndex);
+    Require(Near(f.Read(3, 3), 0, 0, 255, 255), "blue by index");
+    draw(0);
+    Require(Near(f.Read(3, 3), 0, 0, 0, 0), "index 0 reads zero");
+}
+
+// Indices of destroyed textures come back in a later frame.
+void TestBindlessReuse(Fixture& f)
+{
+    const PipelinePtr pipeline = f.Fullscreen("PS_Bindless");
+    const auto create = [&](Pixel color) {
+        TextureDesc desc;
+        desc.format = Format::RGBA8_UNorm;
+        return f.device.CreateTexture(desc, { { &color, 4, 4 } });
+    };
+    Require(f.device.BeginFrame(), "a frame");
+    const uint32_t old = f.device.TextureIndex(create({ 255, 0, 0, 255 })); // destroyed at once
+    for (int frame = 0; frame < 2; ++frame) // the frame that ends after the GPU is done gives it back
+    {
+        f.device.EndFrame();
+        f.device.WaitIdle();
+        Require(f.device.BeginFrame(), "the next frame");
+    }
+    std::vector<TexturePtr> textures;
+    uint32_t index = 0;
+    for (int i = 0; i < 64 && index != old; ++i)
+        index = f.device.TextureIndex(textures.emplace_back(create({ 0, 0, 255, 255 })));
+    Require(index == old, "a free index is used again");
+    f.Begin();
+    f.commands.SetPipeline(pipeline);
+    f.commands.SetBindings(Bindings().Constants(1, f.device.Constants(Float4{ float(index), 0, 0, 0 })));
+    f.commands.Draw(3);
+    f.End();
+    Require(Near(f.Read(3, 3), 0, 0, 255, 255), "and shows the new texture");
+    f.device.EndFrame();
+    f.device.WaitIdle();
+}
+
 void TestPassBindings(Fixture& f)
 {
     const PipelinePtr pipeline = f.Fullscreen("PS_Constant");
@@ -617,6 +688,7 @@ int main()
         TestConstantsAndRing(fixture);
         TestPassBindings(fixture);
         TestNullSlots(fixture);
+        TestBindless(fixture);
         TestTextureViews(fixture);
         TestDepth(fixture);
         TestTargetsAndStorageTexture(fixture);
@@ -636,6 +708,7 @@ int main()
     Require(timings[1].ms > 0.0f && timings[0].ms > timings[1].ms && device->GpuFrameMs() >= timings[0].ms * 0.99f,
             "nested scopes are timed");
     Require(!device->AdapterName().empty() && !device->BackBuffer(), "adapter name; no back buffer without a window");
+    TestBindlessReuse(fixture);
     TestGraph(fixture);
     TestShaderReload(fixture);
     TestErrors(fixture);

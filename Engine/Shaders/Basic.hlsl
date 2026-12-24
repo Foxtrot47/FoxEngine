@@ -1,15 +1,13 @@
 // Basic.hlsl — forward PBR + equirectangular IBL + directional/point shadows.
-// Registers: b0=TransformCB, b1=LightCB, b2=PointLightCB, b3=MaterialCB, b4=ForwardShadowCB,
-//            b9=ReflectionProbeCB; VS t29=instance buffer (instanced draws)
-//            t0=albedo, t1=roughness, t2=normal, t3=shadowMap, t4=sky(IBL), t5-t6=pointShadow, t7=metallic,
-//            t13=occlusion, t14=detail albedo, t15=detail normal,
-//            FOX_TERRAIN only: t16-t19=layer albedo A-D, t20=splat, t21=overlay, t22-t25=layer normal A-D,
-//            t26=clearcoat, t27=clearcoat roughness, t28=reflection probe array,
-//            t30=projected decals, t31=decal albedo array, t32=decal normal array
+// Registers: b0=ViewCB, b1=LightCB, b2=PointLightCB, b4=ForwardShadowCB, b5=SpotLightCB, b6=CSMCB,
+//            b7=PlanarReflectionCB, b9=ReflectionProbeCB
+//            t3=shadowMap, t4=irradiance, t5-t6=local shadows, t8=probe irradiance, t10=prefiltered environment,
+//            t11=BRDF LUT, t12=planar reflection, t28=reflection probe array, t29=instances, t30=projected decals,
+//            t31=decal albedo array, t32=decal normal array, t33=materials; set 1=every material texture
 //            s0=sampler, s1=shadowSampler(cmp), s2=local shadow sampler(cmp), s3=decal sampler (clamp),
 //            s4=equirect sampler (U wrap, V clamp), s5=clamp sampler (BRDF LUT, planar reflection)
 // FOX_TERRAIN=1 (layered terrain permutation) replaces albedo, roughness and normal sampling.
-// VS reads b1 (CameraPos) and b3 (ExtraParams) for cylindrical billboards.
+// VS reads b1 (CameraPos) and the material (ExtraParams) for cylindrical billboards.
 
 #ifndef FOX_TERRAIN
 #define FOX_TERRAIN 0
@@ -17,24 +15,22 @@
 
 #include "Billboard.hlsli"
 
-cbuffer TransformCB : register(b0)
+cbuffer ViewCB : register(b0)
 {
-    row_major matrix Model;
     row_major matrix View;
     row_major matrix Projection;
-    row_major matrix PrevModel;         // last frame's model matrix
     row_major matrix ViewProjNoJitter;  // current frame, no TAA jitter
     row_major matrix PrevViewProj;      // last frame, no TAA jitter
-    uint  InstanceBase;                 // first g_instances element of an instanced draw
-    uint  UseInstances;                 // 1: Model/PrevModel come from g_instances
-    uint2 DecalMask;                    // g_decals to shade: bit i of x = decal i, of y = decal 32 + i
 };
 
-// Per-instance transforms of instanced draws (ForwardPipeline::InstanceData).
+// One drawn object (ForwardPipeline::InstanceData); a draw starts at its first instance.
 struct InstanceData
 {
     row_major matrix Model;
-    row_major matrix PrevModel;
+    row_major matrix PrevModel;         // last frame's model matrix
+    uint2 DecalMask;                    // g_decals to shade: bit i of x = decal i, of y = decal 32 + i
+    uint  MaterialIndex;
+    uint  _instancePad;
 };
 StructuredBuffer<InstanceData> g_instances : register(t29);
 
@@ -60,16 +56,16 @@ cbuffer PointLightCB : register(b2)
     int3       _plpad;
 };
 
-cbuffer MaterialCB : register(b3)
+struct MaterialData
 {
     float3 AlbedoTint;  float  RoughnessScale;
     float  Metallic;    float  Unlit;  float  DebugShadow;  float  AlphaCutoff;
     float  EmissiveIntensity;  float3 EmissiveColor;
-    // Workflow: 0 = separate maps (t1.r rough, t7.r metal),
-    //            1 = packed MR (t1 = x, roughness, metallic),
-    //            2 = spec/gloss (t1.rgb specular color, t1.a glossiness)
+    // Workflow: 0 = separate maps (TEX_ROUGHNESS.r, TEX_METALLIC.r),
+    //            1 = packed MR (TEX_ROUGHNESS = x, roughness, metallic),
+    //            2 = spec/gloss (TEX_ROUGHNESS.rgb specular color, .a glossiness)
     float  Workflow;    float  GlossinessFactor;  float ReceiveShadows; float OcclusionStrength;
-    // Per-slot UV set and tiling, slots: 0 albedo, 1 normal, 2 roughness (and t7 metallic),
+    // Per-slot UV set and tiling, slots: 0 albedo, 1 normal, 2 roughness (and metallic),
     // 3 emissive, 4 occlusion, 5 detail albedo, 6 detail normal.
     float4 SlotST[7];   // xy scale, zw offset: uv * scale + offset
     float4 SlotUVA;     // UV set (0..2 = TEXCOORD0..2, 3 = world X/Z) of slots 0-3
@@ -84,7 +80,32 @@ cbuffer MaterialCB : register(b3)
     float4 ClearcoatST[2]; // 0 coat, 1 coat roughness: xy scale, zw offset
     float4 ClearcoatUV;    // x coat uv set, y coat-roughness uv set
     float4 ExtraParams; // x = 1 cylindrical billboard (VS: TexCoord2 is the card offset), y emissive exposure weight, zw unused
+    uint   Textures[20];   // indices into g_textures, see TEX_*; 0 = none, reads zero
 };
+StructuredBuffer<MaterialData> g_materials : register(t33);
+// Every material texture (Device::TextureIndex). Slang ignores the set unless both annotations name it.
+[[vk::binding(0, 1)]] Texture2D g_textures[] : register(t0, space1);
+
+static uint  g_materialIndex; // set first thing by both entry points
+static uint2 g_decalMask;
+#define Mat g_materials[g_materialIndex]
+#define MAT_TEXTURE(slot) g_textures[Mat.Textures[slot]]
+
+// ForwardPipeline k_materialTextures order.
+static const uint TEX_ALBEDO = 0;
+static const uint TEX_ROUGHNESS = 1; // see Workflow
+static const uint TEX_NORMAL = 2;
+static const uint TEX_METALLIC = 3;
+static const uint TEX_EMISSIVE = 4;
+static const uint TEX_OCCLUSION = 5;
+static const uint TEX_DETAIL_ALBEDO = 6;
+static const uint TEX_DETAIL_NORMAL = 7;
+static const uint TEX_TERRAIN_ALBEDO = 8; // layers A-D; alpha = roughness when TerrainParams.y
+static const uint TEX_SPLAT = 12;
+static const uint TEX_OVERLAY = 13;
+static const uint TEX_TERRAIN_NORMAL = 14; // layers A-D
+static const uint TEX_CLEARCOAT = 18;
+static const uint TEX_CLEARCOAT_ROUGHNESS = 19;
 
 // Per-frame forward parameters.
 cbuffer ForwardShadowCB : register(b4)
@@ -147,36 +168,14 @@ struct LocalShadowTile
     float4 BiasParams; // x = normalBiasPerDist, y = depthBias, z = invAtlasRes, w = tileRes
 };
 
-Texture2D                      g_albedo             : register(t0);
-Texture2D                      g_roughness          : register(t1);
-Texture2D                      g_normal             : register(t2);
 Texture2DArray                 g_shadowMap          : register(t3);  // CSM cascade array
 Texture2D                      g_irradiance         : register(t4);
 Texture2D                      g_localShadowAtlas   : register(t5);  // Unified Reversed-Z local shadow atlas
 StructuredBuffer<LocalShadowTile> g_localShadowTiles : register(t6); // Local shadow tile metadata
-Texture2D                      g_metallic           : register(t7);  // metallic map (R channel)
 Texture2DArray                 g_probeIrradiance    : register(t8);  // local diffuse irradiance per probe
-Texture2D                      g_emissive           : register(t9);  // emissive map
 Texture2D                      g_prefilteredEnv     : register(t10);
 Texture2D                      g_brdfLut            : register(t11);
 Texture2D                      g_planarReflection   : register(t12);
-Texture2D                      g_occlusion          : register(t13);
-Texture2D                      g_detailAlbedo       : register(t14);
-Texture2D                      g_detailNormal       : register(t15);
-#if FOX_TERRAIN
-Texture2D                      g_terrainAlbedo0     : register(t16);
-Texture2D                      g_terrainAlbedo1     : register(t17);
-Texture2D                      g_terrainAlbedo2     : register(t18);
-Texture2D                      g_terrainAlbedo3     : register(t19);
-Texture2D                      g_terrainSplat       : register(t20);
-Texture2D                      g_terrainOverlay     : register(t21);
-Texture2D                      g_terrainNormal0     : register(t22);
-Texture2D                      g_terrainNormal1     : register(t23);
-Texture2D                      g_terrainNormal2     : register(t24);
-Texture2D                      g_terrainNormal3     : register(t25);
-#endif
-Texture2D                      g_clearcoat          : register(t26);
-Texture2D                      g_clearcoatRoughness : register(t27);
 Texture2DArray                 g_reflectionProbes   : register(t28);
 SamplerState                   g_sampler            : register(s0);
 SamplerComparisonState         g_shadowSampler      : register(s1);  // CSM LESS_EQUAL
@@ -213,7 +212,7 @@ struct VSIn
     float2 TexCoord1 : TEXCOORD1;
     float2 TexCoord2 : TEXCOORD2;
     float4 Color     : COLOR0;
-    uint   InstanceID : SV_InstanceID;
+    uint   Instance  : SV_VulkanInstanceID; // counts from the draw's first instance
 };
 
 struct PSIn
@@ -230,22 +229,22 @@ struct PSIn
     float2 TexCoord1 : TEXCOORD8;
     float2 TexCoord2 : TEXCOORD9;
     float4 Color     : COLOR0;
+    nointerpolation uint  MaterialIndex : TEXCOORD10;
+    nointerpolation uint2 DecalMask     : TEXCOORD11;
 };
 
 PSIn VS_Main(VSIn input)
 {
     PSIn o;
-    float4x4 model = Model, prevModel = PrevModel;
-    if (UseInstances != 0)
-    {
-        const InstanceData instance = g_instances[InstanceBase + input.InstanceID];
-        model     = instance.Model;
-        prevModel = instance.PrevModel;
-    }
+    const InstanceData instance = g_instances[input.Instance];
+    const float4x4 model = instance.Model, prevModel = instance.PrevModel;
+    g_materialIndex  = instance.MaterialIndex;
+    o.MaterialIndex  = instance.MaterialIndex;
+    o.DecalMask      = instance.DecalMask;
     float4 world     = mul(float4(input.Position, 1.0f), model);
     float4 prevWorld = mul(float4(input.Position, 1.0f), prevModel);
     float3x3 m3      = (float3x3)model;
-    if (ExtraParams.x > 0.5f)
+    if (Mat.ExtraParams.x > 0.5f)
     {
         // Turn the card about +Y toward the camera; last frame's base uses this frame's facing.
         const BillboardFrame frame = BillboardFacing(CameraPos - world.xyz);
@@ -508,7 +507,7 @@ float2 ComputeVelocity(float4 currClip, float4 prevClip)
     return (currNDC - prevNDC) * float2(0.5f, -0.5f);
 }
 
-// MaterialCB slot indices (SlotST / SlotUVA / SlotUVB order).
+// MaterialData slot indices (SlotST / SlotUVA / SlotUVB order).
 static const int SLOT_ALBEDO        = 0;
 static const int SLOT_NORMAL        = 1;
 static const int SLOT_ROUGHNESS     = 2;
@@ -527,8 +526,8 @@ float2 SetUV(float set, PSIn i)
 // Texture coordinate of one material slot: its UV set, then uv * scale + offset.
 float2 SlotUV(int slot, PSIn i)
 {
-    float set = (slot < 4 ? SlotUVA : SlotUVB)[slot & 3];
-    return SetUV(set, i) * SlotST[slot].xy + SlotST[slot].zw;
+    float set = (slot < 4 ? Mat.SlotUVA : Mat.SlotUVB)[slot & 3];
+    return SetUV(set, i) * Mat.SlotST[slot].xy + Mat.SlotST[slot].zw;
 }
 
 // Sampling a tangent-space normal map (RG, reconstructed Z).
@@ -553,32 +552,32 @@ float InterleavedGradientNoise(float2 p)
 void SampleTerrain(PSIn i, out float4 albedo, out float3 normalTS)
 {
     float2 xz = i.WorldPos.xz;
-    float2 uv = xz * TerrainScale.x;
-    albedo    = g_terrainAlbedo0.Sample(g_sampler, uv);
-    float3 n  = SampleTangentNormal(g_terrainNormal0, uv);
-    if (TerrainParams.x > 1.5f)
+    float2 uv = xz * Mat.TerrainScale.x;
+    albedo    = MAT_TEXTURE(TEX_TERRAIN_ALBEDO).Sample(g_sampler, uv);
+    float3 n  = SampleTangentNormal(MAT_TEXTURE(TEX_TERRAIN_NORMAL), uv);
+    if (Mat.TerrainParams.x > 1.5f)
     {
-        float3 splat = g_terrainSplat.Sample(g_sampler, SetUV(TerrainParams2.x, i) * TerrainST.xy).rgb;
-        uv     = xz * TerrainScale.y;
-        albedo = lerp(albedo, g_terrainAlbedo1.Sample(g_sampler, uv), splat.r);
-        n      = lerp(n, SampleTangentNormal(g_terrainNormal1, uv), splat.r);
-        if (TerrainParams.x > 2.5f)
+        float3 splat = MAT_TEXTURE(TEX_SPLAT).Sample(g_sampler, SetUV(Mat.TerrainParams2.x, i) * Mat.TerrainST.xy).rgb;
+        uv     = xz * Mat.TerrainScale.y;
+        albedo = lerp(albedo, MAT_TEXTURE(TEX_TERRAIN_ALBEDO + 1).Sample(g_sampler, uv), splat.r);
+        n      = lerp(n, SampleTangentNormal(MAT_TEXTURE(TEX_TERRAIN_NORMAL + 1), uv), splat.r);
+        if (Mat.TerrainParams.x > 2.5f)
         {
-            uv     = xz * TerrainScale.z;
-            albedo = lerp(albedo, g_terrainAlbedo2.Sample(g_sampler, uv), splat.g);
-            n      = lerp(n, SampleTangentNormal(g_terrainNormal2, uv), splat.g);
+            uv     = xz * Mat.TerrainScale.z;
+            albedo = lerp(albedo, MAT_TEXTURE(TEX_TERRAIN_ALBEDO + 2).Sample(g_sampler, uv), splat.g);
+            n      = lerp(n, SampleTangentNormal(MAT_TEXTURE(TEX_TERRAIN_NORMAL + 2), uv), splat.g);
         }
-        if (TerrainParams.x > 3.5f)
+        if (Mat.TerrainParams.x > 3.5f)
         {
-            uv     = xz * TerrainScale.w;
-            albedo = lerp(albedo, g_terrainAlbedo3.Sample(g_sampler, uv), splat.b);
-            n      = lerp(n, SampleTangentNormal(g_terrainNormal3, uv), splat.b);
+            uv     = xz * Mat.TerrainScale.w;
+            albedo = lerp(albedo, MAT_TEXTURE(TEX_TERRAIN_ALBEDO + 3).Sample(g_sampler, uv), splat.b);
+            n      = lerp(n, SampleTangentNormal(MAT_TEXTURE(TEX_TERRAIN_NORMAL + 3), uv), splat.b);
         }
     }
-    if (TerrainParams.z > 0.0f)
+    if (Mat.TerrainParams.z > 0.0f)
     {
-        float4 overlay = g_terrainOverlay.Sample(g_sampler, SetUV(TerrainParams.w, i) * TerrainST.zw);
-        float  w       = TerrainParams.z * overlay.a;
+        float4 overlay = MAT_TEXTURE(TEX_OVERLAY).Sample(g_sampler, SetUV(Mat.TerrainParams.w, i) * Mat.TerrainST.zw);
+        float  w       = Mat.TerrainParams.z * overlay.a;
         albedo.rgb    *= 1.0f - w + w * overlay.rgb;
     }
     normalTS = normalize(n);
@@ -705,7 +704,7 @@ bool ApplyDecals(float3 worldPos, float3 gN, bool specGloss, inout float3 albedo
     const float3 dPdy = ddy(worldPos);
     [loop] for (uint word = 0; word < 2; ++word)
     {
-        uint bits = word == 0 ? DecalMask.x : DecalMask.y;
+        uint bits = word == 0 ? g_decalMask.x : g_decalMask.y;
         [loop] while (bits != 0)
         {
             const uint index = word * 32 + firstbitlow(bits);
@@ -767,13 +766,15 @@ bool ApplyDecals(float3 worldPos, float3 gN, bool specGloss, inout float3 albedo
 
 PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
 {
+    g_materialIndex = input.MaterialIndex;
+    g_decalMask     = input.DecalMask;
     PSOut o;
     o.velocity = ComputeVelocity(input.CurrClip, input.PrevClip);
     if (ClipEnabled > 0.5f)
         clip(input.WorldPos.y - PlaneY - 0.01f);
-    if (Unlit > 0.5f && Unlit < 1.5f)
+    if (Mat.Unlit > 0.5f && Mat.Unlit < 1.5f)
     {
-        o.color  = float4(AlbedoTint, 1.0f);
+        o.color  = float4(Mat.AlbedoTint, 1.0f);
         o.normal = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return o;
     }
@@ -784,20 +785,20 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     float3 tbn_n;
     SampleTerrain(input, albedo, tbn_n);
     // Terrain layer alpha is roughness data (or unused), never opacity.
-    float terrainRoughness = TerrainParams.y > 0.5f ? albedo.a : 1.0f;
+    float terrainRoughness = Mat.TerrainParams.y > 0.5f ? albedo.a : 1.0f;
     albedo.a = 1.0f;
 #else
-    float3 tbn_n  = SampleTangentNormal(g_normal, SlotUV(SLOT_NORMAL, input));
+    float3 tbn_n  = SampleTangentNormal(MAT_TEXTURE(TEX_NORMAL), SlotUV(SLOT_NORMAL, input));
 #endif
-    if (SlotFlags.z > 0.5f)
+    if (Mat.SlotFlags.z > 0.5f)
     {
-        float3 detailN = SampleTangentNormal(g_detailNormal, SlotUV(SLOT_DETAIL_NORMAL, input));
-        tbn_n = normalize(float3(tbn_n.xy + detailN.xy * SlotUVB.w, tbn_n.z));
+        float3 detailN = SampleTangentNormal(MAT_TEXTURE(TEX_DETAIL_NORMAL), SlotUV(SLOT_DETAIL_NORMAL, input));
+        tbn_n = normalize(float3(tbn_n.xy + detailN.xy * Mat.SlotUVB.w, tbn_n.z));
     }
     float3x3 TBN  = float3x3(normalize(input.T), normalize(input.B), normalize(input.N));
 #if !FOX_TERRAIN
     // World-planar normal maps (UV set 3) align T with +world X (+u) and B with +world Z (+v).
-    if (SlotUVA.y > 2.5f)
+    if (Mat.SlotUVA.y > 2.5f)
     {
         float3 N0 = normalize(input.N);
         float3 rawT = float3(1.0f, 0.0f, 0.0f) - N0 * N0.x;
@@ -815,7 +816,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
 #endif
     // Flip normals on double-sided backfaces so Fresnel/IBL/lighting shade the inside properly.
     // Billboards already compute a camera-facing normal in the VS.
-    float  faceSign = (isFrontFace || ExtraParams.x > 0.5f) ? 1.0f : -1.0f;
+    float  faceSign = (isFrontFace || Mat.ExtraParams.x > 0.5f) ? 1.0f : -1.0f;
     float3 N        = normalize(mul(tbn_n, TBN)) * faceSign;
     // A zero T or B (bad importer tangents) makes N NaN and the pixel black.
     if (dot(input.T, input.T) < 1e-12f || dot(input.B, input.B) < 1e-12f ||
@@ -824,58 +825,58 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
 
     float3 V        = normalize(CameraPos - input.WorldPos);
 #if !FOX_TERRAIN
-    float4 albedo   = g_albedo.Sample(g_sampler, SlotUV(SLOT_ALBEDO, input));
+    float4 albedo   = MAT_TEXTURE(TEX_ALBEDO).Sample(g_sampler, SlotUV(SLOT_ALBEDO, input));
 #endif
     float albedoSampleAlpha = albedo.a;
     // Vertex colour tint: 1 = multiply RGB, 2 = albedo-alpha mask (alpha is mask, not opacity),
     // 3 = multiply RGBA (ribbon/skidmark decals fading alpha per vertex).
-    if (TintParams.x > 2.5f)
+    if (Mat.TintParams.x > 2.5f)
     {
         albedo *= input.Color;
     }
-    else if (TintParams.x > 1.5f)
+    else if (Mat.TintParams.x > 1.5f)
     {
         albedo.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), input.Color.rgb, albedo.a);
         albedo.a = 1.0f;
     }
-    else if (TintParams.x > 0.5f)
+    else if (Mat.TintParams.x > 0.5f)
     {
         albedo.rgb *= input.Color.rgb;
     }
     // Detail albedo (sRGB rgb, linear alpha):
     // 0 = overlay (scaled by TintParams.w = 1 / neutral), 1 = multiply, 2 = alphaBlend.
     // Albedo alpha is never changed by detail.
-    if (SlotFlags.y > 0.5f)
+    if (Mat.SlotFlags.y > 0.5f)
     {
-        float4 detail = g_detailAlbedo.Sample(g_sampler, SlotUV(SLOT_DETAIL_ALBEDO, input));
-        float  s      = TintParams.z;
-        if (TintParams.y > 1.5f)
+        float4 detail = MAT_TEXTURE(TEX_DETAIL_ALBEDO).Sample(g_sampler, SlotUV(SLOT_DETAIL_ALBEDO, input));
+        float  s      = Mat.TintParams.z;
+        if (Mat.TintParams.y > 1.5f)
             albedo.rgb = lerp(albedo.rgb, detail.rgb, saturate(detail.a * s));
-        else if (TintParams.y > 0.5f)
+        else if (Mat.TintParams.y > 0.5f)
             albedo.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), detail.rgb, s);
         else
-            albedo.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), detail.rgb * TintParams.w, s);
+            albedo.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), detail.rgb * Mat.TintParams.w, s);
     }
-    albedo.rgb     *= AlbedoTint;
+    albedo.rgb     *= Mat.AlbedoTint;
 
     // Alpha test (cutout): discard fragments below threshold. A temporal resolve
     // (TAA/FSR) lets the threshold move per pixel and frame, trading the hard
     // edge for stable dithered coverage instead of crawling holes.
-    if (AlphaCutoff > 0.0f)
+    if (Mat.AlphaCutoff > 0.0f)
     {
         float ign = InterleavedGradientNoise(input.Position.xy + FrameIndex * 5.588238f);
-        clip(albedo.a - (AlphaCutoff + (ign - 0.5f) * CutoutDitherWidth));
+        clip(albedo.a - (Mat.AlphaCutoff + (ign - 0.5f) * CutoutDitherWidth));
     }
-    if (Clearcoat.x > 0.0f && Clearcoat.z > 0.5f)
+    if (Mat.Clearcoat.x > 0.0f && Mat.Clearcoat.z > 0.5f)
         albedo.a = 1.0f;
 
     // Viewport overrides preserve alpha testing and never modify materials.
     // 2 = textured unlit, 3 = flat wireframe (rasterizer supplies triangle edges).
-    if (Unlit > 1.5f)
+    if (Mat.Unlit > 1.5f)
     {
-        float3 emission = g_emissive.Sample(g_sampler, SlotUV(SLOT_EMISSIVE, input)).rgb
-                        * EmissiveColor * EmissiveIntensity;
-        o.color = float4(Unlit > 2.5f ? float3(0.65f, 0.75f, 0.85f) : albedo.rgb + emission, albedo.a);
+        float3 emission = MAT_TEXTURE(TEX_EMISSIVE).Sample(g_sampler, SlotUV(SLOT_EMISSIVE, input)).rgb
+                        * Mat.EmissiveColor * Mat.EmissiveIntensity;
+        o.color = float4(Mat.Unlit > 2.5f ? float3(0.65f, 0.75f, 0.85f) : albedo.rgb + emission, albedo.a);
         o.normal = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return o;
     }
@@ -884,37 +885,37 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     float metallic;
     float3 F0;
 #if FOX_TERRAIN
-    roughness = max(saturate(terrainRoughness * RoughnessScale), 0.04f);
+    roughness = max(saturate(terrainRoughness * Mat.RoughnessScale), 0.04f);
     metallic  = 0.0f;
     F0        = float3(0.04f, 0.04f, 0.04f);
 #else
-    // See MaterialCB Workflow comment for the t1 texture interpretations.
+    // See MaterialData Workflow comment for how TEX_ROUGHNESS is read.
     float2 roughnessUV = SlotUV(SLOT_ROUGHNESS, input);
-    float4 mrSample = g_roughness.Sample(g_sampler, roughnessUV);
-    if (Workflow > 1.5f) // spec/gloss: RGB drives F0 directly, no metal term
+    float4 mrSample = MAT_TEXTURE(TEX_ROUGHNESS).Sample(g_sampler, roughnessUV);
+    if (Mat.Workflow > 1.5f) // spec/gloss: RGB drives F0 directly, no metal term
     {
-        float gloss = saturate(mrSample.a * GlossinessFactor);
-        roughness = max(saturate((1.0f - gloss) * RoughnessScale), 0.04f);
+        float gloss = saturate(mrSample.a * Mat.GlossinessFactor);
+        roughness = max(saturate((1.0f - gloss) * Mat.RoughnessScale), 0.04f);
         metallic  = 0.0f;
         F0        = mrSample.rgb;
     }
     else
     {
-        float roughSample = Workflow > 0.5f ? mrSample.g : mrSample.r;
-        roughness = max(saturate(roughSample * RoughnessScale), 0.04f);
-        float metalSample = Workflow > 0.5f ? mrSample.b
-                                            : g_metallic.Sample(g_sampler, roughnessUV).r;
-        metallic  = saturate(metalSample * Metallic);
+        float roughSample = Mat.Workflow > 0.5f ? mrSample.g : mrSample.r;
+        roughness = max(saturate(roughSample * Mat.RoughnessScale), 0.04f);
+        float metalSample = Mat.Workflow > 0.5f ? mrSample.b
+                                            : MAT_TEXTURE(TEX_METALLIC).Sample(g_sampler, roughnessUV).r;
+        metallic  = saturate(metalSample * Mat.Metallic);
         F0        = lerp(float3(0.04f, 0.04f, 0.04f), albedo.rgb, metallic);
     }
 #endif
     // Projected decals: before the specular AA kernel, which then sees their normals.
-    if ((DecalMask.x | DecalMask.y) != 0u)
+    if ((g_decalMask.x | g_decalMask.y) != 0u)
     {
 #if FOX_TERRAIN
         const bool specGloss = false;
 #else
-        const bool specGloss = Workflow > 1.5f;
+        const bool specGloss = Mat.Workflow > 1.5f;
 #endif
         if (ApplyDecals(input.WorldPos, normalize(input.N) * faceSign, specGloss,
                         albedo.rgb, N, roughness, metallic, F0) && !specGloss)
@@ -939,23 +940,23 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     float  coat      = 0.0f;
     float  coatRough = 0.04f;
     float  baseAtten = 1.0f;
-    if (Clearcoat.x > 0.0f)
+    if (Mat.Clearcoat.x > 0.0f)
     {
-        uint  coatTexMask = (uint)(Clearcoat.w + 0.5f);
+        uint  coatTexMask = (uint)(Mat.Clearcoat.w + 0.5f);
         float coatTex = 1.0f;
         if ((coatTexMask & 1u) != 0u)
         {
-            float2 uv = SetUV(ClearcoatUV.x, input) * ClearcoatST[0].xy + ClearcoatST[0].zw;
-            coatTex = g_clearcoat.Sample(g_sampler, uv).r;
+            float2 uv = SetUV(Mat.ClearcoatUV.x, input) * Mat.ClearcoatST[0].xy + Mat.ClearcoatST[0].zw;
+            coatTex = MAT_TEXTURE(TEX_CLEARCOAT).Sample(g_sampler, uv).r;
         }
         float coatRoughTex = 1.0f;
         if ((coatTexMask & 2u) != 0u)
         {
-            float2 uv = SetUV(ClearcoatUV.y, input) * ClearcoatST[1].xy + ClearcoatST[1].zw;
-            coatRoughTex = g_clearcoatRoughness.Sample(g_sampler, uv).g;
+            float2 uv = SetUV(Mat.ClearcoatUV.y, input) * Mat.ClearcoatST[1].xy + Mat.ClearcoatST[1].zw;
+            coatRoughTex = MAT_TEXTURE(TEX_CLEARCOAT_ROUGHNESS).Sample(g_sampler, uv).g;
         }
-        coat      = saturate(Clearcoat.x * coatTex * (Clearcoat.z > 0.5f ? albedoSampleAlpha : 1.0f));
-        coatRough = max(saturate(Clearcoat.y * coatRoughTex), 0.04f);
+        coat      = saturate(Mat.Clearcoat.x * coatTex * (Mat.Clearcoat.z > 0.5f ? albedoSampleAlpha : 1.0f));
+        coatRough = max(saturate(Mat.Clearcoat.y * coatRoughTex), 0.04f);
 
         float3 dnvdx = ddx(Nv);
         float3 dnvdy = ddy(Nv);
@@ -976,15 +977,15 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     float shadow = 1.0f;
     float3 gN    = normalize(input.N) * faceSign;
     float NdotLg = dot(gN, L);
-    if (ReceiveShadows > 0.5f && DebugLightMode <= 0.5f)
+    if (Mat.ReceiveShadows > 0.5f && DebugLightMode <= 0.5f)
     {
-        if (NdotLg <= 0.0f && ExtraParams.x <= 0.5f)
+        if (NdotLg <= 0.0f && Mat.ExtraParams.x <= 0.5f)
         {
             // Geometric back-faces are self-shadowed (prevents normal-map light leaks).
             shadow = 0.0f;
         }
         else if (input.ViewZ < CascadeInfo.z &&
-                 (DebugShadow > 0.5f || dot(LightColor, LightColor) > 0.0f))
+                 (Mat.DebugShadow > 0.5f || dot(LightColor, LightColor) > 0.0f))
         {
             int cascade = 3;
             float prevSplit = 0.0f;
@@ -1057,26 +1058,26 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     // multiplies the image afterwards, weighted down where the sun lights the pixel,
     // so the two combine by product).
     float ao = 1.0f;
-    if (SlotFlags.x > 0.5f)
+    if (Mat.SlotFlags.x > 0.5f)
     {
-        float2 occlusion = g_occlusion.Sample(g_sampler, SlotUV(SLOT_OCCLUSION, input)).rg;
-        ao = lerp(1.0f, SlotFlags.w > 0.5f ? occlusion.g : occlusion.r, OcclusionStrength);
+        float2 occlusion = MAT_TEXTURE(TEX_OCCLUSION).Sample(g_sampler, SlotUV(SLOT_OCCLUSION, input)).rg;
+        ao = lerp(1.0f, Mat.SlotFlags.w > 0.5f ? occlusion.g : occlusion.r, Mat.OcclusionStrength);
     }
     float3 ibl = IBL(N, V, input.WorldPos, albedo.rgb, roughness, metallic, F0);
-    if (Clearcoat.x > 0.0f)
+    if (Mat.Clearcoat.x > 0.0f)
         ibl = ibl * baseAtten + coat * ClearcoatIBL(Nv, V, input.WorldPos, coatRough);
     float3 color = ibl * ao;
 
     // Directional light (Cook-Torrance) — tracked separately so ContactShadows
     // only attenuates the direct sun share instead of darkening IBL/emissive/local lights.
     float3 sunBase = CookTorrance(N, V, L, albedo.rgb, roughness, metallic, F0);
-    float3 sunTerm = LightColor * (Clearcoat.x > 0.0f
+    float3 sunTerm = LightColor * (Mat.Clearcoat.x > 0.0f
         ? (sunBase * baseAtten + coat * ClearcoatSpecular(Nv, V, L, coatRough))
         : sunBase);
     // Billboard foliage: wrapped (half-Lambert) diffuse stands in for sunlight
     // passing through the leaves, so cards facing away from the sun are not
     // black. Equal to Lambert when the card faces the sun; never below it.
-    if (ExtraParams.x > 0.5f)
+    if (Mat.ExtraParams.x > 0.5f)
     {
         float wrap = saturate(dot(N, L) * 0.5f + 0.5f);
         sunTerm += LightColor * albedo.rgb * (1.0f - metallic) / PI * (wrap - NdotL);
@@ -1098,9 +1099,9 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
 
         float3 PL = toL / d;
         float ptShadow = 1.0f;
-        if (ReceiveShadows > 0.5f)
+        if (Mat.ReceiveShadows > 0.5f)
         {
-            if (dot(gN, PL) <= 0.0f && ExtraParams.x <= 0.5f)
+            if (dot(gN, PL) <= 0.0f && Mat.ExtraParams.x <= 0.5f)
             {
                 ptShadow = (PointLights[i].ShadowTiles0.x >= 0 || PointLights[i].ShadowTiles0.y >= 0 ||
                             PointLights[i].ShadowTiles0.z >= 0 || PointLights[i].ShadowTiles0.w >= 0 ||
@@ -1114,7 +1115,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         }
 
         float3 ptBase = CookTorrance(N, V, PL, albedo.rgb, roughness, metallic, F0);
-        if (Clearcoat.x > 0.0f)
+        if (Mat.Clearcoat.x > 0.0f)
             color += ptShadow * atten * PointLights[i].Color
                    * (ptBase * baseAtten + coat * ClearcoatSpecular(Nv, V, PL, coatRough));
         else
@@ -1141,9 +1142,9 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
                 distAtten       = distAtten * distAtten;
 
                 float spotShadow = 1.0f;
-                if (ReceiveShadows > 0.5f && sl.ShadowTile >= 0)
+                if (Mat.ReceiveShadows > 0.5f && sl.ShadowTile >= 0)
                 {
-                    if (dot(gN, SL) <= 0.0f && ExtraParams.x <= 0.5f)
+                    if (dot(gN, SL) <= 0.0f && Mat.ExtraParams.x <= 0.5f)
                         spotShadow = 0.0f;
                     else
                         spotShadow = SampleLocalShadowVogelPCF(
@@ -1151,7 +1152,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
                 }
 
                 float3 spotBase = CookTorrance(N, V, SL, albedo.rgb, roughness, metallic, F0);
-                if (Clearcoat.x > 0.0f)
+                if (Mat.Clearcoat.x > 0.0f)
                     color += spotShadow * cone * distAtten * sl.Color
                            * (spotBase * baseAtten + coat * ClearcoatSpecular(Nv, V, SL, coatRough));
                 else
@@ -1160,7 +1161,7 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         }
     }
 
-    if (DebugShadow > 0.5f)
+    if (Mat.DebugShadow > 0.5f)
     {
         o.color  = float4(shadow, shadow, shadow, 1.0f);
         o.normal = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -1182,13 +1183,13 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     // Emissive contribution (added directly to HDR color, feeds into bloom). Above the
     // self-lit reference exposure only (P / ref)^weight of the extra exposure reaches
     // it (ToneMap::SelfLitScale), so lamps do not bloom over a dark frame.
-    float3 emissive = g_emissive.Sample(g_sampler, SlotUV(SLOT_EMISSIVE, input)).rgb;
+    float3 emissive = MAT_TEXTURE(TEX_EMISSIVE).Sample(g_sampler, SlotUV(SLOT_EMISSIVE, input)).rgb;
     float emissiveSum = emissive.r + emissive.g + emissive.b;
     if (emissiveSum > 0.001f)
     {
         float overRef = PreExposure / max(SelfLitRefExposure, 1e-8f);
-        float selfLit = overRef > 1.0f ? pow(overRef, saturate(ExtraParams.y) - 1.0f) : 1.0f;
-        color += emissive * EmissiveColor * (EmissiveIntensity * selfLit);
+        float selfLit = overRef > 1.0f ? pow(overRef, saturate(Mat.ExtraParams.y) - 1.0f) : 1.0f;
+        color += emissive * Mat.EmissiveColor * (Mat.EmissiveIntensity * selfLit);
     }
 
     // Store view-space normal (xyz) for GTAO/ContactShadows and direct-sun luminance

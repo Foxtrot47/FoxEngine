@@ -1,5 +1,6 @@
 #pragma once
 #include <DirectXMath.h>
+#include <unordered_map>
 #include <vector>
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/RHI/Rhi.h"
@@ -20,7 +21,7 @@ public:
     enum class ViewShading { Lit, Unlit, Wireframe };
     ViewShading viewShading = ViewShading::Lit; // transient viewport override
 
-    // SubMat::slots order (matches MaterialCB SlotST / SlotUVA / SlotUVB in Basic.hlsl).
+    // SubMat::slots order (matches MaterialData SlotST / SlotUVA / SlotUVB in Basic.hlsl).
     enum Slot : uint32_t
     {
         SlotAlbedo, SlotNormal, SlotRoughness, SlotEmissive,
@@ -158,7 +159,7 @@ public:
                     const std::vector<SubMat>& mats, bool transparent = false,
                     const DirectX::XMMATRIX* prevModel = nullptr, bool receiveDecals = true);
     // Opaque and cutout submeshes submitted at least k_minInstanceGroup times with
-    // identical GPU bindings are drawn first as one instanced draw each;
+    // identical materials are drawn first as one instanced draw each;
     // the rest follow in sorted order.
     void Flush();
 
@@ -213,27 +214,26 @@ private:
         float pad[3];
     };
 
-    struct TransformCBData
+    struct ViewCBData
     {
-        DirectX::XMFLOAT4X4 model;
         DirectX::XMFLOAT4X4 view;
         DirectX::XMFLOAT4X4 projection;
-        DirectX::XMFLOAT4X4 prevModel;         // last frame's model matrix
         DirectX::XMFLOAT4X4 viewProjNoJitter;  // current frame, no TAA jitter
         DirectX::XMFLOAT4X4 prevViewProj;      // last frame, no TAA jitter
-        uint32_t instanceBase;  // first InstanceData of an instanced draw
-        uint32_t useInstances;  // 1: Model/PrevModel come from the t29 instance buffer
-        uint32_t decalMask[2];  // projected decals to shade (bit i = DecalRenderer decal i)
     };
-    // Element of the VS t29 instance buffer (Basic.hlsl InstanceData).
+    // One drawn object, an element of t29 (Basic.hlsl InstanceData).
     struct InstanceData
     {
         DirectX::XMFLOAT4X4 model;
-        DirectX::XMFLOAT4X4 prevModel;
+        DirectX::XMFLOAT4X4 prevModel;         // last frame's model matrix
+        uint32_t decalMask[2]; // projected decals to shade (bit i = DecalRenderer decal i)
+        uint32_t materialIndex; // into the material table (t33)
+        uint32_t pad;
     };
-    // Field-for-field mirror of Basic.hlsl MaterialCB (b3). Defaults are the neutral
+    static constexpr uint32_t k_materialTextureCount = 20;
+    // Field-for-field mirror of Basic.hlsl MaterialData, an element of t33. Defaults are the neutral
     // material: identity slot transforms on UV0, no occlusion or detail maps.
-    struct MaterialParamsCBData
+    struct MaterialData
     {
         DirectX::XMFLOAT3 albedoTint; float roughnessScale;
         float metallic; float unlit; float debugShadow; float alphaCutoff;
@@ -254,8 +254,9 @@ private:
         DirectX::XMFLOAT4 clearcoatST[2] = { { 1, 1, 0, 0 }, { 1, 1, 0, 0 } }; // 0 coat, 1 coat roughness: xy scale, zw offset
         DirectX::XMFLOAT4 clearcoatUV = { 0.0f, 0.0f, 0.0f, 0.0f }; // x coat uv set, y coat-roughness uv set
         DirectX::XMFLOAT4 extraParams = { 0.0f, 0.0f, 0.0f, 0.0f }; // x = 1 cylindrical billboard (VS), y emissive exposure weight
+        uint32_t textures[k_materialTextureCount] = {}; // Device::TextureIndex in k_materialTextures order; 0 reads as zero
     };
-    static_assert(sizeof(MaterialParamsCBData) == 384, "MaterialParamsCBData must match Basic.hlsl MaterialCB");
+    static_assert(sizeof(MaterialData) == 464, "MaterialData must match Basic.hlsl");
     struct PlanarReflectionCBData
     {
         DirectX::XMFLOAT4X4 reflectionViewProj;
@@ -265,20 +266,6 @@ private:
         float clipEnabled;
     };
 
-    // Everything a draw sends to the GPU for the material of one submesh: the MaterialCB
-    // contents, the texture at each material register (null = reads zero) and the
-    // alpha mode and material kind that select blend/raster state and the shader
-    // permutation. Instancing groups draws whose bindings compare equal.
-    static constexpr uint32_t k_materialTextureCount = 20;
-    struct MaterialBinding
-    {
-        MaterialParamsCBData cb;
-        const Texture2D*     textures[k_materialTextureCount];
-        AlphaMode            alphaMode;
-        MaterialKind         kind;
-        bool                 decal;
-        bool operator==(const MaterialBinding& other) const;
-    };
     // Blend, depth and raster state of a draw: the alpha mode, or a mesh decal.
     enum class DrawState : uint8_t { Opaque, Cutout, Transparent, Decal };
     static DrawState StateOf(AlphaMode mode, bool decal)
@@ -293,44 +280,49 @@ private:
         const std::vector<SubMat>* mats;
     };
 
-    // Flush() scratch: an opaque/cutout queue item and the index of its binding.
+    // Flush() scratch: an opaque/cutout queue item.
     struct InstanceCandidate
     {
-        const Mesh*    mesh;
-        const SubMat*  mat;
-        uint32_t       subMesh;
-        uint32_t       item;     // index into the sorted queue
-        uint32_t       binding;  // index into m_bindings
+        const Mesh*   mesh;
+        const SubMat* mat;
+        uint32_t      subMesh;
+        uint32_t      item;     // index into the sorted queue
+        uint32_t      material; // index into m_materials
     };
-    struct InstanceGroup
+    // One draw call: `count` instances of a submesh with the same material.
+    struct DrawItem
     {
-        uint32_t firstInstance; // into m_instanceData
-        uint32_t count;
-        uint32_t item;          // a member, for mesh and submesh
-        uint32_t binding;       // into m_bindings
-        float    depth;         // nearest member's sort depth
-        uint64_t decalMask;     // union of the members' masks
+        const Mesh*  mesh;
+        uint32_t     subMesh;
+        uint32_t     firstInstance; // into m_instanceData
+        uint32_t     count;
+        DrawState    state;
+        MaterialKind kind;
+        float        depth;         // nearest member's sort depth
     };
 
     // Projected decals (SetDecals) whose bounds touch worldBounds, as DecalMask bits.
     uint64_t DecalMaskFor(const AABB& worldBounds) const;
-    void BuildMaterialBinding(const SubMat& mat, MaterialBinding& out) const;
-    static void AddMaterial(Rhi::Device& device, Rhi::Bindings& bindings, const MaterialBinding& binding);
+    MaterialData BuildMaterial(const SubMat& mat) const;
+    // The material's place in m_materials; built once per Flush.
+    uint32_t MaterialIndexOf(const SubMat& mat);
+    static InstanceData MakeInstance(DirectX::FXMMATRIX model, DirectX::CXMMATRIX prevModel, uint64_t decalMask,
+                                     uint32_t material);
+    // View constants and the tables the following draws read.
+    Rhi::Bindings DrawBindings(const InstanceData* instances, size_t instanceCount, const MaterialData* materials,
+                               size_t materialCount);
     void SetPipeline(const Rhi::PipelinePtr& pipeline);
     void SetPipeline(DrawState state, MaterialKind kind);
-    // TransformCB (b0) of a draw; instanceBase makes it read the instance buffer (t29) from there on.
-    Rhi::BufferSlice TransformConstants(DirectX::FXMMATRIX model, DirectX::CXMMATRIX prevModel, uint64_t decalMask,
-                                        const uint32_t* instanceBase = nullptr);
-    // Groups the sorted queue's repeated opaque/cutout submeshes and draws each
-    // group instanced; marks their items in m_instanced.
-    void DrawInstancedGroups();
+    // Groups the sorted queue's repeated opaque/cutout submeshes into one draw each, in m_draws;
+    // marks their items in m_instanced.
+    void GroupInstances();
 
     // The built-in shapes: scalars for everything a SubMat would add.
-    MaterialParamsCBData ShapeMaterial(DirectX::XMFLOAT3 tint, float roughnessScale, float metallic,
+    MaterialData ShapeMaterial(DirectX::XMFLOAT3 tint, float roughnessScale, float metallic,
                                        float emissiveIntensity = 1.0f,
                                        DirectX::XMFLOAT3 emissiveColor = { 1.f, 1.f, 1.f }) const;
     void DrawShape(const SplitMeshVB& vertices, const IndexBuffer& indices, const SubMat& mat,
-                   const MaterialParamsCBData& params, DirectX::FXMMATRIX model,
+                   const MaterialData& params, DirectX::FXMMATRIX model,
                    const DirectX::XMMATRIX* prevModel, uint64_t decalMask,
                    const PlanarReflection* reflection = nullptr);
     // Flat, unlit colour with `pipeline`.
@@ -389,10 +381,11 @@ private:
     uint32_t                 m_lastInstancedDraws = 0;
     uint32_t                 m_lastInstancedItems = 0;
 
-    // Instancing (Flush scratch, reused across frames).
+    // Flush scratch, reused across frames.
     std::vector<InstanceCandidate>  m_candidates;
-    std::vector<MaterialBinding>    m_bindings;
-    std::vector<InstanceGroup>      m_groups;
+    std::vector<MaterialData>       m_materials;
+    std::unordered_map<const SubMat*, uint32_t> m_materialOf;
+    std::vector<DrawItem>           m_draws;
     std::vector<InstanceData>       m_instanceData;
     std::vector<uint8_t>            m_instanced; // per sorted queue item
 };

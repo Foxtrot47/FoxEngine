@@ -12,6 +12,8 @@ RWStructuredBuffer<uint>   Output   : register(u0);
 RWByteAddressBuffer        Args     : register(u1);
 RWTexture2D<float>         Sum      : register(u2);
 
+[[vk::binding(0, 1)]] Texture2D g_textures[] : register(t0, space1);
+
 struct VSOut { float4 position : SV_Position; float2 uv : TEXCOORD0; };
 
 VSOut VS_Main(uint id : SV_VertexID)
@@ -36,6 +38,7 @@ VSTinted VS_Mesh(VSIn input)
 float4 PS_Constant(VSOut i) : SV_Target { return Color; }
 float4 PS_Tint(VSTinted i) : SV_Target { return i.tint; }
 float4 PS_Image(VSOut i) : SV_Target { return Image.SampleLevel(Point, i.uv, 0); }
+float4 PS_Bindless(VSOut i) : SV_Target { return g_textures[(uint)Color.x].Load(int3(0, 0, 0)); }
 // Red: the bound buffer; green: a texture slot nobody bound, which reads as zero.
 float4 PS_Null(VSOut i) : SV_Target { return float4(Colors[1].r, Missing.Load(int3(0, 0, 0)).r, 0, 1); }
 

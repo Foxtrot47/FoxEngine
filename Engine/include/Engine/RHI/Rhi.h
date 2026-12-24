@@ -25,6 +25,7 @@ constexpr uint32_t k_maxSamplerSlots  = 16;
 constexpr uint32_t k_maxStorageSlots  = 8;
 constexpr uint32_t k_maxVertexStreams = 8;
 constexpr uint32_t k_maxColorTargets  = 4;
+constexpr uint32_t k_maxBindlessTextures = 16384;
 // Offsets of constant and shader-read slices are multiples of this (Device::Upload sees to it).
 constexpr uint64_t k_sliceAlignment   = 256;
 
@@ -484,6 +485,9 @@ public:
     // with GenerateMips). The texture starts in State::ShaderRead, or in Undefined without data.
     virtual TexturePtr  CreateTexture(const TextureDesc& desc, const std::vector<TextureData>& data = {}) = 0;
     virtual SamplerPtr  CreateSampler(const SamplerDesc& desc) = 0; // cached by desc
+    // Where shaders find this view in `[[vk::binding(0, 1)]] Texture2D g_textures[] : register(t0, space1)`, for as long as
+    // the texture lives; 0, which reads as zero, for no texture. It must be in State::ShaderRead when used.
+    virtual uint32_t    TextureIndex(const TextureView& view) = 0;
     // Null when a shader does not compile (logged). Shaders are compiled once per file, entry
     // point and defines.
     virtual PipelinePtr CreatePipeline(const GraphicsPipelineDesc& desc) = 0;

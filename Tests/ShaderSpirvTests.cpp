@@ -308,6 +308,8 @@ void CheckResources(const std::string& label, const Module& module, bool rowMajo
             continue;
         const std::string name = module.names.count(variable.id) ? module.names.at(variable.id) : "?";
         module.Find(variable.id, spv::DecorationDescriptorSet, set);
+        if (set == 1 && name == "g_textures" && binding == 0)
+            continue; // the bindless textures
         if (set != 0)
             Fail("%s: %s is in descriptor set %u", label.c_str(), name.c_str(), set);
         if (!used.insert(binding).second)
@@ -433,7 +435,8 @@ void TestPermutation(SpirvCompiler& compiler, const Permutation& permutation)
         // The device features SpirvCompiler.h asks for; anything else needs a decision there.
         for (const uint32_t capability : module.capabilities)
             if (capability != spv::CapabilityShader && capability != spv::CapabilityImageQuery &&
-                capability != spv::CapabilityDemoteToHelperInvocation && capability != spv::CapabilityDrawParameters)
+                capability != spv::CapabilityDemoteToHelperInvocation && capability != spv::CapabilityDrawParameters &&
+                capability != spv::CapabilityRuntimeDescriptorArray && capability != spv::CapabilitySampledImageArrayDynamicIndexing)
                 Fail("%s: needs SPIR-V capability %u", label.c_str(), capability);
         const uint32_t model = stage.stage == ShaderStage::Vertex ? spv::ExecutionModelVertex
                              : stage.stage == ShaderStage::Pixel ? spv::ExecutionModelFragment

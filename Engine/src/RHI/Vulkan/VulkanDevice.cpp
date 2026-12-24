@@ -162,6 +162,7 @@ struct Context
     bool         alive = true;
     bool         imgui = false;
     std::vector<std::pair<uint64_t, std::function<void()>>> garbage;
+    std::vector<uint32_t> freeTextureIndices;
     PFN_vkSetDebugUtilsObjectNameEXT setName = nullptr;
 
     void Retire(std::function<void()> destroy)
@@ -241,10 +242,14 @@ public:
     VulkanTexture(const TextureDesc& desc, ContextPtr c) : Texture(desc), context(std::move(c)) {}
     ~VulkanTexture() override
     {
-        context->Retire([c = context.get(), v = std::move(views), g = std::move(imguiSets), i = image, a = allocation] {
+        context->Retire([c = context.get(), v = std::move(views), g = std::move(imguiSets),
+                         n = std::move(indices), i = image, a = allocation] {
             for (const auto& [view, set] : g)
                 if (c->imgui)
                     ImGui_ImplVulkan_RemoveTexture(set);
+            for (const auto& [view, index] : n)
+                if (index)
+                    c->freeTextureIndices.push_back(index);
             for (const auto& [key, view] : v)
                 vkDestroyImageView(c->device, view, nullptr);
             if (a) // else the swap chain owns it
@@ -258,6 +263,7 @@ public:
     VmaAllocation allocation = VK_NULL_HANDLE;
     std::map<ViewKey, VkImageView> views;
     std::map<VkImageView, VkDescriptorSet> imguiSets;
+    std::map<VkImageView, uint32_t> indices; // in the bindless set
 };
 
 class VulkanSampler final : public Sampler
@@ -343,6 +349,7 @@ public:
     VkPipeline                          pipeline = VK_NULL_HANDLE;
     VkPipelineLayout                    layout = VK_NULL_HANDLE;
     VkDescriptorSetLayout               setLayout = VK_NULL_HANDLE;
+    bool                                bindless = false; // reads g_textures (set 1)
     std::vector<ShaderBinding>          bindings;
 };
 
@@ -497,6 +504,8 @@ public:
     // For the command list.
     VkCommandBuffer Main() { Begin(); return m_main; }
     VkDescriptorSet AllocateSet(VkDescriptorSetLayout layout);
+    VkDescriptorSet TextureSet() const { return m_textureSet; }
+    uint32_t TextureIndex(const TextureView& view) override;
     std::shared_ptr<VulkanBuffer> CreateHostBuffer(uint64_t size, bool readback);
     const ContextPtr& GetContext() const { return m_context; }
     VkSampler DefaultSampler() const { return m_defaultSampler; }
@@ -591,6 +600,7 @@ private:
     }
     const SpirvShader* Compile(const ShaderDesc& shader, ShaderStage stage);
     VkShaderModule CreateModule(const SpirvShader& shader);
+    void WriteTexture(uint32_t index, VkImageView view);
     bool CreateLayout(VulkanPipeline& pipeline, std::initializer_list<const SpirvShader*> shaders, VkShaderStageFlags stages);
     bool Build(const GraphicsPipelineDesc& desc, VulkanPipeline& target);
     bool Build(const ComputePipelineDesc& desc, VulkanPipeline& target);
@@ -618,6 +628,11 @@ private:
     std::string              m_adapterName;
     uint64_t                 m_adapterLuid = 0;
     VkSampler                m_defaultSampler = VK_NULL_HANDLE;
+    // Every texture a material uses, written once and bound with each pipeline that reads it.
+    VkDescriptorPool         m_texturePool = VK_NULL_HANDLE;
+    VkDescriptorSetLayout    m_textureLayout = VK_NULL_HANDLE;
+    VkDescriptorSet          m_textureSet = VK_NULL_HANDLE;
+    uint32_t                 m_textureCount = 1; // index 0 stays empty
     std::map<std::tuple<Filter, Filter, AddressMode, AddressMode, uint32_t, float, float, bool, Compare, bool>,
              std::weak_ptr<Sampler>> m_samplers;
 
@@ -836,7 +851,7 @@ void VulkanCommandList::BindForDraw()
     if (!m_dirty || !m_pipeline)
         return;
     m_dirty = false;
-    if (m_pipeline->bindings.empty())
+    if (m_pipeline->bindings.empty() && !m_pipeline->bindless)
         return;
     const VkDescriptorSet set = m_device.AllocateSet(m_pipeline->setLayout);
     constexpr size_t k_most = k_maxConstantSlots + k_maxTextureSlots + k_maxSamplerSlots + k_maxStorageSlots;
@@ -885,9 +900,10 @@ void VulkanCommandList::BindForDraw()
             buffer(m_bound.constants[b.binding - k_vulkanCbvShift]);
     }
     vkUpdateDescriptorSets(m_device.GetContext()->device, count, writes, 0, nullptr);
+    const VkDescriptorSet sets[] = { set, m_device.TextureSet() };
     vkCmdBindDescriptorSets(m_device.Main(),
                             m_pipeline->compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            m_pipeline->layout, 0, 1, &set, 0, nullptr);
+                            m_pipeline->layout, 0, m_pipeline->bindless ? 2 : 1, sets, 0, nullptr);
 }
 
 void VulkanCommandList::SetVertexBuffer(uint32_t stream, const BufferSlice& slice)
@@ -1273,6 +1289,12 @@ bool VulkanDevice::CreateLogicalDevice()
         { v12.timelineSemaphore, "timelineSemaphore" },
         { v12.scalarBlockLayout, "scalarBlockLayout" },
         { v12.hostQueryReset, "hostQueryReset" },
+        { v12.descriptorIndexing, "descriptorIndexing" },             // the bindless textures; also guarantees their number
+        { v12.runtimeDescriptorArray, "runtimeDescriptorArray" },
+        { v12.descriptorBindingPartiallyBound, "descriptorBindingPartiallyBound" },
+        { v12.descriptorBindingSampledImageUpdateAfterBind, "descriptorBindingSampledImageUpdateAfterBind" },
+        { v12.descriptorBindingUpdateUnusedWhilePending, "descriptorBindingUpdateUnusedWhilePending" },
+        { features.features.shaderSampledImageArrayDynamicIndexing, "shaderSampledImageArrayDynamicIndexing" },
         { v11.shaderDrawParameters, "shaderDrawParameters" },
         { features.features.depthClamp, "depthClamp" },
         { features.features.depthBiasClamp, "depthBiasClamp" },
@@ -1299,6 +1321,7 @@ bool VulkanDevice::CreateLogicalDevice()
     enable.features.shaderStorageImageWriteWithoutFormat = features.features.shaderStorageImageWriteWithoutFormat;
     enable.features.robustBufferAccess = enable.features.depthClamp = enable.features.depthBiasClamp = VK_TRUE;
     enable.features.fillModeNonSolid = enable.features.independentBlend = enable.features.samplerAnisotropy = VK_TRUE;
+    enable.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
     enable.features.textureCompressionBC = enable.features.shaderStorageImageExtendedFormats = VK_TRUE;
     robustness = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT, &enable };
     robustness.nullDescriptor = robustness.robustBufferAccess2 = VK_TRUE;
@@ -1314,7 +1337,8 @@ bool VulkanDevice::CreateLogicalDevice()
     v12.storageBuffer8BitAccess = has12.storageBuffer8BitAccess;
     v12.vulkanMemoryModel = has12.vulkanMemoryModel;
     v12.vulkanMemoryModelDeviceScope = has12.vulkanMemoryModelDeviceScope;
-    v12.descriptorBindingPartiallyBound = has12.descriptorBindingPartiallyBound;
+    v12.runtimeDescriptorArray = v12.descriptorBindingPartiallyBound = VK_TRUE;
+    v12.descriptorBindingSampledImageUpdateAfterBind = v12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
     v11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12 };
     v11.shaderDrawParameters = VK_TRUE;
     v11.storageBuffer16BitAccess = has11.storageBuffer16BitAccess;
@@ -1382,7 +1406,37 @@ bool VulkanDevice::CreateFrames()
     VkSamplerCreateInfo sampler = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO }; // empty slots and ImGui
     sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
     sampler.addressModeU = sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    return Check(vkCreateSampler(device, &sampler, nullptr, &m_defaultSampler), "sampler");
+    if (!Check(vkCreateSampler(device, &sampler, nullptr, &m_defaultSampler), "sampler"))
+        return false;
+
+    const VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, k_maxBindlessTextures };
+    VkDescriptorPoolCreateInfo pool = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+    pool.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+    pool.maxSets = 1;
+    pool.poolSizeCount = 1;
+    pool.pPoolSizes = &size;
+    const VkDescriptorSetLayoutBinding binding = { 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, k_maxBindlessTextures,
+                                                   VK_SHADER_STAGE_ALL, nullptr };
+    const VkDescriptorBindingFlags flags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
+        VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+    VkDescriptorSetLayoutBindingFlagsCreateInfo flagInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO };
+    flagInfo.bindingCount = 1;
+    flagInfo.pBindingFlags = &flags;
+    VkDescriptorSetLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, &flagInfo };
+    layout.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+    layout.bindingCount = 1;
+    layout.pBindings = &binding;
+    if (!Check(vkCreateDescriptorPool(device, &pool, nullptr, &m_texturePool), "texture pool") ||
+        !Check(vkCreateDescriptorSetLayout(device, &layout, nullptr, &m_textureLayout), "texture layout"))
+        return false;
+    VkDescriptorSetAllocateInfo allocate = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+    allocate.descriptorPool = m_texturePool;
+    allocate.descriptorSetCount = 1;
+    allocate.pSetLayouts = &m_textureLayout;
+    if (!Check(vkAllocateDescriptorSets(device, &allocate, &m_textureSet), "texture set"))
+        return false;
+    WriteTexture(0, VK_NULL_HANDLE);
+    return true;
 }
 
 // Compiled pipelines of earlier runs, one file per GPU. The driver ignores data that another
@@ -1448,6 +1502,8 @@ VulkanDevice::~VulkanDevice()
         SavePipelineCache();
         vkDestroyPipelineCache(device, m_pipelineCache, nullptr);
         vkDestroySampler(device, m_defaultSampler, nullptr);
+        vkDestroyDescriptorPool(device, m_texturePool, nullptr);
+        vkDestroyDescriptorSetLayout(device, m_textureLayout, nullptr);
         vkDestroySemaphore(device, m_context->timeline, nullptr);
         if (m_context->allocator && Counted::Live() == 0)
             vmaDestroyAllocator(m_context->allocator);
@@ -1950,6 +2006,46 @@ SamplerPtr VulkanDevice::CreateSampler(const SamplerDesc& desc)
     return sampler;
 }
 
+void VulkanDevice::WriteTexture(uint32_t index, VkImageView view)
+{
+    const VkDescriptorImageInfo image = { VK_NULL_HANDLE, view, ReadLayout(false) };
+    VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+    write.dstSet = m_textureSet;
+    write.dstArrayElement = index;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    write.pImageInfo = &image;
+    vkUpdateDescriptorSets(m_context->device, 1, &write, 0, nullptr);
+}
+
+uint32_t VulkanDevice::TextureIndex(const TextureView& view)
+{
+    const VkImageView image = GetView(view, ViewUse::Sampled);
+    if (!image)
+        return 0;
+    std::map<VkImageView, uint32_t>& indices = static_cast<VulkanTexture&>(*view.texture).indices;
+    if (const auto known = indices.find(image); known != indices.end())
+        return known->second;
+    uint32_t index = m_textureCount;
+    if (!m_context->freeTextureIndices.empty())
+    {
+        index = m_context->freeTextureIndices.back();
+        m_context->freeTextureIndices.pop_back();
+    }
+    else if (m_textureCount < k_maxBindlessTextures)
+        ++m_textureCount;
+    else
+    {
+        SE_LOG_ERROR("RHI: '%s' does not fit, all %u bindless textures are in use", view.texture->Desc().name.c_str(),
+                     k_maxBindlessTextures);
+        index = 0;
+    }
+    if (index)
+        WriteTexture(index, image);
+    indices[image] = index;
+    return index;
+}
+
 VkDescriptorSet VulkanDevice::AllocateSet(VkDescriptorSetLayout layout)
 {
     Frame& frame = m_frames[m_frame];
@@ -2011,15 +2107,23 @@ bool VulkanDevice::CreateLayout(VulkanPipeline& pipeline, std::initializer_list<
 {
     std::map<uint32_t, VkDescriptorType> bindings;
     for (const SpirvShader* shader : shaders)
-        if (shader)
-            for (const ShaderBinding& b : ReflectBindings(shader->code))
+    {
+        if (!shader)
+            continue;
+        for (const ShaderBinding& b : ReflectBindings(shader->code))
+        {
+            if (b.set == 0)
                 bindings[b.binding] = b.type;
+            else
+                pipeline.bindless = true;
+        }
+    }
     std::vector<VkDescriptorSetLayoutBinding> layout;
     pipeline.bindings.clear();
     for (const auto& [binding, type] : bindings)
     {
         layout.push_back({ binding, type, 1, stages, nullptr });
-        pipeline.bindings.push_back({ binding, type, {} });
+        pipeline.bindings.push_back({ binding, 0, type, {} });
     }
     VkDescriptorSetLayoutCreateInfo set = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     set.bindingCount = static_cast<uint32_t>(layout.size());
@@ -2027,8 +2131,9 @@ bool VulkanDevice::CreateLayout(VulkanPipeline& pipeline, std::initializer_list<
     if (!Check(vkCreateDescriptorSetLayout(m_context->device, &set, nullptr, &pipeline.setLayout), "descriptor layout"))
         return false;
     VkPipelineLayoutCreateInfo info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-    info.setLayoutCount = 1;
-    info.pSetLayouts = &pipeline.setLayout;
+    const VkDescriptorSetLayout sets[] = { pipeline.setLayout, m_textureLayout };
+    info.setLayoutCount = pipeline.bindless ? 2 : 1;
+    info.pSetLayouts = sets;
     return Check(vkCreatePipelineLayout(m_context->device, &info, nullptr, &pipeline.layout), "pipeline layout");
 }
 
@@ -2156,6 +2261,7 @@ bool VulkanDevice::Build(const GraphicsPipelineDesc& desc, VulkanPipeline& targe
     std::swap(target.pipeline, built.pipeline); // built retires the old ones
     std::swap(target.layout, built.layout);
     std::swap(target.setLayout, built.setLayout);
+    target.bindless = built.bindless;
     target.bindings = std::move(built.bindings);
     target.graphics = desc;
     return true;
@@ -2184,6 +2290,7 @@ bool VulkanDevice::Build(const ComputePipelineDesc& desc, VulkanPipeline& target
     std::swap(target.pipeline, built.pipeline);
     std::swap(target.layout, built.layout);
     std::swap(target.setLayout, built.setLayout);
+    target.bindless = built.bindless;
     target.bindings = std::move(built.bindings);
     target.compute = desc;
     return true;

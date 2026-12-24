@@ -78,16 +78,20 @@ void BuildWireSphere(int segs, std::vector<MeshVertex>& verts, std::vector<uint3
     }
 }
 
-// MaterialBinding::textures order: shader register and whether the sRGB view binds.
-struct MaterialTextureSlot { uint32_t reg; bool srgb; };
-constexpr MaterialTextureSlot k_materialTextureSlots[] = {
-    { 0, true }, { 1, false }, { 2, false }, { 7, false }, { 9, true }, { 13, false },
-    { 14, true }, { 15, false },                                         // detail albedo, normal
-    { 16, true }, { 17, true }, { 18, true }, { 19, true },              // terrain layer albedo A-D
-    { 20, false }, { 21, true },                                         // terrain splat, overlay
-    { 22, false }, { 23, false }, { 24, false }, { 25, false },          // terrain layer normal A-D
-    { 26, false }, { 27, false },                                        // clearcoat, coat roughness
+// MaterialData::textures order (Basic.hlsl TEX_*): whether the shader reads the texture as sRGB.
+constexpr bool k_materialTextures[] = {
+    true, false, false, false, true, false, // albedo, roughness, normal, metallic, emissive, occlusion
+    true, false,                            // detail albedo, normal
+    true, true, true, true,                 // terrain layer albedo A-D
+    false, true,                            // terrain splat, overlay
+    false, false, false, false,             // terrain layer normal A-D
+    false, false,                           // clearcoat, coat roughness
 };
+
+uint32_t TextureIndex(Rhi::Device& device, const Texture2D* texture, uint32_t slot)
+{
+    return texture ? device.TextureIndex(k_materialTextures[slot] ? texture->SrgbView() : texture->View()) : 0;
+}
 
 } // anonymous namespace
 
@@ -307,25 +311,31 @@ void ForwardPipeline::SetTemporalMatrices(DirectX::XMMATRIX prevViewProj,
     m_viewProjNoJitter = viewProjNoJitter;
 }
 
-Rhi::BufferSlice ForwardPipeline::TransformConstants(DirectX::FXMMATRIX model, DirectX::CXMMATRIX prevModel,
-                                                     uint64_t decalMask, const uint32_t* instanceBase)
+ForwardPipeline::InstanceData ForwardPipeline::MakeInstance(DirectX::FXMMATRIX model, DirectX::CXMMATRIX prevModel,
+                                                            uint64_t decalMask, uint32_t material)
 {
-    using namespace DirectX;
-    TransformCBData cb = {};
-    XMStoreFloat4x4(&cb.model,            model);
-    XMStoreFloat4x4(&cb.view,             m_view);
-    XMStoreFloat4x4(&cb.projection,       m_proj);
-    XMStoreFloat4x4(&cb.prevModel,        prevModel);
-    XMStoreFloat4x4(&cb.viewProjNoJitter, m_viewProjNoJitter);
-    XMStoreFloat4x4(&cb.prevViewProj,     m_prevViewProj);
-    if (instanceBase)
-    {
-        cb.instanceBase = *instanceBase;
-        cb.useInstances = 1;
-    }
-    cb.decalMask[0] = static_cast<uint32_t>(decalMask);
-    cb.decalMask[1] = static_cast<uint32_t>(decalMask >> 32);
-    return m_device->Constants(cb);
+    InstanceData data = {};
+    DirectX::XMStoreFloat4x4(&data.model, model);
+    DirectX::XMStoreFloat4x4(&data.prevModel, prevModel);
+    data.decalMask[0]  = static_cast<uint32_t>(decalMask);
+    data.decalMask[1]  = static_cast<uint32_t>(decalMask >> 32);
+    data.materialIndex = material;
+    return data;
+}
+
+Rhi::Bindings ForwardPipeline::DrawBindings(const InstanceData* instances, size_t instanceCount,
+                                            const MaterialData* materials, size_t materialCount)
+{
+    ViewCBData cb = {};
+    DirectX::XMStoreFloat4x4(&cb.view,             m_view);
+    DirectX::XMStoreFloat4x4(&cb.projection,       m_proj);
+    DirectX::XMStoreFloat4x4(&cb.viewProjNoJitter, m_viewProjNoJitter);
+    DirectX::XMStoreFloat4x4(&cb.prevViewProj,     m_prevViewProj);
+    Rhi::Bindings bindings;
+    bindings.Constants(0, m_device->Constants(cb))
+        .Buffer(29, m_device->Upload(instances, instanceCount * sizeof(InstanceData), Rhi::Usage::ShaderRead))
+        .Buffer(33, m_device->Upload(materials, materialCount * sizeof(MaterialData), Rhi::Usage::ShaderRead));
+    return bindings;
 }
 
 uint64_t ForwardPipeline::DecalMaskFor(const AABB& worldBounds) const
@@ -398,20 +408,9 @@ void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
     }
 }
 
-bool ForwardPipeline::MaterialBinding::operator==(const MaterialBinding& other) const
+ForwardPipeline::MaterialData ForwardPipeline::BuildMaterial(const SubMat& mat) const
 {
-    return alphaMode == other.alphaMode && kind == other.kind && decal == other.decal &&
-           std::memcmp(textures, other.textures, sizeof(textures)) == 0 &&
-           std::memcmp(&cb, &other.cb, sizeof(cb)) == 0;
-}
-
-// Every draw must initialize MaterialCB. Leaving opaque draws untouched
-// carries zero/stale parameters, which collapses roughness to 0.04 and can
-// also leak alpha, emissive, metallic, or debug state from a previous draw.
-void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& out) const
-{
-    MaterialParamsCBData& mc = out.cb;
-    mc = {};
+    MaterialData mc = {};
     mc.albedoTint       = { m_globalTint.x * mat.tint.x, m_globalTint.y * mat.tint.y,
                             m_globalTint.z * mat.tint.z };
     mc.roughnessScale   = mat.roughnessScale * m_globalRoughnessScale;
@@ -469,9 +468,9 @@ void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& o
                        static_cast<float>(mat.clearcoatRoughnessSlot.uvSet), 0.0f, 0.0f };
     mc.extraParams = { mat.billboard ? 1.0f : 0.0f, mat.emissiveExposureWeight, 0.0f, 0.0f };
 
-    // In k_materialTextureSlots order; null leaves the register reading zero. Terrain does not
-    // read the first three.
-    const Texture2D** t = out.textures;
+    // In k_materialTextures order; null reads as zero. Terrain does not read the first three.
+    const Texture2D* t[k_materialTextureCount] = {};
+    static_assert(std::size(k_materialTextures) == k_materialTextureCount, "k_materialTextures lists every texture");
     t[0] = (mat.albedo || isTerrain ? mat.albedo : m_defaultWhite).get();
     t[1] = (mat.roughness || isTerrain ? mat.roughness : m_defaultWhite).get();
     t[2] = (mat.normal || isTerrain ? mat.normal : m_defaultNormal).get();
@@ -482,36 +481,34 @@ void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& o
     // would brighten the albedo by the mid-grey normalisation factor.
     t[6] = mat.detailAlbedo.get();
     t[7] = mat.detailNormal.get();
-    for (uint32_t i = 0; i < k_maxTerrainLayers; ++i)
+    if (isTerrain)
     {
-        t[8 + i]  = isTerrain ? (terrain.layerAlbedo[i] ? terrain.layerAlbedo[i] : m_defaultWhite).get() : nullptr;
-        t[14 + i] = isTerrain ? (terrain.layerNormal[i] ? terrain.layerNormal[i] : m_defaultNormal).get() : nullptr;
+        for (uint32_t i = 0; i < k_maxTerrainLayers; ++i)
+        {
+            t[8 + i]  = (terrain.layerAlbedo[i] ? terrain.layerAlbedo[i] : m_defaultWhite).get();
+            t[14 + i] = (terrain.layerNormal[i] ? terrain.layerNormal[i] : m_defaultNormal).get();
+        }
+        t[12] = (terrain.splat ? terrain.splat : m_defaultBlack).get();
+        t[13] = (terrain.overlay ? terrain.overlay : m_defaultWhite).get();
     }
-    t[12] = isTerrain ? (terrain.splat ? terrain.splat : m_defaultBlack).get() : nullptr;
-    t[13] = isTerrain ? (terrain.overlay ? terrain.overlay : m_defaultWhite).get() : nullptr;
     t[18] = mat.clearcoatTex.get();
     t[19] = mat.clearcoatRoughnessTex.get();
-    out.alphaMode = mat.alphaMode;
-    out.kind = mat.kind;
-    out.decal = mat.decal;
-}
-
-void ForwardPipeline::AddMaterial(Rhi::Device& device, Rhi::Bindings& bindings, const MaterialBinding& binding)
-{
-    static_assert(std::size(k_materialTextureSlots) == k_materialTextureCount,
-                  "k_materialTextureSlots must list every MaterialBinding texture");
-    bindings.Constants(3, device.Constants(binding.cb));
     for (uint32_t i = 0; i < k_materialTextureCount; ++i)
-        if (const Texture2D* texture = binding.textures[i])
-            bindings.Texture(k_materialTextureSlots[i].reg,
-                             k_materialTextureSlots[i].srgb ? texture->SrgbView() : texture->View());
+        mc.textures[i] = TextureIndex(*m_device, t[i], i);
+    return mc;
 }
 
-void ForwardPipeline::DrawInstancedGroups()
+uint32_t ForwardPipeline::MaterialIndexOf(const SubMat& mat)
 {
-    using namespace DirectX;
+    const auto [entry, added] = m_materialOf.try_emplace(&mat, static_cast<uint32_t>(m_materials.size()));
+    if (added)
+        m_materials.push_back(BuildMaterial(mat));
+    return entry->second;
+}
+
+void ForwardPipeline::GroupInstances()
+{
     const std::vector<RenderItem>& items = m_queue.Items();
-    m_instanced.assign(items.size(), 0);
 
     // Candidates: opaque/cutout items, ordered so equal (mesh, submesh) form runs.
     m_candidates.clear();
@@ -525,9 +522,6 @@ void ForwardPipeline::DrawInstancedGroups()
     }
     if (m_candidates.size() < k_minInstanceGroup)
         return;
-    const auto sameSubMesh = [](const InstanceCandidate& a, const InstanceCandidate& b) {
-        return a.mesh == b.mesh && a.subMesh == b.subMesh;
-    };
     std::sort(m_candidates.begin(), m_candidates.end(),
         [](const InstanceCandidate& a, const InstanceCandidate& b) {
             if (a.mesh != b.mesh) return std::less<const Mesh*>()(a.mesh, b.mesh);
@@ -536,13 +530,11 @@ void ForwardPipeline::DrawInstancedGroups()
             return a.item < b.item;
         });
 
-    m_bindings.clear();
-    m_groups.clear();
-    m_instanceData.clear();
     for (size_t runBegin = 0; runBegin < m_candidates.size();)
     {
         size_t runEnd = runBegin + 1;
-        while (runEnd < m_candidates.size() && sameSubMesh(m_candidates[runEnd], m_candidates[runBegin]))
+        while (runEnd < m_candidates.size() && m_candidates[runEnd].mesh == m_candidates[runBegin].mesh &&
+               m_candidates[runEnd].subMesh == m_candidates[runBegin].subMesh)
             ++runEnd;
         if (runEnd - runBegin < k_minInstanceGroup)
         {
@@ -550,114 +542,96 @@ void ForwardPipeline::DrawInstancedGroups()
             continue;
         }
 
-        // Bindings are compared only within this (mesh, submesh) run; candidates
-        // sharing a SubMat share its binding without rebuilding it.
-        const uint32_t runBindings = static_cast<uint32_t>(m_bindings.size());
+        // Every placement has its own SubMat; equal ones within the run share the first one's material.
+        const auto sameMaterial = [this](const InstanceCandidate& a, const InstanceCandidate& b) {
+            return a.material == b.material ||
+                   (a.mat->alphaMode == b.mat->alphaMode && a.mat->kind == b.mat->kind &&
+                    std::memcmp(&m_materials[a.material], &m_materials[b.material], sizeof(MaterialData)) == 0);
+        };
         for (size_t c = runBegin; c < runEnd; ++c)
         {
             InstanceCandidate& candidate = m_candidates[c];
             if (c > runBegin && candidate.mat == m_candidates[c - 1].mat)
             {
-                candidate.binding = m_candidates[c - 1].binding;
+                candidate.material = m_candidates[c - 1].material;
                 continue;
             }
-            m_bindings.emplace_back();
-            BuildMaterialBinding(*candidate.mat, m_bindings.back());
-            candidate.binding = static_cast<uint32_t>(m_bindings.size() - 1);
-            for (uint32_t b = runBindings; b + 1 < m_bindings.size(); ++b)
-                if (m_bindings[b] == m_bindings.back())
+            candidate.material = MaterialIndexOf(*candidate.mat);
+            for (size_t other = runBegin; other < c; ++other)
+                if (sameMaterial(m_candidates[other], candidate))
                 {
-                    candidate.binding = b;
-                    m_bindings.pop_back();
+                    candidate.material = m_candidates[other].material;
                     break;
                 }
         }
         std::sort(m_candidates.begin() + runBegin, m_candidates.begin() + runEnd,
             [](const InstanceCandidate& a, const InstanceCandidate& b) {
-                return a.binding != b.binding ? a.binding < b.binding : a.item < b.item;
+                return a.material != b.material ? a.material < b.material : a.item < b.item;
             });
 
         for (size_t groupBegin = runBegin; groupBegin < runEnd;)
         {
+            const InstanceCandidate& first = m_candidates[groupBegin];
             size_t groupEnd = groupBegin + 1;
-            while (groupEnd < runEnd && m_candidates[groupEnd].binding == m_candidates[groupBegin].binding)
+            while (groupEnd < runEnd && m_candidates[groupEnd].material == first.material)
                 ++groupEnd;
             if (groupEnd - groupBegin >= k_minInstanceGroup)
             {
-                InstanceGroup group;
-                group.firstInstance = static_cast<uint32_t>(m_instanceData.size());
-                group.count         = static_cast<uint32_t>(groupEnd - groupBegin);
-                group.item          = m_candidates[groupBegin].item;
-                group.binding       = m_candidates[groupBegin].binding;
-                group.depth         = items[group.item].sortDepth;
-                group.decalMask     = 0;
+                DrawItem draw = { first.mesh, first.subMesh, static_cast<uint32_t>(m_instanceData.size()),
+                                  static_cast<uint32_t>(groupEnd - groupBegin), StateOf(first.mat->alphaMode, false),
+                                  first.mat->kind, items[first.item].sortDepth };
                 for (size_t c = groupBegin; c < groupEnd; ++c)
                 {
                     const RenderItem& item = items[m_candidates[c].item];
-                    InstanceData data;
-                    XMStoreFloat4x4(&data.model, item.model);
-                    XMStoreFloat4x4(&data.prevModel, item.prevModel);
-                    m_instanceData.push_back(data);
+                    m_instanceData.push_back(MakeInstance(item.model, item.prevModel, item.decalMask, first.material));
                     m_instanced[m_candidates[c].item] = 1;
-                    group.depth = (std::min)(group.depth, item.sortDepth);
-                    group.decalMask |= item.decalMask;
+                    draw.depth = (std::min)(draw.depth, item.sortDepth);
                 }
-                m_groups.push_back(group);
+                m_draws.push_back(draw);
+                ++m_lastInstancedDraws;
+                m_lastInstancedItems += draw.count;
             }
             groupBegin = groupEnd;
         }
         runBegin = runEnd;
     }
-    if (m_groups.empty())
-        return;
-    const Rhi::BufferSlice instances = m_device->Upload(m_instanceData.data(), m_instanceData.size() * sizeof(InstanceData),
-                                                        Rhi::Usage::ShaderRead);
 
     // Front-to-back by each group's nearest member, like the sorted opaque path.
-    std::sort(m_groups.begin(), m_groups.end(),
-        [](const InstanceGroup& a, const InstanceGroup& b) { return a.depth < b.depth; });
-    for (const InstanceGroup& group : m_groups)
-    {
-        const MaterialBinding& binding = m_bindings[group.binding];
-        const RenderItem& item = items[group.item];
-        SetPipeline(StateOf(binding.alphaMode, binding.decal), binding.kind);
-        Rhi::Bindings bindings;
-        bindings.Constants(0, TransformConstants(XMMatrixIdentity(), XMMatrixIdentity(), group.decalMask, &group.firstInstance))
-            .Buffer(29, instances);
-        AddMaterial(*m_device, bindings, binding);
-        m_device->Commands().SetBindings(bindings);
-        m_queuedDraws[item.meshIndex].mesh->DrawSubMesh(m_device->Commands(), item.subMeshIndex, group.count, 0,
-                                                        /*positionOnly=*/false);
-        ++m_lastDrawCalls;
-        ++m_lastInstancedDraws;
-        m_lastInstancedItems += group.count;
-    }
+    std::sort(m_draws.begin(), m_draws.end(), [](const DrawItem& a, const DrawItem& b) { return a.depth < b.depth; });
 }
 
 void ForwardPipeline::Flush()
 {
     m_queue.Sort();
-    DrawInstancedGroups();
-
-    MaterialBinding binding;
     const std::vector<RenderItem>& items = m_queue.Items();
+    m_materials.clear();
+    m_materialOf.clear();
+    m_draws.clear();
+    m_instanceData.clear();
+    m_instanced.assign(items.size(), 0);
+    GroupInstances();
     for (size_t i = 0; i < items.size(); ++i)
     {
         if (m_instanced[i])
             continue;
         const RenderItem& item = items[i];
-        const QueuedDraw& draw = m_queuedDraws[item.meshIndex];
-        const SubMat& mat = (*draw.mats)[item.subMeshIndex];
-
-        SetPipeline(StateOf(mat.alphaMode, item.decal), mat.kind);
-        BuildMaterialBinding(mat, binding);
-        Rhi::Bindings bindings;
-        bindings.Constants(0, TransformConstants(item.model, item.prevModel, item.decalMask));
-        AddMaterial(*m_device, bindings, binding);
-        m_device->Commands().SetBindings(bindings);
-        draw.mesh->DrawSubMesh(m_device->Commands(), item.subMeshIndex, 1, 0, /*positionOnly=*/false);
-        ++m_lastDrawCalls;
+        const QueuedDraw& queued = m_queuedDraws[item.meshIndex];
+        const SubMat& mat = (*queued.mats)[item.subMeshIndex];
+        m_draws.push_back({ queued.mesh, item.subMeshIndex, static_cast<uint32_t>(m_instanceData.size()), 1,
+                            StateOf(mat.alphaMode, item.decal), mat.kind, item.sortDepth });
+        m_instanceData.push_back(MakeInstance(item.model, item.prevModel, item.decalMask, MaterialIndexOf(mat)));
     }
+    if (m_draws.empty())
+        return;
+
+    Rhi::CommandList& commands = m_device->Commands();
+    commands.SetBindings(DrawBindings(m_instanceData.data(), m_instanceData.size(), m_materials.data(), m_materials.size()));
+    for (const DrawItem& draw : m_draws)
+    {
+        SetPipeline(draw.state, draw.kind);
+        draw.mesh->DrawSubMesh(commands, draw.subMesh, draw.count, draw.firstInstance, /*positionOnly=*/false);
+    }
+    m_lastDrawCalls += static_cast<uint32_t>(m_draws.size());
 }
 
 void ForwardPipeline::SetGlobalMaterialParams(DirectX::XMFLOAT3 tint, float roughnessScale,
@@ -669,13 +643,13 @@ void ForwardPipeline::SetGlobalMaterialParams(DirectX::XMFLOAT3 tint, float roug
     m_globalDebugShadow = debugShadow;
 }
 
-ForwardPipeline::MaterialParamsCBData ForwardPipeline::ShapeMaterial(
+ForwardPipeline::MaterialData ForwardPipeline::ShapeMaterial(
     DirectX::XMFLOAT3 tint, float roughnessScale, float metallic, float emissiveIntensity,
     DirectX::XMFLOAT3 emissiveColor) const
 {
     // Slot transforms, occlusion, detail, vertex tint, terrain, clearcoat and billboard keep
     // their neutral defaults.
-    MaterialParamsCBData mc = {};
+    MaterialData mc = {};
     mc.albedoTint     = tint;
     mc.roughnessScale = roughnessScale;
     mc.metallic       = metallic;
@@ -688,21 +662,20 @@ ForwardPipeline::MaterialParamsCBData ForwardPipeline::ShapeMaterial(
 }
 
 void ForwardPipeline::DrawShape(const SplitMeshVB& vertices, const IndexBuffer& indices, const SubMat& mat,
-                                const MaterialParamsCBData& params, DirectX::FXMMATRIX model,
+                                const MaterialData& params, DirectX::FXMMATRIX model,
                                 const DirectX::XMMATRIX* prevModel, uint64_t decalMask,
                                 const PlanarReflection* reflection)
 {
-    const auto or_ = [](const AssetHandle<Texture2D>& texture, const AssetHandle<Texture2D>& fallback) -> const Texture2D& {
-        return texture ? *texture : *fallback;
-    };
-    Rhi::Bindings bindings;
-    bindings.Constants(0, TransformConstants(model, prevModel ? *prevModel : model, decalMask))
-        .Constants(3, m_device->Constants(params))
-        .Texture(0, or_(mat.albedo, m_defaultWhite).SrgbView())
-        .Texture(1, or_(mat.roughness, m_defaultWhite).View())
-        .Texture(2, or_(mat.normal, m_defaultNormal).View())
-        .Texture(7, or_(mat.metallic, m_defaultBlack).View())
-        .Texture(9, or_(mat.emissive, m_defaultBlack).SrgbView());
+    MaterialData material = params;
+    const AssetHandle<Texture2D>* const maps[][2] = { { &mat.albedo, &m_defaultWhite },
+                                                      { &mat.roughness, &m_defaultWhite },
+                                                      { &mat.normal, &m_defaultNormal },
+                                                      { &mat.metallic, &m_defaultBlack },
+                                                      { &mat.emissive, &m_defaultBlack } };
+    for (uint32_t i = 0; i < std::size(maps); ++i)
+        material.textures[i] = TextureIndex(*m_device, (*maps[i][0] ? *maps[i][0] : *maps[i][1]).get(), i);
+    const InstanceData instance = MakeInstance(model, prevModel ? *prevModel : model, decalMask, 0);
+    Rhi::Bindings bindings = DrawBindings(&instance, 1, &material, 1);
     if (reflection)
     {
         PlanarReflectionCBData planar = {};
@@ -756,17 +729,11 @@ void ForwardPipeline::DrawPBRPlane(DirectX::XMFLOAT3 center, float halfSizeX, fl
 
 void ForwardPipeline::SetFlat(const Rhi::PipelinePtr& pipeline, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color)
 {
-    MaterialParamsCBData mc = {};
+    MaterialData mc = {}; // unlit reads no texture
     mc.albedoTint = color; mc.roughnessScale = 1.0f; mc.unlit = 1.0f;
+    const InstanceData instance = MakeInstance(world, world, 0, 0);
     SetPipeline(pipeline);
-    m_device->Commands().SetBindings(Rhi::Bindings()
-                                         .Constants(0, TransformConstants(world, world, 0))
-                                         .Constants(3, m_device->Constants(mc))
-                                         .Texture(0, m_defaultWhite->SrgbView())
-                                         .Texture(1, m_defaultWhite->View())
-                                         .Texture(2, m_defaultNormal->View())
-                                         .Texture(7, m_defaultBlack->View())
-                                         .Texture(9, m_defaultBlack->SrgbView()));
+    m_device->Commands().SetBindings(DrawBindings(&instance, 1, &mc, 1));
 }
 
 void ForwardPipeline::DrawLines(const SplitMeshVB& vertices, const IndexBuffer& indices, uint32_t indexCount,

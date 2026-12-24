@@ -59,7 +59,7 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 
 1. `ForwardPipeline::Begin()` → caches view/proj, extracts frustum
 2. `SubmitMesh()` → frustum cull the mesh, then each submesh's own AABB; push one queue item per visible submesh (sort depth = its bounds centre)
-3. `Flush()` → opaque/cutout submeshes submitted ≥ 4 times with identical GPU bindings (same mesh, submesh, MaterialCB bytes, textures, alpha mode, permutation) draw first as one `DrawIndexedInstanced` each (transforms in VS t29); the rest sort (opaque front-to-back, transparent back-to-front), bind per-draw state, draw. Shadow passes cull mesh then submesh AABBs via `ShadowBatcher` (instanced opaque 12 B/vert position-only `PS = nullptr` fast-Z, then two-sided cutout/billboard)
+3. `Flush()` → opaque/cutout submeshes submitted ≥ 4 times with the same material (mesh, submesh, material table entry, alpha mode, permutation) draw first as one `DrawIndexed` each; the rest sort (opaque front-to-back, transparent back-to-front). All draws of a flush share one set of bindings: the instance (t29) and material (t33) tables. Shadow passes cull mesh then submesh AABBs via `ShadowBatcher` (instanced opaque 12 B/vert position-only `PS = nullptr` fast-Z, then two-sided cutout/billboard)
 4. Post-process chain: **Contact Shadows → GTAO/SSAO → Volumetric Fog → TAA/FSR → Motion Blur → Bloom → FXAA → ToneMap → Present**
 
 ### Key Classes
@@ -97,10 +97,9 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 
 | Slot | Name | Contents |
 |------|------|----------|
-| b0 | TransformCB | Model, View, Projection, PrevModel, ViewProjNoJitter, PrevViewProj (row_major), InstanceBase, UseInstances (1: Model/PrevModel from the t29 instance buffer at `InstanceBase + SV_InstanceID`) |
+| b0 | ViewCB | View, Projection, ViewProjNoJitter, PrevViewProj (row_major) |
 | b1 | LightCB | LightDir, IBLIntensity, LightColor, CameraPos, LightViewProj (bound to VS and PS: billboards face `CameraPos`) |
 | b2 | PointLightCB | PointLight[8] (pos, radius, color, per-face atlas tile indices), NumPointLights |
-| b3 | MaterialCB | AlbedoTint, RoughnessScale, Metallic, Unlit, DebugShadow, AlphaCutoff, emissive, workflow, OcclusionStrength, per-slot UV set/scale/offset (`SlotST`, `SlotUVA/B`, UV set 3 = world X/Z), slot flags, tint/detail params (`TintParams.w` = `1 / detailAlbedoNeutral` overlay neutral), terrain layer scales and params (`TerrainScale`, `TerrainParams`, `TerrainParams2`, `TerrainST`), clearcoat params (`Clearcoat`, `ClearcoatST`, `ClearcoatUV`), `ExtraParams` (x = 1 cylindrical billboard, read by the VS; y emissive exposure weight; b3 is bound to VS and PS) (`MaterialParamsCBData` mirrors it, size asserted) |
 | b4 | ForwardShadowCB | FrameIndex, CutoutDitherWidth (temporal cutout dither), PreExposure (lit output multiplier), EnvDecode (1 / global IBL storage scale), SelfLitRefExposure |
 | b5 | SpotLightCB | Active spot lights (position, direction, cone, colour, atlas tile) |
 | b6 | CSMCB | Cascade view-projections, splits and bias of t3 |
@@ -111,32 +110,38 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 
 | Slot | Texture |
 |------|---------|
-| t0 | Albedo |
-| t1 | Roughness |
-| t2 | Normal map |
 | t3 | Directional shadow map |
 | t4 | Diffuse irradiance |
 | t5 | Unified Reversed-Z local shadow atlas (`Texture2D`, spot + point tiles, hardware PCF on s2) |
 | t6 | Local shadow tile metadata (`StructuredBuffer<LocalShadowTile>`, VP/UV rect/bias per tile) |
-| t7 | Metallic map |
 | t8 | Reflection probe irradiance array (one equirect slice per probe) |
-| t9 | Emissive map |
 | t10 | Prefiltered specular environment |
 | t11 | BRDF integration LUT |
 | t12 | Optional planar reflection |
-| t13 | Occlusion (glTF `occlusionTexture`; multiplies IBL ambient only) |
-| t14 | Detail albedo (`extras.fox.detailAlbedo`, overlay scaled by `1 / neutral`, default ×4.59 around sRGB mid-grey) |
-| t15 | Detail normal (`extras.fox.detailNormal`, UDN blend) |
-| t16–t19 | Terrain layer albedo A–D (`FOX_TERRAIN` permutation; alpha = roughness when `albedoAlphaIsRoughness`) |
-| t20 | Terrain splat (layers B, C, D lerp over A by R, G, B) |
-| t21 | Terrain overlay (colour multiply, weighted by strength × alpha) |
-| t22–t25 | Terrain layer normal A–D |
-| t26 | Clearcoat factor (`KHR_materials_clearcoat` `clearcoatTexture`, R channel) |
-| t27 | Clearcoat roughness (`KHR_materials_clearcoat` `clearcoatRoughnessTexture`, G channel) |
 | t28 | Reflection probe array (Texture2DArray, 8 slices of 256×128 equirect, 8 GGX mips; box-projected, weighted over t10) |
-| t29 (VS) | Instance buffer (`StructuredBuffer<InstanceData { Model; PrevModel; }>`, instanced forward/planar draws) |
+| t29 (VS) | Instance table (`StructuredBuffer<InstanceData>`: Model, PrevModel, DecalMask, MaterialIndex), indexed by `SV_VulkanInstanceID`, so a draw starts at its first instance |
+| t33 | Material table (`StructuredBuffer<MaterialData>`, mirrored by `ForwardPipeline::MaterialData`, size asserted): the factors and per-slot UV settings of a material (UV set 3 = world X/Z), and `Textures[20]`, indices into the bindless set in `TEX_*` order |
 | t30 | Projected decals (`StructuredBuffer<DecalData>`) |
 | t31, t32 | Decal albedo and normal arrays |
+
+Material textures have no registers. `Device::TextureIndex` gives every texture view a fixed index in one array (descriptor set 1, `g_textures`; index 0 reads zero), and `MAT_TEXTURE(TEX_*)` samples it. Slang puts an array in set 1 only with both `[[vk::binding(0, 1)]]` and `register(t0, space1)`; with one of them it silently lands in set 0. Slang also drops `precise`.
+
+|`TEX_*`|Texture|
+|---|---|
+|ALBEDO|Albedo|
+|ROUGHNESS|Roughness|
+|NORMAL|Normal map|
+|METALLIC|Metallic map|
+|EMISSIVE|Emissive map|
+|OCCLUSION|Occlusion (glTF `occlusionTexture`; multiplies IBL ambient only)|
+|DETAIL_ALBEDO|Detail albedo (`extras.fox.detailAlbedo`, overlay scaled by `1 / neutral`, default ×4.59 around sRGB mid-grey)|
+|DETAIL_NORMAL|Detail normal (`extras.fox.detailNormal`, UDN blend)|
+|TERRAIN_ALBEDO + 0–3|Terrain layer albedo A–D (alpha = roughness when `albedoAlphaIsRoughness`)|
+|SPLAT|Terrain splat (layers B, C, D lerp over A by R, G, B)|
+|OVERLAY|Terrain overlay (colour multiply, weighted by strength × alpha)|
+|TERRAIN_NORMAL + 0–3|Terrain layer normal A–D|
+|CLEARCOAT|Clearcoat factor (`KHR_materials_clearcoat` `clearcoatTexture`, R channel)|
+|CLEARCOAT_ROUGHNESS|Clearcoat roughness (`KHR_materials_clearcoat` `clearcoatRoughnessTexture`, G channel)|
 
 | Sampler | Use |
 |---|---|
@@ -281,7 +286,7 @@ No deferred pass. All geometry in a single HDR forward pass into `m_forwardHDR_R
 `D32_FLOAT`, sampled as a texture by the post-process passes.
 
 ### Alpha Handling
-- `AlphaCutoff > 0` in MaterialCB triggers `clip()` in PS (hard-edge cutout)
+- `AlphaCutoff > 0` in the material triggers `clip()` in PS (hard-edge cutout)
 - `AlphaMode::Transparent` enables src-alpha blend + no-cull raster
 - Auto-detected from glTF metadata or Assimp opacity texture; scene JSON `alphaCutoff` override
 

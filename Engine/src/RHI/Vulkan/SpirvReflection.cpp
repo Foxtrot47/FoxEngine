@@ -7,9 +7,9 @@ namespace SE::Rhi {
 std::vector<ShaderBinding> ReflectBindings(const std::vector<uint32_t>& code)
 {
     enum : uint32_t { Name = 5, TypeImage = 25, TypeSampler = 26, TypeStruct = 30, TypePointer = 32, Variable = 59, Decorate = 71,
-                      DecorationBinding = 33, UniformConstant = 0, Uniform = 2, StorageBuffer = 12 };
+                      DecorationBinding = 33, DecorationDescriptorSet = 34, UniformConstant = 0, Uniform = 2, StorageBuffer = 12 };
     std::map<uint32_t, std::string> names;
-    std::map<uint32_t, uint32_t> bindings;                      // variable -> binding
+    std::map<uint32_t, uint32_t> bindings, sets;                // by variable
     std::map<uint32_t, std::pair<uint32_t, uint32_t>> pointers; // type -> storage class, pointee
     std::map<uint32_t, VkDescriptorType> opaque;                // image and sampler types
     std::vector<ShaderBinding> out;
@@ -23,6 +23,8 @@ std::vector<ShaderBinding> ReflectBindings(const std::vector<uint32_t>& code)
             names[w[1]] = reinterpret_cast<const char*>(w + 2);
         else if (op == Decorate && w[2] == DecorationBinding)
             bindings[w[1]] = w[3];
+        else if (op == Decorate && w[2] == DecorationDescriptorSet)
+            sets[w[1]] = w[3];
         else if (op == TypePointer)
             pointers[w[1]] = { w[2], w[3] };
         else if (op == TypeSampler)
@@ -35,6 +37,7 @@ std::vector<ShaderBinding> ReflectBindings(const std::vector<uint32_t>& code)
                 const auto [storage, pointee] = pointers[w[1]];
                 ShaderBinding b;
                 b.binding = bound->second;
+                b.set = sets[w[2]];
                 b.type = storage == Uniform ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
                        : storage == StorageBuffer ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : opaque[pointee];
                 b.name = names[w[2]];

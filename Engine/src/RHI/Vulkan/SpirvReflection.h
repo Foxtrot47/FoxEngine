@@ -9,6 +9,7 @@ namespace SE::Rhi {
 struct ShaderBinding
 {
     uint32_t         binding = 0; // shifted by kind, see SpirvCompiler.h
+    uint32_t         set = 0;
     VkDescriptorType type = VK_DESCRIPTOR_TYPE_MAX_ENUM;
     std::string      name;
 };
