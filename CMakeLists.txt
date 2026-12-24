@@ -213,16 +213,24 @@ if(BUILD_TESTING)
     add_test(NAME ActorPlacementCheck
         COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ActorCheckProject" check)
     set_tests_properties(ActorPlacementCheck PROPERTIES PASS_REGULAR_EXPRESSION "check: 9 error\\(s\\), 0 warning\\(s\\)")
-    # Renders the reference views and compares them; needs a GPU and recorded references.
-    # MSVC only: vehicle physics rounds differently under other compilers, which moves the cars.
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-        add_test(NAME RenderParity COMMAND ${CMAKE_COMMAND}
-            -DPLAYER=$<TARGET_FILE:Player> -DFOXPROJECT=$<TARGET_FILE:FoxProject>
-            -DPROJECT=${FOX_DEFAULT_PROJECT} -DSPEC=${CMAKE_SOURCE_DIR}/Tests/Captures/parity.json
-            -DGOLDENS=${FOX_DEFAULT_PROJECT}/Cache/Goldens/d3d11 -DOUTPUT=${CMAKE_BINARY_DIR}/RenderParity
+    # Render reference views and compare them; see Tests/RenderParity.cmake.
+    function(fox_add_render_test _name _rhi _project _spec _goldens _driver)
+        add_test(NAME ${_name} COMMAND ${CMAKE_COMMAND}
+            -DPLAYER=$<TARGET_FILE:Player> -DFOXPROJECT=$<TARGET_FILE:FoxProject> -DRHI=${_rhi}
+            -DPROJECT=${_project} -DSPEC=${CMAKE_SOURCE_DIR}/Tests/Captures/${_spec} -DGOLDENS=${_goldens}
+            -DOUTPUT=${CMAKE_BINARY_DIR}/${_name} -DDRIVER=${_driver}
             -P ${CMAKE_SOURCE_DIR}/Tests/RenderParity.cmake)
-        set_tests_properties(RenderParity PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
+        set_tests_properties(${_name} PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
             SKIP_REGULAR_EXPRESSION "no reference images")
+    endfunction()
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        # Every feature; needs a GPU, all sample assets and references recorded on this machine.
+        # MSVC only: vehicle physics rounds differently under other compilers, which moves the cars.
+        fox_add_render_test(RenderParity d3d11 "${FOX_DEFAULT_PROJECT}" parity.json "${FOX_DEFAULT_PROJECT}/Cache/Goldens/d3d11" "")
+        fox_add_render_test(RenderParityVulkan vulkan "${FOX_DEFAULT_PROJECT}" parity.json "${FOX_DEFAULT_PROJECT}/Cache/Goldens/vulkan" "")
+    elseif(NOT WIN32)
+        # Scenes with few assets, on Mesa's CPU driver, with references in the repository.
+        fox_add_render_test(RenderLavapipe vulkan "${FOX_DEFAULT_PROJECT}" lavapipe.json "${CMAKE_SOURCE_DIR}/Tests/Captures/lavapipe" "*lvp*")
     endif()
     foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests VehicleSoundTests InputManagerTests RhiTests ShaderSpirvTests)
         if(TARGET ${_test_tgt})

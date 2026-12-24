@@ -129,7 +129,8 @@ public:
 
     // --- Frame capture ---
     // Makes a run depend only on its frame count and time steps: GPU readbacks and
-    // vehicle spawns block instead of finishing some frames later. Slow.
+    // vehicle spawns block instead of finishing some frames later, and FSR 4 starts
+    // switched off. Call before loading a scene. Slow.
     void SetDeterministic(bool enabled);
     // Restarts everything that carries over between frames (temporal history, jitter,
     // dither, eye adaptation), so the frames that follow do not depend on earlier ones.

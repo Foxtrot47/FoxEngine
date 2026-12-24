@@ -1554,7 +1554,10 @@ void VulkanDevice::NextFrame()
     for (const VkDescriptorPool pool : frame.descriptorPools)
         vkResetDescriptorPool(m_context->device, pool, 0);
     frame.usedDescriptorPools = 0;
-    // One huge upload must not cost its memory forever.
+    // One huge upload, or a level load's many, must not cost their memory forever.
+    // One spare page stays, so that a load near a page's size does not allocate every other frame.
+    if (frame.page + 2 < frame.pages.size())
+        frame.pages.resize(frame.page + 2);
     frame.pages.erase(std::remove_if(frame.pages.begin(), frame.pages.end(),
                                      [](const Page& page) { return page.buffer->Desc().size > k_uploadPageSize; }),
                       frame.pages.end());

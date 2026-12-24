@@ -579,7 +579,9 @@ void SceneRuntime::ApplyGraphicsSettings()
     fsrEnabled = newFsr;
     taa.enabled = newTaa;
     fsrQuality = static_cast<int>(aa.fsr.quality);
-    fsrMachineLearning = aa.fsr.machineLearning;
+    // FSR 4 keeps state across a reset, so its output depends on what ran before; not every GPU
+    // has it either.
+    fsrMachineLearning = aa.fsr.machineLearning && !m_deterministic;
     fsrSharpen = aa.fsr.sharpen;
     fsrSharpness = aa.fsr.sharpness;
     fsrVelocityFactor = aa.fsr.velocityFactor;

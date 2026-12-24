@@ -1,0 +1,15 @@
+{
+  // Small views of scenes without large assets, rendered in CI by Mesa's CPU Vulkan driver
+  // (Tests/Captures/lavapipe holds the references). The limit leaves room for other Mesa versions.
+  "format": "FoxCapture", "version": 1,
+  "width": 480, "height": 270,
+  "simulateFrames": 30, "settleFrames": 16,
+  "maxFlip": 0.02,
+  "scenes": [
+    { "scene": "shooting_range.json", "shots": [{ "name": "start" }] },
+    { "scene": "actors.json", "shots": [{ "name": "brazier", "eye": [-3.5, 1.6, -1.5], "yaw": 0, "pitch": -8 }] },
+    { "scene": "actors.json", "name": "actors-taa", "ambientOcclusion": "SSAO",
+      "lua": "fox.graphics.aa_mode = 'taa'; fox.graphics.bloom = true; fox.lighting.sun_elevation = -20",
+      "shots": [{ "name": "start" }] }
+  ]
+}
