@@ -65,6 +65,7 @@ public:
     void DrawIndexed(uint32_t, uint32_t, uint32_t, int32_t, uint32_t) override {}
     void DrawIndexedIndirect(const BufferSlice&) override {}
     void Dispatch(uint32_t, uint32_t, uint32_t) override {}
+    void BuildRayScene(AccelerationStructure&, const RayInstance*, uint32_t) override {}
     void ClearStorageBuffer(Buffer&, uint32_t) override {}
     void CopyBuffer(Buffer&, uint64_t, const BufferSlice&) override {}
     void CopyTexture(Texture&, Texture&) override {}

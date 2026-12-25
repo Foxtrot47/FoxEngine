@@ -6,6 +6,7 @@ StructuredBuffer<float4>   Colors   : register(t3);
 ByteAddressBuffer          RawInput : register(t4);
 Texture2DArray             Layers   : register(t6);
 TextureCube                Cube     : register(t7);
+RaytracingAccelerationStructure Scene : register(t8);
 SamplerState               Point    : register(s2);
 SamplerComparisonState     Shadow   : register(s3);
 RWStructuredBuffer<uint>   Output   : register(u0);
@@ -74,4 +75,25 @@ void CS_Main(uint3 id : SV_DispatchThreadID)
     Output[id.x] = RawInput.Load(id.x * 4) * 2 + (uint)Color.x;
     if (id.x == 0)
         Args.Store4(0, uint4(6, 1, 0, 0));
+}
+
+// One ray per element, along +Z from z = -1: 1000 * distance + 100 * instance id + 10 * part + triangle + 1.
+// Of the parts that are not opaque only the second triangle counts.
+[numthreads(1, 1, 1)]
+void CS_Trace(uint3 id : SV_DispatchThreadID)
+{
+    RayDesc ray;
+    ray.Origin = float3(Colors[id.x].xy, -1);
+    ray.Direction = float3(0, 0, 1);
+    ray.TMin = 0;
+    ray.TMax = 100;
+    RayQuery<RAY_FLAG_NONE> query;
+    query.TraceRayInline(Scene, RAY_FLAG_NONE, 1, ray);
+    while (query.Proceed())
+        if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && query.CandidatePrimitiveIndex() == 1)
+            query.CommitNonOpaqueTriangleHit();
+    Output[id.x] = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT
+        ? (uint)round(query.CommittedRayT()) * 1000 + query.CommittedInstanceID() * 100 + query.CommittedGeometryIndex() * 10 +
+          query.CommittedPrimitiveIndex() + 1
+        : 0;
 }

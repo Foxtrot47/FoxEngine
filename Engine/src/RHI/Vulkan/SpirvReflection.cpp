@@ -7,6 +7,7 @@ namespace SE::Rhi {
 std::vector<ShaderBinding> ReflectBindings(const std::vector<uint32_t>& code)
 {
     enum : uint32_t { Name = 5, TypeImage = 25, TypeSampler = 26, TypeStruct = 30, TypePointer = 32, Variable = 59, Decorate = 71,
+                      TypeAccelerationStructure = 5341,
                       DecorationBinding = 33, DecorationDescriptorSet = 34, UniformConstant = 0, Uniform = 2, StorageBuffer = 12 };
     std::map<uint32_t, std::string> names;
     std::map<uint32_t, uint32_t> bindings, sets;                // by variable
@@ -31,6 +32,8 @@ std::vector<ShaderBinding> ReflectBindings(const std::vector<uint32_t>& code)
             opaque[w[1]] = VK_DESCRIPTOR_TYPE_SAMPLER;
         else if (op == TypeImage)
             opaque[w[1]] = w[7] == 2 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        else if (op == TypeAccelerationStructure)
+            opaque[w[1]] = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
         else if (op == Variable)
             if (const auto bound = bindings.find(w[2]); bound != bindings.end())
             {

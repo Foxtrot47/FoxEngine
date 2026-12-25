@@ -72,6 +72,18 @@ BufferSlice Geometry::Attributes() const
              uint64_t(m_vertexCount) * GeometryPool::k_attributeStride };
 }
 
+RayTriangles Geometry::Triangles(bool opaque) const
+{
+    RayTriangles triangles;
+    triangles.positions = { m_chunk->positions.get(), uint64_t(m_firstVertex) * GeometryPool::k_positionStride,
+                            uint64_t(m_vertexCount) * GeometryPool::k_positionStride };
+    triangles.stride = GeometryPool::k_positionStride;
+    triangles.indices = { m_chunk->indices.get(), uint64_t(m_firstIndex) * sizeof(uint32_t),
+                          uint64_t(m_indexCount) * sizeof(uint32_t) };
+    triangles.opaque = opaque;
+    return triangles;
+}
+
 void Geometry::Draw(CommandList& commands, uint32_t indexCount, uint32_t instanceCount, uint32_t firstInstance,
                     bool positionOnly) const
 {
@@ -130,9 +142,9 @@ GeometryPtr GeometryPool::Create(const void* positions, const void* attributes, 
     {
         const uint32_t vertices = (std::max)(vertexCount, k_chunkVertices), count = (std::max)(indexCount, k_chunkIndices);
         auto chunk = std::make_shared<GeometryChunk>(vertices, count);
-        chunk->positions  = device.CreateBuffer({ uint64_t(vertices) * k_positionStride, 0, Usage::Vertex | Usage::CopyDest, "positions" });
+        chunk->positions  = device.CreateBuffer({ uint64_t(vertices) * k_positionStride, 0, Usage::Vertex | Usage::CopyDest | Usage::RayTracing, "positions" });
         chunk->attributes = device.CreateBuffer({ uint64_t(vertices) * k_attributeStride, 0, Usage::Vertex | Usage::CopyDest, "attributes" });
-        chunk->indices    = device.CreateBuffer({ uint64_t(count) * sizeof(uint32_t), 0, Usage::Index | Usage::CopyDest, "indices" });
+        chunk->indices    = device.CreateBuffer({ uint64_t(count) * sizeof(uint32_t), 0, Usage::Index | Usage::CopyDest | Usage::RayTracing, "indices" });
         if (!chunk->positions || !chunk->attributes || !chunk->indices)
             return nullptr;
         m_chunks.push_back(chunk);

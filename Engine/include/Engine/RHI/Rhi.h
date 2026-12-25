@@ -67,6 +67,7 @@ enum class Usage : uint32_t
     Indirect      = 1 << 7,
     CopySource    = 1 << 8,
     CopyDest      = 1 << 9,
+    RayTracing    = 1 << 10, // read when building an AccelerationStructure; ignored without Device::RayTracing
 };
 constexpr Usage operator|(Usage a, Usage b) { return static_cast<Usage>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b)); }
 constexpr bool Has(Usage set, Usage bit) { return (static_cast<uint32_t>(set) & static_cast<uint32_t>(bit)) != 0; }
@@ -300,6 +301,32 @@ struct BufferSlice
     uint64_t size   = 0;
 };
 
+// Triangles to trace rays against. The buffers need Usage::RayTracing.
+struct RayTriangles
+{
+    BufferSlice positions; // three floats every `stride` bytes
+    uint32_t    stride = 0;
+    BufferSlice indices;   // 32-bit, counted from the start of `positions`
+    bool        opaque = true; // false: hits are candidates that the shader accepts or rejects
+};
+
+// What rays are traced against: the triangles of one mesh, or a scene of placed meshes.
+class AccelerationStructure : Counted
+{
+public:
+    virtual ~AccelerationStructure() = default;
+    virtual uint64_t Size() const = 0; // bytes; a mesh shrinks some frames after it was built
+};
+using AccelerationStructurePtr = std::shared_ptr<AccelerationStructure>;
+
+struct RayInstance
+{
+    const AccelerationStructure* mesh = nullptr;
+    float    transform[3][4] = {}; // world position = transform * (x, y, z, 1)
+    uint32_t id   = 0;             // InstanceID() in the shader, 24 bits
+    uint8_t  mask = 0xFF;          // rays whose mask shares no bit pass through
+};
+
 // Fixed-capacity list, so describing a draw never allocates.
 template <class T, uint32_t N>
 class InlineList
@@ -333,6 +360,9 @@ public:
     Bindings& StorageTexture(uint32_t slot, const TextureView& view) { storageTextures.Add({ slot, view }); return *this; } // u
     Bindings& StorageBuffer(uint32_t slot, const BufferSlice& slice) { storageBuffers.Add({ slot, slice }); return *this; } // u
 
+    // The shader's RaytracingAccelerationStructure (t, whichever register); without one every ray misses.
+    Bindings& RayScene(const AccelerationStructurePtr& scene)        { rayScene = scene.get(); return *this; }
+
     struct TextureBinding { uint32_t slot = 0; TextureView view; };
     struct BufferBinding  { uint32_t slot = 0; BufferSlice slice; };
     struct SamplerBinding { uint32_t slot = 0; Rhi::Sampler* sampler = nullptr; };
@@ -343,6 +373,7 @@ public:
     InlineList<SamplerBinding, k_maxSamplerSlots> samplers;
     InlineList<TextureBinding, k_maxStorageSlots> storageTextures;
     InlineList<BufferBinding, k_maxStorageSlots>  storageBuffers;
+    const AccelerationStructure*                  rayScene = nullptr;
 };
 
 enum class LoadOp : uint8_t { Load, Clear, Discard };
@@ -448,6 +479,10 @@ public:
     virtual void DrawIndexedIndirect(const BufferSlice& arguments) = 0;
     virtual void Dispatch(uint32_t x, uint32_t y, uint32_t z) = 0;
 
+    // Replaces the contents of a structure from Device::CreateRayScene, between render passes. Shaders after
+    // this call may trace against it, with no barrier. It must be rebuilt in every frame that traces.
+    virtual void BuildRayScene(AccelerationStructure& scene, const RayInstance* instances, uint32_t count) = 0;
+
     // The buffer is in State::Storage and stays there; a barrier must follow before it is used.
     virtual void ClearStorageBuffer(Buffer& buffer, uint32_t value) = 0;
     // Copies expect State::CopySource and State::CopyDest.
@@ -526,6 +561,13 @@ public:
     // Runs `action` once the GPU has finished everything recorded so far; never when the device goes first.
     virtual void WhenGpuIsDone(std::function<void()> action) = 0;
     virtual GeometryPool& Geometries() = 0;
+
+    // Whether shaders can trace rays (RayQuery). Without it the next two return null.
+    virtual bool RayTracing() const = 0;
+    // One geometry index per element. Ready for this frame's commands; the buffers are read before
+    // those run, after any FillBuffer.
+    virtual AccelerationStructurePtr CreateRayMesh(const std::vector<RayTriangles>& parts, const std::string& name) = 0;
+    virtual AccelerationStructurePtr CreateRayScene(const std::string& name) = 0;
 
     // The command list being recorded this frame.
     virtual CommandList& Commands() = 0;

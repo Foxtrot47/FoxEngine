@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -149,6 +150,17 @@ struct Context
     std::vector<std::pair<uint64_t, std::function<void()>>> garbage;
     std::vector<uint32_t> freeTextureIndices;
     PFN_vkSetDebugUtilsObjectNameEXT setName = nullptr;
+    struct
+    {
+        PFN_vkCreateAccelerationStructureKHR                 create = nullptr; // null without ray tracing
+        PFN_vkDestroyAccelerationStructureKHR                destroy = nullptr;
+        PFN_vkGetAccelerationStructureBuildSizesKHR          sizes = nullptr;
+        PFN_vkGetAccelerationStructureDeviceAddressKHR       address = nullptr;
+        PFN_vkCmdBuildAccelerationStructuresKHR              build = nullptr;
+        PFN_vkCmdWriteAccelerationStructuresPropertiesKHR    writeProperties = nullptr;
+        PFN_vkCmdCopyAccelerationStructureKHR                copy = nullptr;
+        VkDeviceSize                                         scratchAlignment = 1;
+    } rays;
 
     void Retire(std::function<void()> destroy)
     {
@@ -217,6 +229,39 @@ public:
     VmaAllocation allocation = VK_NULL_HANDLE;
     uint8_t*      mapped = nullptr; // host-visible buffers
 };
+
+class VulkanAccelerationStructure final : public AccelerationStructure
+{
+public:
+    explicit VulkanAccelerationStructure(ContextPtr c) : context(std::move(c)) {}
+    ~VulkanAccelerationStructure() override { Release(); }
+    uint64_t Size() const override { return buffer ? buffer->Desc().size : 0; }
+
+    // The GPU may go on using the old one.
+    void Release()
+    {
+        if (handle)
+            context->Retire([device = context->device, destroy = context->rays.destroy, h = handle] { destroy(device, h, nullptr); });
+        handle = VK_NULL_HANDLE;
+        buffer.reset();
+    }
+
+    ContextPtr                    context;
+    std::string                   name;
+    VkAccelerationStructureKHR    handle = VK_NULL_HANDLE;
+    VkDeviceAddress               address = 0;
+    std::shared_ptr<VulkanBuffer> buffer;
+    std::shared_ptr<VulkanBuffer> scratch;      // scenes keep theirs
+    uint32_t                      capacity = 0; // instances of a scene
+};
+
+VkDeviceAddress AddressOf(const Buffer& buffer)
+{
+    const auto& b = static_cast<const VulkanBuffer&>(buffer);
+    VkBufferDeviceAddressInfo info = { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
+    info.buffer = b.buffer;
+    return vkGetBufferDeviceAddress(b.context->device, &info);
+}
 
 enum class ViewUse : uint8_t { Sampled, Storage, Attachment };
 using ViewKey = std::tuple<Format, ViewType, uint32_t, uint32_t, uint32_t, uint32_t, ViewUse>;
@@ -376,6 +421,7 @@ struct BoundSlots
     VkSampler              samplers[k_maxSamplerSlots] = {};
     VkImageView            storageTextures[k_maxStorageSlots] = {};
     VkDescriptorBufferInfo storageBuffers[k_maxStorageSlots] = {};
+    VkAccelerationStructureKHR rayScene = VK_NULL_HANDLE;
 };
 
 struct Page
@@ -425,6 +471,7 @@ public:
                      uint32_t firstInstance) override;
     void DrawIndexedIndirect(const BufferSlice& arguments) override;
     void Dispatch(uint32_t x, uint32_t y, uint32_t z) override;
+    void BuildRayScene(AccelerationStructure& scene, const RayInstance* instances, uint32_t count) override;
     void ClearStorageBuffer(Buffer& buffer, uint32_t value) override;
     void CopyBuffer(Buffer& dst, uint64_t dstOffset, const BufferSlice& src) override;
     void CopyTexture(Texture& dst, Texture& src) override;
@@ -470,6 +517,9 @@ public:
     uint32_t MaxDrawsPerCall() const { return m_properties.limits.maxDrawIndirectCount; }
     void WhenGpuIsDone(std::function<void()> action) override { m_context->Retire(std::move(action)); }
     GeometryPool& Geometries() override { return *m_geometries; }
+    bool RayTracing() const override { return m_context->rays.create != nullptr; }
+    AccelerationStructurePtr CreateRayMesh(const std::vector<RayTriangles>& parts, const std::string& name) override;
+    AccelerationStructurePtr CreateRayScene(const std::string& name) override;
     CommandList& Commands() override { return m_commands; }
     void        Submit() override { Flush(false); }
     bool        BeginFrame() override;
@@ -497,6 +547,8 @@ public:
     uint32_t TextureIndex(const TextureView& view) override;
     std::shared_ptr<VulkanBuffer> CreateHostBuffer(uint64_t size, bool readback);
     const ContextPtr& GetContext() const { return m_context; }
+    bool Allocate(VulkanAccelerationStructure& structure, VkAccelerationStructureTypeKHR type, uint64_t size);
+    std::shared_ptr<VulkanBuffer> CreateScratch(uint64_t size);
     VkSampler DefaultSampler() const { return m_defaultSampler; }
     size_t Stamp();
     size_t OpenScope(const char* name);
@@ -554,6 +606,8 @@ private:
     bool CreateBackBuffer(uint32_t width, uint32_t height);
     bool PickFormat();
     void NextFrame();
+    void ShrinkRayMeshes();
+    void BuildRayMeshes();
     void CollectTimings(Frame& frame);
     bool CreateSwapchain();
     void DestroySwapchain();
@@ -604,8 +658,26 @@ private:
         return pipeline;
     }
 
+    struct RayBuild
+    {
+        std::shared_ptr<VulkanAccelerationStructure>          mesh; // recorded commands may use it when nobody else does
+        std::vector<VkAccelerationStructureGeometryKHR>       parts;
+        std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+        uint64_t                                              scratch = 0;
+    };
+    // Meshes whose compacted sizes the GPU writes to `sizes`.
+    struct RayShrink
+    {
+        std::vector<std::weak_ptr<VulkanAccelerationStructure>> meshes;
+        VkQueryPool                                             sizes = VK_NULL_HANDLE;
+        uint64_t                                                submitted = 0;
+    };
+
     VulkanCommandList        m_commands;
     ContextPtr               m_context;
+    std::vector<RayBuild>    m_rayBuilds; // recorded with the next submission
+    std::vector<RayShrink>   m_rayShrinks;
+    std::shared_ptr<VulkanBuffer> m_rayScratch; // for m_rayBuilds
     VkInstance               m_instance = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;
     int                      m_messageCount = 0;
@@ -818,6 +890,8 @@ void VulkanCommandList::Resolve(const Bindings& bindings, BoundSlots& slots)
         slots.storageTextures[b.slot] = GetView(b.view, ViewUse::Storage);
     for (const auto& b : bindings.storageBuffers)
         slots.storageBuffers[b.slot] = range(b.slice);
+    if (bindings.rayScene)
+        slots.rayScene = static_cast<const VulkanAccelerationStructure*>(bindings.rayScene)->handle;
 }
 
 void VulkanCommandList::SetPassBindings(const Bindings& bindings)
@@ -847,6 +921,9 @@ void VulkanCommandList::BindForDraw()
     constexpr size_t k_most = k_maxConstantSlots + k_maxTextureSlots + k_maxSamplerSlots + k_maxStorageSlots;
     VkWriteDescriptorSet writes[k_most];
     VkDescriptorImageInfo images[k_maxSamplerSlots + k_maxStorageSlots];
+    VkWriteDescriptorSetAccelerationStructureKHR rayScene = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR };
+    rayScene.accelerationStructureCount = 1;
+    rayScene.pAccelerationStructures = &m_bound.rayScene;
     uint32_t count = 0, usedImages = 0;
     for (const ShaderBinding& b : m_pipeline->bindings)
     {
@@ -881,7 +958,9 @@ void VulkanCommandList::BindForDraw()
         else if (b.binding >= k_vulkanSrvShift)
         {
             const uint32_t slot = b.binding - k_vulkanSrvShift;
-            if (b.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+            if (b.type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
+                write.pNext = &rayScene;
+            else if (b.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
                 buffer(m_bound.buffers[slot]);
             else
                 write.pImageInfo = &m_bound.textures[slot];
@@ -939,6 +1018,83 @@ void VulkanCommandList::Dispatch(uint32_t x, uint32_t y, uint32_t z)
 {
     BindForDraw();
     vkCmdDispatch(m_device.Main(), x, y, z);
+}
+
+void VulkanCommandList::BuildRayScene(AccelerationStructure& scene, const RayInstance* instances, uint32_t count)
+{
+    static_assert(sizeof(RayInstance::transform) == sizeof(VkTransformMatrixKHR));
+    Unbind();
+    const auto& rays = m_device.GetContext()->rays;
+    auto& target = static_cast<VulkanAccelerationStructure&>(scene);
+    std::vector<VkAccelerationStructureInstanceKHR> records;
+    records.reserve(count);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const auto* mesh = static_cast<const VulkanAccelerationStructure*>(instances[i].mesh);
+        if (!mesh || !mesh->handle)
+            continue;
+        VkAccelerationStructureInstanceKHR& record = records.emplace_back();
+        std::memcpy(&record.transform, instances[i].transform, sizeof(record.transform));
+        record.instanceCustomIndex = instances[i].id;
+        record.mask = instances[i].mask;
+        record.instanceShaderBindingTableRecordOffset = 0;
+        record.flags = 0;
+        record.accelerationStructureReference = mesh->address;
+    }
+    count = static_cast<uint32_t>(records.size());
+
+    VkAccelerationStructureGeometryKHR geometry = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+    geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    geometry.geometry.instances = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR };
+    VkAccelerationStructureBuildGeometryInfoKHR build = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+    build.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    build.geometryCount = 1;
+    build.pGeometries = &geometry;
+    if (!target.handle || count > target.capacity)
+    {
+        const uint32_t capacity = (std::max)(count + count / 2, 64u);
+        VkAccelerationStructureBuildSizesInfoKHR sizes = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+        rays.sizes(m_device.GetContext()->device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, &capacity, &sizes);
+        target.Release();
+        target.scratch = m_device.CreateScratch(sizes.buildScratchSize);
+        if (!target.scratch || !m_device.Allocate(target, build.type, sizes.accelerationStructureSize))
+        {
+            target.Release();
+            return;
+        }
+        target.capacity = capacity;
+    }
+    geometry.geometry.instances.data.deviceAddress = AddressOf(*target.scratch); // not read without instances
+    if (count > 0)
+    {
+        const BufferSlice slice = m_device.Upload(records.data(), records.size() * sizeof(records[0]), Usage::RayTracing);
+        if (!slice.buffer)
+            count = 0;
+        else
+            geometry.geometry.instances.data.deviceAddress = AddressOf(*slice.buffer) + slice.offset;
+    }
+    build.dstAccelerationStructure = target.handle;
+    build.scratchData.deviceAddress = AddressOf(*target.scratch);
+
+    constexpr VkPipelineStageFlags2 k_shaders = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    constexpr VkPipelineStageFlags2 k_build = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    // The last trace, and the last build with its scratch memory, are over before this one starts.
+    VkMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+    barrier.srcStageMask = k_shaders | k_build;
+    barrier.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    barrier.dstStageMask = k_build;
+    barrier.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    RecordBarriers(m_device.Main(), {}, &barrier);
+    const VkAccelerationStructureBuildRangeInfoKHR range = { count, 0, 0, 0 };
+    const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
+    rays.build(m_device.Main(), 1, &build, &ranges);
+    barrier.srcStageMask = k_build;
+    barrier.dstStageMask = k_shaders;
+    barrier.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    RecordBarriers(m_device.Main(), {}, &barrier);
 }
 
 void VulkanCommandList::ClearStorageBuffer(Buffer& buffer, uint32_t value)
@@ -1276,7 +1432,18 @@ bool VulkanDevice::CreateLogicalDevice()
         matrices.pNext = robustness.pNext;
         robustness.pNext = &matrices;
     }
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR structures = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+    VkPhysicalDeviceRayQueryFeaturesKHR rayQueries = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &structures };
+    bool rayTracing = supports(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && supports(VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
+                      supports(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+    if (rayTracing)
+    {
+        structures.pNext = robustness.pNext;
+        robustness.pNext = &rayQueries;
+    }
     vkGetPhysicalDeviceFeatures2(m_physical, &features);
+    rayTracing = rayTracing && structures.accelerationStructure && rayQueries.rayQuery && v12.bufferDeviceAddress;
     const std::pair<VkBool32, const char*> needed[] = {
         { robustness.nullDescriptor, "nullDescriptor" },              // empty slots
         { robustness.robustBufferAccess2, "robustBufferAccess2" },    // reads past the end are zero
@@ -1340,6 +1507,7 @@ bool VulkanDevice::CreateLogicalDevice()
     v12.vulkanMemoryModelDeviceScope = has12.vulkanMemoryModelDeviceScope;
     v12.runtimeDescriptorArray = v12.descriptorBindingPartiallyBound = VK_TRUE;
     v12.descriptorBindingSampledImageUpdateAfterBind = v12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+    v12.bufferDeviceAddress = rayTracing;
     v11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12 };
     v11.shaderDrawParameters = VK_TRUE;
     v11.storageBuffer16BitAccess = has11.storageBuffer16BitAccess;
@@ -1357,6 +1525,16 @@ bool VulkanDevice::CreateLogicalDevice()
         matrices.cooperativeMatrixRobustBufferAccess = VK_FALSE;
         chain = &matrices;
     }
+    if (rayTracing)
+    {
+        extensions.insert(extensions.end(), { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                                              VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME });
+        structures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, const_cast<void*>(chain) };
+        structures.accelerationStructure = VK_TRUE;
+        rayQueries = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &structures };
+        rayQueries.rayQuery = VK_TRUE;
+        chain = &rayQueries;
+    }
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
@@ -1372,8 +1550,29 @@ bool VulkanDevice::CreateLogicalDevice()
         return false;
     vkGetDeviceQueue(m_context->device, m_queueFamily, 0, &m_queue);
     m_native = { m_instance, m_physical, m_context->device };
+    if (rayTracing)
+    {
+        auto& rays = m_context->rays;
+        const auto load = [&](auto& function, const char* name) {
+            function = reinterpret_cast<std::remove_reference_t<decltype(function)>>(vkGetDeviceProcAddr(m_context->device, name));
+        };
+        load(rays.create, "vkCreateAccelerationStructureKHR");
+        load(rays.destroy, "vkDestroyAccelerationStructureKHR");
+        load(rays.sizes, "vkGetAccelerationStructureBuildSizesKHR");
+        load(rays.address, "vkGetAccelerationStructureDeviceAddressKHR");
+        load(rays.build, "vkCmdBuildAccelerationStructuresKHR");
+        load(rays.writeProperties, "vkCmdWriteAccelerationStructuresPropertiesKHR");
+        load(rays.copy, "vkCmdCopyAccelerationStructureKHR");
+        VkPhysicalDeviceAccelerationStructurePropertiesKHR limits = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
+        VkPhysicalDeviceProperties2 properties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &limits };
+        vkGetPhysicalDeviceProperties2(m_physical, &properties);
+        rays.scratchAlignment = limits.minAccelerationStructureScratchOffsetAlignment;
+    }
+    SE_LOG_INFO("RHI Vulkan: ray tracing %s", rayTracing ? "available" : "not supported");
 
     VmaAllocatorCreateInfo allocator = {};
+    allocator.flags = rayTracing ? VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT : 0;
     allocator.physicalDevice = m_physical;
     allocator.device = m_context->device;
     allocator.instance = m_instance;
@@ -1485,6 +1684,10 @@ VulkanDevice::~VulkanDevice()
         m_images.clear();
         m_backBuffer.reset();
         m_geometries.reset();
+        m_rayBuilds.clear();
+        m_rayScratch.reset();
+        for (const RayShrink& shrink : m_rayShrinks)
+            vkDestroyQueryPool(device, shrink.sizes, nullptr);
         m_context->Collect(/*all=*/true);
         if (Counted::Live() > 0)
             SE_LOG_ERROR("RHI: %d resource(s) outlive the device", Counted::Live());
@@ -1560,6 +1763,7 @@ bool VulkanDevice::Flush(bool present)
     uploads.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     uploads.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
     RecordBarriers(m_setup, {}, &uploads);
+    BuildRayMeshes();
     Check(vkEndCommandBuffer(m_setup), "recording uploads");
     Check(vkEndCommandBuffer(m_main), "recording commands");
 
@@ -1648,6 +1852,7 @@ bool VulkanDevice::BeginFrame()
 void VulkanDevice::EndFrame(bool vsync)
 {
     m_openScopes.clear();
+    ShrinkRayMeshes(); // only here: until the frame ends, scenes built in it refer to the old ones
     if (m_swapchain)
     {
         const Access drawn = ToVk(State::Present, false), source = ToVk(State::CopySource, false);
@@ -1809,6 +2014,9 @@ bool VulkanDevice::CreateSwapchain()
 
 // --- Device: resources -----------------------------------------------------------
 
+constexpr VkBufferUsageFlags k_rayInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                                          VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+
 std::shared_ptr<VulkanBuffer> VulkanDevice::CreateHostBuffer(uint64_t size, bool readback)
 {
     BufferDesc desc;
@@ -1821,6 +2029,8 @@ std::shared_ptr<VulkanBuffer> VulkanDevice::CreateHostBuffer(uint64_t size, bool
                           : VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
                             VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    if (!readback && RayTracing())
+        info.usage |= k_rayInput;
     VmaAllocationCreateInfo allocation = {};
     allocation.usage = VMA_MEMORY_USAGE_AUTO;
     allocation.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | (readback ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
@@ -1872,6 +2082,7 @@ BufferPtr VulkanDevice::CreateBuffer(const BufferDesc& desc, const void* data)
     if (Has(desc.usage, Usage::Index)) info.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
     if (Has(desc.usage, Usage::Indirect)) info.usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
     if (Has(desc.usage, Usage::CopySource)) info.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    if (Has(desc.usage, Usage::RayTracing) && RayTracing()) info.usage |= k_rayInput;
     VmaAllocationCreateInfo allocation = {};
     allocation.usage = VMA_MEMORY_USAGE_AUTO;
     if (!Check(vmaCreateBuffer(m_context->allocator, &info, &allocation, &buffer->buffer, &buffer->allocation, nullptr),
@@ -2064,10 +2275,11 @@ VkDescriptorSet VulkanDevice::AllocateSet(VkDescriptorSetLayout layout)
                 { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, k_setsPerPool * 8 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, k_setsPerPool * 24 },
                 { VK_DESCRIPTOR_TYPE_SAMPLER, k_setsPerPool * 6 },        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, k_setsPerPool * 4 },
                 { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, k_setsPerPool },
+                { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, k_setsPerPool }, // the last: only with ray tracing
             };
             VkDescriptorPoolCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
             info.maxSets = k_setsPerPool;
-            info.poolSizeCount = static_cast<uint32_t>(std::size(sizes));
+            info.poolSizeCount = static_cast<uint32_t>(std::size(sizes)) - (RayTracing() ? 0 : 1);
             info.pPoolSizes = sizes;
             Check(vkCreateDescriptorPool(m_context->device, &info, nullptr, &frame.descriptorPools.emplace_back()), "descriptor pool");
         }
@@ -2080,6 +2292,217 @@ VkDescriptorSet VulkanDevice::AllocateSet(VkDescriptorSetLayout layout)
         if (result == VK_SUCCESS || (fresh && !Check(result, "descriptor set")))
             return set;
     }
+}
+
+// --- Device: ray tracing ---------------------------------------------------------
+
+std::shared_ptr<VulkanBuffer> VulkanDevice::CreateScratch(uint64_t size)
+{
+    BufferDesc desc;
+    desc.size = size;
+    desc.name = "ray tracing scratch";
+    auto buffer = std::make_shared<VulkanBuffer>(desc, m_context);
+    VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+    info.size = size;
+    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | k_rayInput; // input: the address of an empty scene's instances
+    VmaAllocationCreateInfo allocation = {};
+    allocation.usage = VMA_MEMORY_USAGE_AUTO;
+    if (!Check(vmaCreateBufferWithAlignment(m_context->allocator, &info, &allocation, m_context->rays.scratchAlignment,
+                                            &buffer->buffer, &buffer->allocation, nullptr), "buffer", desc.name))
+        return nullptr;
+    return buffer;
+}
+
+// Gives the structure memory and a handle; its contents come from a build or copy.
+bool VulkanDevice::Allocate(VulkanAccelerationStructure& structure, VkAccelerationStructureTypeKHR type, uint64_t size)
+{
+    BufferDesc desc;
+    desc.size = size;
+    desc.name = structure.name;
+    auto buffer = std::make_shared<VulkanBuffer>(desc, m_context);
+    VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+    info.size = size;
+    info.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    VmaAllocationCreateInfo allocation = {};
+    allocation.usage = VMA_MEMORY_USAGE_AUTO;
+    if (!Check(vmaCreateBuffer(m_context->allocator, &info, &allocation, &buffer->buffer, &buffer->allocation, nullptr),
+               "buffer", desc.name))
+        return false;
+    VkAccelerationStructureCreateInfoKHR create = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR };
+    create.buffer = buffer->buffer;
+    create.size = size;
+    create.type = type;
+    VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+    if (!Check(m_context->rays.create(m_context->device, &create, nullptr, &handle), "acceleration structure", desc.name))
+        return false;
+    structure.Release();
+    structure.handle = handle;
+    structure.buffer = std::move(buffer);
+    VkAccelerationStructureDeviceAddressInfoKHR address = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
+    address.accelerationStructure = handle;
+    structure.address = m_context->rays.address(m_context->device, &address);
+    m_context->Name(VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, Handle(handle), desc.name);
+    return true;
+}
+
+AccelerationStructurePtr VulkanDevice::CreateRayScene(const std::string& name)
+{
+    if (!RayTracing())
+        return nullptr;
+    auto scene = std::make_shared<VulkanAccelerationStructure>(m_context);
+    scene->name = name;
+    return scene;
+}
+
+VkAccelerationStructureBuildGeometryInfoKHR MeshBuild(const std::vector<VkAccelerationStructureGeometryKHR>& parts)
+{
+    VkAccelerationStructureBuildGeometryInfoKHR build = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+    build.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+                  VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+    build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    build.geometryCount = static_cast<uint32_t>(parts.size());
+    build.pGeometries = parts.data();
+    return build;
+}
+
+// Builds are batched as far as this much scratch memory allows.
+constexpr uint64_t k_rayScratchSize = 32u << 20;
+
+AccelerationStructurePtr VulkanDevice::CreateRayMesh(const std::vector<RayTriangles>& parts, const std::string& name)
+{
+    if (!RayTracing() || parts.empty())
+        return nullptr;
+    RayBuild pending;
+    std::vector<uint32_t> counts;
+    for (const RayTriangles& part : parts)
+    {
+        VkAccelerationStructureGeometryKHR& geometry = pending.parts.emplace_back();
+        geometry = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+        geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+        geometry.flags = part.opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0;
+        auto& triangles = geometry.geometry.triangles;
+        triangles = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR };
+        triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+        triangles.vertexData.deviceAddress = AddressOf(*part.positions.buffer) + part.positions.offset;
+        triangles.vertexStride = part.stride;
+        triangles.maxVertex = static_cast<uint32_t>(part.positions.size / part.stride) - 1;
+        triangles.indexType = VK_INDEX_TYPE_UINT32;
+        triangles.indexData.deviceAddress = AddressOf(*part.indices.buffer) + part.indices.offset;
+        counts.push_back(static_cast<uint32_t>(part.indices.size / (3 * sizeof(uint32_t))));
+        pending.ranges.push_back({ counts.back(), 0, 0, 0 });
+    }
+    const VkAccelerationStructureBuildGeometryInfoKHR build = MeshBuild(pending.parts);
+    VkAccelerationStructureBuildSizesInfoKHR sizes = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+    m_context->rays.sizes(m_context->device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, counts.data(), &sizes);
+    const uint64_t alignment = m_context->rays.scratchAlignment;
+    pending.scratch = (sizes.buildScratchSize + alignment - 1) / alignment * alignment;
+    if (!m_rayScratch || m_rayScratch->Desc().size < pending.scratch)
+    {
+        std::shared_ptr<VulkanBuffer> scratch = CreateScratch((std::max)(pending.scratch, k_rayScratchSize));
+        if (!scratch)
+            return nullptr;
+        m_rayScratch = std::move(scratch);
+    }
+    auto mesh = std::make_shared<VulkanAccelerationStructure>(m_context);
+    mesh->name = name;
+    if (!Allocate(*mesh, build.type, sizes.accelerationStructureSize))
+        return nullptr;
+    pending.mesh = mesh;
+    Begin(); // so that the next submission happens
+    m_rayBuilds.push_back(std::move(pending));
+    return mesh;
+}
+
+void VulkanDevice::BuildRayMeshes()
+{
+    if (m_rayBuilds.empty())
+    {
+        m_rayScratch.reset(); // of a mesh that failed
+        return;
+    }
+    const VkDeviceAddress memory = AddressOf(*m_rayScratch);
+
+    // A batch ends before its scratch memory, its vertices or the finished structures are used again.
+    VkMemoryBarrier2 built = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+    built.srcStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    built.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    built.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    built.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
+    std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
+    for (size_t i = 0; i < m_rayBuilds.size();)
+    {
+        infos.clear();
+        ranges.clear();
+        for (uint64_t used = 0; i < m_rayBuilds.size() && used + m_rayBuilds[i].scratch <= m_rayScratch->Desc().size; ++i)
+        {
+            const RayBuild& build = m_rayBuilds[i];
+            VkAccelerationStructureBuildGeometryInfoKHR& info = infos.emplace_back(MeshBuild(build.parts));
+            info.dstAccelerationStructure = build.mesh->handle;
+            info.scratchData.deviceAddress = memory + used;
+            ranges.push_back(build.ranges.data());
+            used += build.scratch;
+        }
+        m_context->rays.build(m_setup, static_cast<uint32_t>(infos.size()), infos.data(), ranges.data());
+        RecordBarriers(m_setup, {}, &built);
+    }
+
+    RayShrink shrink;
+    VkQueryPoolCreateInfo queries = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+    queries.queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR;
+    queries.queryCount = static_cast<uint32_t>(m_rayBuilds.size());
+    if (Check(vkCreateQueryPool(m_context->device, &queries, nullptr, &shrink.sizes), "query pool"))
+    {
+        vkResetQueryPool(m_context->device, shrink.sizes, 0, queries.queryCount);
+        std::vector<VkAccelerationStructureKHR> handles;
+        for (const RayBuild& build : m_rayBuilds)
+        {
+            handles.push_back(build.mesh->handle);
+            shrink.meshes.push_back(build.mesh);
+        }
+        m_context->rays.writeProperties(m_setup, queries.queryCount, handles.data(), queries.queryType, shrink.sizes, 0);
+        shrink.submitted = m_context->submitted + 1;
+        m_rayShrinks.push_back(std::move(shrink));
+    }
+    m_rayBuilds.clear();
+    m_rayScratch.reset();
+}
+
+// Moves meshes whose build is done to memory of just the size they need, typically half.
+void VulkanDevice::ShrinkRayMeshes()
+{
+    if (m_rayShrinks.empty() || m_context->Completed() < m_rayShrinks.front().submitted)
+        return;
+    Begin();
+    const RayShrink shrink = std::move(m_rayShrinks.front());
+    m_rayShrinks.erase(m_rayShrinks.begin());
+    std::vector<VkDeviceSize> sizes(shrink.meshes.size());
+    const bool known = Check(vkGetQueryPoolResults(m_context->device, shrink.sizes, 0, static_cast<uint32_t>(sizes.size()),
+                                                   sizes.size() * sizeof(sizes[0]), sizes.data(), sizeof(sizes[0]),
+                                                   VK_QUERY_RESULT_64_BIT), "compacted sizes");
+    m_context->Retire([device = m_context->device, pool = shrink.sizes] { vkDestroyQueryPool(device, pool, nullptr); });
+    for (size_t i = 0; known && i < sizes.size(); ++i)
+    {
+        const std::shared_ptr<VulkanAccelerationStructure> mesh = shrink.meshes[i].lock();
+        if (!mesh || sizes[i] >= mesh->Size())
+            continue;
+        const VkAccelerationStructureKHR old = mesh->handle;
+        const std::shared_ptr<VulkanBuffer> memory = mesh->buffer;
+        if (!Allocate(*mesh, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, sizes[i]))
+            continue;
+        VkCopyAccelerationStructureInfoKHR copy = { VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR };
+        copy.src = old;
+        copy.dst = mesh->handle;
+        copy.mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR;
+        m_context->rays.copy(m_setup, &copy);
+    }
+    VkMemoryBarrier2 copied = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+    copied.srcStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    copied.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    copied.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    copied.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    RecordBarriers(m_setup, {}, &copied);
 }
 
 // --- Device: shaders and pipelines -----------------------------------------------

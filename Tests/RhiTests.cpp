@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <chrono>
 #include <algorithm>
+#include <array>
+#include <vector>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -539,6 +541,88 @@ void TestGeometryPool(Fixture& f)
     f.device.WaitIdle();
 }
 
+// Two quads, the upper one not opaque, placed three times.
+void TestRayTracing(Fixture& f)
+{
+    if (!f.device.RayTracing())
+    {
+        Require(!f.device.CreateRayScene("scene"), "no ray scene without ray tracing");
+        std::puts("RhiTests: no ray tracing");
+        return;
+    }
+    const uint32_t indices[6] = { 0, 1, 2, 2, 1, 3 };
+    const auto quad = [&](float bottom) {
+        const float positions[4][3] = { { 0, bottom, 0 }, { 1, bottom, 0 }, { 0, bottom + 1, 0 }, { 1, bottom + 1, 0 } };
+        const float attributes[4][16] = {};
+        return f.device.Geometries().Create(positions, attributes, 4, indices, 6);
+    };
+    const PipelinePtr trace = f.device.CreatePipeline(ComputePipelineDesc{ Shader("CS_Trace"), "trace" });
+    Require(trace != nullptr, "ray query pipeline");
+    const Float4 origins[] = { { 0.25f, 0.25f }, { 2.25f, 0.25f }, { 0.25f, 1.25f }, { 0.75f, 1.75f }, { 4.25f, 0.25f }, { 9, 9 } };
+    constexpr uint32_t k_rays = 6;
+    const BufferPtr output = f.device.CreateBuffer({ k_rays * 4, 4, Usage::Storage | Usage::CopySource, "hits" });
+    f.Move(*output, State::Storage, State::CopySource);
+    const auto shoot = [&](const AccelerationStructurePtr& scene, std::array<uint32_t, k_rays> expected, const char* what) {
+        f.Move(*output, State::CopySource, State::Storage);
+        f.commands.SetPipeline(trace);
+        f.commands.SetBindings(Bindings()
+                                   .Buffer(3, f.device.Upload(origins, sizeof(origins), Usage::ShaderRead))
+                                   .StorageBuffer(0, { output.get(), 0, k_rays * 4 })
+                                   .RayScene(scene));
+        f.commands.Dispatch(k_rays, 1, 1);
+        f.Move(*output, State::Storage, State::CopySource);
+        const ReadbackPtr readback = f.commands.ReadBuffer({ output.get(), 0, k_rays * 4 });
+        f.device.Submit();
+        Require(std::memcmp(readback->Data(true), expected.data(), sizeof(expected)) == 0, what);
+    };
+
+    Require(f.device.BeginFrame(), "a frame");
+    const AccelerationStructurePtr scene = f.device.CreateRayScene("scene");
+    shoot(nullptr, {}, "without a scene every ray misses");
+    GeometryPtr lower = quad(0), upper = quad(1);
+    const auto quads = [&] { return f.device.CreateRayMesh({ lower->Triangles(true), upper->Triangles(false) }, "quads"); };
+    AccelerationStructurePtr mesh = quads();
+    Require(scene && mesh && mesh->Size() > 0, "ray tracing structures");
+    Require(!f.device.CreateRayMesh({}, "empty"), "a mesh without parts is refused");
+    {
+        const AccelerationStructurePtr brief = quads();
+        const RayInstance instance = { brief.get(), { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 1 } }, 5, 1 };
+        f.commands.BuildRayScene(*scene, &instance, 1);
+    }
+    shoot(scene, { 2501, 0, 0, 2512, 0, 0 }, "a mesh dropped before it is built still gets traced");
+    const uint64_t size = mesh->Size();
+    const auto place = [&](float x, float z, uint32_t id, uint8_t mask) {
+        return RayInstance{ mesh.get(), { { 1, 0, 0, x }, { 0, 1, 0, 0 }, { 0, 0, 1, z } }, id, mask };
+    };
+    std::vector<RayInstance> instances = { place(0, 0, 7, 1), place(2, 0, 9, 2), place(4, 2, 3, 0xFF), RayInstance{} };
+    const std::array<uint32_t, k_rays> expected = { 1701, 0, 0, 1712, 3301, 0 };
+    for (int frame = 0; frame < 5; ++frame) // the mesh is compacted on the way
+    {
+        f.commands.BuildRayScene(*scene, instances.data(), static_cast<uint32_t>(instances.size()));
+        shoot(scene, expected, "rays hit what they should");
+        shoot(scene, expected, "and again after a submission");
+        if (frame == 0) // building was the only use of the vertices
+            lower = upper = nullptr;
+        f.device.EndFrame();
+        Require(f.device.BeginFrame(), "the next frame");
+    }
+    Require(mesh->Size() > 0 && mesh->Size() <= size, "a mesh does not grow");
+    std::printf("RhiTests: ray mesh of 4 triangles: %llu bytes, %llu compacted\n", static_cast<unsigned long long>(size),
+                static_cast<unsigned long long>(mesh->Size()));
+
+    for (int i = 0; i < 500; ++i)
+        instances.push_back(place(100.0f + 2.0f * i, 0, 11, 1));
+    f.commands.BuildRayScene(*scene, instances.data(), static_cast<uint32_t>(instances.size()));
+    shoot(scene, expected, "a scene grows");
+    f.commands.BuildRayScene(*scene, nullptr, 0);
+    shoot(scene, {}, "an empty scene");
+    f.commands.BuildRayScene(*scene, instances.data(), 1);
+    mesh.reset(); // recorded commands still use it
+    shoot(scene, { 1701, 0, 0, 1712, 0, 0 }, "a mesh lives until the GPU is done");
+    f.device.EndFrame();
+    f.device.WaitIdle();
+}
+
 void TestBlendAndMips(Fixture& f)
 {
     BlendState additive;
@@ -790,6 +874,7 @@ int main()
     Require(!device->AdapterName().empty() && !device->BackBuffer(), "adapter name; no back buffer without a window");
     TestBindlessReuse(fixture);
     TestGeometryPool(fixture);
+    TestRayTracing(fixture);
     TestGraph(fixture);
     TestShaderReload(fixture);
     TestErrors(fixture);

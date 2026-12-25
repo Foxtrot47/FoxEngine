@@ -46,6 +46,7 @@ public:
     const GeometryChunk* Chunk() const { return m_chunk.get(); }
     uint32_t IndexCount() const { return m_indexCount; }
     BufferSlice Attributes() const;
+    RayTriangles Triangles(bool opaque) const;
     DrawArguments Arguments(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstInstance = 0) const
     {
         return { indexCount, instanceCount, m_firstIndex, static_cast<int32_t>(m_firstVertex), firstInstance };
