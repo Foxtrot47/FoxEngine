@@ -143,7 +143,7 @@ GeometryPtr GeometryPool::Create(const void* positions, const void* attributes, 
         const uint32_t vertices = (std::max)(vertexCount, k_chunkVertices), count = (std::max)(indexCount, k_chunkIndices);
         auto chunk = std::make_shared<GeometryChunk>(vertices, count);
         chunk->positions  = device.CreateBuffer({ uint64_t(vertices) * k_positionStride, 0, Usage::Vertex | Usage::CopyDest | Usage::RayTracing, "positions" });
-        chunk->attributes = device.CreateBuffer({ uint64_t(vertices) * k_attributeStride, 0, Usage::Vertex | Usage::CopyDest, "attributes" });
+        chunk->attributes = device.CreateBuffer({ uint64_t(vertices) * k_attributeStride, 0, Usage::Vertex | Usage::CopyDest | Usage::RayTracing, "attributes" });
         chunk->indices    = device.CreateBuffer({ uint64_t(count) * sizeof(uint32_t), 0, Usage::Index | Usage::CopyDest | Usage::RayTracing, "indices" });
         if (!chunk->positions || !chunk->attributes || !chunk->indices)
             return nullptr;

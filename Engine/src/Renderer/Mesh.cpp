@@ -429,6 +429,7 @@ Rhi::GeometryPtr CreateGeometry(Rhi::Device& device, const MeshVertex* vertices,
 bool Mesh::Upload(Rhi::Device& device, MeshSourceData&& source)
 {
     m_subMeshes.clear();
+    m_rayMeshes.clear();
     m_subMeshes.reserve(source.subMeshes.size());
     for (auto& input : source.subMeshes)
     {
@@ -440,6 +441,21 @@ bool Mesh::Upload(Rhi::Device& device, MeshSourceData&& source)
         sm.drawIndexCount = input.indexCount;
         sm.info = std::move(input.material);
         sm.bounds = input.bounds;
+        if (sm.info.billboard && device.RayTracing())
+        {
+            const MeshVertex* vertices = source.vertices.data() + input.firstVertex;
+            const uint32_t* indices = source.indices.data() + input.firstIndex;
+            sm.rayCards.resize(size_t(input.vertexCount) * 2);
+            for (uint32_t v = 0; v < input.vertexCount; ++v)
+            {
+                const MeshVertex& s = vertices[v]; // (u2, v2): side and up from the base point
+                sm.rayCards[v] = { s.x + s.u2, s.y + s.v2, s.z };
+                sm.rayCards[input.vertexCount + v] = { s.x, s.y + s.v2, s.z + s.u2 };
+            }
+            sm.rayIndices.assign(indices, indices + input.indexCount);
+            for (uint32_t i = 0; i < input.indexCount; ++i)
+                sm.rayIndices.push_back(indices[i] + input.vertexCount);
+        }
         m_subMeshes.push_back(std::move(sm));
     }
     m_directory = std::move(source.directory);
@@ -450,6 +466,7 @@ bool Mesh::Upload(Rhi::Device& device, MeshSourceData&& source)
 bool Mesh::CreateDynamicQuadMesh(Rhi::Device& device, uint32_t maxQuads, const SubMeshInfo& info)
 {
     m_subMeshes.clear();
+    m_rayMeshes.clear();
     if (maxQuads == 0)
         return false;
     std::vector<uint32_t> indices(static_cast<size_t>(maxQuads) * 6);
@@ -489,6 +506,37 @@ void Mesh::SetDynamicRange(uint32_t activeIndexCount, const AABB& bounds)
     sm.drawIndexCount = (std::min)(activeIndexCount, sm.geometry->IndexCount());
     sm.bounds = bounds;
     m_bounds = bounds;
+}
+
+const RayMesh& Mesh::GetRayMesh(Rhi::Device& device, const std::vector<RayVisibility>& visibility) const
+{
+    for (const auto& [key, mesh] : m_rayMeshes)
+        if (key == visibility)
+            return mesh;
+    RayMesh mesh;
+    std::vector<Rhi::RayTriangles> parts;
+    for (uint32_t i = 0; i < m_subMeshes.size(); ++i)
+    {
+        const SubMesh& sm = m_subMeshes[i];
+        if (visibility[i] == RayVisibility::None)
+            continue;
+        Rhi::RayTriangles triangles = sm.geometry->Triangles(visibility[i] == RayVisibility::Opaque);
+        mesh.parts.push_back({ i, sm.geometry->IndexCount() / 3, device.Address(triangles.positions),
+                               device.Address(sm.geometry->Attributes()), device.Address(triangles.indices) });
+        if (!sm.rayCards.empty()) // read by the build only, so this frame's memory will do
+        {
+            triangles.positions = device.Upload(sm.rayCards.data(), sm.rayCards.size() * sizeof(MeshVertexPos), Rhi::Usage::RayTracing);
+            triangles.indices = device.Upload(sm.rayIndices.data(), sm.rayIndices.size() * sizeof(uint32_t), Rhi::Usage::RayTracing);
+            if (!triangles.positions.buffer || !triangles.indices.buffer)
+            {
+                mesh.parts.pop_back();
+                continue;
+            }
+        }
+        parts.push_back(triangles);
+    }
+    mesh.structure = device.CreateRayMesh(parts, "ray mesh");
+    return m_rayMeshes.emplace_back(visibility, std::move(mesh)).second;
 }
 
 void Mesh::DrawSubMesh(Rhi::CommandList& commands, uint32_t index, uint32_t instanceCount, uint32_t firstInstance,

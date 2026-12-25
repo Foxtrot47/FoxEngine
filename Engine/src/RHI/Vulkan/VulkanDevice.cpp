@@ -520,6 +520,7 @@ public:
     bool RayTracing() const override { return m_context->rays.create != nullptr; }
     AccelerationStructurePtr CreateRayMesh(const std::vector<RayTriangles>& parts, const std::string& name) override;
     AccelerationStructurePtr CreateRayScene(const std::string& name) override;
+    uint64_t Address(const BufferSlice& slice) override { return AddressOf(*slice.buffer) + slice.offset; }
     CommandList& Commands() override { return m_commands; }
     void        Submit() override { Flush(false); }
     bool        BeginFrame() override;
@@ -1443,7 +1444,8 @@ bool VulkanDevice::CreateLogicalDevice()
         robustness.pNext = &rayQueries;
     }
     vkGetPhysicalDeviceFeatures2(m_physical, &features);
-    rayTracing = rayTracing && structures.accelerationStructure && rayQueries.rayQuery && v12.bufferDeviceAddress;
+    rayTracing = rayTracing && structures.accelerationStructure && rayQueries.rayQuery && v12.bufferDeviceAddress &&
+                 features.features.shaderInt64 && v12.shaderSampledImageArrayNonUniformIndexing;
     const std::pair<VkBool32, const char*> needed[] = {
         { robustness.nullDescriptor, "nullDescriptor" },              // empty slots
         { robustness.robustBufferAccess2, "robustBufferAccess2" },    // reads past the end are zero
@@ -1508,6 +1510,8 @@ bool VulkanDevice::CreateLogicalDevice()
     v12.runtimeDescriptorArray = v12.descriptorBindingPartiallyBound = VK_TRUE;
     v12.descriptorBindingSampledImageUpdateAfterBind = v12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
     v12.bufferDeviceAddress = rayTracing;
+    enable.features.shaderInt64 = rayTracing; // addresses
+    v12.shaderSampledImageArrayNonUniformIndexing = rayTracing;
     v11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12 };
     v11.shaderDrawParameters = VK_TRUE;
     v11.storageBuffer16BitAccess = has11.storageBuffer16BitAccess;

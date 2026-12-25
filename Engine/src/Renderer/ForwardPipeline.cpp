@@ -107,6 +107,7 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
 {
     using Rhi::Format;
     using Rhi::Compare;
+    m_device = &device;
     Rhi::GraphicsPipelineDesc base;
     base.streams = { { sizeof(MeshVertexPos) }, { sizeof(MeshVertexAttrs) } };
     const auto attribute = [](const char* semantic, uint32_t index, Format format, size_t offset) {
@@ -700,7 +701,7 @@ void ForwardPipeline::SetGlobalMaterialParams(DirectX::XMFLOAT3 tint, float roug
 }
 
 ForwardPipeline::MaterialData ForwardPipeline::ShapeMaterial(
-    DirectX::XMFLOAT3 tint, float roughnessScale, float metallic, float emissiveIntensity,
+    const SubMat& mat, DirectX::XMFLOAT3 tint, float roughnessScale, float metallic, float emissiveIntensity,
     DirectX::XMFLOAT3 emissiveColor) const
 {
     // Slot transforms, occlusion, detail, vertex tint, terrain, clearcoat and billboard keep
@@ -714,22 +715,20 @@ ForwardPipeline::MaterialData ForwardPipeline::ShapeMaterial(
     mc.emissiveColor  = emissiveColor;
     mc.receiveShadows = 1.0f;
     mc.extraParams = { 0.0f, ToneMap::k_defaultEmissiveExposureWeight, 0.0f, 0.0f };
-    return mc;
-}
-
-void ForwardPipeline::DrawShape(const Rhi::Geometry& shape, const SubMat& mat,
-                                const MaterialData& params, DirectX::FXMMATRIX model,
-                                const DirectX::XMMATRIX* prevModel, uint64_t decalMask,
-                                const PlanarReflection* reflection)
-{
-    MaterialData material = params;
     const AssetHandle<Texture2D>* const maps[][2] = { { &mat.albedo, &m_defaultWhite },
                                                       { &mat.roughness, &m_defaultWhite },
                                                       { &mat.normal, &m_defaultNormal },
                                                       { &mat.metallic, &m_defaultBlack },
                                                       { &mat.emissive, &m_defaultBlack } };
     for (uint32_t i = 0; i < std::size(maps); ++i)
-        material.textures[i] = TextureIndex(*m_device, (*maps[i][0] ? *maps[i][0] : *maps[i][1]).get(), i);
+        mc.textures[i] = TextureIndex(*m_device, (*maps[i][0] ? *maps[i][0] : *maps[i][1]).get(), i);
+    return mc;
+}
+
+void ForwardPipeline::DrawShape(const Rhi::Geometry& shape, const MaterialData& material, DirectX::FXMMATRIX model,
+                                const DirectX::XMMATRIX* prevModel, uint64_t decalMask,
+                                const PlanarReflection* reflection)
+{
     const InstanceData instance = MakeInstance(model, prevModel ? *prevModel : model, decalMask, 0);
     Rhi::Bindings bindings = DrawBindings(&instance, 1, &material, 1);
     if (reflection)
@@ -751,7 +750,7 @@ void ForwardPipeline::DrawSphere(DirectX::XMFLOAT3 position, float radius, Direc
                                  const DirectX::XMMATRIX* prevModel)
 {
     using namespace DirectX;
-    DrawShape(*m_sphere, {}, ShapeMaterial(tint, 0.7f, 0.0f),
+    DrawShape(*m_sphere, ShapeMaterial({}, tint, 0.7f, 0.0f),
               XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z),
               prevModel, 0);
 }
@@ -763,7 +762,7 @@ void ForwardPipeline::DrawPBRSphere(DirectX::XMFLOAT3 position, float radius,
                                     const DirectX::XMMATRIX* prevModel)
 {
     using namespace DirectX;
-    DrawShape(*m_sphere, mat, ShapeMaterial(tint, roughnessScale, metallic, emissiveIntensity, emissiveColor),
+    DrawShape(*m_sphere, ShapeMaterial(mat, tint, roughnessScale, metallic, emissiveIntensity, emissiveColor),
               XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z),
               prevModel, DecalMaskFor(AABB::FromCenterExtents(position, { radius, radius, radius })));
 }
@@ -775,7 +774,7 @@ void ForwardPipeline::DrawPBRPlane(DirectX::XMFLOAT3 center, float halfSizeX, fl
                                    const DirectX::XMMATRIX* prevModel, const PlanarReflection* reflection)
 {
     using namespace DirectX;
-    DrawShape(*m_plane, mat, ShapeMaterial(tint, roughnessScale, metallic, emissiveIntensity, emissiveColor),
+    DrawShape(*m_plane, ShapeMaterial(mat, tint, roughnessScale, metallic, emissiveIntensity, emissiveColor),
               XMMatrixScaling(halfSizeX, 1.0f, halfSizeZ) * XMMatrixTranslation(center.x, center.y, center.z),
               prevModel, DecalMaskFor(AABB::FromCenterExtents(center, { halfSizeX, 0.0f, halfSizeZ })), reflection);
 }

@@ -58,6 +58,7 @@ const std::vector<Permutation> k_permutations = {
     { "EnvironmentFilter", {}, {} },
     { "CubeToEquirect", {}, {} },
     { "ContactShadows", {}, {} },
+    { "RaySceneView", {}, {} },
     { "SSAO", {}, {} },
     { "SSAOBlur", {}, {} },
     { "GTAO", { { "GTAO_PASS", "0" } }, {} },
@@ -155,6 +156,7 @@ struct Module
             case spv::OpTypeMatrix:
             case spv::OpTypeImage:
             case spv::OpTypeSampler:
+            case spv::OpTypeAccelerationStructureKHR:
             case spv::OpTypeArray:
             case spv::OpTypeRuntimeArray:
             case spv::OpTypeStruct:
@@ -300,6 +302,8 @@ std::string Kind(const Module& module, const Module::Variable& variable)
     uint32_t unused = 0;
     if (type.op == spv::OpTypeSampler)
         return "sampler";
+    if (type.op == spv::OpTypeAccelerationStructureKHR)
+        return "ray scene";
     if (type.op == spv::OpTypeImage)
     {
         const std::string dimension = type.operands[1] == spv::Dim2D ? "2D" : type.operands[1] == spv::DimCube ? "Cube" : "?";
@@ -446,11 +450,18 @@ void TestPermutation(SpirvCompiler& compiler, const Permutation& permutation)
         CheckResources(label, module, !k_columnMajor.count(permutation.file), bindings);
 
         // The device features SpirvCompiler.h asks for; anything else needs a decision there.
+        const bool rays = module.capabilities.count(spv::CapabilityRayQueryKHR) != 0;
         for (const uint32_t capability : module.capabilities)
+        {
+            if (rays && (capability == spv::CapabilityRayQueryKHR || capability == spv::CapabilityInt64 ||
+                         capability == spv::CapabilityPhysicalStorageBufferAddresses || capability == spv::CapabilityShaderNonUniform ||
+                         capability == spv::CapabilitySampledImageArrayNonUniformIndexing))
+                continue; // Device::RayTracing includes them
             if (capability != spv::CapabilityShader && capability != spv::CapabilityImageQuery &&
                 capability != spv::CapabilityDemoteToHelperInvocation && capability != spv::CapabilityDrawParameters &&
                 capability != spv::CapabilityRuntimeDescriptorArray && capability != spv::CapabilitySampledImageArrayDynamicIndexing)
                 Fail("%s: needs SPIR-V capability %u", label.c_str(), capability);
+        }
         const uint32_t model = stage.stage == ShaderStage::Vertex ? spv::ExecutionModelVertex
                              : stage.stage == ShaderStage::Pixel ? spv::ExecutionModelFragment
                                                                  : spv::ExecutionModelGLCompute;

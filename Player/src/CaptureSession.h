@@ -22,10 +22,10 @@ class SceneRuntime;
 //
 // Spec: { "format": "FoxCapture", "version": 1, "width", "height", "simulateFrames",
 //   "settleFrames", "maxFlip", "scenes": [ { "scene": "file.json", "name", "lua",
-//   "ambientOcclusion": "SSAO"|"GTAO", "maxFlip", "simulateFrames",
+//   "ambientOcclusion": "SSAO"|"GTAO", "rays", "maxFlip", "simulateFrames",
 //   "freeze", "shots": [ { "name", "eye": [x, y, z], "yaw", "pitch", "fov" } ] } ] }
 // `name` (default: the scene file's) prefixes the images, so a scene can appear more than
-// once. `lua` runs one frame into the simulation, once actors have started. A shot without
+// once. `rays` shows what rays hit (SceneRuntime::showRayScene). `lua` runs one frame into the simulation, once actors have started. A shot without
 // `eye` keeps the camera the scene ended up with. `"freeze": false` keeps the simulation
 // running through the shot, for motion blur; a shot without `eye` then follows the scene's
 // camera. maxFlip is the mean FLIP error
@@ -78,6 +78,7 @@ private:
         std::string name;
         std::string lua;
         std::string ambientOcclusion; // empty = the project's
+        bool        rays = false;     // SceneRuntime::showRayScene
         int simulateFrames = 0;
         bool freeze = true;
         float maxFlip = 0.0f;

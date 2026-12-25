@@ -4,6 +4,7 @@
 #include <string>
 #include <cstdint>
 #include <functional>
+#include <utility>
 #include "Engine/RHI/GeometryPool.h"
 #include "Engine/Physics/AABB.h"
 
@@ -163,6 +164,22 @@ struct MeshSourceData
 // Source importer for Mesh::Import. Auto selects Gltf for .gltf/.glb and Assimp otherwise.
 enum class MeshImporter : uint8_t { Auto, Assimp, Gltf };
 
+// How rays see a submesh: not at all, as a solid, or through an alpha test.
+enum class RayVisibility : uint8_t { None, Opaque, Cutout };
+
+// A mesh for ray tracing. Geometry i of `structure` is parts[i].
+struct RayMesh
+{
+    struct Part
+    {
+        uint32_t subMesh;
+        uint32_t triangles;  // of the submesh; billboards have as many again for their second card
+        uint64_t positions, attributes, indices; // Device::Address
+    };
+    Rhi::AccelerationStructurePtr structure; // null when there is nothing to hit
+    std::vector<Part>             parts;
+};
+
 class Mesh
 {
 public:
@@ -196,6 +213,9 @@ public:
         return m_subMeshes[index].geometry->Arguments(m_subMeshes[index].drawIndexCount, instanceCount, firstInstance);
     }
 
+    // With one entry per submesh; built on first use, for each combination asked for.
+    const RayMesh& GetRayMesh(Rhi::Device& device, const std::vector<RayVisibility>& visibility) const;
+
     uint32_t         GetSubMeshCount() const { return static_cast<uint32_t>(m_subMeshes.size()); }
     const SubMeshInfo& GetSubMeshInfo(uint32_t index) const { return m_subMeshes[index].info; }
     AlphaMode        GetSubMeshAlphaMode(uint32_t index) const { return m_subMeshes[index].info.alphaMode; }
@@ -210,8 +230,14 @@ private:
         uint32_t    drawIndexCount = 0; // <= the geometry's; allows partial draw of dynamic meshes
         SubMeshInfo info;
         AABB        bounds;
+        // Billboards, whose vertices have no extent of their own: two cards at right angles, with
+        // the vertices and triangles in the order of the geometry's. Unlike the drawn cards they
+        // follow the scale and tilt of their object.
+        std::vector<MeshVertexPos> rayCards;
+        std::vector<uint32_t>      rayIndices;
     };
     std::vector<SubMesh> m_subMeshes;
+    mutable std::vector<std::pair<std::vector<RayVisibility>, RayMesh>> m_rayMeshes;
     std::string          m_directory;
     AABB                 m_bounds;
 };

@@ -215,33 +215,6 @@ public:
 
     static constexpr uint32_t k_minInstanceGroup = 4;
 
-private:
-    struct ForwardShadowCBData
-    {
-        float frameIndex;        // dither animation step for cutout coverage
-        float cutoutDitherWidth; // 0 disables the dithered cutout threshold
-        float preExposure;       // lit output multiplier (ToneMap pre-exposure)
-        float envDecode;         // 1 / global IBL storage scale
-        float selfLitRefExposure; // ToneMap::SelfLitRefExposure
-        float pad[3];
-    };
-
-    struct ViewCBData
-    {
-        DirectX::XMFLOAT4X4 view;
-        DirectX::XMFLOAT4X4 projection;
-        DirectX::XMFLOAT4X4 viewProjNoJitter;  // current frame, no TAA jitter
-        DirectX::XMFLOAT4X4 prevViewProj;      // last frame, no TAA jitter
-    };
-    // One drawn object, an element of t29 (Basic.hlsl InstanceData).
-    struct InstanceData
-    {
-        DirectX::XMFLOAT4X4 model;
-        DirectX::XMFLOAT4X4 prevModel;         // last frame's model matrix
-        uint32_t decalMask[2]; // projected decals to shade (bit i = DecalRenderer decal i)
-        uint32_t materialIndex; // into the material table (t33)
-        uint32_t pad;
-    };
     static constexpr uint32_t k_materialTextureCount = 20;
     // Field-for-field mirror of Basic.hlsl MaterialData, an element of t33. Defaults are the neutral
     // material: identity slot transforms on UV0, no occlusion or detail maps.
@@ -269,6 +242,40 @@ private:
         uint32_t textures[k_materialTextureCount] = {}; // Device::TextureIndex in k_materialTextures order; 0 reads as zero
     };
     static_assert(sizeof(MaterialData) == 464, "MaterialData must match Basic.hlsl");
+    MaterialData BuildMaterial(const SubMat& mat) const;
+    // The built-in shapes: scalars for everything a SubMat would add but its five basic textures.
+    MaterialData ShapeMaterial(const SubMat& mat, DirectX::XMFLOAT3 tint, float roughnessScale, float metallic,
+                               float emissiveIntensity = 1.0f, DirectX::XMFLOAT3 emissiveColor = { 1.f, 1.f, 1.f }) const;
+    const Rhi::Geometry& Sphere() const { return *m_sphere; } // radius 1
+    const Rhi::Geometry& Plane() const { return *m_plane; }   // 2 x 2, facing +Y
+
+private:
+    struct ForwardShadowCBData
+    {
+        float frameIndex;        // dither animation step for cutout coverage
+        float cutoutDitherWidth; // 0 disables the dithered cutout threshold
+        float preExposure;       // lit output multiplier (ToneMap pre-exposure)
+        float envDecode;         // 1 / global IBL storage scale
+        float selfLitRefExposure; // ToneMap::SelfLitRefExposure
+        float pad[3];
+    };
+
+    struct ViewCBData
+    {
+        DirectX::XMFLOAT4X4 view;
+        DirectX::XMFLOAT4X4 projection;
+        DirectX::XMFLOAT4X4 viewProjNoJitter;  // current frame, no TAA jitter
+        DirectX::XMFLOAT4X4 prevViewProj;      // last frame, no TAA jitter
+    };
+    // One drawn object, an element of t29 (Basic.hlsl InstanceData).
+    struct InstanceData
+    {
+        DirectX::XMFLOAT4X4 model;
+        DirectX::XMFLOAT4X4 prevModel;         // last frame's model matrix
+        uint32_t decalMask[2]; // projected decals to shade (bit i = DecalRenderer decal i)
+        uint32_t materialIndex; // into the material table (t33)
+        uint32_t pad;
+    };
     struct PlanarReflectionCBData
     {
         DirectX::XMFLOAT4X4 reflectionViewProj;
@@ -315,7 +322,6 @@ private:
 
     // Projected decals (SetDecals) whose bounds touch worldBounds, as DecalMask bits.
     uint64_t DecalMaskFor(const AABB& worldBounds) const;
-    MaterialData BuildMaterial(const SubMat& mat) const;
     // The material's place in m_materials; built once per Flush.
     uint32_t MaterialIndexOf(const SubMat& mat);
     static InstanceData MakeInstance(DirectX::FXMMATRIX model, DirectX::CXMMATRIX prevModel, uint64_t decalMask,
@@ -329,12 +335,7 @@ private:
     // marks their items in m_instanced.
     void GroupInstances();
 
-    // The built-in shapes: scalars for everything a SubMat would add.
-    MaterialData ShapeMaterial(DirectX::XMFLOAT3 tint, float roughnessScale, float metallic,
-                                       float emissiveIntensity = 1.0f,
-                                       DirectX::XMFLOAT3 emissiveColor = { 1.f, 1.f, 1.f }) const;
-    void DrawShape(const Rhi::Geometry& shape, const SubMat& mat,
-                   const MaterialData& params, DirectX::FXMMATRIX model,
+    void DrawShape(const Rhi::Geometry& shape, const MaterialData& material, DirectX::FXMMATRIX model,
                    const DirectX::XMMATRIX* prevModel, uint64_t decalMask,
                    const PlanarReflection* reflection = nullptr);
     // Flat, unlit colour with `pipeline`.

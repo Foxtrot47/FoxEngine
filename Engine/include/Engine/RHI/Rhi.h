@@ -67,7 +67,7 @@ enum class Usage : uint32_t
     Indirect      = 1 << 7,
     CopySource    = 1 << 8,
     CopyDest      = 1 << 9,
-    RayTracing    = 1 << 10, // read when building an AccelerationStructure; ignored without Device::RayTracing
+    RayTracing    = 1 << 10, // builds an AccelerationStructure or has a Device::Address; ignored without Device::RayTracing
 };
 constexpr Usage operator|(Usage a, Usage b) { return static_cast<Usage>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b)); }
 constexpr bool Has(Usage set, Usage bit) { return (static_cast<uint32_t>(set) & static_cast<uint32_t>(bit)) != 0; }
@@ -568,6 +568,9 @@ public:
     // those run, after any FillBuffer.
     virtual AccelerationStructurePtr CreateRayMesh(const std::vector<RayTriangles>& parts, const std::string& name) = 0;
     virtual AccelerationStructurePtr CreateRayScene(const std::string& name) = 0;
+    // Where shaders find the data (vk::RawBufferLoad), for as long as the buffer lives. Needs
+    // Usage::RayTracing and ray tracing.
+    virtual uint64_t Address(const BufferSlice& slice) = 0;
 
     // The command list being recorded this frame.
     virtual CommandList& Commands() = 0;

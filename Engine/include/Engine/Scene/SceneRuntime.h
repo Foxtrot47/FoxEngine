@@ -29,6 +29,7 @@
 #include "Engine/Renderer/MotionBlur.h"
 #include "Engine/Renderer/ParticleSystem.h"
 #include "Engine/Renderer/ShadowMaterial.h"
+#include "Engine/Renderer/RayScene.h"
 #include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/MirrorRenderer.h"
 #include "Engine/Renderer/ReflectionProbes.h"
@@ -597,6 +598,9 @@ public:
     // --- Debug toggles ---
     bool showColliders = false;
     bool drawDebugHelpers = true; // viewport-only; never serialized
+    bool showRayScene = false;    // paints what rays hit (RayScene::DrawComparison); needs ray tracing
+    bool RayTracingSupported() const { return m_rayScene.IsSupported(); }
+    bool RaySceneShown() const { return showRayScene && RayTracingSupported(); }
     bool castRay       = false;
     bool debugShadow   = false;
 
@@ -692,6 +696,7 @@ private:
                              ForwardPipeline::Stage stage = ForwardPipeline::Stage::Full);
     void CaptureReflectionProbes();
     void SubmitMeshInstances();
+    void BuildRayScene();
     // Renders the view of every vehicle mirror that is near, facing and in front of
     // the camera; DrawMirrors puts the images on their surfaces in the lit pass.
     void RenderMirrorViews();
@@ -779,6 +784,7 @@ private:
 
     uint32_t          m_shadowDrawCalls       = 0; // this frame's shadow draws
     ShadowBatcher     m_shadowBatcher;
+    RayScene          m_rayScene;
     ShadowCasterList  m_shadowCasters;
     uint32_t          m_planarDrawCalls       = 0;
 

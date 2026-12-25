@@ -45,7 +45,11 @@ StructuredBuffer<MaterialData> g_materials : register(t33);
 
 static uint  g_materialIndex; // set before anything below runs
 #define Mat g_materials[g_materialIndex]
-#define MAT_TEXTURE(slot) g_textures[Mat.Textures[slot]]
+// Neighbouring rays hit different materials, which their shaders must announce (RayScene.hlsli).
+#ifndef MATERIAL_TEXTURE_INDEX
+#define MATERIAL_TEXTURE_INDEX(index) index
+#endif
+#define MAT_TEXTURE(slot) g_textures[MATERIAL_TEXTURE_INDEX(Mat.Textures[slot])]
 // How the material's textures are read. A shader without derivatives (ray hits) defines its own
 // before the first include, since Lights.hlsli includes this file too.
 #ifndef SAMPLE_MATERIAL

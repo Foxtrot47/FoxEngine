@@ -221,6 +221,7 @@ bool SceneRuntime::Init(Renderer& renderer, AssetManager& assets,
 
     if (!localShadowAtlas.Init(device)) return false;
     if (!contactShadows.Init(device)) return false;
+    m_rayScene.Init(device);
 
     if (!bloom.Init(device, width, height)) return false;
     if (!m_motionBlur.Init(device, width, height)) return false;
@@ -1709,6 +1710,12 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
     Rhi::GpuScope scope(commands, "forward");
     RenderForwardPass();
     if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe) RenderParticles();
+    if (RaySceneShown())
+    {
+        BuildRayScene();
+        Rhi::GpuScope view(commands, "ray_view");
+        m_rayScene.DrawComparison(m_renderer->GetRhi(), m_forwardHDR_RT, m_cachedView, m_cachedProj);
+    }
 }
 
 template <typename Fn>
@@ -2098,6 +2105,31 @@ XMMATRIX BallModel(const SceneRuntime::PhysicsBall& ball)
 }
 
 } // namespace
+
+// What RenderSceneToTarget draws, without culling.
+void SceneRuntime::BuildRayScene()
+{
+    Rhi::Device& device = m_renderer->GetRhi();
+    Rhi::GpuScope scope(device.Commands(), "ray_scene");
+    m_rayScene.Clear();
+    ForEachMeshInstance([&](const MeshInstance& instance) {
+        m_rayScene.AddMesh(device, pipeline, *instance.mesh, instance.model, *instance.materials);
+    });
+    for (const PhysicsBall& ball : balls)
+        m_rayScene.AddShape(device, pipeline.Sphere(), BallModel(ball), pipeline.ShapeMaterial({}, k_ballColor, 0.7f, 0.0f));
+    for (const auto& object : sceneObjects)
+    {
+        if (!object.visible)
+            continue;
+        const auto& def = object.def;
+        m_rayScene.AddShape(device, def.type == SceneDescriptor::SceneObject::Type::Sphere ? pipeline.Sphere() : pipeline.Plane(),
+                            SceneObjectModel(def),
+                            pipeline.ShapeMaterial(object.mat, { def.tint[0], def.tint[1], def.tint[2] }, def.roughnessScale,
+                                                   def.metallicScale, def.emissiveIntensity,
+                                                   { def.emissiveColor[0], def.emissiveColor[1], def.emissiveColor[2] }));
+    }
+    m_rayScene.Build(device);
+}
 
 // Stores this frame's transforms for next frame's motion vectors. Called once
 // per frame by the lit pass, after the forward queue has been submitted.
@@ -2685,7 +2717,7 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
 
     RenderTarget& hdrRT = m_forwardHDR_RT;
 
-    const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
+    const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit && !RaySceneShown();
     // Volumetric fog / god rays (in-scatter into hdrRT before bloom picks up shafts)
     if (volFog.enabled && litView && !camera->orthographic)
     {

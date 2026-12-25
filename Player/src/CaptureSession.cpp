@@ -64,6 +64,7 @@ bool CaptureSession::Load(const std::filesystem::path& spec, const std::filesyst
             scene.name = entry.value("name", std::filesystem::path(scene.path).stem().string());
             scene.lua = entry.value("lua", "");
             scene.ambientOcclusion = entry.value("ambientOcclusion", "");
+            scene.rays = entry.value("rays", false);
             if (!scene.ambientOcclusion.empty() && scene.ambientOcclusion != "SSAO" &&
                 scene.ambientOcclusion != "GTAO")
             {
@@ -157,6 +158,9 @@ void CaptureSession::BeforeRender(SE::SceneRuntime& scene)
         if (m_frame == 0)
         {
             scene.RestartFrameSequence();
+            scene.showRayScene = m_scenes[m_scene].rays;
+            if (scene.showRayScene && !scene.RayTracingSupported())
+                Fail(m_scenes[m_scene].name + " shows rays, which this GPU cannot trace");
             const std::string& technique = m_scenes[m_scene].ambientOcclusion;
             if (!technique.empty())
                 scene.aoTechnique = technique == "SSAO" ? SE::SceneRuntime::AOTechnique::SSAO : SE::SceneRuntime::AOTechnique::GTAO;

@@ -25,6 +25,7 @@ void DrawShowFlagMenuItems(ViewportOptions& options, SE::SceneRuntime& scene)
     Widgets::MenuSection("Effects");
     ImGui::MenuItem("Particle Shapes", nullptr, &show.particleShapes);
     ImGui::MenuItem("Reflection Probes", nullptr, &show.reflectionProbes);
+    ImGui::MenuItem("Ray Tracing Scene", nullptr, &scene.showRayScene, scene.RayTracingSupported());
     Widgets::MenuSection("Actors");
     ImGui::MenuItem("Actor Components", nullptr, &show.actorComponents);
     ImGui::MenuItem("Empties", nullptr, &show.empties);
