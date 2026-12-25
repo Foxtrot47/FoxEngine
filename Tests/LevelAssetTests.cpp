@@ -492,7 +492,8 @@ static void TestGraphicsSettingsRoundTrip()
         { "ambientOcclusion", {
             { "enabled", true }, { "technique", "SSAO" },
             { "ssao", { { "radius", 0.8f }, { "bias", 0.03f }, { "power", 3.0f } } },
-            { "gtao", { { "radius", 1.5f }, { "slices", 3 }, { "steps", 6 }, { "temporalFrames", 8 } } } } },
+            { "gtao", { { "radius", 1.5f }, { "slices", 3 }, { "steps", 6 }, { "temporalFrames", 8 } } },
+            { "rtao", { { "radius", 3.5f }, { "samples", 2 } } } } },
         { "antiAliasing", {
             { "method", "taa" },
             { "fsr", { { "quality", "balanced" }, { "machineLearning", false }, { "sharpen", false }, { "sharpness", 0.6f }, { "velocityFactor", 0.5f } } },
@@ -519,7 +520,9 @@ static void TestGraphicsSettingsRoundTrip()
     Require(parsed.ambientOcclusion.technique == GraphicsSettings::AmbientOcclusion::Technique::SSAO &&
             parsed.ambientOcclusion.ssao.radius == 0.8f && parsed.ambientOcclusion.gtao.slices == 3 &&
             parsed.ambientOcclusion.gtao.temporalFrames == 8 &&
-            parsed.ambientOcclusion.gtao.denoisePasses == GraphicsSettings{}.ambientOcclusion.gtao.denoisePasses,
+            parsed.ambientOcclusion.gtao.denoisePasses == GraphicsSettings{}.ambientOcclusion.gtao.denoisePasses &&
+            parsed.ambientOcclusion.rtao.radius == 3.5f && parsed.ambientOcclusion.rtao.samples == 2 &&
+            parsed.ambientOcclusion.rtao.power == GraphicsSettings{}.ambientOcclusion.rtao.power,
             "graphics: ambient occlusion (an omitted key must keep its default)");
     Require(parsed.antiAliasing.method == GraphicsSettings::AntiAliasing::Method::TAA &&
             parsed.antiAliasing.fsr.quality == GraphicsSettings::AntiAliasing::FSR::Quality::Balanced &&
@@ -617,6 +620,12 @@ static void TestGraphicsSettingsErrors()
     Require(has(errorsOf({ { "ambientOcclusion", { { "gtao", { { "slices", 9 } } } } } }),
                 "graphics.ambientOcclusion.gtao.slices"),
             "out-of-range GTAO slices were not diagnosed");
+    using SE::GraphicsSettings;
+    GraphicsSettings traced;
+    SE::ParseGraphicsSettings({ { "ambientOcclusion", { { "technique", "RTAO" } } } }, "graphics", traced,
+                              [](const std::string&, const std::string&) { Require(false, "RTAO was rejected"); });
+    Require(traced.ambientOcclusion.technique == GraphicsSettings::AmbientOcclusion::Technique::RTAO &&
+            SE::GraphicsSettingsToJson(traced)["ambientOcclusion"]["technique"] == "RTAO", "RTAO does not round-trip");
     Require(has(errorsOf({ { "bloom", { { "glow", 1 } } } }), "graphics.bloom.glow: unknown key"),
             "unknown graphics key was not diagnosed");
     Require(has(errorsOf({ { "colorGrading", json::object() } }), "graphics.colorGrading: unknown key"),

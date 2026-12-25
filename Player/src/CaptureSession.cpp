@@ -74,10 +74,10 @@ bool CaptureSession::Load(const std::filesystem::path& spec, const std::filesyst
             scene.rays = rays.empty() ? RayView::Off : rays == "scene" ? RayView::Scene : RayView::Reference;
             scene.bounces = entry.value("bounces", 8u);
             scene.settleFrames = entry.value("settleFrames", m_settleFrames);
-            if (!scene.ambientOcclusion.empty() && scene.ambientOcclusion != "SSAO" &&
-                scene.ambientOcclusion != "GTAO")
+            if (!scene.ambientOcclusion.empty() && scene.ambientOcclusion != "SSAO" && scene.ambientOcclusion != "GTAO" &&
+                scene.ambientOcclusion != "RTAO" && scene.ambientOcclusion != "reference")
             {
-                error = spec.string() + ": ambientOcclusion must be SSAO or GTAO";
+                error = spec.string() + ": ambientOcclusion must be SSAO, GTAO, RTAO or reference";
                 return false;
             }
             scene.simulateFrames = entry.value("simulateFrames", simulateFrames);
@@ -172,8 +172,15 @@ void CaptureSession::BeforeRender(SE::SceneRuntime& scene)
             if (scene.rayView != SE::SceneRuntime::RayView::Off && !scene.RayTracingSupported())
                 Fail(m_scenes[m_scene].name + " shows rays, which this GPU cannot trace");
             const std::string& technique = m_scenes[m_scene].ambientOcclusion;
+            using Technique = SE::SceneRuntime::AOTechnique;
             if (!technique.empty())
-                scene.aoTechnique = technique == "SSAO" ? SE::SceneRuntime::AOTechnique::SSAO : SE::SceneRuntime::AOTechnique::GTAO;
+                scene.aoTechnique = technique == "SSAO" ? Technique::SSAO : technique == "GTAO" ? Technique::GTAO : Technique::RTAO;
+            const bool reference = technique == "reference";
+            scene.rtao.denoise = !reference;
+            if (reference)
+                scene.rtao.samples = 256;
+            if ((reference || technique == "RTAO") && !scene.rtao.IsSupported())
+                Fail(m_scenes[m_scene].name + " needs ray-traced ambient occlusion, which this build or GPU lacks");
         }
         m_sceneCamera = { camera.eye, camera.target, camera.up, camera.fovDeg };
         return;

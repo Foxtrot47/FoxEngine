@@ -20,11 +20,11 @@ namespace SE { class Renderer; }
 //
 // Spec: { "format": "FoxCapture", "version": 1, "width", "height", "simulateFrames",
 //   "settleFrames", "maxFlip", "scenes": [ { "scene": "file.json", "name", "lua",
-//   "ambientOcclusion": "SSAO"|"GTAO", "rays": "scene"|"reference",
+//   "ambientOcclusion": "SSAO"|"GTAO"|"RTAO"|"reference", "rays": "scene"|"reference",
 //   "bounces", "maxFlip", "simulateFrames", "settleFrames",
 //   "freeze", "shots": [ { "name", "eye": [x, y, z], "yaw", "pitch", "fov" } ] } ] }
 // `name` (default: the scene file's) prefixes the images, so a scene can appear more than
-// once. `rays` shows a SceneRuntime::RayView; the reference
+// once. The ambient occlusion "reference" is RTAO with many rays and no denoiser. `rays` shows a SceneRuntime::RayView; the reference
 // adds PathTracer::k_samplesPerFrame samples in each of the scene's settleFrames. `lua` runs one frame into the simulation, once actors have started. A shot without
 // `eye` keeps the camera the scene ended up with. `"freeze": false` keeps the simulation
 // running through the shot, for motion blur; a shot without `eye` then follows the scene's

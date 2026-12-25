@@ -88,6 +88,8 @@ const std::vector<Permutation> k_permutations = {
     { "EditorOutline", {}, {} },
     { "ParticleCompute", {}, { "CS_Emit", "CS_Update", "CS_ResetArgs" } },
     { "AutoExposure", {}, { "CS_Histogram", "CS_Adapt" } },
+    { "RTAO", { { "RTAO_PASS", "0" } }, { "CS_Main" } },
+    { "RTAO", { { "RTAO_PASS", "1" } }, { "CS_Main" } },
 };
 
 // The files that declare their matrices column_major; the others declare row_major.
@@ -308,6 +310,8 @@ std::string Kind(const Module& module, const Module::Variable& variable)
         return "ray scene";
     if (type.op == spv::OpTypeImage)
     {
+        if (type.operands[5] == 2) // Sampled: used without a sampler
+            return "storage texture";
         const std::string dimension = type.operands[1] == spv::Dim2D ? "2D" : type.operands[1] == spv::DimCube ? "Cube" : "?";
         return "texture " + dimension + (type.operands[3] ? "Array" : "");
     }
@@ -343,7 +347,7 @@ void CheckResources(const std::string& label, const Module& module, bool rowMajo
         const std::string   kind    = Kind(module, variable);
         const uint32_t      shift   = kind == "cbuffer" ? k_vulkanCbvShift
                                     : kind == "sampler" ? k_vulkanSamplerShift
-                                    : kind == "uav buffer" ? k_vulkanUavShift : k_vulkanSrvShift;
+                                    : kind == "uav buffer" || kind == "storage texture" ? k_vulkanUavShift : k_vulkanSrvShift;
         if (binding < shift || binding >= shift + 100)
             Fail("%s: %s (%s) has binding %u", label.c_str(), name.c_str(), kind.c_str(), binding);
         ++g_resourcesChecked;
@@ -452,12 +456,14 @@ void TestPermutation(SpirvCompiler& compiler, const Permutation& permutation)
         CheckResources(label, module, !k_columnMajor.count(permutation.file), bindings);
 
         // The device features SpirvCompiler.h asks for; anything else needs a decision there.
-        const bool rays = module.capabilities.count(spv::CapabilityRayQueryKHR) != 0;
+        const bool rays = module.capabilities.count(spv::CapabilityRayQueryKHR) != 0 || permutation.file == std::string("RTAO");
         for (const uint32_t capability : module.capabilities)
         {
             if (rays && (capability == spv::CapabilityRayQueryKHR || capability == spv::CapabilityInt64 ||
                          capability == spv::CapabilityPhysicalStorageBufferAddresses || capability == spv::CapabilityShaderNonUniform ||
-                         capability == spv::CapabilitySampledImageArrayNonUniformIndexing))
+                         capability == spv::CapabilitySampledImageArrayNonUniformIndexing ||
+                         capability == spv::CapabilityStorageImageReadWithoutFormat ||
+                         capability == spv::CapabilityStorageImageWriteWithoutFormat))
                 continue; // Device::RayTracing includes them
             if (capability != spv::CapabilityShader && capability != spv::CapabilityImageQuery &&
                 capability != spv::CapabilityDemoteToHelperInvocation && capability != spv::CapabilityDrawParameters &&

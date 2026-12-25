@@ -193,12 +193,12 @@ bool DrawAoCategory(Graphics::AmbientOcclusion& ao)
     const auto& d = Defaults().ambientOcclusion;
     using Technique = Graphics::AmbientOcclusion::Technique;
     bool changed = false;
-    if (PG::BeginCategory("Ambient Occlusion", { ICON_MD_BLUR_ON, "GTAO / SSAO" }))
+    if (PG::BeginCategory("Ambient Occlusion", { ICON_MD_BLUR_ON, "RTAO / GTAO / SSAO" }))
     {
         changed |= PG::Bool("Enabled", ao.enabled, d.enabled);
         ImGui::BeginDisabled(!ao.enabled);
         int technique = static_cast<int>(ao.technique);
-        const char* techniques[] = { "SSAO", "GTAO" };
+        const char* techniques[] = { "SSAO", "GTAO", "RTAO (ray traced)" };
         if (PG::Combo("Technique", technique, static_cast<int>(d.technique), techniques,
                       IM_ARRAYSIZE(techniques)))
         {
@@ -212,6 +212,15 @@ bool DrawAoCategory(Graphics::AmbientOcclusion& ao)
             changed |= PG::Slider("Radius", ssao.radius, ds.radius, 0.01f, 5.0f, "%.2f");
             changed |= PG::Slider("Bias", ssao.bias, ds.bias, 0.001f, 0.1f, "%.3f");
             changed |= PG::Slider("Power", ssao.power, ds.power, 0.5f, 8.0f, "%.1f");
+        }
+        else if (ao.technique == Technique::RTAO)
+        {
+            auto& rtao = ao.rtao;
+            const auto& dr = d.rtao;
+            changed |= PG::Slider("Radius", rtao.radius, dr.radius, 0.05f, 10.0f, "%.2f m");
+            changed |= PG::Slider("Power", rtao.power, dr.power, 0.5f, 4.0f, "%.2f");
+            changed |= PG::SliderInt("Samples", rtao.samples, dr.samples, 1, 16, "Rays per pixel. GPUs without ray tracing use GTAO.");
+            changed |= PG::Slider("Bounce Albedo", rtao.bounceAlbedo, dr.bounceAlbedo, 0.0f, 0.95f, "%.2f");
         }
         else
         {

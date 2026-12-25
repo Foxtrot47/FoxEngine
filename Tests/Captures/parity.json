@@ -44,6 +44,8 @@
       "shots": [{ "name": "chase" }] },
     { "scene": "roadatlanta.json", "name": "roadatlanta-night", "lua": "fox.lighting.sun_elevation = -20",
       "shots": [{ "name": "chase" }] },
-    { "scene": "daytona.json", "shots": [{ "name": "chase" }] }
+    { "scene": "daytona.json", "shots": [{ "name": "chase" }] },
+    // Add views here, at the end: lights flicker with the time since the start, so one more scene changes those after it.
+    { "scene": "monza.json", "name": "monza-rtao", "ambientOcclusion": "RTAO", "shots": [{ "name": "chase" }] }
   ]
 }

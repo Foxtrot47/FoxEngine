@@ -1175,7 +1175,7 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
         .Property("motion_blur", "boolean", "Camera and per-object motion blur (reset by scene loads).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").motionBlur.enabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").motionBlur.enabled = value; })
-        .Property("ambient_occlusion", "boolean", "Ambient occlusion (GTAO or SSAO, chosen in the editor).",
+        .Property("ambient_occlusion", "boolean", "Ambient occlusion (RTAO, GTAO or SSAO, chosen in the project settings).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").aoEnabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").aoEnabled = value; })
         .Property("contact_shadows", "boolean", "Screen-space contact shadows (reset by scene loads).",

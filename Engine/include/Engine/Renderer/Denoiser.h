@@ -11,9 +11,6 @@ namespace SE {
 class Denoiser
 {
 public:
-    // Distances map to occlusion as 2 h / (h + k_occlusionDistance + k_occlusionDistancePerMetre * viewZ).
-    static constexpr float k_occlusionDistance = 3.0f;
-    static constexpr float k_occlusionDistancePerMetre = 0.1f;
     // At or beyond this view depth (metres) a pixel is sky, and its output is undefined.
     static constexpr float k_range = 100000.0f;
 
@@ -24,7 +21,7 @@ public:
         // b = (roughness + 1) / 2, or (1 - roughness) / 2 when n.z < 0. The roughness is linear and at least 0.003.
         Rhi::TexturePtr normalRoughness;
         Rhi::TexturePtr viewZ;           // view depth in metres; k_range or more for sky
-        Rhi::TexturePtr occlusion;       // the mapped hit distance, 0..2
+        Rhi::TexturePtr occlusion;       // visibility, 0 at a touching surface to 1 at `radius` or beyond
     };
 
     Denoiser();
@@ -36,11 +33,11 @@ public:
     // Camera cut or scene change: the next frame starts without history.
     void ResetHistory();
 
-    // Visibility (1 = open, may exceed it: clamp) in State::ShaderRead; null when it failed (logged).
+    // The denoised visibility in State::ShaderRead; null when it failed (logged).
     // `proj` is without jitter; `jitter` is what was added to its _31 and _32. `frameIndex` advances by
-    // one per call, a gap drops the history. `deltaTime` in seconds.
+    // one per call, a gap drops the history. `radius` in metres, `deltaTime` in seconds and above 0.
     Rhi::TexturePtr Denoise(Rhi::Device& device, const Inputs& inputs, DirectX::FXMMATRIX view, DirectX::CXMMATRIX proj,
-                            DirectX::XMFLOAT2 jitter, uint32_t frameIndex, float deltaTime);
+                            DirectX::XMFLOAT2 jitter, uint32_t frameIndex, float radius, float deltaTime);
 
 private:
     struct Impl;

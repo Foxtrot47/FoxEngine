@@ -161,11 +161,7 @@ bool Denoiser::Init(Rhi::Device& device, uint32_t width, uint32_t height)
         sampler.addressU = sampler.addressV = Rhi::AddressMode::Clamp;
         impl->samplers[i] = device.CreateSampler(sampler);
     }
-    nrd::ReblurSettings settings;
-    settings.hitDistanceParameters.A = k_occlusionDistance;
-    settings.hitDistanceParameters.B = k_occlusionDistancePerMetre;
-    if (nrd::SetDenoiserSettings(*impl->instance, k_occlusion, &settings) != nrd::Result::SUCCESS ||
-        !impl->CreatePool(device, desc.permanentPool, desc.permanentPoolSize, "NRD history", impl->permanent) ||
+    if (!impl->CreatePool(device, desc.permanentPool, desc.permanentPoolSize, "NRD history", impl->permanent) ||
         !impl->CreatePool(device, desc.transientPool, desc.transientPoolSize, "NRD scratch", impl->transient) ||
         !Impl::Create(device, width, height, Rhi::Format::R16_Float, "NRD occlusion", impl->output))
     {
@@ -183,7 +179,7 @@ void Denoiser::ResetHistory()
 }
 
 Rhi::TexturePtr Denoiser::Denoise(Rhi::Device& device, const Inputs& inputs, FXMMATRIX view, CXMMATRIX proj, XMFLOAT2 jitter,
-                                  uint32_t frameIndex, float deltaTime)
+                                  uint32_t frameIndex, float radius, float deltaTime)
 {
     if (!m_impl)
         return nullptr;
@@ -220,9 +216,21 @@ Rhi::TexturePtr Denoiser::Denoise(Rhi::Device& device, const Inputs& inputs, FXM
     common.frameIndex       = frameIndex;
     common.accumulationMode = keep           ? nrd::AccumulationMode::CONTINUE
                             : impl.cleared ? nrd::AccumulationMode::RESTART : nrd::AccumulationMode::CLEAR_AND_RESTART;
+    // NRD reads the signal as a hit distance h packed into 2 h / (h + A): 1 stands for the radius. Its own packing
+    // sends misses to 2, which would make half-covered pixels average out as open.
+    nrd::ReblurSettings settings;
+    settings.hitDistanceParameters.A = radius;
+    settings.hitDistanceParameters.B = 1e-6f; // no growth with depth; must be above 0
+    // Short: the shade of a passing car lingers on a wall for as long as the history (NRD's own anti-lag is not
+    // part of the occlusion denoiser), and the temporal anti-aliasing hides what noise is left.
+    settings.maxAccumulatedFrameNum = 4;
+    settings.maxFastAccumulatedFrameNum = 1;
+    settings.historyFixFrameNum = 0; // must stay below the fast history
+    settings.fastHistoryClampingSigmaScale = 1.5f;
     const nrd::DispatchDesc* dispatches = nullptr;
     uint32_t count = 0;
-    if (nrd::SetCommonSettings(*impl.instance, common) != nrd::Result::SUCCESS ||
+    if (nrd::SetDenoiserSettings(*impl.instance, k_occlusion, &settings) != nrd::Result::SUCCESS ||
+        nrd::SetCommonSettings(*impl.instance, common) != nrd::Result::SUCCESS ||
         nrd::GetComputeDispatches(*impl.instance, &k_occlusion, 1, dispatches, count) != nrd::Result::SUCCESS)
     {
         SE_LOG_ERROR("NRD: rejected this frame's settings");

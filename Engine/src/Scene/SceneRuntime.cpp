@@ -231,6 +231,8 @@ bool SceneRuntime::Init(Renderer& renderer, AssetManager& assets,
     if (!m_reflectionProbes.Init(device)) return false;
     if (!ssao.Init(device, width, height)) return false;
     if (!gtao.Init(device, width, height)) return false;
+    if (m_rayScene.IsSupported())
+        rtao.Init(device, width, height);
     if (!volFog.Init(device, width, height)) return false;
     if (!fxaa.Init(device)) return false;
 
@@ -572,6 +574,10 @@ void SceneRuntime::ApplyGraphicsSettings()
     gtao.temporalFrames = ao.gtao.temporalFrames;
     gtao.denoisePasses = ao.gtao.denoisePasses;
     gtao.bounceAlbedo = ao.gtao.bounceAlbedo;
+    rtao.radius = ao.rtao.radius;
+    rtao.power = ao.rtao.power;
+    rtao.samples = ao.rtao.samples;
+    rtao.bounceAlbedo = ao.rtao.bounceAlbedo;
 
     using Method = GraphicsSettings::AntiAliasing::Method;
     const auto& aa = g.antiAliasing;
@@ -1558,6 +1564,7 @@ void SceneRuntime::ResetTemporalHistory()
     taa.ResetHistory();
     fsr.ResetHistory();
     gtao.ResetHistory();
+    rtao.ResetHistory();
     m_havePrevViewProj = false;
 }
 
@@ -1583,6 +1590,7 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
     Rhi::CommandList& commands = m_renderer->GetRhi().Commands();
     PrepareRenderTargets(width, height);
     m_planarReflectionReady = false;
+    m_raySceneBuilt = false;
     m_prevPreExposure = m_preExposure;
     m_preExposure = toneMap.BeginFrame();
 
@@ -2110,6 +2118,9 @@ XMMATRIX BallModel(const SceneRuntime::PhysicsBall& ball)
 // What RenderSceneToTarget draws, without culling.
 void SceneRuntime::BuildRayScene()
 {
+    if (m_raySceneBuilt)
+        return;
+    m_raySceneBuilt = true;
     Rhi::Device& device = m_renderer->GetRhi();
     Rhi::GpuScope scope(device.Commands(), "ray_scene");
     m_rayScene.Clear();
@@ -2326,10 +2337,20 @@ void SceneRuntime::ComputeScreenOcclusion()
     }
     if (aoEnabled && !camera->orthographic)
     {
-        Rhi::GpuScope scope(commands, "ao");
-        ambient = aoTechnique == AOTechnique::SSAO
-            ? ssao.Compute(device, m_forwardHDR_RT, m_normalRT, m_cachedProj)
-            : gtao.Compute(device, m_forwardHDR_RT, m_normalRT, m_velocityRT, m_cachedView, m_cachedProj, m_cutoutFrameIndex);
+        if (aoTechnique == AOTechnique::RTAO && rtao.IsSupported())
+        {
+            BuildRayScene();
+            Rhi::GpuScope scope(commands, "ao");
+            ambient = rtao.Compute(device, m_forwardHDR_RT, m_normalRT, m_velocityRT, m_rayScene, m_cachedView, m_cachedProj,
+                                   m_cachedProjNoJitter, m_cutoutFrameIndex, m_frameDelta);
+        }
+        if (!ambient)
+        {
+            Rhi::GpuScope scope(commands, "ao");
+            ambient = aoTechnique == AOTechnique::SSAO
+                ? ssao.Compute(device, m_forwardHDR_RT, m_normalRT, m_cachedProj)
+                : gtao.Compute(device, m_forwardHDR_RT, m_normalRT, m_velocityRT, m_cachedView, m_cachedProj, m_cutoutFrameIndex);
+        }
     }
     pipeline.SetScreenOcclusion(ambient, contact);
 }
@@ -2765,6 +2786,7 @@ void SceneRuntime::RenderParticles()
 
 void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
 {
+    m_frameDelta = (std::max)(frameDt, 1e-3f); // 0 while the editor stands still
     Rhi::Device& device = m_renderer->GetRhi();
     Rhi::CommandList& commands = device.Commands();
     volFog.referenceLuminance = (std::max)(lights.lightIntensity, 1e-3f) / XM_PI;
@@ -2924,6 +2946,7 @@ void SceneRuntime::ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uin
     m_motionBlur.Resize(dev, w, h);
     ssao.Resize(dev, rw, rh);
     gtao.Resize(dev, rw, rh);
+    rtao.Resize(dev, rw, rh);
     volFog.Resize(dev, rw, rh);
     m_ldrRT.Shutdown();
     m_ldrRT.Init(dev, w, h, dev.BackBufferFormat());

@@ -1446,7 +1446,8 @@ bool VulkanDevice::CreateLogicalDevice()
     }
     vkGetPhysicalDeviceFeatures2(m_physical, &features);
     rayTracing = rayTracing && structures.accelerationStructure && rayQueries.rayQuery && v12.bufferDeviceAddress &&
-                 features.features.shaderInt64 && v12.shaderSampledImageArrayNonUniformIndexing;
+                 features.features.shaderInt64 && v12.shaderSampledImageArrayNonUniformIndexing &&
+                 features.features.shaderStorageImageReadWithoutFormat && features.features.shaderStorageImageWriteWithoutFormat;
     const std::pair<VkBool32, const char*> needed[] = {
         { robustness.nullDescriptor, "nullDescriptor" },              // empty slots
         { robustness.robustBufferAccess2, "robustBufferAccess2" },    // reads past the end are zero

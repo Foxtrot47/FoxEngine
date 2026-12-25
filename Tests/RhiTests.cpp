@@ -864,7 +864,7 @@ void TestDenoiser(Fixture& f)
         for (uint32_t i = 0; i < k_side * k_side; ++i)
             noise[i] = k_means[i % k_side < k_side / 2 ? 0 : 1] + spread(random);
         inputs.occlusion = image(Format::R32_Float, noise.data(), 4);
-        const TexturePtr output = denoiser.Denoise(f.device, inputs, DirectX::XMMatrixIdentity(), proj, { 0, 0 }, frame, 1.0f / 60.0f);
+        const TexturePtr output = denoiser.Denoise(f.device, inputs, DirectX::XMMatrixIdentity(), proj, { 0, 0 }, frame, 2.0f, 1.0f / 60.0f);
         Require(output != nullptr, "the denoiser runs");
         if (frame + 1 == k_frames)
         {
@@ -907,6 +907,95 @@ void TestDenoiser(Fixture& f)
         Require(deviation < 0.02, "denoising removes the noise");
         Require(std::abs(edge - k_means[side]) < 0.05, "surfaces at different depths do not mix");
     }
+}
+
+// The camera slides along a wall whose left part is dark and whose right part is open. History that follows the
+// wall keeps the step between them sharp; looked up in the wrong place it smears or lags behind.
+void TestDenoiserMotion(Fixture& f)
+{
+    using namespace DirectX;
+    constexpr uint32_t k_side = 128;
+    constexpr uint32_t k_frames = 16;
+    constexpr float k_depth = 4.0f, k_pixelsPerFrame = 4.0f, k_dark = 0.2f, k_open = 0.9f;
+    SE::Denoiser denoiser;
+    if (!denoiser.Init(f.device, k_side, k_side))
+        return;
+    const auto image = [&](Format format, const void* pixels, uint32_t texel) {
+        TextureDesc desc;
+        desc.width = desc.height = k_side;
+        desc.format = format;
+        desc.name = "denoiser input";
+        return f.device.CreateTexture(desc, { { pixels, k_side * texel, k_side * k_side * texel } });
+    };
+    // 90 degrees: the wall is 2 * k_depth wide across the image.
+    const XMMATRIX proj = XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 1000.0f);
+    const float metresPerPixel = 2.0f * k_depth / k_side;
+    std::vector<float> noise(k_side * k_side), velocity(k_side * k_side * 2, 0.0f);
+    for (size_t i = 0; i < velocity.size(); i += 2)
+        velocity[i] = -k_pixelsPerFrame / k_side; // the camera moves right, the image left
+    const std::vector<float> depth(k_side * k_side, k_depth);
+    const std::vector<uint32_t> normals(k_side * k_side, 512u | 512u << 10);
+    SE::Denoiser::Inputs inputs;
+    inputs.velocity = image(Format::RG32_Float, velocity.data(), 8);
+    inputs.normalRoughness = image(Format::RGB10A2_UNorm, normals.data(), 4);
+    inputs.viewZ = image(Format::R32_Float, depth.data(), 4);
+
+    std::mt19937 random(11);
+    std::uniform_real_distribution<float> spread(-0.2f, 0.2f);
+    const PipelinePtr show = f.Fullscreen("PS_Image", {}, Format::R32_Float);
+    TextureDesc desc;
+    desc.width = desc.height = k_side;
+    desc.format = Format::R32_Float;
+    desc.usage = Usage::RenderTarget | Usage::CopySource;
+    const TexturePtr result = f.device.CreateTexture(desc);
+    ReadbackPtr readback;
+    float step = 0.0f; // the pixel column of the step
+    for (uint32_t frame = 0; frame < k_frames; ++frame)
+    {
+        Require(f.device.BeginFrame(), "frame");
+        const float moved = k_pixelsPerFrame * frame;
+        step = 104.0f - moved;
+        for (uint32_t i = 0; i < k_side * k_side; ++i)
+            noise[i] = (i % k_side + 0.5f < step ? k_dark : k_open) + spread(random) * 0.5f;
+        inputs.occlusion = image(Format::R32_Float, noise.data(), 4);
+        const TexturePtr output = denoiser.Denoise(f.device, inputs, XMMatrixTranslation(-moved * metresPerPixel, 0, 0), proj,
+                                                   { 0, 0 }, frame, 2.0f, 1.0f / 60.0f);
+        Require(output != nullptr, "the denoiser runs");
+        if (frame + 1 == k_frames)
+        {
+            f.Move(*result, State::Undefined, State::RenderTarget);
+            RenderPassDesc pass;
+            pass.colors.Add({ result, LoadOp::Clear, { 0, 0, 0, 0 } });
+            f.commands.BeginRenderPass(pass);
+            f.commands.SetPipeline(show);
+            f.commands.SetBindings(Bindings().Texture(0, output));
+            f.commands.Draw(3);
+            f.commands.EndRenderPass();
+            f.Move(*result, State::RenderTarget, State::CopySource);
+            readback = f.commands.ReadTexture(*result);
+        }
+        f.device.EndFrame();
+        f.device.WaitIdle();
+    }
+    const auto* bytes = static_cast<const uint8_t*>(readback->Data(true));
+    Require(bytes != nullptr, "denoiser readback");
+    const auto column = [&](int x) {
+        double sum = 0;
+        for (uint32_t y = 0; y < k_side; ++y)
+        {
+            float value;
+            std::memcpy(&value, bytes + y * readback->RowPitch() + x * sizeof(float), sizeof(float));
+            sum += value;
+        }
+        return sum / k_side;
+    };
+    const int edge = static_cast<int>(step);
+    std::printf("RhiTests: denoised step at column %d while moving:", edge);
+    for (const int offset : { -24, -12, -6, -3, 3, 6, 12, 24 })
+        std::printf(" %+d: %.3f", offset, column(edge + offset));
+    std::printf("\n");
+    Require(std::abs(column(edge - 6) - k_dark) < 0.07 && std::abs(column(edge + 6) - k_open) < 0.07,
+            "history follows the surface while the camera moves");
 }
 
 void TestErrors(Fixture& f)
@@ -968,6 +1057,7 @@ int main()
     TestGeometryPool(fixture);
     TestRayTracing(fixture);
     TestDenoiser(fixture);
+    TestDenoiserMotion(fixture);
     TestGraph(fixture);
     TestShaderReload(fixture);
     TestErrors(fixture);

@@ -57,7 +57,7 @@ struct GraphicsSettings
 
     struct AmbientOcclusion
     {
-        enum class Technique { SSAO = 0, GTAO = 1 };
+        enum class Technique { SSAO = 0, GTAO = 1, RTAO = 2 }; // RTAO: GTAO where the GPU cannot trace rays
         bool      enabled   = true;
         Technique technique = Technique::GTAO;
 
@@ -82,6 +82,15 @@ struct GraphicsSettings
             float bounceAlbedo    = 0.4f;
         };
         GTAO gtao;
+
+        struct RTAO
+        {
+            float radius       = 2.0f;
+            float power        = 1.0f;
+            int   samples      = 1;
+            float bounceAlbedo = 0.4f;
+        };
+        RTAO rtao;
     };
     AmbientOcclusion ambientOcclusion;
 

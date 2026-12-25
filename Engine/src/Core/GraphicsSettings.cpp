@@ -192,10 +192,10 @@ void ReadMotionBlur(const Reader& r, const json& value, const std::string& where
 void ReadAmbientOcclusion(const Reader& r, const json& value, const std::string& where,
                           GraphicsSettings::AmbientOcclusion& ao)
 {
-    if (!r.Object(value, where, { "enabled", "technique", "ssao", "gtao" }))
+    if (!r.Object(value, where, { "enabled", "technique", "ssao", "gtao", "rtao" }))
         return;
     r.Bool(value, "enabled", where, ao.enabled);
-    r.Choice(value, "technique", where, ao.technique, { "SSAO", "GTAO" });
+    r.Choice(value, "technique", where, ao.technique, { "SSAO", "GTAO", "RTAO" });
     if (value.contains("ssao"))
     {
         const std::string path = r.Path(where, "ssao");
@@ -223,6 +223,18 @@ void ReadAmbientOcclusion(const Reader& r, const json& value, const std::string&
             r.Integer(g, "temporalFrames", path, ao.gtao.temporalFrames, 1, 32);
             r.Integer(g, "denoisePasses", path, ao.gtao.denoisePasses, 0, 3);
             r.Number(g, "bounceAlbedo", path, ao.gtao.bounceAlbedo, 0.0f, 0.95f);
+        }
+    }
+    if (value.contains("rtao"))
+    {
+        const std::string path = r.Path(where, "rtao");
+        const json& t = value["rtao"];
+        if (r.Object(t, path, { "radius", "power", "samples", "bounceAlbedo" }))
+        {
+            r.Number(t, "radius", path, ao.rtao.radius, 0.01f, 100.0f);
+            r.Number(t, "power", path, ao.rtao.power, 0.1f, 16.0f);
+            r.Integer(t, "samples", path, ao.rtao.samples, 1, 16);
+            r.Number(t, "bounceAlbedo", path, ao.rtao.bounceAlbedo, 0.0f, 0.95f);
         }
     }
 }
@@ -287,6 +299,7 @@ void ShortenFloats(ojson& value)
             ShortenFloats(child);
 }
 
+const char* const k_techniqueNames[] = { "SSAO", "GTAO", "RTAO" };
 const char* const k_methodNames[] = { "off", "fsr", "taa" };
 const char* const k_qualityNames[] = { "quality", "balanced", "performance", "native" };
 
@@ -349,7 +362,7 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
             { "samples", s.motionBlur.samples } } },
         { "ambientOcclusion", {
             { "enabled", ao.enabled },
-            { "technique", ao.technique == GraphicsSettings::AmbientOcclusion::Technique::SSAO ? "SSAO" : "GTAO" },
+            { "technique", k_techniqueNames[static_cast<int>(ao.technique)] },
             { "ssao", {
                 { "radius", ao.ssao.radius },
                 { "bias", ao.ssao.bias },
@@ -363,7 +376,12 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
                 { "thinOccluder", ao.gtao.thinOccluder },
                 { "temporalFrames", ao.gtao.temporalFrames },
                 { "denoisePasses", ao.gtao.denoisePasses },
-                { "bounceAlbedo", ao.gtao.bounceAlbedo } } } } },
+                { "bounceAlbedo", ao.gtao.bounceAlbedo } } },
+            { "rtao", {
+                { "radius", ao.rtao.radius },
+                { "power", ao.rtao.power },
+                { "samples", ao.rtao.samples },
+                { "bounceAlbedo", ao.rtao.bounceAlbedo } } } } },
         { "antiAliasing", {
             { "method", k_methodNames[static_cast<int>(aa.method)] },
             { "fsr", {

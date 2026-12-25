@@ -31,6 +31,7 @@
 #include "Engine/Renderer/ShadowMaterial.h"
 #include "Engine/Renderer/PathTracer.h"
 #include "Engine/Renderer/RayScene.h"
+#include "Engine/Renderer/RTAO.h"
 #include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/MirrorRenderer.h"
 #include "Engine/Renderer/ReflectionProbes.h"
@@ -536,11 +537,12 @@ public:
     ToneMap                toneMap;
     Bloom                  bloom;
     // Ambient occlusion: one technique runs when aoEnabled.
-    enum class AOTechnique { SSAO, GTAO };
+    enum class AOTechnique { SSAO, GTAO, RTAO }; // RTAO falls back to GTAO where it is not supported
     bool                   aoEnabled   = true;
     AOTechnique            aoTechnique = AOTechnique::GTAO;
     SSAO                   ssao;
     GTAO                   gtao;
+    RTAO                   rtao;
     VolumetricFog          volFog;
     FXAA                   fxaa;
     TAA                    taa;
@@ -794,6 +796,8 @@ private:
     uint32_t          m_shadowDrawCalls       = 0; // this frame's shadow draws
     ShadowBatcher     m_shadowBatcher;
     RayScene          m_rayScene;
+    bool              m_raySceneBuilt = false; // this frame
+    float             m_frameDelta = 1.0f / 60.0f; // seconds the last frame took; never 0
     float             m_referenceExposure = 0.0f; // log2, what the reference started with
     ShadowCasterList  m_shadowCasters;
     uint32_t          m_planarDrawCalls       = 0;
