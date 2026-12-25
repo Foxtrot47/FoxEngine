@@ -310,7 +310,7 @@ void ParseGraphicsSettings(const json& value, const std::string& where, Graphics
 {
     const Reader reader{ error };
     if (!reader.Object(value, where, { "shadows", "toneMapping", "bloom", "motionBlur",
-                                       "ambientOcclusion", "antiAliasing" }))
+                                       "ambientOcclusion", "reflections", "antiAliasing" }))
         return;
     if (value.contains("shadows"))
         ReadShadows(reader, value["shadows"], reader.Path(where, "shadows"), out.shadows);
@@ -323,6 +323,16 @@ void ParseGraphicsSettings(const json& value, const std::string& where, Graphics
     if (value.contains("ambientOcclusion"))
         ReadAmbientOcclusion(reader, value["ambientOcclusion"], reader.Path(where, "ambientOcclusion"),
                              out.ambientOcclusion);
+    if (value.contains("reflections"))
+    {
+        const std::string path = reader.Path(where, "reflections");
+        const json& r = value["reflections"];
+        if (reader.Object(r, path, { "rayTraced", "maxRoughness" }))
+        {
+            reader.Bool(r, "rayTraced", path, out.reflections.rayTraced);
+            reader.Number(r, "maxRoughness", path, out.reflections.maxRoughness, 0.05f, 1.0f);
+        }
+    }
     if (value.contains("antiAliasing"))
         ReadAntiAliasing(reader, value["antiAliasing"], reader.Path(where, "antiAliasing"), out.antiAliasing);
 }
@@ -382,6 +392,9 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
                 { "power", ao.rtao.power },
                 { "samples", ao.rtao.samples },
                 { "bounceAlbedo", ao.rtao.bounceAlbedo } } } } },
+        { "reflections", {
+            { "rayTraced", s.reflections.rayTraced },
+            { "maxRoughness", s.reflections.maxRoughness } } },
         { "antiAliasing", {
             { "method", k_methodNames[static_cast<int>(aa.method)] },
             { "fsr", {

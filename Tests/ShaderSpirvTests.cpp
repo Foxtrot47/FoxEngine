@@ -90,6 +90,7 @@ const std::vector<Permutation> k_permutations = {
     { "AutoExposure", {}, { "CS_Histogram", "CS_Adapt" } },
     { "RTAO", { { "RTAO_PASS", "0" } }, { "CS_Main" } },
     { "RTAO", { { "RTAO_PASS", "1" } }, { "CS_Main" } },
+    { "RayReflections", {}, { "CS_Main" } },
 };
 
 // The files that declare their matrices column_major; the others declare row_major.

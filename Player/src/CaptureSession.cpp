@@ -64,6 +64,12 @@ bool CaptureSession::Load(const std::filesystem::path& spec, const std::filesyst
             scene.name = entry.value("name", std::filesystem::path(scene.path).stem().string());
             scene.lua = entry.value("lua", "");
             scene.ambientOcclusion = entry.value("ambientOcclusion", "");
+            scene.reflections = entry.value("reflections", "");
+            if (!scene.reflections.empty() && scene.reflections != "rays" && scene.reflections != "reference")
+            {
+                error = spec.string() + ": reflections must be rays or reference";
+                return false;
+            }
             const std::string rays = entry.value("rays", "");
             using RayView = SE::SceneRuntime::RayView;
             if (!rays.empty() && rays != "scene" && rays != "reference")
@@ -179,6 +185,13 @@ void CaptureSession::BeforeRender(SE::SceneRuntime& scene)
             scene.rtao.denoise = !reference;
             if (reference)
                 scene.rtao.samples = 256;
+            const std::string& reflections = m_scenes[m_scene].reflections;
+            if (!reflections.empty())
+                scene.rayReflectionsEnabled = true;
+            scene.rayReflections.denoise = reflections != "reference";
+            scene.rayReflections.samples = reflections == "reference" ? 128 : 1;
+            if (!reflections.empty() && !scene.rayReflections.IsSupported())
+                Fail(m_scenes[m_scene].name + " needs ray-traced reflections, which this build or GPU lacks");
             if ((reference || technique == "RTAO") && !scene.rtao.IsSupported())
                 Fail(m_scenes[m_scene].name + " needs ray-traced ambient occlusion, which this build or GPU lacks");
         }

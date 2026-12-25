@@ -1,10 +1,5 @@
 #pragma once
-#include <DirectXMath.h>
-#include <cstdint>
-#include "Engine/RHI/Rhi.h"
-#include "Engine/Renderer/Denoiser.h"
-#include "Engine/Renderer/RayScene.h"
-#include "Engine/Renderer/RenderTarget.h"
+#include "Engine/Renderer/PrepassRays.h"
 
 namespace SE {
 
@@ -18,15 +13,11 @@ public:
     void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
     bool IsSupported() const { return m_supported; }
 
-    // The visibility (1 = open) of each pixel, from the depth of `scene`, its normals and the built
-    // `rays`; null when it failed. `frameIndex` advances by one per rendered frame, a gap drops the
-    // history. `velocity`: uv-space, current - previous, without jitter.
-    Rhi::TexturePtr Compute(Rhi::Device& device, RenderTarget& scene, RenderTarget& normal, RenderTarget& velocity,
-                            const RayScene& rays, DirectX::FXMMATRIX view, DirectX::CXMMATRIX proj,
-                            DirectX::CXMMATRIX projNoJitter, uint32_t frameIndex, float deltaTime);
+    // The visibility (1 = open) of each pixel; null when it failed.
+    Rhi::TexturePtr Compute(Rhi::Device& device, const PrepassRays::Frame& frame);
 
     // Camera cut or scene change: the next frame starts without history.
-    void ResetHistory() { m_denoiser.ResetHistory(); }
+    void ResetHistory() { m_rays.ResetHistory(); }
 
     float radius       = 2.0f; // metres; occlusion fades out linearly up to here
     float power        = 1.0f; // contrast: visibility^power
@@ -35,20 +26,10 @@ public:
     bool  denoise      = true; // off, with many samples: the reference for judging the denoised result
 
 private:
-    struct alignas(16) Constants
-    {
-        DirectX::XMFLOAT4X4 invView;
-        DirectX::XMFLOAT4   ndcToView;
-        float    width, height, projC, projD;
-        float    radius, power, bounceAlbedo, skyZ;
-        uint32_t samples, noiseIndex;
-        float    pixelSpread, pad;
-    };
-
     bool             m_supported = false;
-    Rhi::PipelinePtr m_trace, m_finish;
-    Rhi::TexturePtr  m_viewZ, m_normal, m_raw, m_visibility;
-    Denoiser         m_denoiser;
+    PrepassRays      m_rays;
+    Rhi::PipelinePtr m_finish;
+    Rhi::TexturePtr  m_visibility;
 };
 
 } // namespace SE

@@ -94,6 +94,15 @@ struct GraphicsSettings
     };
     AmbientOcclusion ambientOcclusion;
 
+    // Ray-traced reflections on smooth surfaces, in place of probes and the planar reflector; ignored where
+    // the GPU cannot trace rays.
+    struct Reflections
+    {
+        bool  rayTraced    = false;
+        float maxRoughness = 0.5f;
+    };
+    Reflections reflections;
+
     struct AntiAliasing
     {
         // The temporal methods are mutually exclusive; FXAA is independent of them.

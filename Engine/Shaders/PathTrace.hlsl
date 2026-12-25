@@ -6,6 +6,7 @@
 #include "RayScene.hlsli"
 #include "Environment.hlsli"
 #include "Lights.hlsli"
+#include "Sampling.hlsli"
 
 cbuffer PathTraceCB : register(b0)
 {
@@ -43,33 +44,10 @@ uint Hash(uint v)
     return (word >> 22u) ^ word;
 }
 
-float3x3 Basis(float3 n)
-{
-    const float3 t = normalize(cross(abs(n.y) < 0.99f ? float3(0, 1, 0) : float3(1, 0, 0), n));
-    return float3x3(t, cross(n, t), n);
-}
-
 float3 Unproject(float2 ndc, float depth)
 {
     const float4 p = mul(float4(ndc, depth, 1.0f), InvProj);
     return p.xyz / p.w;
-}
-
-// The global sky, without the discs, which the sun and moon lights stand for.
-float3 Sky(float3 direction)
-{
-    return g_prefilteredEnv.SampleLevel(g_envSampler, DirectionToEquirect(direction), 0).rgb * EnvDecode;
-}
-
-// A GGX half vector as seen from `v`, both in the frame of the normal (Dupuy and Benyoub 2023).
-float3 SampleHalfVector(float3 v, float a, float2 u)
-{
-    const float3 w = normalize(float3(v.xy * a, v.z));
-    const float  phi = 2.0f * PI * u.x;
-    const float  z = (1.0f - u.y) * (1.0f + w.z) - w.z;
-    const float  r = sqrt(saturate(1.0f - z * z));
-    const float3 h = float3(r * cos(phi), r * sin(phi), z) + w;
-    return normalize(float3(h.xy * a, max(h.z, 1e-6f)));
 }
 
 float SmithLambda(float cosine, float a)
@@ -153,7 +131,7 @@ float3 TracePath(RayDesc ray, float spread, out bool hitSomething)
         const RayHit hit = TraceNearest(ray, width, spread);
         if (hit.Distance < 0.0f)
         {
-            float3 sky = Sky(ray.Direction) * (bounce == 0 ? 1.0f : IBLIntensity);
+            float3 sky = GlobalSky(ray.Direction) * (bounce == 0 ? 1.0f : IBLIntensity);
             if (diffused) // the look setting of IBL's diffuse part
                 sky = lerp(Luminance(sky).xxx, sky, saturate(DiffuseIBLSaturation));
             return radiance + throughput * sky;

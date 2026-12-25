@@ -826,7 +826,7 @@ void TestDenoiser(Fixture& f)
     constexpr uint32_t k_frames = 40;
     constexpr float k_means[2] = { 0.3f, 0.8f }; // left, right
     SE::Denoiser denoiser;
-    if (!denoiser.Init(f.device, k_side, k_side))
+    if (!denoiser.Init(f.device, SE::Denoiser::Signal::Occlusion, k_side, k_side))
     {
         std::puts("RhiTests: built without a denoiser");
         return;
@@ -863,7 +863,7 @@ void TestDenoiser(Fixture& f)
         Require(f.device.BeginFrame(), "frame");
         for (uint32_t i = 0; i < k_side * k_side; ++i)
             noise[i] = k_means[i % k_side < k_side / 2 ? 0 : 1] + spread(random);
-        inputs.occlusion = image(Format::R32_Float, noise.data(), 4);
+        inputs.signal = image(Format::R32_Float, noise.data(), 4);
         const TexturePtr output = denoiser.Denoise(f.device, inputs, DirectX::XMMatrixIdentity(), proj, { 0, 0 }, frame, 2.0f, 1.0f / 60.0f);
         Require(output != nullptr, "the denoiser runs");
         if (frame + 1 == k_frames)
@@ -918,7 +918,7 @@ void TestDenoiserMotion(Fixture& f)
     constexpr uint32_t k_frames = 16;
     constexpr float k_depth = 4.0f, k_pixelsPerFrame = 4.0f, k_dark = 0.2f, k_open = 0.9f;
     SE::Denoiser denoiser;
-    if (!denoiser.Init(f.device, k_side, k_side))
+    if (!denoiser.Init(f.device, SE::Denoiser::Signal::Occlusion, k_side, k_side))
         return;
     const auto image = [&](Format format, const void* pixels, uint32_t texel) {
         TextureDesc desc;
@@ -957,7 +957,7 @@ void TestDenoiserMotion(Fixture& f)
         step = 104.0f - moved;
         for (uint32_t i = 0; i < k_side * k_side; ++i)
             noise[i] = (i % k_side + 0.5f < step ? k_dark : k_open) + spread(random) * 0.5f;
-        inputs.occlusion = image(Format::R32_Float, noise.data(), 4);
+        inputs.signal = image(Format::R32_Float, noise.data(), 4);
         const TexturePtr output = denoiser.Denoise(f.device, inputs, XMMatrixTranslation(-moved * metresPerPixel, 0, 0), proj,
                                                    { 0, 0 }, frame, 2.0f, 1.0f / 60.0f);
         Require(output != nullptr, "the denoiser runs");

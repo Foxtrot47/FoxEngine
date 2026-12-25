@@ -1,4 +1,4 @@
-// Runs NRD's REBLUR occlusion denoiser through the RHI. NRD may only be passed on as object code, so
+// Runs NRD's REBLUR denoisers through the RHI. NRD may only be passed on as object code, so
 // its shaders are the SPIR-V embedded in its library, never files.
 #include "Engine/Renderer/Denoiser.h"
 #include "Engine/Core/Logger.h"
@@ -14,7 +14,7 @@ namespace SE {
 
 namespace {
 
-constexpr nrd::Identifier k_occlusion = 0;
+constexpr nrd::Identifier k_identifier = 0;
 
 Rhi::Format ToRhi(nrd::Format format)
 {
@@ -96,7 +96,7 @@ struct Denoiser::Impl
         desc.width  = w;
         desc.height = h;
         desc.format = format;
-        desc.usage  = Rhi::Usage::ShaderRead | Rhi::Usage::Storage;
+        desc.usage  = Rhi::Usage::ShaderRead | Rhi::Usage::Storage | Rhi::Usage::CopyDest;
         desc.name   = name;
         if (format != Rhi::Format::Unknown)
             out.texture = device.CreateTexture(desc);
@@ -121,10 +121,12 @@ struct Denoiser::Impl
     }
 
     nrd::Instance*                instance = nullptr;
+    Signal                        signal = Signal::Occlusion;
     uint32_t                      width = 0, height = 0;
     std::vector<Rhi::PipelinePtr> pipelines;
     std::vector<Tracked>          permanent, transient;
     Tracked                       output;
+    Tracked                       motion; // reflections: a copy, because NRD writes into its motion vectors
     Rhi::SamplerPtr               samplers[static_cast<size_t>(nrd::Sampler::MAX_NUM)];
     XMFLOAT4X4                    previousView = {}, previousProj = {};
     float                         previousJitter[2] = {};
@@ -136,19 +138,21 @@ struct Denoiser::Impl
 Denoiser::Denoiser() = default;
 Denoiser::~Denoiser() = default;
 
-bool Denoiser::Init(Rhi::Device& device, uint32_t width, uint32_t height)
+bool Denoiser::Init(Rhi::Device& device, Signal signal, uint32_t width, uint32_t height)
 {
     m_impl.reset();
     auto impl = std::make_unique<Impl>();
     impl->width  = width;
     impl->height = height;
-    const nrd::DenoiserDesc denoiser = { k_occlusion, nrd::Denoiser::REBLUR_DIFFUSE_OCCLUSION };
+    impl->signal = signal;
+    const bool occlusion = signal == Signal::Occlusion;
+    const nrd::DenoiserDesc denoiser = { k_identifier, occlusion ? nrd::Denoiser::REBLUR_DIFFUSE_OCCLUSION : nrd::Denoiser::REBLUR_SPECULAR };
     nrd::InstanceCreationDesc creation = {};
     creation.denoisers    = &denoiser;
     creation.denoisersNum = 1;
     if (nrd::CreateInstance(creation, impl->instance) != nrd::Result::SUCCESS)
     {
-        SE_LOG_ERROR("NRD: could not create the occlusion denoiser");
+        SE_LOG_ERROR("NRD: could not create a denoiser");
         return false;
     }
     const nrd::InstanceDesc& desc = *nrd::GetInstanceDesc(*impl->instance);
@@ -163,9 +167,10 @@ bool Denoiser::Init(Rhi::Device& device, uint32_t width, uint32_t height)
     }
     if (!impl->CreatePool(device, desc.permanentPool, desc.permanentPoolSize, "NRD history", impl->permanent) ||
         !impl->CreatePool(device, desc.transientPool, desc.transientPoolSize, "NRD scratch", impl->transient) ||
-        !Impl::Create(device, width, height, Rhi::Format::R16_Float, "NRD occlusion", impl->output))
+        !Impl::Create(device, width, height, occlusion ? Rhi::Format::R16_Float : Rhi::Format::RGBA16_Float, "NRD output", impl->output) ||
+        (!occlusion && !Impl::Create(device, width, height, Rhi::Format::RG16_Float, "NRD motion", impl->motion)))
     {
-        SE_LOG_ERROR("NRD: could not set up the occlusion denoiser");
+        SE_LOG_ERROR("NRD: could not set up a denoiser");
         return false;
     }
     m_impl = std::move(impl);
@@ -216,22 +221,26 @@ Rhi::TexturePtr Denoiser::Denoise(Rhi::Device& device, const Inputs& inputs, FXM
     common.frameIndex       = frameIndex;
     common.accumulationMode = keep           ? nrd::AccumulationMode::CONTINUE
                             : impl.cleared ? nrd::AccumulationMode::RESTART : nrd::AccumulationMode::CLEAR_AND_RESTART;
-    // NRD reads the signal as a hit distance h packed into 2 h / (h + A): 1 stands for the radius. Its own packing
-    // sends misses to 2, which would make half-covered pixels average out as open.
     nrd::ReblurSettings settings;
-    settings.hitDistanceParameters.A = radius;
-    settings.hitDistanceParameters.B = 1e-6f; // no growth with depth; must be above 0
-    // Short: the shade of a passing car lingers on a wall for as long as the history (NRD's own anti-lag is not
-    // part of the occlusion denoiser), and the temporal anti-aliasing hides what noise is left.
-    settings.maxAccumulatedFrameNum = 4;
-    settings.maxFastAccumulatedFrameNum = 1;
-    settings.historyFixFrameNum = 0; // must stay below the fast history
-    settings.fastHistoryClampingSigmaScale = 1.5f;
+    if (impl.signal == Signal::Occlusion)
+    {
+        // NRD reads the signal as a hit distance h packed into 2 h / (h + A): 1 stands for the radius. Its own packing
+        // sends misses to 2, which would make half-covered pixels average out as open.
+        settings.hitDistanceParameters.A = radius;
+        settings.hitDistanceParameters.B = 1e-6f; // no growth with depth; must be above 0
+        // Short: the shade of a passing car lingers on a wall for as long as the history (NRD's own anti-lag is not
+        // part of the occlusion denoiser), and the temporal anti-aliasing hides what noise is left.
+        settings.maxAccumulatedFrameNum = 4;
+        settings.maxFastAccumulatedFrameNum = 1;
+        settings.historyFixFrameNum = 0; // must stay below the fast history
+        settings.fastHistoryClampingSigmaScale = 1.5f;
+    }
+    // Reflections keep NRD's defaults; PackRadiance in RayReflections.hlsl uses its hitDistanceParameters.
     const nrd::DispatchDesc* dispatches = nullptr;
     uint32_t count = 0;
-    if (nrd::SetDenoiserSettings(*impl.instance, k_occlusion, &settings) != nrd::Result::SUCCESS ||
+    if (nrd::SetDenoiserSettings(*impl.instance, k_identifier, &settings) != nrd::Result::SUCCESS ||
         nrd::SetCommonSettings(*impl.instance, common) != nrd::Result::SUCCESS ||
-        nrd::GetComputeDispatches(*impl.instance, &k_occlusion, 1, dispatches, count) != nrd::Result::SUCCESS)
+        nrd::GetComputeDispatches(*impl.instance, &k_identifier, 1, dispatches, count) != nrd::Result::SUCCESS)
     {
         SE_LOG_ERROR("NRD: rejected this frame's settings");
         return nullptr;
@@ -247,6 +256,16 @@ Rhi::TexturePtr Denoiser::Denoise(Rhi::Device& device, const Inputs& inputs, FXM
             barriers.push_back({ tracked.texture.get(), nullptr, tracked.state, state });
         tracked.state = state;
     };
+    if (impl.motion.texture)
+    {
+        Rhi::Texture* source = inputs.velocity.get();
+        barriers.push_back({ source, nullptr, Rhi::State::ShaderRead, Rhi::State::CopySource });
+        use(impl.motion, Rhi::State::CopyDest);
+        commands.Barriers(barriers.data(), static_cast<uint32_t>(barriers.size()));
+        commands.CopyTexture(*impl.motion.texture, *source);
+        const Rhi::Barrier back = { source, nullptr, Rhi::State::CopySource, Rhi::State::ShaderRead };
+        commands.Barriers(&back, 1);
+    }
     for (uint32_t d = 0; d < count; ++d)
     {
         const nrd::DispatchDesc& dispatch = dispatches[d];
@@ -271,11 +290,18 @@ Rhi::TexturePtr Denoiser::Denoise(Rhi::Device& device, const Inputs& inputs, FXM
             const Rhi::TexturePtr* texture = nullptr;
             switch (resource.type)
             {
-            case nrd::ResourceType::IN_MV: texture = &inputs.velocity; break;
+            case nrd::ResourceType::IN_MV:
+                if (impl.motion.texture)
+                    tracked = &impl.motion;
+                else
+                    texture = &inputs.velocity;
+                break;
             case nrd::ResourceType::IN_NORMAL_ROUGHNESS: texture = &inputs.normalRoughness; break;
             case nrd::ResourceType::IN_VIEWZ: texture = &inputs.viewZ; break;
-            case nrd::ResourceType::IN_DIFF_HITDIST: texture = &inputs.occlusion; break;
-            case nrd::ResourceType::OUT_DIFF_HITDIST: tracked = &impl.output; break;
+            case nrd::ResourceType::IN_DIFF_HITDIST:
+            case nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST: texture = &inputs.signal; break;
+            case nrd::ResourceType::OUT_DIFF_HITDIST:
+            case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST: tracked = &impl.output; break;
             case nrd::ResourceType::PERMANENT_POOL: tracked = &impl.permanent[resource.indexInPool]; break;
             case nrd::ResourceType::TRANSIENT_POOL: tracked = &impl.transient[resource.indexInPool]; break;
             default: break; // an optional input that is off: its slot reads as zero

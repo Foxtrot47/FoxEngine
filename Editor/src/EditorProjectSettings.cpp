@@ -188,6 +188,21 @@ bool DrawMotionBlurCategory(Graphics::MotionBlur& mb)
     return changed;
 }
 
+bool DrawReflectionsCategory(Graphics::Reflections& reflections)
+{
+    const auto& d = Defaults().reflections;
+    bool changed = false;
+    if (PG::BeginCategory("Reflections", { ICON_MD_BLUR_ON, "Ray-traced reflections" }))
+    {
+        changed |= PG::Bool("Ray Traced", reflections.rayTraced, d.rayTraced);
+        ImGui::BeginDisabled(!reflections.rayTraced);
+        changed |= PG::Slider("Max Roughness", reflections.maxRoughness, d.maxRoughness, 0.05f, 1.0f, "%.2f");
+        ImGui::EndDisabled();
+    }
+    PG::EndCategory();
+    return changed;
+}
+
 bool DrawAoCategory(Graphics::AmbientOcclusion& ao)
 {
     const auto& d = Defaults().ambientOcclusion;
@@ -446,6 +461,7 @@ bool ProjectSettingsWindow::DrawWindow(bool& open, SE::SceneRuntime& scene, uint
         changed |= DrawBloomCategory(graphics.bloom);
         changed |= DrawMotionBlurCategory(graphics.motionBlur);
         changed |= DrawAoCategory(graphics.ambientOcclusion);
+        changed |= DrawReflectionsCategory(graphics.reflections);
         break;
     case Section::AntiAliasing:
         changed |= DrawTemporalAACategory(graphics.antiAliasing, sceneActive ? &scene : nullptr,

@@ -114,6 +114,15 @@ public:
         m_contactShadow     = contactShadow;
     }
 
+    // Ray-traced reflections (RayReflections). The limit goes in before the prepass, 0 = off; the textures before
+    // the lit pass.
+    void SetRayReflectionLimit(float maxRoughness) { m_rayReflectionLimit = maxRoughness; }
+    void SetRayReflections(const Rhi::TexturePtr& radiance, const Rhi::TexturePtr& viewZ)
+    {
+        m_rayReflections = radiance;
+        m_rayReflectionZ = viewZ;
+    }
+
     // Starts drawing into the current render pass; the draws below stay inside it. `lighting`
     // holds the b, t and s slots of lights, shadows, environment and probes. clipPlaneY: draw
     // only what is above this height and both sides of it (planar reflection view).
@@ -261,7 +270,8 @@ private:
         float preExposure;       // lit output multiplier (ToneMap pre-exposure)
         float envDecode;         // 1 / global IBL storage scale
         float selfLitRefExposure; // ToneMap::SelfLitRefExposure
-        float pad[3];
+        float rayReflectionLimit;
+        float pad[2];
     };
 
     struct ViewCBData
@@ -360,6 +370,8 @@ private:
     bool             m_motion = false;
     Stage            m_stage = Stage::Full;
     Rhi::TexturePtr  m_ambientVisibility;
+    Rhi::TexturePtr  m_rayReflections, m_rayReflectionZ;
+    float            m_rayReflectionLimit = 0.0f;
     Rhi::TexturePtr  m_contactShadow;
     bool             m_twoSided = false; // reflected views turn the winding around
     Rhi::PipelinePtr m_boundPipeline;

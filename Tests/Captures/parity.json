@@ -45,6 +45,9 @@
     { "scene": "roadatlanta.json", "name": "roadatlanta-night", "lua": "fox.lighting.sun_elevation = -20",
       "shots": [{ "name": "chase" }] },
     { "scene": "daytona.json", "shots": [{ "name": "chase" }] },
-    { "scene": "monza.json", "name": "monza-rtao", "ambientOcclusion": "RTAO", "shots": [{ "name": "chase" }] }
+    { "scene": "monza.json", "name": "monza-rtao", "ambientOcclusion": "RTAO", "shots": [{ "name": "chase" }] },
+    { "scene": "showcase.json", "name": "showcase-reflections", "reflections": "rays",
+      "shots": [{ "name": "close", "eye": [2.5, 1.8, -7.5], "yaw": -12, "pitch": -4 }] },
+    { "scene": "monza.json", "name": "monza-reflections", "reflections": "rays", "shots": [{ "name": "chase" }] }
   ]
 }

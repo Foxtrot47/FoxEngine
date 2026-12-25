@@ -7,7 +7,7 @@ struct Denoiser::Impl {};
 
 Denoiser::Denoiser() = default;
 Denoiser::~Denoiser() = default;
-bool Denoiser::Init(Rhi::Device&, uint32_t, uint32_t) { return false; }
+bool Denoiser::Init(Rhi::Device&, Signal, uint32_t, uint32_t) { return false; }
 void Denoiser::ResetHistory() {}
 Rhi::TexturePtr Denoiser::Denoise(Rhi::Device&, const Inputs&, DirectX::FXMMATRIX, DirectX::CXMMATRIX, DirectX::XMFLOAT2,
                                   uint32_t, float, float)

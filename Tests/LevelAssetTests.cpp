@@ -494,6 +494,7 @@ static void TestGraphicsSettingsRoundTrip()
             { "ssao", { { "radius", 0.8f }, { "bias", 0.03f }, { "power", 3.0f } } },
             { "gtao", { { "radius", 1.5f }, { "slices", 3 }, { "steps", 6 }, { "temporalFrames", 8 } } },
             { "rtao", { { "radius", 3.5f }, { "samples", 2 } } } } },
+        { "reflections", { { "rayTraced", true }, { "maxRoughness", 0.35f } } },
         { "antiAliasing", {
             { "method", "taa" },
             { "fsr", { { "quality", "balanced" }, { "machineLearning", false }, { "sharpen", false }, { "sharpness", 0.6f }, { "velocityFactor", 0.5f } } },
@@ -524,6 +525,7 @@ static void TestGraphicsSettingsRoundTrip()
             parsed.ambientOcclusion.rtao.radius == 3.5f && parsed.ambientOcclusion.rtao.samples == 2 &&
             parsed.ambientOcclusion.rtao.power == GraphicsSettings{}.ambientOcclusion.rtao.power,
             "graphics: ambient occlusion (an omitted key must keep its default)");
+    Require(parsed.reflections.rayTraced && parsed.reflections.maxRoughness == 0.35f, "graphics: reflections");
     Require(parsed.antiAliasing.method == GraphicsSettings::AntiAliasing::Method::TAA &&
             parsed.antiAliasing.fsr.quality == GraphicsSettings::AntiAliasing::FSR::Quality::Balanced &&
             !parsed.antiAliasing.fsr.sharpen && !parsed.antiAliasing.fsr.machineLearning && parsed.antiAliasing.taa.clampGamma == 1.5f &&

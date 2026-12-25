@@ -31,6 +31,7 @@
 #include "Engine/Renderer/ShadowMaterial.h"
 #include "Engine/Renderer/PathTracer.h"
 #include "Engine/Renderer/RayScene.h"
+#include "Engine/Renderer/RayReflections.h"
 #include "Engine/Renderer/RTAO.h"
 #include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/MirrorRenderer.h"
@@ -543,6 +544,8 @@ public:
     SSAO                   ssao;
     GTAO                   gtao;
     RTAO                   rtao;
+    bool                   rayReflectionsEnabled = false; // where supported
+    RayReflections         rayReflections;
     VolumetricFog          volFog;
     FXAA                   fxaa;
     TAA                    taa;
@@ -713,6 +716,9 @@ private:
     void RenderMirrorViews();
     // Ambient occlusion and contact shadows for the lit pass, from the prepass.
     void ComputeScreenOcclusion();
+    bool UsesRayReflections() const;
+    void ComputeRayReflections();
+    PrepassRays::Frame RayFrame();
     void DrawMirrors(DirectX::XMMATRIX view, DirectX::XMMATRIX proj);
     void DrawBalls();
     void RecordPrevTransforms();

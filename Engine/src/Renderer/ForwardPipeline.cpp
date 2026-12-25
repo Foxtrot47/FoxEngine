@@ -263,7 +263,7 @@ Rhi::Bindings ForwardPipeline::PassBindings(Rhi::Device& device, const Rhi::Bind
 {
     ForwardShadowCBData frame = {
         static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, m_preExposure, m_envDecode,
-        ToneMap::SelfLitRefExposure(), { 0.0f, 0.0f, 0.0f } };
+        ToneMap::SelfLitRefExposure(), m_rayReflectionLimit, { 0.0f, 0.0f } };
     PlanarReflectionCBData planar = {};
     DirectX::XMStoreFloat4x4(&planar.reflectionViewProj, DirectX::XMMatrixIdentity());
     if (clipPlaneY)
@@ -304,6 +304,8 @@ void ForwardPipeline::Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX
     if (stage == Stage::Lit)
         pass.Texture(13, m_ambientVisibility ? Rhi::TextureView(m_ambientVisibility) : m_defaultWhite->View())
             .Texture(14, m_contactShadow ? Rhi::TextureView(m_contactShadow) : m_defaultWhite->View());
+    if (stage == Stage::Lit && m_rayReflections)
+        pass.Texture(15, m_rayReflections).Texture(16, m_rayReflectionZ);
     m_boundPipeline.reset();
     SetPipeline(DrawState::Opaque, MaterialKind::Standard);
     device.Commands().SetPassBindings(pass);

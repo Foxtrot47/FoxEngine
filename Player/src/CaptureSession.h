@@ -20,7 +20,8 @@ namespace SE { class Renderer; }
 //
 // Spec: { "format": "FoxCapture", "version": 1, "width", "height", "simulateFrames",
 //   "settleFrames", "maxFlip", "scenes": [ { "scene": "file.json", "name", "lua",
-//   "ambientOcclusion": "SSAO"|"GTAO"|"RTAO"|"reference", "rays": "scene"|"reference",
+//   "ambientOcclusion": "SSAO"|"GTAO"|"RTAO"|"reference", "reflections": "rays"|"reference",
+//   "rays": "scene"|"reference",
 //   "bounces", "maxFlip", "simulateFrames", "settleFrames",
 //   "freeze", "shots": [ { "name", "eye": [x, y, z], "yaw", "pitch", "fov" } ] } ] }
 // `name` (default: the scene file's) prefixes the images, so a scene can appear more than
@@ -78,6 +79,7 @@ private:
         std::string name;
         std::string lua;
         std::string ambientOcclusion; // empty = the project's
+        std::string reflections;
         SE::SceneRuntime::RayView rays = SE::SceneRuntime::RayView::Off;
         uint32_t    bounces = 8;      // of the reference
         int         settleFrames = 0;

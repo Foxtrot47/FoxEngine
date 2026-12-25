@@ -232,7 +232,10 @@ bool SceneRuntime::Init(Renderer& renderer, AssetManager& assets,
     if (!ssao.Init(device, width, height)) return false;
     if (!gtao.Init(device, width, height)) return false;
     if (m_rayScene.IsSupported())
+    {
         rtao.Init(device, width, height);
+        rayReflections.Init(device, width, height);
+    }
     if (!volFog.Init(device, width, height)) return false;
     if (!fxaa.Init(device)) return false;
 
@@ -578,6 +581,8 @@ void SceneRuntime::ApplyGraphicsSettings()
     rtao.power = ao.rtao.power;
     rtao.samples = ao.rtao.samples;
     rtao.bounceAlbedo = ao.rtao.bounceAlbedo;
+    rayReflectionsEnabled = g.reflections.rayTraced;
+    rayReflections.maxRoughness = g.reflections.maxRoughness;
 
     using Method = GraphicsSettings::AntiAliasing::Method;
     const auto& aa = g.antiAliasing;
@@ -1566,6 +1571,7 @@ void SceneRuntime::ResetTemporalHistory()
     fsr.ResetHistory();
     gtao.ResetHistory();
     rtao.ResetHistory();
+    rayReflections.ResetHistory();
     m_havePrevViewProj = false;
 }
 
@@ -1680,7 +1686,7 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
             {
                 // Skip main-camera culling when planar reflections or active vehicle mirrors
                 // are present so off-screen light faces/spots still cast shadows in reflections.
-                bool hasSecondaryView = (m_planarObjectIndex >= 0 && m_planarReflectionRT.IsValid()) ||
+                bool hasSecondaryView = UsesRayReflections() || (m_planarObjectIndex >= 0 && m_planarReflectionRT.IsValid()) ||
                                         rayView == RayView::Reference; // its rays go everywhere
                 if (!hasSecondaryView)
                 {
@@ -1714,7 +1720,7 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
         m_probeRadianceScale = skyRatio / m_probePreExposure;
     }
     m_planarDrawCalls = 0;
-    if (litView)
+    if (litView && !UsesRayReflections())
     {
         Rhi::GpuScope scope(commands, "planar");
         RenderPlanarReflection();
@@ -2297,6 +2303,7 @@ void SceneRuntime::RenderForwardPass()
     m_velocityRT.To(commands, State::RenderTarget);
     pass.colors.Add({ m_normalRT.GetTexture(), LoadOp::Clear, { 0.5f, 0.5f, 0.5f, 1.0f } });
     pass.colors.Add({ m_velocityRT.GetTexture(), LoadOp::Clear, { 0.0f, 0.0f, 0.0f, 0.0f } });
+    pipeline.SetRayReflectionLimit(UsesRayReflections() ? rayReflections.maxRoughness : 0.0f);
     if (prepass)
     {
         {
@@ -2306,6 +2313,7 @@ void SceneRuntime::RenderForwardPass()
             commands.EndRenderPass();
         }
         ComputeScreenOcclusion();
+        ComputeRayReflections();
 
         m_forwardHDR_RT.To(commands, State::RenderTarget);
         m_forwardHDR_RT.DepthTo(commands, State::DepthWrite);
@@ -2322,6 +2330,34 @@ void SceneRuntime::RenderForwardPass()
                         prepass ? ForwardPipeline::Stage::Lit : ForwardPipeline::Stage::Full);
     if (drawDebugHelpers) RenderDebugShapes();
     commands.EndRenderPass();
+    pipeline.SetRayReflectionLimit(0.0f); // other views have no rays
+}
+
+bool SceneRuntime::UsesRayReflections() const
+{
+    return rayReflectionsEnabled && rayReflections.IsSupported() && !camera->orthographic &&
+           pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
+}
+
+PrepassRays::Frame SceneRuntime::RayFrame()
+{
+    return { m_forwardHDR_RT, m_normalRT, m_velocityRT, m_rayScene, m_cachedView, m_cachedProj, m_cachedProjNoJitter,
+             m_cutoutFrameIndex, m_frameDelta };
+}
+
+void SceneRuntime::ComputeRayReflections()
+{
+    Rhi::TexturePtr traced;
+    if (UsesRayReflections())
+    {
+        Rhi::Device& device = m_renderer->GetRhi();
+        BuildRayScene();
+        Rhi::GpuScope scope(device.Commands(), "reflections");
+        traced = rayReflections.Compute(device, RayFrame(), pipeline.PassBindings(device, LightingBindings(camera->eye, false, true)));
+    }
+    if (!traced)
+        pipeline.SetRayReflectionLimit(0.0f);
+    pipeline.SetRayReflections(traced, rayReflections.ViewZ());
 }
 
 void SceneRuntime::ComputeScreenOcclusion()
@@ -2344,8 +2380,7 @@ void SceneRuntime::ComputeScreenOcclusion()
         {
             BuildRayScene();
             Rhi::GpuScope scope(commands, "ao");
-            ambient = rtao.Compute(device, m_forwardHDR_RT, m_normalRT, m_velocityRT, m_rayScene, m_cachedView, m_cachedProj,
-                                   m_cachedProjNoJitter, m_cutoutFrameIndex, m_frameDelta);
+            ambient = rtao.Compute(device, RayFrame());
         }
         if (!ambient)
         {
@@ -2950,6 +2985,7 @@ void SceneRuntime::ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uin
     ssao.Resize(dev, rw, rh);
     gtao.Resize(dev, rw, rh);
     rtao.Resize(dev, rw, rh);
+    rayReflections.Resize(dev, rw, rh);
     volFog.Resize(dev, rw, rh);
     m_ldrRT.Shutdown();
     m_ldrRT.Init(dev, w, h, dev.BackBufferFormat());

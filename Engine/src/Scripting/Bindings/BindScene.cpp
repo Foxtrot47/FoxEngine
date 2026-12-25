@@ -1178,6 +1178,10 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
         .Property("ambient_occlusion", "boolean", "Ambient occlusion (RTAO, GTAO or SSAO, chosen in the project settings).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").aoEnabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").aoEnabled = value; })
+        .Property("ray_traced_reflections", "boolean",
+            "Ray-traced reflections on smooth surfaces, where the GPU can trace rays (reset by scene loads).",
+            [&ctx] { return RequireRuntime(ctx, "fox.graphics").rayReflectionsEnabled; },
+            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").rayReflectionsEnabled = value; })
         .Property("contact_shadows", "boolean", "Screen-space contact shadows (reset by scene loads).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").contactShadows.enabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").contactShadows.enabled = value; })

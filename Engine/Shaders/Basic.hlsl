@@ -39,6 +39,8 @@ cbuffer ViewCB : register(b0)
 #if FOX_PREPASSED
 Texture2D<float>               g_ambientVisibility  : register(t13); // GTAO or SSAO: ambient light only
 Texture2D<float>               g_contactShadow      : register(t14); // sunlight only
+Texture2D<float4>              g_rayReflections     : register(t15); // pre-exposed YCoCg (RayReflections.hlsl)
+Texture2D<float>               g_rayReflectionZ     : register(t16); // view depth of the surface they are for
 #endif
 
 struct VSIn
@@ -139,6 +141,23 @@ float LoadVisibility(Texture2D<float> map, float2 position)
 }
 #endif
 
+#if FOX_PREPASSED
+// The light a lobe receives, with its occlusion: by rays where they were traced, else from the probes.
+float3 ReflectedLight(float3 light, float ao, float roughness, float viewZ, float2 position)
+{
+    light *= ao;
+    if (roughness >= RayReflectionLimit)
+        return light;
+    const int3 pixel = int3(int2(position), 0);
+    // Glass is drawn over the surface that was traced.
+    if (abs(g_rayReflectionZ.Load(pixel) - viewZ) > 0.002f + 0.002f * viewZ)
+        return light;
+    const float3 c = g_rayReflections.Load(pixel).rgb;
+    const float3 traced = max(float3(c.x - c.z + c.y, c.x + c.z, c.x - c.z - c.y), 0.0f) / max(PreExposure, 1e-8f);
+    return lerp(traced, light, smoothstep(0.75f * RayReflectionLimit, RayReflectionLimit, roughness));
+}
+#endif
+
 SurfaceInput MakeSurfaceInput(PSIn input, bool isFrontFace)
 {
     SurfaceInput i;
@@ -209,6 +228,9 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     s.Roughness = FilterRoughness(s.Roughness, s.N);
     o.normal = float4(normalize(mul(s.N, (float3x3)View)) * 0.5f + 0.5f, s.Roughness);
 #if FOX_PREPASS
+    // Rays follow the smoother lobe.
+    if (RayReflectionLimit > 0.0f && Mat.Clearcoat.x > 0.0f)
+        o.normal = float4(normalize(mul(s.Ng, (float3x3)View)) * 0.5f + 0.5f, FilterRoughness(s.CoatRoughness, s.Ng));
     o.color  = float4(0.0f, 0.0f, 0.0f, 0.0f); // masked
     return o;
 #else
@@ -226,10 +248,26 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     ao *= LoadVisibility(g_ambientVisibility, input.Position.xy);
 #endif
 
-    float3 ibl = IBL(s.N, V, s.WorldPos, s.Albedo, s.Roughness, s.Metallic, s.F0);
-    if (Mat.Clearcoat.x > 0.0f)
-        ibl = ibl * CoatAttenuation(s, V) + s.Coat * ClearcoatIBL(s.Ng, V, s.WorldPos, s.CoatRoughness);
-    float3 color = ibl * ao + shadow * SunLight(s, V, L) + LocalLights(s, V, input.Position.xy);
+    const bool coated = Mat.Clearcoat.x > 0.0f;
+    float3 light = SpecularLight(s.N, V, s.WorldPos, s.Roughness);
+#if FOX_PREPASSED
+    light = coated ? light * ao : ReflectedLight(light, ao, s.Roughness, input.ViewZ, input.Position.xy);
+#else
+    light *= ao;
+#endif
+    float3 ambient = DiffuseIBL(s.N, V, s.WorldPos, s.Albedo, s.Roughness, s.Metallic, s.F0) * ao +
+                     light * SpecularWeight(s.N, V, s.Roughness, s.F0);
+    if (coated)
+    {
+        float3 coat = SpecularLight(s.Ng, V, s.WorldPos, s.CoatRoughness);
+#if FOX_PREPASSED
+        coat = ReflectedLight(coat, ao, s.CoatRoughness, input.ViewZ, input.Position.xy);
+#else
+        coat *= ao;
+#endif
+        ambient = ambient * CoatAttenuation(s, V) + s.Coat * coat * SpecularWeight(s.Ng, V, s.CoatRoughness, 0.04f);
+    }
+    float3 color = ambient + shadow * SunLight(s, V, L) + LocalLights(s, V, input.Position.xy);
 
     // Debug views.
     if (Mat.DebugShadow > 0.5f || DebugLightMode > 1.5f)

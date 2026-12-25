@@ -130,11 +130,8 @@ float3 SampleDiffuseEnv(float3 N, float3 worldPos)
     return irradiance;
 }
 
-// IBL ambient:
-//   Diffuse  — global + local probe cosine-convolved irradiance.
-//   Specular — split-sum approximation: prefiltered env × BRDF(NdotV, roughness).
-float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,
-           float roughness, float metallic, float3 F0)
+// Diffuse ambient: global + local probe cosine-convolved irradiance.
+float3 DiffuseIBL(float3 N, float3 V, float3 worldPos, float3 albedo, float roughness, float metallic, float3 F0)
 {
     float NdotV = max(dot(N, V), 0.0f);
     float3 F    = F_SchlickRoughness(NdotV, F0, roughness);
@@ -143,28 +140,32 @@ float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,
     float3 irradiance = SampleDiffuseEnv(N, worldPos);
     float irradianceLuma = dot(irradiance, float3(0.2126f, 0.7152f, 0.0722f));
     irradiance = lerp(irradianceLuma.xxx, irradiance, saturate(DiffuseIBLSaturation));
-    float3 diffuse    = kD * irradiance * albedo * IBLIntensity;
+    return kD * irradiance * albedo * IBLIntensity;
+}
 
-    // Specular: prefiltered env at roughness-scaled LOD × split-sum BRDF approximation.
-    float3 R        = reflect(-V, N);
-    float3 envColor = SampleSpecularEnv(R, worldPos, roughness);
+// How much of evenly bright surroundings a lobe reflects: the BRDF half of the split-sum approximation.
+float3 SpecularWeight(float3 N, float3 V, float roughness, float3 F0)
+{
+    float2 brdf = g_brdfLut.SampleLevel(g_clampSampler, float2(max(dot(N, V), 0.0f), 1.0f - roughness), 0).rg;
+    return F0 * brdf.x + brdf.y;
+}
 
-    float2 brdf = g_brdfLut.SampleLevel(
-        g_clampSampler, float2(NdotV, 1.0f - roughness), 0).rg;
+// Light a lobe receives: prefiltered env at roughness-scaled LOD.
+float3 SpecularLight(float3 N, float3 V, float3 worldPos, float roughness)
+{
+    return SampleSpecularEnv(reflect(-V, N), worldPos, roughness) * IBLIntensity;
+}
 
-    float3 specular = envColor * (F0 * brdf.x + brdf.y) * IBLIntensity;
-
-    return diffuse + specular;
+float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,
+           float roughness, float metallic, float3 F0)
+{
+    return DiffuseIBL(N, V, worldPos, albedo, roughness, metallic, F0) +
+           SpecularLight(N, V, worldPos, roughness) * SpecularWeight(N, V, roughness, F0);
 }
 
 float3 ClearcoatIBL(float3 Nv, float3 V, float3 worldPos, float coatRough)
 {
-    float  NdotV    = max(dot(Nv, V), 0.0f);
-    float3 R        = reflect(-V, Nv);
-    float3 envColor = SampleSpecularEnv(R, worldPos, coatRough);
-    float2 brdf     = g_brdfLut.SampleLevel(
-        g_clampSampler, float2(NdotV, 1.0f - coatRough), 0).rg;
-    return envColor * (0.04f * brdf.x + brdf.y) * IBLIntensity;
+    return SpecularLight(Nv, V, worldPos, coatRough) * SpecularWeight(Nv, V, coatRough, 0.04f);
 }
 
 #endif
