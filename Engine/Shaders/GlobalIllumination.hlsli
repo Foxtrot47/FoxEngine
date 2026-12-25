@@ -50,15 +50,23 @@ float2 GIAtlasUV(int2 tile, float3 direction, int texels)
            float2(GI_PROBES.x * GI_PROBES.z * (texels + 2), GI_PROBES.y * GI_CASCADES * (texels + 2));
 }
 
-// One cascade's light around `direction` at a surface; false when none of the probes around it can be used.
-bool SampleGICascade(int cascade, float3 position, float3 normal, float3 direction, out float4 irradiance)
+// Light at a surface, in units of the irradiance maps times IBLIntensity.
+struct ProbeLight
+{
+    float4 Diffuse;  // around the normal; a = luminance of the sky in it, which DiffuseIBLSaturation greyed
+    float4 Specular; // around another direction
+    float  Cover;    // how much of the light the probes know
+};
+
+// One cascade's light; false when none of the probes around the surface can be used.
+bool SampleGICascade(int cascade, float3 position, float3 normal, float3 direction, bool specular, out ProbeLight light)
 {
     const float  spacing = GISpacing[cascade];
     const float3 biased = position + normal * (0.25f * spacing);
     const float3 local = biased / spacing - float3(GIBase[cascade].xyz);
     const int3   first = clamp(int3(floor(local)), 0, GI_PROBES - 2);
     const float3 t = saturate(local - float3(first));
-    float4 sum = 0.0f;
+    light.Diffuse = light.Specular = 0.0f;
     float  weights = 0.0f;
     [loop] for (int i = 0; i < 8; ++i)
     {
@@ -88,19 +96,24 @@ bool SampleGICascade(int cascade, float3 position, float3 normal, float3 directi
         if (weight < 0.2f) // fade small ones out faster
             weight *= weight * weight / 0.04f;
         weight *= max(linear3.x * linear3.y * linear3.z, 1e-4f);
-        sum += weight * g_giIrradiance.SampleLevel(g_clampSampler, GIAtlasUV(tile, direction, GI_IRRADIANCE_TEXELS), 0);
+        light.Diffuse += weight * g_giIrradiance.SampleLevel(g_clampSampler, GIAtlasUV(tile, normal, GI_IRRADIANCE_TEXELS), 0);
+        if (specular)
+            light.Specular += weight * g_giIrradiance.SampleLevel(g_clampSampler, GIAtlasUV(tile, direction, GI_IRRADIANCE_TEXELS), 0);
         weights += weight;
     }
-    irradiance = sum / max(weights, 1e-12f) * GIDecode[cascade];
+    const float scale = GIDecode[cascade] / max(weights, 1e-12f);
+    light.Diffuse *= scale;
+    light.Specular *= scale;
+    light.Cover = 1.0f;
     return weights > 1e-9f;
 }
 
-// Light arriving around `direction` (the normal for diffuse) in rgb, in units of the irradiance maps times
-// IBLIntensity; a = how much of it the probes cover. `sky`: luminance of the sky in it, which DiffuseIBLSaturation greyed.
-float4 SampleGlobalIllumination(float3 position, float3 normal, float3 direction, out float sky)
+// `direction`: for the specular light, which stays 0 unless `specular`.
+ProbeLight SampleGlobalIllumination(float3 position, float3 normal, float3 direction, bool specular)
 {
-    float4 sum = 0.0f;
-    float  left = 1.0f;
+    ProbeLight sum;
+    sum.Diffuse = sum.Specular = 0.0f;
+    float left = 1.0f;
     if (GIEnabled != 0)
         [loop] for (int cascade = 0; cascade < GI_CASCADES && left > 0.01f; ++cascade)
         {
@@ -109,16 +122,20 @@ float4 SampleGlobalIllumination(float3 position, float3 normal, float3 direction
             const float3 local = position / GISpacing[cascade] - float3(GIBase[cascade].xyz);
             const float3 margin = min(local, float3(GI_PROBES - 1) - local);
             const float  weight = saturate(min(margin.x, min(margin.y, margin.z)));
-            float4 irradiance;
-            if (weight <= 0.0f || !SampleGICascade(cascade, position, normal, direction, irradiance))
+            ProbeLight light;
+            if (weight <= 0.0f || !SampleGICascade(cascade, position, normal, direction, specular, light))
                 continue;
-            sum += left * weight * irradiance;
+            sum.Diffuse  += left * weight * light.Diffuse;
+            sum.Specular += left * weight * light.Specular;
             left *= 1.0f - weight;
         }
+    sum.Cover = 1.0f - left;
     if (left < 1.0f)
-        sum /= 1.0f - left;
-    sky = sum.a;
-    return float4(sum.rgb, 1.0f - left);
+    {
+        sum.Diffuse /= sum.Cover;
+        sum.Specular /= sum.Cover;
+    }
+    return sum;
 }
 
 #endif

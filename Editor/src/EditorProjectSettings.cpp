@@ -197,6 +197,7 @@ bool DrawReflectionsCategory(Graphics::Reflections& reflections)
         changed |= PG::Bool("Ray Traced", reflections.rayTraced, d.rayTraced);
         ImGui::BeginDisabled(!reflections.rayTraced);
         changed |= PG::Slider("Max Roughness", reflections.maxRoughness, d.maxRoughness, 0.05f, 1.0f, "%.2f");
+        changed |= PG::Bool("Half Rate", reflections.halfRate, d.halfRate, "Traces half the pixels each frame.");
         ImGui::EndDisabled();
     }
     PG::EndCategory();
@@ -251,6 +252,7 @@ bool DrawAoCategory(Graphics::AmbientOcclusion& ao)
             changed |= PG::Slider("Power", rtao.power, dr.power, 0.5f, 4.0f, "%.2f");
             changed |= PG::SliderInt("Samples", rtao.samples, dr.samples, 1, 16, "Rays per pixel. GPUs without ray tracing use GTAO.");
             changed |= PG::Slider("Bounce Albedo", rtao.bounceAlbedo, dr.bounceAlbedo, 0.0f, 0.95f, "%.2f");
+            changed |= PG::Bool("Half Rate", rtao.halfRate, dr.halfRate, "Traces half the pixels each frame.");
         }
         else
         {

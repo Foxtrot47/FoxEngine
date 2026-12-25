@@ -16,6 +16,7 @@ cbuffer PrepassCB : register(b0) // Renderer/PrepassRays.h
     uint   Samples;      // rays per pixel
     uint   NoiseIndex;
     float4 Params;       // of the pass
+    uint   HalfRate;     // 1: every other pixel is traced, the others the next frame
 };
 
 Texture2D<float>  g_depth  : register(t0);
@@ -52,6 +53,43 @@ float4 PackNormalRoughness(float3 n, float roughness)
     roughness = max(roughness, 0.003f);
     return float4(float3(n.x + n.y, n.y - n.x, n.z < 0.0f ? -roughness : roughness) * 0.5f + 0.5f, 0.0f);
 }
+
+#ifdef DENOISER_GUIDES
+RWTexture2D<float>  g_outViewZ  : register(u0);
+RWTexture2D<float4> g_outNormal : register(u1);
+
+// What the denoiser knows of every pixel. False for sky; else `p` is in view space and `normal` in the world.
+bool WriteGuide(int2 pixel, out float3 p, out float3 normal, out float roughness)
+{
+    p = ViewPosition(pixel);
+    const float4 encoded = g_normal.Load(int3(pixel, 0));
+    float3 n;
+    const bool surface = p.z < SkyZ && DecodeNormal(encoded, n);
+    normal = surface ? normalize(mul(n, (float3x3)InvView)) : float3(0.0f, 0.0f, 1.0f);
+    roughness = encoded.w;
+    g_outViewZ[pixel]  = surface ? p.z : SkyZ;
+    g_outNormal[pixel] = surface ? PackNormalRoughness(normal, roughness) : 0.5f;
+    return surface;
+}
+
+// The pixel thread `id` traces; its signal goes to u2 at `id`. At half rate that is one of a pair, in the
+// checkerboard NRD expects (Denoiser::Denoise), and the other one's guides are written here.
+bool TracedPixel(int2 id, out int2 pixel)
+{
+    pixel = id;
+    if (HalfRate != 0)
+    {
+        id.x *= 2;
+        pixel = int2(min(id.x + int((uint(id.y) ^ NoiseIndex) & 1u), int(Size.x) - 1), id.y);
+        const int2 other = int2(pixel.x ^ 1, pixel.y);
+        float3 p, n;
+        float  roughness;
+        if (all(other < int2(Size)))
+            WriteGuide(other, p, n, roughness);
+    }
+    return all(id < int2(Size));
+}
+#endif
 
 // The R2 sequence along the Hilbert curve, in 32-bit fixed point so that it never loses precision.
 float2 PixelNoise(uint2 pixel, uint index)

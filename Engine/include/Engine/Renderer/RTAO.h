@@ -23,6 +23,7 @@ public:
     float power        = 1.0f; // contrast: visibility^power
     int   samples      = 1;    // rays per pixel
     float bounceAlbedo = 0.4f; // multi-bounce albedo assumed for every surface, 0 = off
+    bool  halfRate     = true; // PrepassRays::Settings::halfRate
     bool  denoise      = true; // off, with many samples: the reference for judging the denoised result
 
 private:

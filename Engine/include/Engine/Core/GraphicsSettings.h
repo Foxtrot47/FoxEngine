@@ -89,6 +89,7 @@ struct GraphicsSettings
             float power        = 1.0f;
             int   samples      = 1;
             float bounceAlbedo = 0.4f;
+            bool  halfRate     = true; // half the pixels per frame
         };
         RTAO rtao;
     };
@@ -100,6 +101,7 @@ struct GraphicsSettings
     {
         bool  rayTraced    = false;
         float maxRoughness = 0.5f;
+        bool  halfRate     = true; // half the pixels per frame
     };
     Reflections reflections;
 

@@ -585,8 +585,10 @@ void SceneRuntime::ApplyGraphicsSettings()
     rtao.power = ao.rtao.power;
     rtao.samples = ao.rtao.samples;
     rtao.bounceAlbedo = ao.rtao.bounceAlbedo;
+    rtao.halfRate = ao.rtao.halfRate;
     rayReflectionsEnabled = g.reflections.rayTraced;
     rayReflections.maxRoughness = g.reflections.maxRoughness;
+    rayReflections.halfRate = g.reflections.halfRate;
     globalIlluminationEnabled = g.globalIllumination.enabled;
     globalIllumination.spacing = g.globalIllumination.probeSpacing;
 

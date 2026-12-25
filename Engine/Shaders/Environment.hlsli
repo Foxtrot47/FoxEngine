@@ -32,11 +32,23 @@ cbuffer PlanarReflectionCB : register(b7)
     float ClipEnabled;
 };
 
+// How much of a lobe the light probes serve: only rough ones are wide enough for them.
+float ProbeSpecular(float roughness) { return smoothstep(0.3f, 0.6f, roughness); }
+
+// The ray-traced light probes around a surface, for SpecularLight and DiffuseIBL. They know what blocks the sky.
+ProbeLight SurfaceProbes(float3 N, float3 V, float3 worldPos, float roughness)
+{
+    // Where a GGX lobe gathers most of its light: the rougher, the closer to the normal (Lagarde and de Rousiers 2014).
+    const float a = roughness * roughness;
+    const float3 toward = normalize(lerp(N, reflect(-V, N), (1.0f - a) * (sqrt(1.0f - a) + a)));
+    return SampleGlobalIllumination(worldPos, N, toward, ProbeSpecular(roughness) > 0.0f);
+}
+
 // Environment specular for reflection direction R at worldPos: probes whose box contains
 // the pixel are sampled with a box-projected (parallax-corrected) direction and weighted by
 // saturate(distance inside the box / blendDistance); weights above 1 are normalised and
 // the remainder (1 - sum) comes from the global prefiltered map.
-float3 SampleSpecularEnv(float3 R, float3 N, float3 worldPos, float roughness)
+float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness, ProbeLight probes)
 {
     float envW, envH, envMips;
     g_prefilteredEnv.GetDimensions(0, envW, envH, envMips);
@@ -79,18 +91,12 @@ float3 SampleSpecularEnv(float3 R, float3 N, float3 worldPos, float roughness)
         }
         envColor = probeSum * ProbeInfo.z + (1.0f - weightSum) * envColor;
     }
-    // Rough lobes are wide enough for the light probes, which know what blocks the sky.
-    const float wide = smoothstep(0.3f, 0.6f, roughness);
-    if (wide > 0.0f && IBLIntensity > 0.0f)
+    const float wide = ProbeSpecular(roughness);
+    if (wide > 0.0f && probes.Cover > 0.0f && IBLIntensity > 0.0f)
     {
-        // Where a GGX lobe gathers most of its light: the rougher, the closer to the normal (Lagarde and de Rousiers 2014).
-        const float a = roughness * roughness;
-        const float3 toward = normalize(lerp(N, R, (1.0f - a) * (sqrt(1.0f - a) + a)));
-        float sky;
-        const float4 traced = SampleGlobalIllumination(worldPos, N, toward, sky);
         const float3 tint = globalColor / max(dot(globalColor, float3(0.2126f, 0.7152f, 0.0722f)), 1e-8f) - 1.0f;
-        const float3 light = max(traced.rgb + tint * (sky * (1.0f - saturate(DiffuseIBLSaturation))), 0.0f);
-        envColor = lerp(envColor, light / IBLIntensity, traced.a * wide);
+        const float3 light = max(probes.Specular.rgb + tint * (probes.Specular.a * (1.0f - saturate(DiffuseIBLSaturation))), 0.0f);
+        envColor = lerp(envColor, light / IBLIntensity, probes.Cover * wide);
     }
     if (PlanarEnabled > 0.5f)
     {
@@ -145,7 +151,7 @@ float3 SampleDiffuseEnv(float3 N, float3 worldPos)
 }
 
 // Diffuse ambient: the ray-traced light probes, and beyond them global + local probe cosine-convolved irradiance.
-float3 DiffuseIBL(float3 N, float3 V, float3 worldPos, float3 albedo, float roughness, float metallic, float3 F0)
+float3 DiffuseIBL(float3 N, float3 V, float3 worldPos, float3 albedo, float roughness, float metallic, float3 F0, ProbeLight probes)
 {
     float NdotV = max(dot(N, V), 0.0f);
     float3 F    = F_SchlickRoughness(NdotV, F0, roughness);
@@ -155,10 +161,8 @@ float3 DiffuseIBL(float3 N, float3 V, float3 worldPos, float3 albedo, float roug
     float irradianceLuma = dot(irradiance, float3(0.2126f, 0.7152f, 0.0722f));
     irradiance = lerp(irradianceLuma.xxx, irradiance, saturate(DiffuseIBLSaturation));
     irradiance *= IBLIntensity;
-    float sky;
-    const float4 traced = SampleGlobalIllumination(worldPos, N, N, sky);
-    if (traced.a > 0.0f)
-        irradiance = lerp(irradiance, traced.rgb, traced.a);
+    if (probes.Cover > 0.0f)
+        irradiance = lerp(irradiance, probes.Diffuse.rgb, probes.Cover);
     return kD * irradiance * albedo;
 }
 
@@ -170,21 +174,22 @@ float3 SpecularWeight(float3 N, float3 V, float roughness, float3 F0)
 }
 
 // Light a lobe receives: prefiltered env at roughness-scaled LOD.
-float3 SpecularLight(float3 N, float3 V, float3 worldPos, float roughness)
+float3 SpecularLight(float3 N, float3 V, float3 worldPos, float roughness, ProbeLight probes)
 {
-    return SampleSpecularEnv(reflect(-V, N), N, worldPos, roughness) * IBLIntensity;
+    return SampleSpecularEnv(reflect(-V, N), worldPos, roughness, probes) * IBLIntensity;
 }
 
 float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,
            float roughness, float metallic, float3 F0)
 {
-    return DiffuseIBL(N, V, worldPos, albedo, roughness, metallic, F0) +
-           SpecularLight(N, V, worldPos, roughness) * SpecularWeight(N, V, roughness, F0);
+    const ProbeLight probes = SurfaceProbes(N, V, worldPos, roughness);
+    return DiffuseIBL(N, V, worldPos, albedo, roughness, metallic, F0, probes) +
+           SpecularLight(N, V, worldPos, roughness, probes) * SpecularWeight(N, V, roughness, F0);
 }
 
 float3 ClearcoatIBL(float3 Nv, float3 V, float3 worldPos, float coatRough)
 {
-    return SpecularLight(Nv, V, worldPos, coatRough) * SpecularWeight(Nv, V, coatRough, 0.04f);
+    return SpecularLight(Nv, V, worldPos, coatRough, SurfaceProbes(Nv, V, worldPos, coatRough)) * SpecularWeight(Nv, V, coatRough, 0.04f);
 }
 
 #endif

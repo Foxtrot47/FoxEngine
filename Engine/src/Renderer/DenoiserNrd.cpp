@@ -184,7 +184,7 @@ void Denoiser::ResetHistory()
 }
 
 Rhi::TexturePtr Denoiser::Denoise(Rhi::Device& device, const Inputs& inputs, FXMMATRIX view, CXMMATRIX proj, XMFLOAT2 jitter,
-                                  uint32_t frameIndex, float radius, float deltaTime)
+                                  uint32_t frameIndex, float radius, float deltaTime, bool halfRate)
 {
     if (!m_impl)
         return nullptr;
@@ -235,7 +235,9 @@ Rhi::TexturePtr Denoiser::Denoise(Rhi::Device& device, const Inputs& inputs, FXM
         settings.historyFixFrameNum = 0; // must stay below the fast history
         settings.fastHistoryClampingSigmaScale = 1.5f;
     }
-    // Reflections keep NRD's defaults; PackRadiance in RayReflections.hlsl uses its hitDistanceParameters.
+    if (halfRate) // black for diffuse is what white is for specular
+        settings.checkerboardMode = impl.signal == Signal::Occlusion ? nrd::CheckerboardMode::BLACK : nrd::CheckerboardMode::WHITE;
+    // Reflections keep NRD's defaults otherwise; PackRadiance in RayReflections.hlsl uses its hitDistanceParameters.
     const nrd::DispatchDesc* dispatches = nullptr;
     uint32_t count = 0;
     if (nrd::SetDenoiserSettings(*impl.instance, k_identifier, &settings) != nrd::Result::SUCCESS ||

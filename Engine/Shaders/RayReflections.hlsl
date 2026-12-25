@@ -1,12 +1,11 @@
 // RayReflections.hlsl: what smooth surfaces reflect, by rays (Renderer/RayReflections.h). Writes what the
 // denoiser reads: pre-exposed radiance arriving along the reflection, not yet weighted by the material.
 #include "HitShading.hlsli"
+#define DENOISER_GUIDES
 #include "DenoiserInput.hlsli"
 #include "Sampling.hlsli"
 #define MaxRoughness Params.x
 
-RWTexture2D<float>  g_outViewZ    : register(u0);
-RWTexture2D<float4> g_outNormal   : register(u1);
 RWTexture2D<float4> g_outRadiance : register(u2);
 
 float Luminance(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
@@ -23,33 +22,26 @@ float4 PackRadiance(float3 c, float distance, float viewZ, float roughness)
 [numthreads(8, 8, 1)]
 void CS_Main(uint3 id : SV_DispatchThreadID)
 {
-    const int2 pixel = int2(id.xy);
-    if (any(pixel >= int2(Size)))
+    int2 pixel;
+    if (!TracedPixel(int2(id.xy), pixel))
         return;
-    const float3 p = ViewPosition(pixel);
-    const float4 encoded = g_normal.Load(int3(pixel, 0));
-    float3 n;
-    if (p.z >= SkyZ || !DecodeNormal(encoded, n))
+    float3 p, normal;
+    float  roughness;
+    if (!WriteGuide(pixel, p, normal, roughness))
     {
-        g_outViewZ[pixel]    = SkyZ;
-        g_outNormal[pixel]   = 0.5f;
-        g_outRadiance[pixel] = 0.0f;
+        g_outRadiance[id.xy] = 0.0f;
         return;
     }
-    const float  roughness = encoded.w;
     const float3 flat = normalize(mul(FlatNormal(pixel, p), (float3x3)InvView));
     const float3 V = -normalize(mul(p, (float3x3)InvView));
-    float3 normal = normalize(mul(n, (float3x3)InvView));
-    g_outViewZ[pixel]  = p.z;
-    g_outNormal[pixel] = PackNormalRoughness(normal, roughness);
     if (dot(normal, V) < 0.02f)
         normal = normalize(normal + V * (0.02f - dot(normal, V)));
 
     const float3 world = mul(float4(p, 1.0f), InvView).xyz;
     if (roughness >= MaxRoughness) // only there for the denoiser to look at from smoother neighbours
     {
-        const float3 env = SampleSpecularEnv(reflect(-V, normal), normal, world, roughness) * IBLIntensity;
-        g_outRadiance[pixel] = PackRadiance(min(env * PreExposure, 250.0f), 50.0f, p.z, roughness);
+        const float3 env = SampleSpecularEnv(reflect(-V, normal), world, roughness, SurfaceProbes(normal, V, world, roughness)) * IBLIntensity;
+        g_outRadiance[id.xy] = PackRadiance(min(env * PreExposure, 250.0f), 50.0f, p.z, roughness);
         return;
     }
     const float3x3 frame = Basis(normal);
@@ -61,7 +53,7 @@ void CS_Main(uint3 id : SV_DispatchThreadID)
     float  distance = 0.0f;
     for (uint i = 0; i < Samples; ++i)
     {
-        const float3 h = SampleHalfVector(mul(frame, V), roughness * roughness, PixelNoise(id.xy, NoiseIndex * Samples + i));
+        const float3 h = SampleHalfVector(mul(frame, V), roughness * roughness, PixelNoise(uint2(pixel), NoiseIndex * Samples + i));
         ray.Direction = reflect(-V, mul(h, frame));
         const float below = dot(ray.Direction, flat);
         if (below < 0.0f)
@@ -75,5 +67,5 @@ void CS_Main(uint3 id : SV_DispatchThreadID)
         sum += exposed * min(1.0f, 50.0f / max(peak, 1e-6f));
         distance += hit.Distance < 0.0f ? 1000.0f : hit.Distance;
     }
-    g_outRadiance[pixel] = PackRadiance(sum / Samples, distance / Samples, p.z, roughness);
+    g_outRadiance[id.xy] = PackRadiance(sum / Samples, distance / Samples, p.z, roughness);
 }

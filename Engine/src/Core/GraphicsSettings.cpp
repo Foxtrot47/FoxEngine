@@ -229,12 +229,13 @@ void ReadAmbientOcclusion(const Reader& r, const json& value, const std::string&
     {
         const std::string path = r.Path(where, "rtao");
         const json& t = value["rtao"];
-        if (r.Object(t, path, { "radius", "power", "samples", "bounceAlbedo" }))
+        if (r.Object(t, path, { "radius", "power", "samples", "bounceAlbedo", "halfRate" }))
         {
             r.Number(t, "radius", path, ao.rtao.radius, 0.01f, 100.0f);
             r.Number(t, "power", path, ao.rtao.power, 0.1f, 16.0f);
             r.Integer(t, "samples", path, ao.rtao.samples, 1, 16);
             r.Number(t, "bounceAlbedo", path, ao.rtao.bounceAlbedo, 0.0f, 0.95f);
+            r.Bool(t, "halfRate", path, ao.rtao.halfRate);
         }
     }
 }
@@ -327,10 +328,11 @@ void ParseGraphicsSettings(const json& value, const std::string& where, Graphics
     {
         const std::string path = reader.Path(where, "reflections");
         const json& r = value["reflections"];
-        if (reader.Object(r, path, { "rayTraced", "maxRoughness" }))
+        if (reader.Object(r, path, { "rayTraced", "maxRoughness", "halfRate" }))
         {
             reader.Bool(r, "rayTraced", path, out.reflections.rayTraced);
             reader.Number(r, "maxRoughness", path, out.reflections.maxRoughness, 0.05f, 1.0f);
+            reader.Bool(r, "halfRate", path, out.reflections.halfRate);
         }
     }
     if (value.contains("globalIllumination"))
@@ -401,10 +403,12 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
                 { "radius", ao.rtao.radius },
                 { "power", ao.rtao.power },
                 { "samples", ao.rtao.samples },
-                { "bounceAlbedo", ao.rtao.bounceAlbedo } } } } },
+                { "bounceAlbedo", ao.rtao.bounceAlbedo },
+                { "halfRate", ao.rtao.halfRate } } } } },
         { "reflections", {
             { "rayTraced", s.reflections.rayTraced },
-            { "maxRoughness", s.reflections.maxRoughness } } },
+            { "maxRoughness", s.reflections.maxRoughness },
+            { "halfRate", s.reflections.halfRate } } },
         { "globalIllumination", {
             { "enabled", s.globalIllumination.enabled },
             { "probeSpacing", s.globalIllumination.probeSpacing } } },

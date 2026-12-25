@@ -40,8 +40,9 @@ public:
     // The denoised signal, packed as it came, in State::ShaderRead; null when it failed (logged).
     // `proj` is without jitter; `jitter` is what was added to its _31 and _32. `frameIndex` advances by
     // one per call, a gap drops the history. `radius` of the occlusion in metres, `deltaTime` in seconds and above 0.
+    // `halfRate`: the signal only has the pixels with (x ^ y ^ frameIndex) even, at (x / 2, y).
     Rhi::TexturePtr Denoise(Rhi::Device& device, const Inputs& inputs, DirectX::FXMMATRIX view, DirectX::CXMMATRIX proj,
-                            DirectX::XMFLOAT2 jitter, uint32_t frameIndex, float radius, float deltaTime);
+                            DirectX::XMFLOAT2 jitter, uint32_t frameIndex, float radius, float deltaTime, bool halfRate);
 
 private:
     struct Impl;

@@ -26,6 +26,7 @@ public:
         settings.params  = { maxRoughness, 0.0f, 0.0f, 0.0f };
         settings.samples = samples;
         settings.denoise = denoise;
+        settings.halfRate = halfRate;
         Rhi::TexturePtr reflections = m_rays.Trace(device, frame, settings, lighting);
         m_supported = reflections != nullptr;
         return reflections;
@@ -34,6 +35,7 @@ public:
 
     float    maxRoughness = 0.5f; // rougher surfaces keep the probes
     uint32_t samples      = 1;    // rays per pixel; many without `denoise` make the reference
+    bool     halfRate     = true; // PrepassRays::Settings::halfRate
     bool     denoise      = true;
 
 private:

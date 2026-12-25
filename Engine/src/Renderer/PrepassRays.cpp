@@ -58,6 +58,8 @@ Rhi::TexturePtr PrepassRays::Trace(Rhi::Device& device, const Frame& frame, cons
     constants.samples     = settings.samples;
     constants.noiseIndex  = frame.frameIndex;
     constants.params      = settings.params;
+    const bool halfRate   = settings.halfRate && settings.denoise;
+    constants.halfRate    = halfRate;
     m_constants = device.Constants(constants);
 
     using Rhi::State;
@@ -78,14 +80,15 @@ Rhi::TexturePtr PrepassRays::Trace(Rhi::Device& device, const Frame& frame, cons
         bindings.StorageTexture(0, m_viewZ).StorageTexture(1, m_normal).StorageTexture(2, m_raw);
         commands.SetPipeline(m_trace);
         commands.SetPassBindings(bindings);
-        Dispatch(commands);
+        const uint32_t columns = halfRate ? (size.width + 1) / 2 : size.width;
+        commands.Dispatch((columns + 7) / 8, (size.height + 7) / 8, 1);
         move(State::Storage, State::ShaderRead);
     }
     if (!settings.denoise)
         return m_raw;
     Rhi::GpuScope scope(commands, m_denoiseScope.c_str());
     return m_denoiser.Denoise(device, { frame.velocity.GetTexture(), m_normal, m_viewZ, m_raw }, frame.view, frame.projNoJitter,
-                              { p._31 - centred._31, p._32 - centred._32 }, frame.frameIndex, settings.radius, frame.deltaTime);
+                              { p._31 - centred._31, p._32 - centred._32 }, frame.frameIndex, settings.radius, frame.deltaTime, halfRate);
 }
 
 } // namespace SE

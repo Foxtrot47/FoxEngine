@@ -493,8 +493,8 @@ static void TestGraphicsSettingsRoundTrip()
             { "enabled", true }, { "technique", "SSAO" },
             { "ssao", { { "radius", 0.8f }, { "bias", 0.03f }, { "power", 3.0f } } },
             { "gtao", { { "radius", 1.5f }, { "slices", 3 }, { "steps", 6 }, { "temporalFrames", 8 } } },
-            { "rtao", { { "radius", 3.5f }, { "samples", 2 } } } } },
-        { "reflections", { { "rayTraced", true }, { "maxRoughness", 0.35f } } },
+            { "rtao", { { "radius", 3.5f }, { "samples", 2 }, { "halfRate", false } } } } },
+        { "reflections", { { "rayTraced", true }, { "maxRoughness", 0.35f }, { "halfRate", false } } },
         { "globalIllumination", { { "enabled", true }, { "probeSpacing", 1.5f } } },
         { "antiAliasing", {
             { "method", "taa" },
@@ -523,10 +523,10 @@ static void TestGraphicsSettingsRoundTrip()
             parsed.ambientOcclusion.ssao.radius == 0.8f && parsed.ambientOcclusion.gtao.slices == 3 &&
             parsed.ambientOcclusion.gtao.temporalFrames == 8 &&
             parsed.ambientOcclusion.gtao.denoisePasses == GraphicsSettings{}.ambientOcclusion.gtao.denoisePasses &&
-            parsed.ambientOcclusion.rtao.radius == 3.5f && parsed.ambientOcclusion.rtao.samples == 2 &&
+            parsed.ambientOcclusion.rtao.radius == 3.5f && parsed.ambientOcclusion.rtao.samples == 2 && !parsed.ambientOcclusion.rtao.halfRate &&
             parsed.ambientOcclusion.rtao.power == GraphicsSettings{}.ambientOcclusion.rtao.power,
             "graphics: ambient occlusion (an omitted key must keep its default)");
-    Require(parsed.reflections.rayTraced && parsed.reflections.maxRoughness == 0.35f, "graphics: reflections");
+    Require(parsed.reflections.rayTraced && parsed.reflections.maxRoughness == 0.35f && !parsed.reflections.halfRate, "graphics: reflections");
     Require(parsed.globalIllumination.enabled && parsed.globalIllumination.probeSpacing == 1.5f, "graphics: global illumination");
     Require(parsed.antiAliasing.method == GraphicsSettings::AntiAliasing::Method::TAA &&
             parsed.antiAliasing.fsr.quality == GraphicsSettings::AntiAliasing::FSR::Quality::Balanced &&

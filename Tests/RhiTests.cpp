@@ -864,7 +864,7 @@ void TestDenoiser(Fixture& f)
         for (uint32_t i = 0; i < k_side * k_side; ++i)
             noise[i] = k_means[i % k_side < k_side / 2 ? 0 : 1] + spread(random);
         inputs.signal = image(Format::R32_Float, noise.data(), 4);
-        const TexturePtr output = denoiser.Denoise(f.device, inputs, DirectX::XMMatrixIdentity(), proj, { 0, 0 }, frame, 2.0f, 1.0f / 60.0f);
+        const TexturePtr output = denoiser.Denoise(f.device, inputs, DirectX::XMMatrixIdentity(), proj, { 0, 0 }, frame, 2.0f, 1.0f / 60.0f, false);
         Require(output != nullptr, "the denoiser runs");
         if (frame + 1 == k_frames)
         {
@@ -959,7 +959,7 @@ void TestDenoiserMotion(Fixture& f)
             noise[i] = (i % k_side + 0.5f < step ? k_dark : k_open) + spread(random) * 0.5f;
         inputs.signal = image(Format::R32_Float, noise.data(), 4);
         const TexturePtr output = denoiser.Denoise(f.device, inputs, XMMatrixTranslation(-moved * metresPerPixel, 0, 0), proj,
-                                                   { 0, 0 }, frame, 2.0f, 1.0f / 60.0f);
+                                                   { 0, 0 }, frame, 2.0f, 1.0f / 60.0f, false);
         Require(output != nullptr, "the denoiser runs");
         if (frame + 1 == k_frames)
         {

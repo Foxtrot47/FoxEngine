@@ -249,17 +249,18 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
 #endif
 
     const bool coated = Mat.Clearcoat.x > 0.0f;
-    float3 light = SpecularLight(s.N, V, s.WorldPos, s.Roughness);
+    const ProbeLight probes = SurfaceProbes(s.N, V, s.WorldPos, s.Roughness);
+    float3 light = SpecularLight(s.N, V, s.WorldPos, s.Roughness, probes);
 #if FOX_PREPASSED
     light = coated ? light * ao : ReflectedLight(light, ao, s.Roughness, input.ViewZ, input.Position.xy);
 #else
     light *= ao;
 #endif
-    float3 ambient = DiffuseIBL(s.N, V, s.WorldPos, s.Albedo, s.Roughness, s.Metallic, s.F0) * ao +
+    float3 ambient = DiffuseIBL(s.N, V, s.WorldPos, s.Albedo, s.Roughness, s.Metallic, s.F0, probes) * ao +
                      light * SpecularWeight(s.N, V, s.Roughness, s.F0);
     if (coated)
     {
-        float3 coat = SpecularLight(s.Ng, V, s.WorldPos, s.CoatRoughness);
+        float3 coat = SpecularLight(s.Ng, V, s.WorldPos, s.CoatRoughness, SurfaceProbes(s.Ng, V, s.WorldPos, s.CoatRoughness));
 #if FOX_PREPASSED
         coat = ReflectedLight(coat, ao, s.CoatRoughness, input.ViewZ, input.Position.xy);
 #else

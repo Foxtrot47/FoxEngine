@@ -30,6 +30,7 @@ public:
         DirectX::XMFLOAT4 params = {}; // for the shader
         float    radius = 1.0f;        // Denoiser::Denoise
         bool     denoise = true;
+        bool     halfRate = false;     // every other pixel per frame; the denoiser fills the rest
     };
 
     // False without ray tracing or a denoiser, or when something fails (logged).
@@ -54,6 +55,7 @@ private:
         float    skyZ, pixelSpread;
         uint32_t samples, noiseIndex;
         DirectX::XMFLOAT4   params;
+        uint32_t halfRate, pad[3];
     };
 
     std::string      m_name, m_traceScope, m_denoiseScope;

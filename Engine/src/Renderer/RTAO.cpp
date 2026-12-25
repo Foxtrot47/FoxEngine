@@ -35,6 +35,7 @@ Rhi::TexturePtr RTAO::Compute(Rhi::Device& device, const PrepassRays::Frame& fra
     settings.params  = { radius, power, bounceAlbedo, 0.0f };
     settings.radius  = radius;
     settings.denoise = denoise;
+    settings.halfRate = halfRate;
     const Rhi::TexturePtr visibility = m_rays.Trace(device, frame, settings);
     if (!visibility)
     {
