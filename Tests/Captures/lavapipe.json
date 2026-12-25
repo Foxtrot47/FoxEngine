@@ -14,7 +14,6 @@
     { "scene": "actors.json", "name": "actors-taa", "ambientOcclusion": "SSAO",
       "lua": "fox.graphics.aa_mode = 'taa'; fox.graphics.bloom = true; fox.lighting.sun_elevation = -20",
       "shots": [{ "name": "start" }] },
-    // Add views here, at the end: lights flicker with the time since the start, so one more scene changes those after it.
     { "scene": "shooting_range.json", "name": "range-rtao", "ambientOcclusion": "RTAO", "shots": [{ "name": "start" }] }
   ]
 }

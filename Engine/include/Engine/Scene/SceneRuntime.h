@@ -630,7 +630,7 @@ private:
     void ApplySceneSettings(const SceneDescriptor& desc);
     void BeginAsyncSceneLoad(const std::string& scenePath);
 
-    void UpdatePointLightFlicker(float totalTime);
+    void UpdatePointLightFlicker(float time);
     void PumpVehicleSpawn();
 
     // Builds the actor's root components, parts (child entities of root in
@@ -771,6 +771,8 @@ private:
     uint32_t          m_cutoutFrameIndex      = 0;    // cutout dither animation step
     MotionBlur        m_motionBlur;
     float             m_lastUpdateDt          = 0.0f;
+    float             m_lastTotalTime         = 0.0f;
+    float             m_flickerStart          = 0.0f; // the total time that lights flicker from
     bool              m_deterministic         = false;
     bool              m_sceneColorIsFsr       = false; // PostProcess tone mapped m_fsrOutputRT
     ReflectionProbes  m_reflectionProbes;

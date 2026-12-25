@@ -1517,7 +1517,8 @@ void SceneRuntime::Update(float dt, float totalTime)
             if (part.particles)
                 part.particles->Update(device, dt);
 
-    UpdatePointLightFlicker(totalTime);
+    m_lastTotalTime = totalTime;
+    UpdatePointLightFlicker(totalTime - m_flickerStart);
 
     if (castRay)
     {
@@ -1537,7 +1538,7 @@ void SceneRuntime::Update(float dt, float totalTime)
 
 // Scene-driven firelight: modulate live light color from the base descriptor
 // color so UI edits target the descriptor and never fight the modulation.
-void SceneRuntime::UpdatePointLightFlicker(float totalTime)
+void SceneRuntime::UpdatePointLightFlicker(float time)
 {
     for (int i = 0; i < lights.numLights && i < static_cast<int>(pointLightDescs.size()); ++i)
     {
@@ -1546,8 +1547,8 @@ void SceneRuntime::UpdatePointLightFlicker(float totalTime)
         if (source.flicker && rayView != RayView::Reference) // which starts over whenever a light changes
         {
             const float phase = static_cast<float>(source.flickerSeed) * 1.618034f;
-            const float primary = sinf(totalTime * source.flickerFrequency * XM_2PI + phase);
-            const float secondary = sinf(totalTime * source.flickerFrequency * 1.713f * XM_2PI + phase * 2.37f);
+            const float primary = sinf(time * source.flickerFrequency * XM_2PI + phase);
+            const float secondary = sinf(time * source.flickerFrequency * 1.713f * XM_2PI + phase * 2.37f);
             factor += source.flickerAmplitude * (primary * 0.65f + secondary * 0.35f);
             factor = (std::max)(0.1f, factor);
         }
@@ -1583,6 +1584,8 @@ void SceneRuntime::RestartFrameSequence()
     toneMap.ResetAutoExposure();
     toneMap.ResetFrameIndex();
     m_cutoutFrameIndex = 0;
+    m_flickerStart = m_lastTotalTime; // which holds the time of every scene before this one
+    UpdatePointLightFlicker(0.0f);    // this frame's lights are already set
 }
 
 void SceneRuntime::Render(uint32_t width, uint32_t height)
