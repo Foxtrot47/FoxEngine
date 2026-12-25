@@ -34,7 +34,7 @@ enum class Format : uint8_t
 {
     Unknown,
     R8_UNorm, RG8_UNorm,
-    RGBA8_UNorm, RGBA8_UNorm_sRGB, BGRA8_UNorm, BGRA8_UNorm_sRGB,
+    RGBA8_UNorm, RGBA8_UNorm_sRGB, BGRA8_UNorm, BGRA8_UNorm_sRGB, RGB10A2_UNorm,
     R16_UInt, R16_UNorm, R16_Float, RG16_Float, RGBA16_Float,
     R32_UInt, R32_Float, RG32_Float, RGB32_Float, RGBA32_Float,
     BC1_UNorm, BC1_UNorm_sRGB, BC2_UNorm, BC2_UNorm_sRGB, BC3_UNorm, BC3_UNorm_sRGB,
@@ -207,6 +207,8 @@ struct ShaderDesc
     std::string path;  // "Engine/Shaders/Basic.hlsl"
     std::string entry; // "" = no such stage
     std::vector<std::pair<std::string, std::string>> defines;
+    // Compiled already: entry point "main", bindings numbered as in SpirvCompiler.h. `path` is then only its unique name.
+    std::shared_ptr<const std::vector<uint32_t>> spirv;
 };
 
 // Matched to the shader input by semantic (SPIR-V: through Slang's reflection).

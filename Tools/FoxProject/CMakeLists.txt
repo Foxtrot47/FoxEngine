@@ -17,6 +17,10 @@ target_compile_definitions(FoxProject PRIVATE
     FOX_PLAYER_EXE="${_player}"
 )
 
+if(FOX_NRD)
+    target_compile_definitions(FoxProject PRIVATE FOX_NRD_LICENSE="${FOX_NRD_LICENSE}")
+endif()
+
 fox_compile_options(FoxProject)
 
 set_target_properties(FoxProject PROPERTIES

@@ -16,6 +16,7 @@ FormatInfo GetFormatInfo(Format format)
     case Format::RGBA8_UNorm_sRGB:
     case Format::BGRA8_UNorm:
     case Format::BGRA8_UNorm_sRGB:
+    case Format::RGB10A2_UNorm:
     case Format::RG16_Float:
     case Format::R32_UInt:
     case Format::R32_Float: return { 4, 1, false };

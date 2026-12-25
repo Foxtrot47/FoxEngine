@@ -13,7 +13,7 @@
       "displayName": "Windows (clang-cl; run from an x64 Native Tools prompt of Visual Studio)",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build",
-      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang-cl" },
+      "cacheVariables": { "CMAKE_C_COMPILER": "clang-cl", "CMAKE_CXX_COMPILER": "clang-cl" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
     },
     {
@@ -21,7 +21,7 @@
       "displayName": "Linux (Clang)",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build-linux",
-      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++" },
+      "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
     }
   ],

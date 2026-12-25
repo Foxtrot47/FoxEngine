@@ -53,6 +53,7 @@ VkFormat ToVk(Format format)
     case Format::RGBA8_UNorm_sRGB: return VK_FORMAT_R8G8B8A8_SRGB;
     case Format::BGRA8_UNorm: return VK_FORMAT_B8G8R8A8_UNORM;
     case Format::BGRA8_UNorm_sRGB: return VK_FORMAT_B8G8R8A8_SRGB;
+    case Format::RGB10A2_UNorm: return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     case Format::R16_UInt: return VK_FORMAT_R16_UINT;
     case Format::R16_UNorm: return VK_FORMAT_R16_UNORM;
     case Format::R16_Float: return VK_FORMAT_R16_SFLOAT;
@@ -2517,7 +2518,9 @@ const SpirvShader* VulkanDevice::Compile(const ShaderDesc& shader, ShaderStage s
     if (const auto cached = m_shaders.find(key); cached != m_shaders.end())
         return &cached->second.code;
     CachedShader entry;
-    if (!m_compiler->Compile(std::filesystem::u8path(shader.path), shader.entry.c_str(), stage, Defines(shader), entry.code))
+    if (shader.spirv)
+        entry.code.code = *shader.spirv;
+    else if (!m_compiler->Compile(std::filesystem::u8path(shader.path), shader.entry.c_str(), stage, Defines(shader), entry.code))
         return nullptr;
     entry.desc = shader;
     entry.stage = stage;

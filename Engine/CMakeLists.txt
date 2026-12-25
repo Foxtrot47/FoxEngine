@@ -102,6 +102,33 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendSource.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRShaders.cpp")
 endif()
 
+# NRD denoises the ray-traced effects. NVIDIA's licence allows games to ship it as object code only, so it is
+# downloaded, never in the repository, and its shaders are embedded in the library.
+option(FOX_NRD "Download and link NVIDIA NRD (its licence applies to the games you ship)" ON)
+if(FOX_NRD)
+    include(FetchContent)
+    set(NRD_STATIC_LIBRARY ON)
+    set(NRD_EMBEDS_DXIL_SHADERS OFF)
+    set(NRD_EMBEDS_DXBC_SHADERS OFF)
+    set(NRD_SUPPORTS_QUAD_INTRINSICS OFF) # needs an optional Vulkan extension
+    set(SHADERMAKE_FIND_FXC OFF)
+    set(SHADERMAKE_FIND_DXC_VK OFF) # finds the Windows SDK's dxc, which cannot write SPIR-V
+    FetchContent_Declare(nrd # 4.18.1
+        URL https://github.com/NVIDIA-RTX/NRD/archive/8f54396289a53da32c52e979c9d87ea596d25503.tar.gz
+        URL_HASH SHA256=25510cb50b86989acb57b190aec89591745f2b5e7a9ab45aa09eeac11cbc356d
+        DOWNLOAD_EXTRACT_TIMESTAMP OFF
+        EXCLUDE_FROM_ALL)
+    FetchContent_MakeAvailable(nrd)
+    if(MSVC)
+        target_compile_options(NRD PRIVATE -mssse3) # NRD sets it for clang++ only
+    endif()
+    set(FOX_NRD_LICENSE "${nrd_SOURCE_DIR}/LICENSE.txt" CACHE INTERNAL "")
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/DenoiserNull.cpp")
+else()
+    unset(FOX_NRD_LICENSE CACHE)
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/DenoiserNrd.cpp")
+endif()
+
 # Sound output. The FMOD Engine SDK is proprietary and must not be redistributed with an
 # engine, so it is never in the repository; without it the build falls back to silence.
 set(FOX_FMOD_ROOT "C:/Program Files (x86)/FMOD SoundSystem/FMOD Studio API Windows" CACHE PATH
@@ -204,6 +231,9 @@ target_link_libraries(FoxEngine PRIVATE mikktspace::mikktspace)
 target_link_libraries(FoxEngine PRIVATE slang::slang)
 # Vulkan and its allocator stay private: only RHI/Vulkan includes them.
 target_link_libraries(FoxEngine PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator)
+if(FOX_NRD)
+    target_link_libraries(FoxEngine PRIVATE NRD)
+endif()
 if(FOX_FSR_SOURCE)
     target_link_libraries(fox_fsr3 PRIVATE Vulkan::Vulkan)
     target_link_libraries(FoxEngine PRIVATE fox_fsr3)

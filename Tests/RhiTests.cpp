@@ -1,5 +1,6 @@
 #include "Engine/RHI/GeometryPool.h"
 #include "Engine/RHI/RenderGraph.h"
+#include "Engine/Renderer/Denoiser.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
 
 using namespace SE::Rhi;
 
@@ -817,6 +819,96 @@ void TestGraph(Fixture& f)
     Require(Near(f.Read(4, 4), 0, 0, 255, 255), "a graph's passes and barriers run on the GPU");
 }
 
+// Two walls facing the camera, the right one farther away and more open, seen through white noise.
+void TestDenoiser(Fixture& f)
+{
+    constexpr uint32_t k_side = 128;
+    constexpr uint32_t k_frames = 40;
+    constexpr float k_means[2] = { 0.3f, 0.8f }; // left, right
+    SE::Denoiser denoiser;
+    if (!denoiser.Init(f.device, k_side, k_side))
+    {
+        std::puts("RhiTests: built without a denoiser");
+        return;
+    }
+    const auto image = [&](Format format, const void* pixels, uint32_t texel) {
+        TextureDesc desc;
+        desc.width = desc.height = k_side;
+        desc.format = format;
+        desc.name = "denoiser input";
+        return f.device.CreateTexture(desc, { { pixels, k_side * texel, k_side * k_side * texel } });
+    };
+    std::vector<float> depth(k_side * k_side), noise(k_side * k_side), velocity(k_side * k_side * 2, 0.0f);
+    for (uint32_t i = 0; i < k_side * k_side; ++i)
+        depth[i] = i % k_side < k_side / 2 ? 4.0f : 20.0f;
+    // Normal (0, 0, -1) and roughness 1 in the packing Denoiser::Inputs asks for.
+    const std::vector<uint32_t> normals(k_side * k_side, 512u | 512u << 10);
+    SE::Denoiser::Inputs inputs;
+    inputs.velocity = image(Format::RG32_Float, velocity.data(), 8);
+    inputs.normalRoughness = image(Format::RGB10A2_UNorm, normals.data(), 4);
+    inputs.viewZ = image(Format::R32_Float, depth.data(), 4);
+
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> spread(-0.3f, 0.3f);
+    const DirectX::XMMATRIX proj = DirectX::XMMatrixPerspectiveFovLH(1.0f, 1.0f, 0.1f, 1000.0f);
+    const PipelinePtr show = f.Fullscreen("PS_Image", {}, Format::R32_Float);
+    TextureDesc desc;
+    desc.width = desc.height = k_side;
+    desc.format = Format::R32_Float;
+    desc.usage = Usage::RenderTarget | Usage::CopySource;
+    const TexturePtr result = f.device.CreateTexture(desc);
+    ReadbackPtr readback;
+    for (uint32_t frame = 0; frame < k_frames; ++frame)
+    {
+        Require(f.device.BeginFrame(), "frame");
+        for (uint32_t i = 0; i < k_side * k_side; ++i)
+            noise[i] = k_means[i % k_side < k_side / 2 ? 0 : 1] + spread(random);
+        inputs.occlusion = image(Format::R32_Float, noise.data(), 4);
+        const TexturePtr output = denoiser.Denoise(f.device, inputs, DirectX::XMMatrixIdentity(), proj, { 0, 0 }, frame, 1.0f / 60.0f);
+        Require(output != nullptr, "the denoiser runs");
+        if (frame + 1 == k_frames)
+        {
+            f.Move(*result, State::Undefined, State::RenderTarget);
+            RenderPassDesc pass;
+            pass.colors.Add({ result, LoadOp::Clear, { 0, 0, 0, 0 } });
+            f.commands.BeginRenderPass(pass);
+            f.commands.SetPipeline(show);
+            f.commands.SetBindings(Bindings().Texture(0, output));
+            f.commands.Draw(3);
+            f.commands.EndRenderPass();
+            f.Move(*result, State::RenderTarget, State::CopySource);
+            readback = f.commands.ReadTexture(*result);
+        }
+        f.device.EndFrame();
+        f.device.WaitIdle();
+    }
+    const auto* bytes = static_cast<const uint8_t*>(readback->Data(true));
+    Require(bytes != nullptr, "denoiser readback");
+    for (uint32_t side = 0; side < 2; ++side)
+    {
+        // Up to one pixel from the edge between the walls.
+        const uint32_t first = side == 0 ? 0 : k_side / 2 + 1, last = side == 0 ? k_side / 2 - 1 : k_side;
+        double sum = 0, squares = 0, count = 0, edge = 0;
+        for (uint32_t y = 0; y < k_side; ++y)
+            for (uint32_t x = first; x < last; ++x)
+            {
+                float value;
+                std::memcpy(&value, bytes + y * readback->RowPitch() + x * sizeof(float), sizeof(float));
+                sum += value;
+                squares += double(value) * value;
+                ++count;
+                if (x == (side == 0 ? last - 1 : first))
+                    edge += value / k_side;
+            }
+        const double mean = sum / count, deviation = std::sqrt((std::max)(0.0, squares / count - mean * mean));
+        std::printf("RhiTests: denoised wall %u: mean %.3f (%.3f), deviation %.4f (0.1732), at the edge %.3f\n", side, mean,
+                    k_means[side], deviation, edge);
+        Require(std::abs(mean - k_means[side]) < 0.02, "denoising keeps the mean");
+        Require(deviation < 0.02, "denoising removes the noise");
+        Require(std::abs(edge - k_means[side]) < 0.05, "surfaces at different depths do not mix");
+    }
+}
+
 void TestErrors(Fixture& f)
 {
     Require(!f.device.CreatePipeline(ComputePipelineDesc{ Shader("CS_DoesNotExist"), "missing" }), "a missing entry point is reported");
@@ -875,6 +967,7 @@ int main()
     TestBindlessReuse(fixture);
     TestGeometryPool(fixture);
     TestRayTracing(fixture);
+    TestDenoiser(fixture);
     TestGraph(fixture);
     TestShaderReload(fixture);
     TestErrors(fixture);

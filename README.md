@@ -180,3 +180,5 @@ Scenes are JSON files in `Assets/Scenes/`, normally written by the editor: level
 ## License
 
 MIT License — see [LICENSE](LICENSE) for details.
+
+The default build also downloads NVIDIA's NRD denoiser, which has its own licence: a game that ships with it must credit NRD and show NVIDIA's marks, with their approval. Configure with `-DFOX_NRD=OFF` to build without it.

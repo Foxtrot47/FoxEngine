@@ -580,6 +580,9 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
         }
         // The FSR libraries may only be passed on with their notice.
         set.Add(SE::EnginePath("ThirdParty/fsr/docs/license.md").generic_string(), "Licenses/FidelityFX.md");
+#ifdef FOX_NRD_LICENSE
+        set.Add(FOX_NRD_LICENSE, "Licenses/NRD.txt");
+#endif
 #ifdef SE_DEBUG
         // FOX_PLAYER_EXE comes from this tool's own configuration.
         set.Report(Severity::Warning, player.generic_string(), {},
