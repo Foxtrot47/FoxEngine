@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 
 # Force Release vcpkg packages across all build configurations (fast Debug builds
 # with unoptimized engine code + full PDBs while third-party deps run at Release speed).
@@ -14,6 +14,9 @@ set(CMAKE_MAP_IMPORTED_CONFIG_DEBUG Release)
 set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release)
 set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL Release)
 project(FoxEngine VERSION 0.1.0 LANGUAGES CXX)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    message(FATAL_ERROR "FoxEngine builds with Clang on Windows: use `cmake --preset windows --fresh` (clang-cl).")
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -83,7 +86,7 @@ function(fox_compile_options _tgt)
         target_sources(${_tgt} PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Fox.exe.manifest")
     endif()
     if(MSVC)
-        target_compile_options(${_tgt} PRIVATE /W4 /WX /utf-8 $<$<CXX_COMPILER_ID:MSVC>:/MP>)
+        target_compile_options(${_tgt} PRIVATE /W4 /WX /utf-8)
     else()
         target_compile_options(${_tgt} PRIVATE -Wall -Wextra -Werror)
     endif()
@@ -219,11 +222,10 @@ if(BUILD_TESTING)
         set_tests_properties(${_name} PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
             SKIP_REGULAR_EXPRESSION "no reference images")
     endfunction()
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    if(WIN32)
         # Every feature; needs a GPU, all sample assets and references recorded on this machine.
-        # MSVC only: vehicle physics rounds differently under other compilers, which moves the cars.
         fox_add_render_test(RenderParity "${FOX_DEFAULT_PROJECT}" parity.json "${FOX_DEFAULT_PROJECT}/Cache/Goldens/vulkan" "")
-    elseif(NOT WIN32)
+    else()
         # Scenes with few assets, on Mesa's CPU driver, with references in the repository.
         fox_add_render_test(RenderLavapipe "${FOX_DEFAULT_PROJECT}" lavapipe.json "${CMAKE_SOURCE_DIR}/Tests/Captures/lavapipe" "*lvp*")
     endif()

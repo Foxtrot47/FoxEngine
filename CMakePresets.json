@@ -5,49 +5,32 @@
     {
       "name": "base",
       "hidden": true,
+      "generator": "Ninja Multi-Config",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
     },
     {
       "name": "windows",
-      "displayName": "Windows (MSVC, Visual Studio generator)",
+      "displayName": "Windows (clang-cl; run from an x64 Native Tools prompt of Visual Studio)",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang-cl" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
     },
     {
-      "name": "windows-clang",
-      "displayName": "Windows (clang-cl, Ninja; run from a Visual Studio developer prompt)",
-      "inherits": "windows",
-      "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build-windows-clang",
-      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang-cl" }
-    },
-    {
       "name": "linux",
-      "displayName": "Linux (GCC, Ninja)",
+      "displayName": "Linux (Clang)",
       "inherits": "base",
-      "generator": "Ninja Multi-Config",
       "binaryDir": "${sourceDir}/build-linux",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
-    },
-    {
-      "name": "linux-clang",
-      "displayName": "Linux (Clang, Ninja)",
-      "inherits": "linux",
-      "binaryDir": "${sourceDir}/build-linux-clang",
-      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++" }
     }
   ],
   "buildPresets": [
     { "name": "windows", "configurePreset": "windows", "configuration": "Debug" },
-    { "name": "windows-clang", "configurePreset": "windows-clang", "configuration": "Debug" },
-    { "name": "linux", "configurePreset": "linux", "configuration": "Debug" },
-    { "name": "linux-clang", "configurePreset": "linux-clang", "configuration": "Debug" }
+    { "name": "linux", "configurePreset": "linux", "configuration": "Debug" }
   ],
   "testPresets": [
     { "name": "windows", "configurePreset": "windows", "configuration": "Debug", "output": { "outputOnFailure": true } },
-    { "name": "windows-clang", "configurePreset": "windows-clang", "configuration": "Debug", "output": { "outputOnFailure": true } },
-    { "name": "linux", "configurePreset": "linux", "configuration": "Debug", "output": { "outputOnFailure": true } },
-    { "name": "linux-clang", "configurePreset": "linux-clang", "configuration": "Debug", "output": { "outputOnFailure": true } }
+    { "name": "linux", "configurePreset": "linux", "configuration": "Debug", "output": { "outputOnFailure": true } }
   ]
 }

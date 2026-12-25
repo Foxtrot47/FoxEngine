@@ -42,16 +42,19 @@ A from-scratch Vulkan rendering engine for Windows and Linux, written in C++17. 
 
 ## Requirements
 
-- Windows 10+ (x64) with Visual Studio 2022 or newer, or Linux (x64) with GCC or Clang
+- Windows 10+ (x64) with the Visual Studio 2022 or newer C++ build tools, or Linux (x64)
+- Clang (`clang-cl` on Windows) and Ninja
 - A GPU and driver with Vulkan 1.3
-- CMake 3.20+
+- CMake 3.25+
 - [vcpkg](https://github.com/microsoft/vcpkg) (refer microsoft docs on how to setup)
 
 ## Building
 
+In an "x64 Native Tools" prompt of Visual Studio, with LLVM on `PATH` and `VCPKG_ROOT` set:
+
 ```powershell
-cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=path/to/vcpkg/scripts/buildsystems/vcpkg.cmake
-cmake --build build --config Debug
+cmake --preset windows    # --fresh once if build/ was made by Visual Studio
+cmake --build --preset windows
 ```
 
 On Linux, with the system packages listed in `.github/workflows/build.yml`:

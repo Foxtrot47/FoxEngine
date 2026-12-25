@@ -1,6 +1,5 @@
 build/
 build-linux*/
-build-windows-clang/
 out/
 .vs/
 vcpkg_installed/

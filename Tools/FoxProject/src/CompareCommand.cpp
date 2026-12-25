@@ -9,13 +9,7 @@
 #include <Engine/Assets/ImageFile.h>
 #include "Common.h"
 
-#ifdef _MSC_VER
-#pragma warning(push, 0)
-#endif
 #include <FLIP.h>
-#ifdef _MSC_VER
-#pragma warning(pop)
-#endif
 
 namespace FoxProject {
 

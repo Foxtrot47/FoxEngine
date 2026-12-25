@@ -16,23 +16,8 @@
 #include <vulkan/vulkan.h>
 #include <imgui.h>
 #include <imgui_impl_vulkan.h>
-#ifdef _MSC_VER
-#pragma warning(push, 0)
-#elif defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wall"
-#pragma GCC diagnostic ignored "-Wextra"
-#ifdef __clang__
-#pragma clang diagnostic ignored "-Weverything"
-#endif
-#endif
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
-#ifdef _MSC_VER
-#pragma warning(pop)
-#elif defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
 #include "Core/CacheFile.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/SpirvCompiler.h"

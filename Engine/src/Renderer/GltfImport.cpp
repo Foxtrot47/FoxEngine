@@ -1,15 +1,8 @@
 #include "Renderer/GltfImport.h"
 #include "Engine/Core/Logger.h"
 
-#ifdef _MSC_VER
-#pragma warning(push, 0)
-#pragma warning(disable : 4996)
-#endif
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
-#ifdef _MSC_VER
-#pragma warning(pop)
-#endif
 #include <mikktspace.h>
 #include <nlohmann/json.hpp>
 

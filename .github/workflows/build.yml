@@ -15,10 +15,6 @@ jobs:
   # Vulkan tests run on Mesa's CPU driver.
   linux:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [linux, linux-clang]
     env:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
     steps:
@@ -28,8 +24,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .vcpkg-cache
-          key: vcpkg-${{ matrix.preset }}-${{ hashFiles('vcpkg.json') }}
-          restore-keys: vcpkg-${{ matrix.preset }}-
+          key: vcpkg-linux-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-linux-
       - run: >-
           sudo apt-get update && sudo apt-get install -y ninja-build libomp-dev mesa-vulkan-drivers
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev
@@ -42,6 +38,6 @@ jobs:
           git clone --filter=blob:none https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           export VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
-          cmake --preset ${{ matrix.preset }}
-      - run: cmake --build --preset ${{ matrix.preset }}
-      - run: ctest --preset ${{ matrix.preset }}
+          cmake --preset linux
+      - run: cmake --build --preset linux
+      - run: ctest --preset linux

@@ -7,25 +7,26 @@ A from-scratch Vulkan engine for Windows and Linux. Forward PBR renderer with HD
 ## Build & Run
 
 ```powershell
-cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=path/to/vcpkg/scripts/buildsystems/vcpkg.cmake
-cmake --build build --config Debug
+# In an "x64 Native Tools" prompt of Visual Studio, with LLVM on PATH and VCPKG_ROOT set
+cmake --preset windows              # --fresh once if build/ was made by Visual Studio
+cmake --build --preset windows      # --config RelWithDebInfo for profiling
 # Game:    build/Player/Debug/FoxPlayer.exe [--project <dir>] [--scene bistro.json]
 # Editor:  build/Editor/Debug/FoxEditor.exe [--project <dir>]        (F5 plays the open level)
 # Project: build/Tools/FoxProject/Debug/FoxProject.exe [--project <dir>] help
 ```
 
+The compiler is Clang on both systems; `cl.exe` is rejected. Windows still needs the Visual Studio Build Tools for their headers, libraries and linker.
+
 Source-tree default: `Projects/Showcase/project.json`; CMake `FOX_DEFAULT_PROJECT` can select another default. FoxPlayer, FoxEditor, FoxProject and FoxCook accept `--project <directory-or-project.json>` (or `--project=<path>`). Selection order: explicit path, project beside the executable, nearest `project.json` above cwd, configured default. Invalid explicit paths fail. The selected project becomes cwd; `Assets/...` and `Cache/Meshes` stay project-relative.
 
 Engine resources are separate: `SE::EnginePath("Engine/...")` / `EnginePath("ThirdParty/...")` resolve from `GetEngineRoot()`, discovered above the executable then from the configured source root. The RHI resolves relative shader paths centrally, only on cache misses. API stubs always remain engine-owned. Published games include their own `Engine/` resources and select their adjacent `project.json` without relying on the checkout.
 
-Linux builds everything, with GCC or Clang, and renders through Vulkan under X11 or Wayland. Meshes cooked on either system are identical. SDL needs the system packages listed in `.github/workflows/build.yml`; Clang also needs `libomp-dev`; `mesa-vulkan-drivers` includes a CPU driver for machines without a GPU:
+Linux builds everything and renders through Vulkan under X11 or Wayland. Meshes cooked on either system are identical. SDL and OpenMP need the system packages listed in `.github/workflows/build.yml`; `mesa-vulkan-drivers` includes a CPU driver for machines without a GPU:
 
 ```sh
 export VCPKG_ROOT=path/to/vcpkg
-cmake --preset linux && cmake --build --preset linux && ctest --preset linux    # or linux-clang
+cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 ```
-
-The `windows-clang` preset builds everything with clang-cl; run it from a Visual Studio developer prompt.
 
 New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` into `FoxEngine`, but you must re-run CMake configure for them to be picked up. Sources that need neither a window nor a GPU belong in `CORE_SOURCES` in `Engine/CMakeLists.txt` (`Engine/src/Physics/` is included as a whole).
 
