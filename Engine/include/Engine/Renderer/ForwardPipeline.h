@@ -242,6 +242,10 @@ public:
         uint32_t textures[k_materialTextureCount] = {}; // Device::TextureIndex in k_materialTextures order; 0 reads as zero
     };
     static_assert(sizeof(MaterialData) == 464, "MaterialData must match Basic.hlsl");
+    // Projected decals (SetDecals) whose bounds touch worldBounds, as DecalMask bits.
+    uint64_t DecalMaskFor(const AABB& worldBounds) const;
+    // What Basic.hlsl reads per pass: `lighting` (see Begin) and the frame's own constants, samplers and decals.
+    Rhi::Bindings PassBindings(Rhi::Device& device, const Rhi::Bindings& lighting, const float* clipPlaneY = nullptr) const;
     MaterialData BuildMaterial(const SubMat& mat) const;
     // The built-in shapes: scalars for everything a SubMat would add but its five basic textures.
     MaterialData ShapeMaterial(const SubMat& mat, DirectX::XMFLOAT3 tint, float roughnessScale, float metallic,
@@ -320,8 +324,6 @@ private:
         float        depth;         // nearest member's sort depth
     };
 
-    // Projected decals (SetDecals) whose bounds touch worldBounds, as DecalMask bits.
-    uint64_t DecalMaskFor(const AABB& worldBounds) const;
     // The material's place in m_materials; built once per Flush.
     uint32_t MaterialIndexOf(const SubMat& mat);
     static InstanceData MakeInstance(DirectX::FXMMATRIX model, DirectX::CXMMATRIX prevModel, uint64_t decalMask,

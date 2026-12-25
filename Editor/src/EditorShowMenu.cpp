@@ -25,7 +25,13 @@ void DrawShowFlagMenuItems(ViewportOptions& options, SE::SceneRuntime& scene)
     Widgets::MenuSection("Effects");
     ImGui::MenuItem("Particle Shapes", nullptr, &show.particleShapes);
     ImGui::MenuItem("Reflection Probes", nullptr, &show.reflectionProbes);
-    ImGui::MenuItem("Ray Tracing Scene", nullptr, &scene.showRayScene, scene.RayTracingSupported());
+    using RayView = SE::SceneRuntime::RayView;
+    const auto rayItem = [&](const char* label, RayView view) {
+        if (ImGui::MenuItem(label, nullptr, scene.rayView == view, scene.RayTracingSupported()))
+            scene.rayView = scene.rayView == view ? RayView::Off : view;
+    };
+    rayItem("Ray Tracing Scene", RayView::Scene);
+    rayItem("Path Traced Reference", RayView::Reference);
     Widgets::MenuSection("Actors");
     ImGui::MenuItem("Actor Components", nullptr, &show.actorComponents);
     ImGui::MenuItem("Empties", nullptr, &show.empties);

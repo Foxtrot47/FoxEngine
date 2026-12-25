@@ -52,6 +52,8 @@ public:
     uint32_t    GetCount() const { return m_count; }
     // World AABB of each uploaded decal, in upload (shading) order.
     const AABB* GetBounds() const { return m_bounds.data(); }
+    // Changes when a prepared decal does.
+    uint64_t Hash() const;
     // Adds the decal data and texture arrays (t30-t32) of the lit pass.
     void Bind(Rhi::Bindings& bindings) const;
 

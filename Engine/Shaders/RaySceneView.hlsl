@@ -30,7 +30,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     ray.Direction = mul(direction, (float3x3)InvView);
     ray.TMin      = 0.0f;
     ray.TMax      = length(end - start);
-    const RayHit hit = TraceNearest(ray, length(beside - direction));
+    const RayHit hit = TraceNearest(ray, 0.0f, length(beside - direction));
 
     // Compared as distances from the camera plane, straight from the depth buffer.
     const float depth  = g_depth.Load(int3(int2(input.pos.xy), 0));

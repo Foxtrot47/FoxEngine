@@ -18,12 +18,14 @@ public:
 
     void Clear();
     void AddMesh(Rhi::Device& device, const ForwardPipeline& pipeline, const Mesh& mesh, DirectX::FXMMATRIX model,
-                 const std::vector<ForwardPipeline::SubMat>& materials);
+                 const std::vector<ForwardPipeline::SubMat>& materials, bool castsShadows, bool receivesDecals);
     // ForwardPipeline::Sphere or Plane.
     void AddShape(Rhi::Device& device, const Rhi::Geometry& shape, DirectX::FXMMATRIX model,
-                  const ForwardPipeline::MaterialData& material);
+                  const ForwardPipeline::MaterialData& material, uint64_t decalMask);
     // Between render passes, once everything is added.
     void Build(Rhi::Device& device);
+    // Changes when anything in the scene does.
+    uint64_t Hash() const;
     // What RayScene.hlsli reads: t33, t34 and the scene.
     void Bind(Rhi::Bindings& bindings) const;
 
@@ -38,13 +40,14 @@ private:
         uint64_t positions, attributes, indices;
         uint32_t triangles;
         uint32_t material; // into m_materials
+        uint32_t decalMask[2];
     };
     struct Shape
     {
         const Rhi::Geometry*          geometry;
         Rhi::AccelerationStructurePtr structure;
     };
-    void AddInstance(const Rhi::AccelerationStructure& mesh, DirectX::FXMMATRIX model, uint32_t firstPart);
+    void AddInstance(const Rhi::AccelerationStructure& mesh, DirectX::FXMMATRIX model, uint32_t firstPart, bool castsShadows);
 
     Rhi::AccelerationStructurePtr                 m_scene;
     Rhi::PipelinePtr                              m_comparison;

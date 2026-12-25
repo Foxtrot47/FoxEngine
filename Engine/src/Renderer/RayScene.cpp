@@ -1,4 +1,5 @@
 #include "Engine/Renderer/RayScene.h"
+#include "Core/CacheFile.h"
 #include "Engine/Renderer/Fullscreen.h"
 #include <algorithm>
 
@@ -23,16 +24,17 @@ void RayScene::Clear()
     m_materials.clear();
 }
 
-void RayScene::AddInstance(const Rhi::AccelerationStructure& mesh, FXMMATRIX model, uint32_t firstPart)
+void RayScene::AddInstance(const Rhi::AccelerationStructure& mesh, FXMMATRIX model, uint32_t firstPart, bool castsShadows)
 {
     Rhi::RayInstance& instance = m_instances.emplace_back();
     instance.mesh = &mesh;
     instance.id   = firstPart;
+    instance.mask = castsShadows ? 3 : 1; // RayScene.hlsli RAY_VISIBLE, RAY_SHADOW
     XMStoreFloat3x4(reinterpret_cast<XMFLOAT3X4*>(instance.transform), model);
 }
 
 void RayScene::AddMesh(Rhi::Device& device, const ForwardPipeline& pipeline, const Mesh& mesh, FXMMATRIX model,
-                       const std::vector<ForwardPipeline::SubMat>& materials)
+                       const std::vector<ForwardPipeline::SubMat>& materials, bool castsShadows, bool receivesDecals)
 {
     m_visibility.clear();
     for (const ForwardPipeline::SubMat& mat : materials)
@@ -42,17 +44,20 @@ void RayScene::AddMesh(Rhi::Device& device, const ForwardPipeline& pipeline, con
     const RayMesh& rays = mesh.GetRayMesh(device, m_visibility);
     if (!rays.structure)
         return;
-    AddInstance(*rays.structure, model, static_cast<uint32_t>(m_parts.size()));
+    AddInstance(*rays.structure, model, static_cast<uint32_t>(m_parts.size()), castsShadows);
     for (const RayMesh::Part& part : rays.parts)
     {
-        m_parts.push_back({ part.positions, part.attributes, part.indices, part.triangles,
-                            static_cast<uint32_t>(m_materials.size()) });
+        const AABB& bounds = mesh.GetSubMeshBounds(part.subMesh);
+        const uint64_t decals = !receivesDecals ? 0 : pipeline.DecalMaskFor(
+            Frustum::TransformAABB(bounds.IsValid() ? bounds : mesh.GetBounds(), model));
+        m_parts.push_back({ part.positions, part.attributes, part.indices, part.triangles, static_cast<uint32_t>(m_materials.size()),
+                            { static_cast<uint32_t>(decals), static_cast<uint32_t>(decals >> 32) } });
         m_materials.push_back(pipeline.BuildMaterial(materials[part.subMesh]));
     }
 }
 
 void RayScene::AddShape(Rhi::Device& device, const Rhi::Geometry& shape, FXMMATRIX model,
-                        const ForwardPipeline::MaterialData& material)
+                        const ForwardPipeline::MaterialData& material, uint64_t decalMask)
 {
     const Rhi::RayTriangles triangles = shape.Triangles(/*opaque=*/true);
     auto known = std::find_if(m_shapes.begin(), m_shapes.end(), [&](const Shape& s) { return s.geometry == &shape; });
@@ -60,9 +65,10 @@ void RayScene::AddShape(Rhi::Device& device, const Rhi::Geometry& shape, FXMMATR
         known = m_shapes.insert(known, { &shape, device.CreateRayMesh({ triangles }, "ray shape") });
     if (!known->structure)
         return;
-    AddInstance(*known->structure, model, static_cast<uint32_t>(m_parts.size()));
+    AddInstance(*known->structure, model, static_cast<uint32_t>(m_parts.size()), /*castsShadows=*/true);
     m_parts.push_back({ device.Address(triangles.positions), device.Address(shape.Attributes()), device.Address(triangles.indices),
-                        shape.IndexCount() / 3, static_cast<uint32_t>(m_materials.size()) });
+                        shape.IndexCount() / 3, static_cast<uint32_t>(m_materials.size()),
+                        { static_cast<uint32_t>(decalMask), static_cast<uint32_t>(decalMask >> 32) } });
     m_materials.push_back(material);
 }
 
@@ -74,6 +80,15 @@ void RayScene::Build(Rhi::Device& device)
         return;
     m_partTable = device.Upload(m_parts.data(), m_parts.size() * sizeof(m_parts[0]), Rhi::Usage::ShaderRead);
     m_materialTable = device.Upload(m_materials.data(), m_materials.size() * sizeof(m_materials[0]), Rhi::Usage::ShaderRead);
+}
+
+uint64_t RayScene::Hash() const
+{
+    uint64_t hash = HashBytes(m_materials.data(), m_materials.size() * sizeof(m_materials[0])) * 31 +
+                    HashBytes(m_parts.data(), m_parts.size() * sizeof(m_parts[0]));
+    for (const Rhi::RayInstance& instance : m_instances)
+        hash = hash * 31 + HashBytes(instance.transform, sizeof(instance.transform)) + instance.mask;
+    return hash;
 }
 
 void RayScene::Bind(Rhi::Bindings& bindings) const

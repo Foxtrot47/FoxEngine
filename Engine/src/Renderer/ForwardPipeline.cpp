@@ -259,6 +259,26 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
     return true;
 }
 
+Rhi::Bindings ForwardPipeline::PassBindings(Rhi::Device& device, const Rhi::Bindings& lighting, const float* clipPlaneY) const
+{
+    ForwardShadowCBData frame = {
+        static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, m_preExposure, m_envDecode,
+        ToneMap::SelfLitRefExposure(), { 0.0f, 0.0f, 0.0f } };
+    PlanarReflectionCBData planar = {};
+    DirectX::XMStoreFloat4x4(&planar.reflectionViewProj, DirectX::XMMatrixIdentity());
+    if (clipPlaneY)
+    {
+        planar.planeY      = *clipPlaneY;
+        planar.clipEnabled = 1.0f;
+    }
+    Rhi::Bindings pass = lighting;
+    pass.Constants(4, device.Constants(frame)).Constants(7, device.Constants(planar));
+    pass.Sampler(0, m_sampler).Sampler(3, m_decalSampler).Sampler(4, m_envSampler).Sampler(5, m_clampSampler);
+    if (m_decals)
+        m_decals->Bind(pass);
+    return pass;
+}
+
 void ForwardPipeline::Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX::XMMATRIX proj,
                             const Rhi::Bindings& lighting, bool motion, const float* clipPlaneY, Stage stage)
 {
@@ -280,21 +300,7 @@ void ForwardPipeline::Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX
         m_lastDrawCalls = m_lastCulled = m_lastInstancedDraws = m_lastInstancedItems = 0;
     }
 
-    ForwardShadowCBData frame = {
-        static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, m_preExposure, m_envDecode,
-        ToneMap::SelfLitRefExposure(), { 0.0f, 0.0f, 0.0f } };
-    PlanarReflectionCBData planar = {};
-    DirectX::XMStoreFloat4x4(&planar.reflectionViewProj, DirectX::XMMatrixIdentity());
-    if (clipPlaneY)
-    {
-        planar.planeY      = *clipPlaneY;
-        planar.clipEnabled = 1.0f;
-    }
-    Rhi::Bindings pass = lighting;
-    pass.Constants(4, device.Constants(frame)).Constants(7, device.Constants(planar));
-    pass.Sampler(0, m_sampler).Sampler(3, m_decalSampler).Sampler(4, m_envSampler).Sampler(5, m_clampSampler);
-    if (m_decals)
-        m_decals->Bind(pass);
+    Rhi::Bindings pass = PassBindings(device, lighting, clipPlaneY);
     if (stage == Stage::Lit)
         pass.Texture(13, m_ambientVisibility ? Rhi::TextureView(m_ambientVisibility) : m_defaultWhite->View())
             .Texture(14, m_contactShadow ? Rhi::TextureView(m_contactShadow) : m_defaultWhite->View());

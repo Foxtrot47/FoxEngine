@@ -1,4 +1,5 @@
 #include "Engine/Renderer/DecalRenderer.h"
+#include "Core/CacheFile.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/Fullscreen.h"
@@ -133,6 +134,11 @@ void DecalRenderer::Prepare(Rhi::Device& device, const std::vector<DecalInstance
 
     m_data  = device.Upload(m_upload.data(), m_upload.size() * sizeof(DecalGPU), Rhi::Usage::ShaderRead);
     m_count = static_cast<uint32_t>(m_upload.size());
+}
+
+uint64_t DecalRenderer::Hash() const
+{
+    return HashBytes(m_upload.data(), m_count * sizeof(DecalGPU));
 }
 
 void DecalRenderer::Bind(Rhi::Bindings& bindings) const

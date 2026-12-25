@@ -64,7 +64,16 @@ bool CaptureSession::Load(const std::filesystem::path& spec, const std::filesyst
             scene.name = entry.value("name", std::filesystem::path(scene.path).stem().string());
             scene.lua = entry.value("lua", "");
             scene.ambientOcclusion = entry.value("ambientOcclusion", "");
-            scene.rays = entry.value("rays", false);
+            const std::string rays = entry.value("rays", "");
+            using RayView = SE::SceneRuntime::RayView;
+            if (!rays.empty() && rays != "scene" && rays != "reference")
+            {
+                error = spec.string() + ": rays must be scene or reference";
+                return false;
+            }
+            scene.rays = rays.empty() ? RayView::Off : rays == "scene" ? RayView::Scene : RayView::Reference;
+            scene.bounces = entry.value("bounces", 8u);
+            scene.settleFrames = entry.value("settleFrames", m_settleFrames);
             if (!scene.ambientOcclusion.empty() && scene.ambientOcclusion != "SSAO" &&
                 scene.ambientOcclusion != "GTAO")
             {
@@ -158,8 +167,9 @@ void CaptureSession::BeforeRender(SE::SceneRuntime& scene)
         if (m_frame == 0)
         {
             scene.RestartFrameSequence();
-            scene.showRayScene = m_scenes[m_scene].rays;
-            if (scene.showRayScene && !scene.RayTracingSupported())
+            scene.rayView = m_scenes[m_scene].rays;
+            scene.pathTracer.bounces = m_scenes[m_scene].bounces;
+            if (scene.rayView != SE::SceneRuntime::RayView::Off && !scene.RayTracingSupported())
                 Fail(m_scenes[m_scene].name + " shows rays, which this GPU cannot trace");
             const std::string& technique = m_scenes[m_scene].ambientOcclusion;
             if (!technique.empty())
@@ -210,7 +220,7 @@ bool CaptureSession::AfterFrame(SE::Renderer& renderer, SE::SceneRuntime& scene)
         }
         return true;
     }
-    if (m_frame < m_settleFrames)
+    if (m_frame < m_scenes[m_scene].settleFrames)
         return true;
 
     if (!WriteShot(renderer, scene))

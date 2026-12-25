@@ -29,6 +29,7 @@
 #include "Engine/Renderer/MotionBlur.h"
 #include "Engine/Renderer/ParticleSystem.h"
 #include "Engine/Renderer/ShadowMaterial.h"
+#include "Engine/Renderer/PathTracer.h"
 #include "Engine/Renderer/RayScene.h"
 #include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/MirrorRenderer.h"
@@ -598,9 +599,16 @@ public:
     // --- Debug toggles ---
     bool showColliders = false;
     bool drawDebugHelpers = true; // viewport-only; never serialized
-    bool showRayScene = false;    // paints what rays hit (RayScene::DrawComparison); needs ray tracing
+    // Shown in place of the lit scene; needs ray tracing. Never serialized.
+    enum class RayView
+    {
+        Off,
+        Scene,    // what rays hit, against the depth buffer (RayScene::DrawComparison)
+        Reference // PathTracer
+    };
+    RayView rayView = RayView::Off;
     bool RayTracingSupported() const { return m_rayScene.IsSupported(); }
-    bool RaySceneShown() const { return showRayScene && RayTracingSupported(); }
+    PathTracer pathTracer;
     bool castRay       = false;
     bool debugShadow   = false;
 
@@ -697,6 +705,7 @@ private:
     void CaptureReflectionProbes();
     void SubmitMeshInstances();
     void BuildRayScene();
+    void DrawRayView();
     // Renders the view of every vehicle mirror that is near, facing and in front of
     // the camera; DrawMirrors puts the images on their surfaces in the lit pass.
     void RenderMirrorViews();
@@ -785,6 +794,7 @@ private:
     uint32_t          m_shadowDrawCalls       = 0; // this frame's shadow draws
     ShadowBatcher     m_shadowBatcher;
     RayScene          m_rayScene;
+    float             m_referenceExposure = 0.0f; // log2, what the reference started with
     ShadowCasterList  m_shadowCasters;
     uint32_t          m_planarDrawCalls       = 0;
 

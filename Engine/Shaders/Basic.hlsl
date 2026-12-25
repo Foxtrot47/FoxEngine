@@ -154,6 +154,7 @@ SurfaceInput MakeSurfaceInput(PSIn input, bool isFrontFace)
     i.FaceSign = (isFrontFace || Mat.ExtraParams.x > 0.5f) ? 1.0f : -1.0f;
     i.dPdx = ddx(input.WorldPos);
     i.dPdy = ddy(input.WorldPos);
+    i.Density = 0.0f;
     return i;
 }
 

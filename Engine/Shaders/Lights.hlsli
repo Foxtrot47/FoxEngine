@@ -274,6 +274,30 @@ float3 SunLight(Surface s, float3 V, float3 L)
     return light;
 }
 
+// Whether point light i reaches p: the direction and distance to it and what is left of its colour.
+bool PointLightAt(int i, float3 p, out float3 L, out float distance, out float atten)
+{
+    const float3 toL = PointLights[i].Position - p;
+    distance = length(toL);
+    L = toL / max(distance, 1e-5f);
+    atten = 1.0f - (distance / PointLights[i].Radius);
+    atten = atten * atten;
+    return distance < PointLights[i].Radius && distance > 1e-5f;
+}
+
+// The same for a spot light; `cone` fades toward its rim.
+bool SpotLightAt(int i, float3 p, out float3 L, out float distance, out float cone, out float atten)
+{
+    const SpotLightEntry light = SpotLights[i];
+    const float3 toL = light.Position - p;
+    distance = length(toL);
+    L = toL / max(distance, 1e-5f);
+    cone = smoothstep(light.OuterCos, light.InnerCos, dot(-L, normalize(light.Direction)));
+    atten = 1.0f - (distance / light.Range);
+    atten = atten * atten;
+    return distance < light.Range && distance > 1e-5f && cone > 0.0f;
+}
+
 // Point and spot lights reflected toward V, with their shadows.
 float3 LocalLights(Surface s, float3 V, float2 pixel)
 {
@@ -284,13 +308,9 @@ float3 LocalLights(Surface s, float3 V, float2 pixel)
     // Point lights (unified Reversed-Z local shadow atlas, up to all 8 lights)
     for (int i = 0; i < NumPointLights; ++i)
     {
-        float3 toL = PointLights[i].Position - s.WorldPos;
-        float  d   = length(toL);
-        if (d >= PointLights[i].Radius || d <= 1e-5f) continue;
-        float  atten = 1.0f - (d / PointLights[i].Radius);
-        atten        = atten * atten;
-
-        float3 PL = toL / d;
+        float3 PL;
+        float  d, atten;
+        if (!PointLightAt(i, s.WorldPos, PL, d, atten)) continue;
         float ptShadow = 1.0f;
         if (Mat.ReceiveShadows > 0.5f)
         {
@@ -315,33 +335,21 @@ float3 LocalLights(Surface s, float3 V, float2 pixel)
     for (int si = 0; si < NumSpotLights; ++si)
     {
         SpotLightEntry sl = SpotLights[si];
-        float3 toSpot = sl.Position - s.WorldPos;
-        float  dist   = length(toSpot);
+        float3 SL;
+        float  dist, cone, distAtten;
+        if (!SpotLightAt(si, s.WorldPos, SL, dist, cone, distAtten)) continue;
 
-        if (dist < sl.Range && dist > 1e-5f)
+        float spotShadow = 1.0f;
+        if (Mat.ReceiveShadows > 0.5f && sl.ShadowTile >= 0)
         {
-            float3 SL    = toSpot / dist;
-            float  cosA  = dot(-SL, normalize(sl.Direction));
-            float  cone  = smoothstep(sl.OuterCos, sl.InnerCos, cosA);
-
-            if (cone > 0.0f)
-            {
-                float distAtten = 1.0f - (dist / sl.Range);
-                distAtten       = distAtten * distAtten;
-
-                float spotShadow = 1.0f;
-                if (Mat.ReceiveShadows > 0.5f && sl.ShadowTile >= 0)
-                {
-                    if (dot(s.Ng, SL) <= 0.0f && Mat.ExtraParams.x <= 0.5f)
-                        spotShadow = 0.0f;
-                    else
-                        spotShadow = SampleLocalShadowVogelPCF(
-                            sl.ShadowTile, s.WorldPos, s.Ng, SL, dist, rotAngle);
-                }
-
-                color += spotShadow * cone * distAtten * sl.Color * EvaluateBrdf(s, V, SL);
-            }
+            if (dot(s.Ng, SL) <= 0.0f && Mat.ExtraParams.x <= 0.5f)
+                spotShadow = 0.0f;
+            else
+                spotShadow = SampleLocalShadowVogelPCF(
+                    sl.ShadowTile, s.WorldPos, s.Ng, SL, dist, rotAngle);
         }
+
+        color += spotShadow * cone * distAtten * sl.Color * EvaluateBrdf(s, V, SL);
     }
     return color;
 }

@@ -9,7 +9,7 @@
     { "scene": "shooting_range.json", "shots": [{ "name": "start" }] },
     { "scene": "actors.json", "shots": [{ "name": "brazier", "eye": [-3.5, 1.6, -1.5], "yaw": 0, "pitch": -8 }] },
     // What rays hit: red or yellow where that differs from the depth buffer.
-    { "scene": "shooting_range.json", "name": "range-rays", "rays": true, "lua": "fox.graphics.aa_mode = 'off'",
+    { "scene": "shooting_range.json", "name": "range-rays", "rays": "scene", "lua": "fox.graphics.aa_mode = 'off'",
       "shots": [{ "name": "start" }] },
     { "scene": "actors.json", "name": "actors-taa", "ambientOcclusion": "SSAO",
       "lua": "fox.graphics.aa_mode = 'taa'; fox.graphics.bloom = true; fox.lighting.sun_elevation = -20",

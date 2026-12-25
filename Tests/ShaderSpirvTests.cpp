@@ -59,6 +59,8 @@ const std::vector<Permutation> k_permutations = {
     { "CubeToEquirect", {}, {} },
     { "ContactShadows", {}, {} },
     { "RaySceneView", {}, {} },
+    { "PathTrace", { { "PATH_RESOLVE", "0" } }, {} },
+    { "PathTrace", { { "PATH_RESOLVE", "1" } }, {} },
     { "SSAO", {}, {} },
     { "SSAOBlur", {}, {} },
     { "GTAO", { { "GTAO_PASS", "0" } }, {} },

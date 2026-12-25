@@ -1,4 +1,5 @@
 #include "Engine/Scene/SceneRuntime.h"
+#include "Core/CacheFile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -222,6 +223,8 @@ bool SceneRuntime::Init(Renderer& renderer, AssetManager& assets,
     if (!localShadowAtlas.Init(device)) return false;
     if (!contactShadows.Init(device)) return false;
     m_rayScene.Init(device);
+    if (m_rayScene.IsSupported())
+        pathTracer.Init(device);
 
     if (!bloom.Init(device, width, height)) return false;
     if (!m_motionBlur.Init(device, width, height)) return false;
@@ -1534,7 +1537,7 @@ void SceneRuntime::UpdatePointLightFlicker(float totalTime)
     {
         const auto& source = pointLightDescs[i];
         float factor = 1.0f;
-        if (source.flicker)
+        if (source.flicker && rayView != RayView::Reference) // which starts over whenever a light changes
         {
             const float phase = static_cast<float>(source.flickerSeed) * 1.618034f;
             const float primary = sinf(totalTime * source.flickerFrequency * XM_2PI + phase);
@@ -1566,6 +1569,7 @@ void SceneRuntime::SetDeterministic(bool enabled)
 
 void SceneRuntime::RestartFrameSequence()
 {
+    pathTracer.Restart();
     ResetTemporalHistory();
     taa.ResetJitter();
     fsr.ResetJitter();
@@ -1665,7 +1669,8 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
             {
                 // Skip main-camera culling when planar reflections or active vehicle mirrors
                 // are present so off-screen light faces/spots still cast shadows in reflections.
-                bool hasSecondaryView = (m_planarObjectIndex >= 0 && m_planarReflectionRT.IsValid());
+                bool hasSecondaryView = (m_planarObjectIndex >= 0 && m_planarReflectionRT.IsValid()) ||
+                                        rayView == RayView::Reference; // its rays go everywhere
                 if (!hasSecondaryView)
                 {
                     for (const auto& vehicle : vehicles)
@@ -1709,13 +1714,9 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
     }
     Rhi::GpuScope scope(commands, "forward");
     RenderForwardPass();
+    if (rayView != RayView::Off && RayTracingSupported())
+        DrawRayView();
     if (pipeline.viewShading != ForwardPipeline::ViewShading::Wireframe) RenderParticles();
-    if (RaySceneShown())
-    {
-        BuildRayScene();
-        Rhi::GpuScope view(commands, "ray_view");
-        m_rayScene.DrawComparison(m_renderer->GetRhi(), m_forwardHDR_RT, m_cachedView, m_cachedProj);
-    }
 }
 
 template <typename Fn>
@@ -2113,22 +2114,77 @@ void SceneRuntime::BuildRayScene()
     Rhi::GpuScope scope(device.Commands(), "ray_scene");
     m_rayScene.Clear();
     ForEachMeshInstance([&](const MeshInstance& instance) {
-        m_rayScene.AddMesh(device, pipeline, *instance.mesh, instance.model, *instance.materials);
+        m_rayScene.AddMesh(device, pipeline, *instance.mesh, instance.model, *instance.materials, instance.castsShadows,
+                           instance.receivesDecals);
     });
     for (const PhysicsBall& ball : balls)
-        m_rayScene.AddShape(device, pipeline.Sphere(), BallModel(ball), pipeline.ShapeMaterial({}, k_ballColor, 0.7f, 0.0f));
+        m_rayScene.AddShape(device, pipeline.Sphere(), BallModel(ball), pipeline.ShapeMaterial({}, k_ballColor, 0.7f, 0.0f), 0);
     for (const auto& object : sceneObjects)
     {
         if (!object.visible)
             continue;
         const auto& def = object.def;
-        m_rayScene.AddShape(device, def.type == SceneDescriptor::SceneObject::Type::Sphere ? pipeline.Sphere() : pipeline.Plane(),
-                            SceneObjectModel(def),
+        const bool sphere = def.type == SceneDescriptor::SceneObject::Type::Sphere;
+        const XMFLOAT3 extents = sphere ? XMFLOAT3{ def.radius, def.radius, def.radius } : XMFLOAT3{ def.halfSizeX, 0.0f, def.halfSizeZ };
+        m_rayScene.AddShape(device, sphere ? pipeline.Sphere() : pipeline.Plane(), SceneObjectModel(def),
                             pipeline.ShapeMaterial(object.mat, { def.tint[0], def.tint[1], def.tint[2] }, def.roughnessScale,
                                                    def.metallicScale, def.emissiveIntensity,
-                                                   { def.emissiveColor[0], def.emissiveColor[1], def.emissiveColor[2] }));
+                                                   { def.emissiveColor[0], def.emissiveColor[1], def.emissiveColor[2] }),
+                            pipeline.DecalMaskFor(AABB::FromCenterExtents(
+                                { def.position[0], def.position[1], def.position[2] }, extents)));
     }
     m_rayScene.Build(device);
+}
+
+void SceneRuntime::DrawRayView()
+{
+    Rhi::Device& device = m_renderer->GetRhi();
+    BuildRayScene();
+    Rhi::GpuScope scope(device.Commands(), "ray_view");
+    if (rayView == RayView::Scene)
+    {
+        m_rayScene.DrawComparison(device, m_forwardHDR_RT, m_cachedView, m_cachedProj);
+        return;
+    }
+    Rhi::Bindings bindings = pipeline.PassBindings(device, LightingBindings(camera->eye, false, true));
+    m_rayScene.Bind(bindings);
+    // What the image depends on besides the ray scene and the view.
+    std::vector<float> state;
+    const auto add = [&](std::initializer_list<float> values) { state.insert(state.end(), values); };
+    const auto addVector = [&](const XMFLOAT3& v) { add({ v.x, v.y, v.z }); };
+    XMFLOAT3 sunDirection, sunColor;
+    GetActiveDirectionalLight(sunDirection, sunColor);
+    addVector(sunDirection);
+    addVector(sunColor);
+    add({ environmentLighting.GetAverageIrradianceLuminance(), skybox.rotationDegrees, lights.iblIntensity, lights.diffuseIBLSaturation });
+    // Emission follows the exposure (ToneMap::SelfLitScale); while that adapts, start over now and then.
+    const float exposure = std::log2((std::max)(m_preExposure / ToneMap::SelfLitRefExposure(), 1.0f));
+    if (std::fabs(exposure - m_referenceExposure) > 0.25f)
+        m_referenceExposure = exposure;
+    add({ m_referenceExposure });
+    const auto addPoint = [&](const LightEnvironment::PointLight& light) {
+        addVector(light.position);
+        addVector(light.color);
+        add({ light.radius, light.enabled ? 1.0f : 0.0f });
+    };
+    std::for_each(lights.lights, lights.lights + lights.numLights, addPoint);
+    std::for_each(m_actorLights.begin(), m_actorLights.end(), addPoint);
+    SpotLight spots[SpotLight::k_maxSpotLights];
+    const int spotCount = GatherActiveSpotLights(spots, SpotLight::k_maxSpotLights);
+    for (int i = 0; i < spotCount; ++i)
+    {
+        addVector(spots[i].position);
+        addVector(spots[i].direction);
+        addVector(spots[i].color);
+        add({ spots[i].intensity, spots[i].range, spots[i].innerAngle, spots[i].outerAngle });
+    }
+    // Which lights cast shadows.
+    for (int i = 0; i < 48; ++i)
+        add({ localShadowAtlas.GetPointShadowTiles()[i] < 0 ? 0.0f : 1.0f });
+    for (int i = 0; i < spotCount; ++i)
+        add({ localShadowAtlas.GetSpotShadowTiles()[i] < 0 ? 0.0f : 1.0f });
+    const uint64_t hash = (m_rayScene.Hash() * 31 + decalRenderer.Hash()) * 31 + HashBytes(state.data(), state.size() * sizeof(float));
+    pathTracer.Render(device, m_forwardHDR_RT, bindings, m_cachedView, m_cachedProjNoJitter, hash);
 }
 
 // Stores this frame's transforms for next frame's motion vectors. Called once
@@ -2717,7 +2773,8 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
 
     RenderTarget& hdrRT = m_forwardHDR_RT;
 
-    const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit && !RaySceneShown();
+    const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit &&
+                         !(rayView == RayView::Scene && RayTracingSupported());
     // Volumetric fog / god rays (in-scatter into hdrRT before bloom picks up shafts)
     if (volFog.enabled && litView && !camera->orthographic)
     {

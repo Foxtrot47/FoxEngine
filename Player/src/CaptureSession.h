@@ -5,11 +5,9 @@
 #include <vector>
 #include <DirectXMath.h>
 #include <nlohmann/json.hpp>
+#include <Engine/Scene/SceneRuntime.h>
 
-namespace SE {
-class Renderer;
-class SceneRuntime;
-} // namespace SE
+namespace SE { class Renderer; }
 
 // `FoxPlayer --capture <spec.json>`: renders a fixed list of views with everything that
 // normally varies between runs pinned down, so two runs of one build give identical
@@ -22,10 +20,12 @@ class SceneRuntime;
 //
 // Spec: { "format": "FoxCapture", "version": 1, "width", "height", "simulateFrames",
 //   "settleFrames", "maxFlip", "scenes": [ { "scene": "file.json", "name", "lua",
-//   "ambientOcclusion": "SSAO"|"GTAO", "rays", "maxFlip", "simulateFrames",
+//   "ambientOcclusion": "SSAO"|"GTAO", "rays": "scene"|"reference",
+//   "bounces", "maxFlip", "simulateFrames", "settleFrames",
 //   "freeze", "shots": [ { "name", "eye": [x, y, z], "yaw", "pitch", "fov" } ] } ] }
 // `name` (default: the scene file's) prefixes the images, so a scene can appear more than
-// once. `rays` shows what rays hit (SceneRuntime::showRayScene). `lua` runs one frame into the simulation, once actors have started. A shot without
+// once. `rays` shows a SceneRuntime::RayView; the reference
+// adds PathTracer::k_samplesPerFrame samples in each of the scene's settleFrames. `lua` runs one frame into the simulation, once actors have started. A shot without
 // `eye` keeps the camera the scene ended up with. `"freeze": false` keeps the simulation
 // running through the shot, for motion blur; a shot without `eye` then follows the scene's
 // camera. maxFlip is the mean FLIP error
@@ -78,7 +78,9 @@ private:
         std::string name;
         std::string lua;
         std::string ambientOcclusion; // empty = the project's
-        bool        rays = false;     // SceneRuntime::showRayScene
+        SE::SceneRuntime::RayView rays = SE::SceneRuntime::RayView::Off;
+        uint32_t    bounces = 8;      // of the reference
+        int         settleFrames = 0;
         int simulateFrames = 0;
         bool freeze = true;
         float maxFlip = 0.0f;
