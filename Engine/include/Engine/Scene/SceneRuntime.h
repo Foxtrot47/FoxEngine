@@ -30,6 +30,7 @@
 #include "Engine/Renderer/ParticleSystem.h"
 #include "Engine/Renderer/ShadowMaterial.h"
 #include "Engine/Renderer/PathTracer.h"
+#include "Engine/Renderer/GlobalIllumination.h"
 #include "Engine/Renderer/RayScene.h"
 #include "Engine/Renderer/RayReflections.h"
 #include "Engine/Renderer/RTAO.h"
@@ -546,6 +547,8 @@ public:
     RTAO                   rtao;
     bool                   rayReflectionsEnabled = false; // where supported
     RayReflections         rayReflections;
+    bool                   globalIlluminationEnabled = false; // where supported
+    GlobalIllumination     globalIllumination;
     VolumetricFog          volFog;
     FXAA                   fxaa;
     TAA                    taa;
@@ -716,6 +719,10 @@ private:
     void RenderMirrorViews();
     // Ambient occlusion and contact shadows for the lit pass, from the prepass.
     void ComputeScreenOcclusion();
+    bool UsesGlobalIllumination() const;
+    void UpdateGlobalIllumination();
+    DirectX::XMFLOAT3 m_giSunDirection = {}; // at the last update, to notice jumps
+    float             m_giDaylight = 0.0f;
     bool UsesRayReflections() const;
     void ComputeRayReflections();
     PrepassRays::Frame RayFrame();

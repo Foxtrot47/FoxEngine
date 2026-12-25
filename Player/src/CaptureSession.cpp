@@ -70,6 +70,8 @@ bool CaptureSession::Load(const std::filesystem::path& spec, const std::filesyst
                 error = spec.string() + ": reflections must be rays or reference";
                 return false;
             }
+            if (entry.contains("globalIllumination"))
+                scene.globalIllumination = entry["globalIllumination"].get<bool>();
             const std::string rays = entry.value("rays", "");
             using RayView = SE::SceneRuntime::RayView;
             if (!rays.empty() && rays != "scene" && rays != "reference")
@@ -188,6 +190,10 @@ void CaptureSession::BeforeRender(SE::SceneRuntime& scene)
             const std::string& reflections = m_scenes[m_scene].reflections;
             if (!reflections.empty())
                 scene.rayReflectionsEnabled = true;
+            if (m_scenes[m_scene].globalIllumination)
+                scene.globalIlluminationEnabled = *m_scenes[m_scene].globalIllumination;
+            if (m_scenes[m_scene].globalIllumination.value_or(false) && !scene.globalIllumination.IsSupported())
+                Fail(m_scenes[m_scene].name + " needs ray-traced global illumination, which this GPU lacks");
             scene.rayReflections.denoise = reflections != "reference";
             scene.rayReflections.samples = reflections == "reference" ? 128 : 1;
             if (!reflections.empty() && !scene.rayReflections.IsSupported())

@@ -91,6 +91,11 @@ const std::vector<Permutation> k_permutations = {
     { "RTAO", { { "RTAO_PASS", "0" } }, { "CS_Main" } },
     { "RTAO", { { "RTAO_PASS", "1" } }, { "CS_Main" } },
     { "RayReflections", {}, { "CS_Main" } },
+    { "GlobalIllumination", { { "GI_PASS", "0" } }, { "CS_Main" } },
+    { "GlobalIllumination", { { "GI_PASS", "1" } }, { "CS_Main" } },
+    { "GlobalIllumination", { { "GI_PASS", "2" } }, { "CS_Main" } },
+    { "GlobalIllumination", { { "GI_PASS", "3" } }, { "CS_Main" } },
+    { "GlobalIllumination", { { "GI_PASS", "4" } }, { "CS_Main" } },
 };
 
 // The files that declare their matrices column_major; the others declare row_major.
@@ -457,7 +462,8 @@ void TestPermutation(SpirvCompiler& compiler, const Permutation& permutation)
         CheckResources(label, module, !k_columnMajor.count(permutation.file), bindings);
 
         // The device features SpirvCompiler.h asks for; anything else needs a decision there.
-        const bool rays = module.capabilities.count(spv::CapabilityRayQueryKHR) != 0 || permutation.file == std::string("RTAO");
+        const bool rays = module.capabilities.count(spv::CapabilityRayQueryKHR) != 0 || permutation.file == std::string("RTAO") ||
+                          permutation.file == std::string("GlobalIllumination");
         for (const uint32_t capability : module.capabilities)
         {
             if (rays && (capability == spv::CapabilityRayQueryKHR || capability == spv::CapabilityInt64 ||
@@ -617,8 +623,8 @@ int main()
         for (const auto& source : basic.sources)
             sources.insert(source.filename().string());
         if (sources != std::set<std::string>{ "Basic.hlsl", "Billboard.hlsli", "Brdf.hlsli", "Decals.hlsli", "Environment.hlsli",
-                                                 "Equirect.hlsli", "Frame.hlsli", "Lights.hlsli", "Material.hlsli" })
-            Fail("Basic.hlsl reports %zu sources instead of itself and its eight includes", sources.size());
+                                                 "Equirect.hlsli", "Frame.hlsli", "GlobalIllumination.hlsli", "Lights.hlsli", "Material.hlsli" })
+            Fail("Basic.hlsl reports %zu sources instead of itself and its nine includes", sources.size());
     }
     SpirvShader missing;
     if (compiler.Compile("Engine/Shaders/DoesNotExist.hlsl", "VS_Main", ShaderStage::Vertex, {}, missing) ||

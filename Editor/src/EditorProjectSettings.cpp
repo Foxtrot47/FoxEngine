@@ -203,6 +203,21 @@ bool DrawReflectionsCategory(Graphics::Reflections& reflections)
     return changed;
 }
 
+bool DrawGlobalIlluminationCategory(Graphics::GlobalIllumination& gi)
+{
+    const auto& d = Defaults().globalIllumination;
+    bool changed = false;
+    if (PG::BeginCategory("Global Illumination", { ICON_MD_BLUR_ON, "Ray-traced indirect light" }))
+    {
+        changed |= PG::Bool("Enabled", gi.enabled, d.enabled);
+        ImGui::BeginDisabled(!gi.enabled);
+        changed |= PG::Slider("Probe Spacing", gi.probeSpacing, d.probeSpacing, 0.25f, 8.0f, "%.2f m");
+        ImGui::EndDisabled();
+    }
+    PG::EndCategory();
+    return changed;
+}
+
 bool DrawAoCategory(Graphics::AmbientOcclusion& ao)
 {
     const auto& d = Defaults().ambientOcclusion;
@@ -462,6 +477,7 @@ bool ProjectSettingsWindow::DrawWindow(bool& open, SE::SceneRuntime& scene, uint
         changed |= DrawMotionBlurCategory(graphics.motionBlur);
         changed |= DrawAoCategory(graphics.ambientOcclusion);
         changed |= DrawReflectionsCategory(graphics.reflections);
+        changed |= DrawGlobalIlluminationCategory(graphics.globalIllumination);
         break;
     case Section::AntiAliasing:
         changed |= DrawTemporalAACategory(graphics.antiAliasing, sceneActive ? &scene : nullptr,

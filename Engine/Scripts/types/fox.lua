@@ -933,6 +933,7 @@ function fox.physics.remove_balls() end
 ---@field bloom boolean Bloom (reset by scene loads).
 ---@field motion_blur boolean Camera and per-object motion blur (reset by scene loads).
 ---@field ambient_occlusion boolean Ambient occlusion (RTAO, GTAO or SSAO, chosen in the project settings).
+---@field global_illumination boolean Ray-traced indirect light, where the GPU can trace rays (reset by scene loads).
 ---@field ray_traced_reflections boolean Ray-traced reflections on smooth surfaces, where the GPU can trace rays (reset by scene loads).
 ---@field contact_shadows boolean Screen-space contact shadows (reset by scene loads).
 ---@field volumetric_fog boolean Volumetric fog and light shafts (reset by scene loads).

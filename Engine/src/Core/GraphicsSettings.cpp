@@ -310,7 +310,7 @@ void ParseGraphicsSettings(const json& value, const std::string& where, Graphics
 {
     const Reader reader{ error };
     if (!reader.Object(value, where, { "shadows", "toneMapping", "bloom", "motionBlur",
-                                       "ambientOcclusion", "reflections", "antiAliasing" }))
+                                       "ambientOcclusion", "reflections", "globalIllumination", "antiAliasing" }))
         return;
     if (value.contains("shadows"))
         ReadShadows(reader, value["shadows"], reader.Path(where, "shadows"), out.shadows);
@@ -331,6 +331,16 @@ void ParseGraphicsSettings(const json& value, const std::string& where, Graphics
         {
             reader.Bool(r, "rayTraced", path, out.reflections.rayTraced);
             reader.Number(r, "maxRoughness", path, out.reflections.maxRoughness, 0.05f, 1.0f);
+        }
+    }
+    if (value.contains("globalIllumination"))
+    {
+        const std::string path = reader.Path(where, "globalIllumination");
+        const json& g = value["globalIllumination"];
+        if (reader.Object(g, path, { "enabled", "probeSpacing" }))
+        {
+            reader.Bool(g, "enabled", path, out.globalIllumination.enabled);
+            reader.Number(g, "probeSpacing", path, out.globalIllumination.probeSpacing, 0.25f, 8.0f);
         }
     }
     if (value.contains("antiAliasing"))
@@ -395,6 +405,9 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
         { "reflections", {
             { "rayTraced", s.reflections.rayTraced },
             { "maxRoughness", s.reflections.maxRoughness } } },
+        { "globalIllumination", {
+            { "enabled", s.globalIllumination.enabled },
+            { "probeSpacing", s.globalIllumination.probeSpacing } } },
         { "antiAliasing", {
             { "method", k_methodNames[static_cast<int>(aa.method)] },
             { "fsr", {

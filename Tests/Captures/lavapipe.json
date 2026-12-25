@@ -16,6 +16,8 @@
       "shots": [{ "name": "start" }] },
     { "scene": "shooting_range.json", "name": "range-rtao", "ambientOcclusion": "RTAO", "shots": [{ "name": "start" }] },
     { "scene": "actors.json", "name": "actors-reflections", "reflections": "rays",
+      "shots": [{ "name": "brazier", "eye": [-3.5, 1.6, -1.5], "yaw": 0, "pitch": -8 }] },
+    { "scene": "actors.json", "name": "actors-gi", "globalIllumination": true,
       "shots": [{ "name": "brazier", "eye": [-3.5, 1.6, -1.5], "yaw": 0, "pitch": -8 }] }
   ]
 }

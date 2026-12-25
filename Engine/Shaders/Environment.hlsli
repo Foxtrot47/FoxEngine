@@ -5,6 +5,7 @@
 #include "Brdf.hlsli"
 #include "Equirect.hlsli"
 #include "Frame.hlsli"
+#include "GlobalIllumination.hlsli"
 
 // Box-projected reflection probes (ReflectionProbes): GGX-prefiltered equirect slices.
 cbuffer ReflectionProbeCB : register(b9)
@@ -21,7 +22,6 @@ Texture2D                      g_brdfLut            : register(t11);
 Texture2D                      g_planarReflection   : register(t12);
 Texture2DArray                 g_reflectionProbes   : register(t28);
 SamplerState                   g_envSampler         : register(s4);  // equirect maps: U wraps, V clamps
-SamplerState                   g_clampSampler       : register(s5);  // BRDF LUT, planar reflection
 
 cbuffer PlanarReflectionCB : register(b7)
 {
@@ -36,12 +36,13 @@ cbuffer PlanarReflectionCB : register(b7)
 // the pixel are sampled with a box-projected (parallax-corrected) direction and weighted by
 // saturate(distance inside the box / blendDistance); weights above 1 are normalised and
 // the remainder (1 - sum) comes from the global prefiltered map.
-float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness)
+float3 SampleSpecularEnv(float3 R, float3 N, float3 worldPos, float roughness)
 {
     float envW, envH, envMips;
     g_prefilteredEnv.GetDimensions(0, envW, envH, envMips);
     float3 envColor = g_prefilteredEnv.SampleLevel(
         g_envSampler, DirectionToEquirect(R), roughness * (envMips - 1.0f)).rgb * EnvDecode;
+    const float3 globalColor = envColor;
 
     int probeCount = (int)ProbeInfo.x;
     if (probeCount > 0)
@@ -77,6 +78,19 @@ float3 SampleSpecularEnv(float3 R, float3 worldPos, float roughness)
             weightSum = 1.0f;
         }
         envColor = probeSum * ProbeInfo.z + (1.0f - weightSum) * envColor;
+    }
+    // Rough lobes are wide enough for the light probes, which know what blocks the sky.
+    const float wide = smoothstep(0.3f, 0.6f, roughness);
+    if (wide > 0.0f && IBLIntensity > 0.0f)
+    {
+        // Where a GGX lobe gathers most of its light: the rougher, the closer to the normal (Lagarde and de Rousiers 2014).
+        const float a = roughness * roughness;
+        const float3 toward = normalize(lerp(N, R, (1.0f - a) * (sqrt(1.0f - a) + a)));
+        float sky;
+        const float4 traced = SampleGlobalIllumination(worldPos, N, toward, sky);
+        const float3 tint = globalColor / max(dot(globalColor, float3(0.2126f, 0.7152f, 0.0722f)), 1e-8f) - 1.0f;
+        const float3 light = max(traced.rgb + tint * (sky * (1.0f - saturate(DiffuseIBLSaturation))), 0.0f);
+        envColor = lerp(envColor, light / IBLIntensity, traced.a * wide);
     }
     if (PlanarEnabled > 0.5f)
     {
@@ -130,7 +144,7 @@ float3 SampleDiffuseEnv(float3 N, float3 worldPos)
     return irradiance;
 }
 
-// Diffuse ambient: global + local probe cosine-convolved irradiance.
+// Diffuse ambient: the ray-traced light probes, and beyond them global + local probe cosine-convolved irradiance.
 float3 DiffuseIBL(float3 N, float3 V, float3 worldPos, float3 albedo, float roughness, float metallic, float3 F0)
 {
     float NdotV = max(dot(N, V), 0.0f);
@@ -140,7 +154,12 @@ float3 DiffuseIBL(float3 N, float3 V, float3 worldPos, float3 albedo, float roug
     float3 irradiance = SampleDiffuseEnv(N, worldPos);
     float irradianceLuma = dot(irradiance, float3(0.2126f, 0.7152f, 0.0722f));
     irradiance = lerp(irradianceLuma.xxx, irradiance, saturate(DiffuseIBLSaturation));
-    return kD * irradiance * albedo * IBLIntensity;
+    irradiance *= IBLIntensity;
+    float sky;
+    const float4 traced = SampleGlobalIllumination(worldPos, N, N, sky);
+    if (traced.a > 0.0f)
+        irradiance = lerp(irradiance, traced.rgb, traced.a);
+    return kD * irradiance * albedo;
 }
 
 // How much of evenly bright surroundings a lobe reflects: the BRDF half of the split-sum approximation.
@@ -153,7 +172,7 @@ float3 SpecularWeight(float3 N, float3 V, float roughness, float3 F0)
 // Light a lobe receives: prefiltered env at roughness-scaled LOD.
 float3 SpecularLight(float3 N, float3 V, float3 worldPos, float roughness)
 {
-    return SampleSpecularEnv(reflect(-V, N), worldPos, roughness) * IBLIntensity;
+    return SampleSpecularEnv(reflect(-V, N), N, worldPos, roughness) * IBLIntensity;
 }
 
 float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,

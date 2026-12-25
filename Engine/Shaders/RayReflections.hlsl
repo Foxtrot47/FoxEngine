@@ -1,8 +1,6 @@
 // RayReflections.hlsl: what smooth surfaces reflect, by rays (Renderer/RayReflections.h). Writes what the
 // denoiser reads: pre-exposed radiance arriving along the reflection, not yet weighted by the material.
-#include "RayScene.hlsli"
-#include "Environment.hlsli"
-#include "Lights.hlsli"
+#include "HitShading.hlsli"
 #include "DenoiserInput.hlsli"
 #include "Sampling.hlsli"
 #define MaxRoughness Params.x
@@ -12,40 +10,6 @@ RWTexture2D<float4> g_outNormal   : register(u1);
 RWTexture2D<float4> g_outRadiance : register(u2);
 
 float Luminance(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
-
-// Light that leaves the hit toward the ray's origin.
-float3 ShadeHit(RayHit hit, RayDesc ray, float2 pixel)
-{
-    float3 flat;
-    const SurfaceInput point = HitSurfaceInput(hit, ray, flat);
-    Surface s = EvaluateHit(point);
-    const float3 V = -ray.Direction, L = normalize(LightDir);
-    if (dot(s.N, V) < 0.02f) // a normal map can turn the surface away from the ray that sees it
-        s.N = normalize(s.N + V * (0.02f - dot(s.N, V)));
-
-    float3 color = IBL(s.N, V, s.WorldPos, s.Albedo, s.Roughness, s.Metallic, s.F0);
-    if (Mat.Clearcoat.x > 0.0f)
-        color = color * CoatAttenuation(s, V) + s.Coat * ClearcoatIBL(s.Ng, V, s.WorldPos, s.CoatRoughness);
-    color *= SurfaceOcclusion(point);
-
-    // The cascades only cover what the camera sees, so the sun needs a ray; the atlas covers every side of its lights.
-    if (dot(LightColor, LightColor) > 0.0f)
-    {
-        const bool billboard = Mat.ExtraParams.x > 0.5f;
-        RayDesc shadow;
-        shadow.Origin    = s.WorldPos + flat * ((dot(flat, L) >= 0.0f ? 1.0f : -1.0f) * (0.001f + 0.0002f * hit.Distance));
-        shadow.Direction = L;
-        shadow.TMin      = 0.0f;
-        shadow.TMax      = 1e5f;
-        if (Mat.ReceiveShadows <= 0.5f || (billboard || dot(flat, L) > 0.0f) && TraceVisible(shadow, hit.Width))
-            color += SunLight(s, V, L);
-    }
-    color += LocalLights(s, V, pixel);
-
-    const float overRef = PreExposure / max(SelfLitRefExposure, 1e-8f);
-    const float selfLit = overRef > 1.0f ? pow(overRef, saturate(Mat.ExtraParams.y) - 1.0f) : 1.0f;
-    return color + SurfaceEmission(point) * (Mat.EmissiveIntensity * selfLit);
-}
 
 // REBLUR's units: YCoCg, and the hit distance squeezed into 0..2 by depth and roughness.
 float4 PackRadiance(float3 c, float distance, float viewZ, float roughness)
@@ -84,7 +48,7 @@ void CS_Main(uint3 id : SV_DispatchThreadID)
     const float3 world = mul(float4(p, 1.0f), InvView).xyz;
     if (roughness >= MaxRoughness) // only there for the denoiser to look at from smoother neighbours
     {
-        const float3 env = SampleSpecularEnv(reflect(-V, normal), world, roughness) * IBLIntensity;
+        const float3 env = SampleSpecularEnv(reflect(-V, normal), normal, world, roughness) * IBLIntensity;
         g_outRadiance[pixel] = PackRadiance(min(env * PreExposure, 250.0f), 50.0f, p.z, roughness);
         return;
     }

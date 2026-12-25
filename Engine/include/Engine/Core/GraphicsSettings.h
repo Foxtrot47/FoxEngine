@@ -103,6 +103,14 @@ struct GraphicsSettings
     };
     Reflections reflections;
 
+    // Ray-traced light probes for indirect light; the irradiance maps where the GPU cannot trace rays.
+    struct GlobalIllumination
+    {
+        bool  enabled      = false;
+        float probeSpacing = 1.0f; // metres, of the finest grid
+    };
+    GlobalIllumination globalIllumination;
+
     struct AntiAliasing
     {
         // The temporal methods are mutually exclusive; FXAA is independent of them.

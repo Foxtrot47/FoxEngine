@@ -235,6 +235,7 @@ bool SceneRuntime::Init(Renderer& renderer, AssetManager& assets,
     {
         rtao.Init(device, width, height);
         rayReflections.Init(device, width, height);
+        globalIllumination.Init(device);
     }
     if (!volFog.Init(device, width, height)) return false;
     if (!fxaa.Init(device)) return false;
@@ -294,6 +295,7 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
         m_completeSceneLoadNextFrame = false;
         m_loadingScenePath.clear();
         ResetTemporalHistory(); // camera jumps on scene load
+        globalIllumination.Reset();
         localShadowAtlas.InvalidateCache();
         SE_LOG_INFO("Scene ready — %s", currentDesc.name.c_str());
         becameReady = true;
@@ -583,6 +585,8 @@ void SceneRuntime::ApplyGraphicsSettings()
     rtao.bounceAlbedo = ao.rtao.bounceAlbedo;
     rayReflectionsEnabled = g.reflections.rayTraced;
     rayReflections.maxRoughness = g.reflections.maxRoughness;
+    globalIlluminationEnabled = g.globalIllumination.enabled;
+    globalIllumination.spacing = g.globalIllumination.probeSpacing;
 
     using Method = GraphicsSettings::AntiAliasing::Method;
     const auto& aa = g.antiAliasing;
@@ -1585,6 +1589,7 @@ void SceneRuntime::RestartFrameSequence()
 {
     pathTracer.Restart();
     ResetTemporalHistory();
+    globalIllumination.Reset();
     taa.ResetJitter();
     fsr.ResetJitter();
     toneMap.ResetAutoExposure();
@@ -1686,7 +1691,7 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
             {
                 // Skip main-camera culling when planar reflections or active vehicle mirrors
                 // are present so off-screen light faces/spots still cast shadows in reflections.
-                bool hasSecondaryView = UsesRayReflections() || (m_planarObjectIndex >= 0 && m_planarReflectionRT.IsValid()) ||
+                bool hasSecondaryView = UsesRayReflections() || UsesGlobalIllumination() || (m_planarObjectIndex >= 0 && m_planarReflectionRT.IsValid()) ||
                                         rayView == RayView::Reference; // its rays go everywhere
                 if (!hasSecondaryView)
                 {
@@ -1720,6 +1725,7 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
         m_probeRadianceScale = skyRatio / m_probePreExposure;
     }
     m_planarDrawCalls = 0;
+    UpdateGlobalIllumination();
     if (litView && !UsesRayReflections())
     {
         Rhi::GpuScope scope(commands, "planar");
@@ -1965,6 +1971,8 @@ Rhi::Bindings SceneRuntime::LightingBindings(XMFLOAT3 eye, bool temporalResolve,
         .Texture(10, orBlack(environmentLighting.GetSpecular()))
         .Texture(11, orBlack(environmentLighting.GetBRDFLut()));
     m_reflectionProbes.Bind(device, bindings, withProbes, m_probeRadianceScale);
+    if (withProbes && UsesGlobalIllumination()) // probes are captured before it exists
+        globalIllumination.Bind(device, bindings);
     return bindings;
 }
 
@@ -2331,6 +2339,38 @@ void SceneRuntime::RenderForwardPass()
     if (drawDebugHelpers) RenderDebugShapes();
     commands.EndRenderPass();
     pipeline.SetRayReflectionLimit(0.0f); // other views have no rays
+}
+
+bool SceneRuntime::UsesGlobalIllumination() const
+{
+    return globalIlluminationEnabled && globalIllumination.IsSupported() &&
+           pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
+}
+
+void SceneRuntime::UpdateGlobalIllumination()
+{
+    if (!UsesGlobalIllumination())
+    {
+        globalIllumination.Reset(); // what it knows goes stale
+        return;
+    }
+    // The probes follow gradual changes by blending; after a jump, what they hold would glow or stay dark for seconds.
+    XMFLOAT3 sunDirection, sunColor;
+    GetActiveDirectionalLight(sunDirection, sunColor);
+    const float daylight = 0.2126f * sunColor.x + 0.7152f * sunColor.y + 0.0722f * sunColor.z +
+                           environmentLighting.GetAverageIrradianceLuminance() * lights.iblIntensity;
+    const float turned = XMVectorGetX(XMVector3Dot(XMVector3Normalize(XMLoadFloat3(&sunDirection)),
+                                                   XMVector3Normalize(XMLoadFloat3(&m_giSunDirection))));
+    if (turned < 0.9962f || daylight > 2.0f * m_giDaylight || daylight < 0.5f * m_giDaylight) // 5 degrees
+        globalIllumination.Reset();
+    m_giSunDirection = sunDirection;
+    m_giDaylight = daylight;
+
+    Rhi::Device& device = m_renderer->GetRhi();
+    BuildRayScene();
+    Rhi::GpuScope scope(device.Commands(), "gi");
+    globalIllumination.Update(device, m_rayScene, pipeline.PassBindings(device, LightingBindings(camera->eye, false, true)),
+                              camera->eye, m_preExposure);
 }
 
 bool SceneRuntime::UsesRayReflections() const
