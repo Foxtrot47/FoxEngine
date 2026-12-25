@@ -2,6 +2,7 @@
 #include "EditorIcons.h"
 #include "EditorPropertyGrid.h"
 
+#include "Engine/Scene/MeshMaterialUtil.h"
 #include "Engine/Scene/SceneRuntime.h"
 #include "Engine/Scene/SceneLoader.h"
 #include "Engine/Assets/AssetManager.h"
@@ -246,7 +247,7 @@ void LoadPresetIntoEmitter(SE::SceneRuntime& scene, int i, SE::ParticleSystem& p
     scene.particleEmitterDescs[i] = preset;
     if (!preset.texture.empty())
     {
-        ps.SetTexture(assets.FindTexture(preset.texture));
+        ps.SetTexture(SE::LoadTextureNow(assets, device, preset.texture));
     }
     if (oldMax != ps.config.maxParticles)
         ps.Init(device);

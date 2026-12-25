@@ -1995,6 +1995,21 @@ static void TestAssetCacheRetainsReleasedHandles()
     const auto snapshot = assets.CaptureSnapshot();
     Require(snapshot.meshes.size() == 1 && snapshot.textures.size() == 1,
             "persistent assets were omitted from the cache snapshot");
+
+    assets.ReleaseUnused();
+    Require(assets.CachedMeshCount() == 1 && assets.CachedTextureCount() == 1, "assets in use were released");
+}
+
+static void TestAssetCacheReleasesUnusedAssets()
+{
+    SE::AssetManager assets;
+    const auto used = std::make_shared<SE::Mesh>();
+    assets.CacheMesh("Assets/TestFixtures/tiny.obj", used);
+    assets.CacheMesh("Assets/TestFixtures/unused.obj", std::make_shared<SE::Mesh>());
+    assets.CacheTexture("Assets/TestFixtures/texture.dds", std::make_shared<SE::Texture2D>());
+    assets.ReleaseUnused();
+    Require(assets.FindMesh("Assets/TestFixtures/tiny.obj") == used && assets.CachedMeshCount() == 1 &&
+            assets.CachedTextureCount() == 0, "asset cache: only unused assets must go");
 }
 
 static bool HasErrorAt(const SE::LevelAssetLoadResult& result, const char* path)
@@ -2446,6 +2461,7 @@ static void TestActorShapeComponents()
 static void RunTests()
 {
     TestAssetCacheRetainsReleasedHandles();
+    TestAssetCacheReleasesUnusedAssets();
     TestValidV2();
     TestValidationFailures();
     TestTypedFieldValidation();

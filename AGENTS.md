@@ -99,7 +99,7 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | `RenderTarget` | Colour texture with optional depth; remembers their states, so a pass only names the one it needs (`To`, `DepthTo`) |
 | `Fullscreen` | `CreateFullscreenPipeline` / `DrawFullscreen` for passes built on `Fullscreen.hlsli` |
 |`Rhi::GpuScope`|Named GPU scope: a RenderDoc marker and a timestamp pair; `SceneRuntime::GetGpuTimings()`, editor stats overlay and MCP `editor_status.stats.gpu_ms`|
-| `AssetManager` | Path-keyed cache, ref-counted handles |
+| `AssetManager` | Path-keyed cache, ref-counted handles; starting a scene load drops what the current scene does not use |
 | `ScriptSystem` | Lua session: sandboxed VM, script instances + lifecycle, coroutines, hot reload, REPL, tests, API stub generation |
 | `Vehicle` | Wheeled vehicle on a Jolt chassis body: suspension, slip-curve tires (`TireModel`) and a ride-height/rake/yaw aero map (`AeroModel`) from LMU data, ABS/TC, engine + gearbox, LSD (`Engine/Physics/Vehicle/`) |
 | `AudioDevice` / `VehicleSound` | FMOD Core output with a linked limiter (CMake `FOX_AUDIO=fmod`; `null` is silent); `AudioPlacement` does distance, cone, Doppler and panning; per-vehicle engine loop crossfades driven by rpm/throttle/speed curves, starter and shift sounds, interior/exterior banks by listener position (`Engine/Audio/`) |

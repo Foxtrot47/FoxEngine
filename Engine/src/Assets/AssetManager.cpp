@@ -95,6 +95,26 @@ AssetCacheSnapshot AssetManager::CaptureSnapshot()
     return snapshot;
 }
 
+void AssetManager::ReleaseUnused()
+{
+    const size_t before = m_meshes.size() + m_textures.size();
+    for (auto it = m_meshes.begin(); it != m_meshes.end();)
+    {
+        if (it->second.use_count() > 1)
+        {
+            ++it;
+            continue;
+        }
+        m_meshWriteTimes.erase(it->first);
+        m_colliders.erase(it->first);
+        it = m_meshes.erase(it);
+    }
+    for (auto it = m_textures.begin(); it != m_textures.end();)
+        it = it->second.use_count() > 1 ? std::next(it) : m_textures.erase(it);
+    if (const size_t released = before - m_meshes.size() - m_textures.size())
+        SE_LOG_INFO("AssetManager: released %zu unused assets", released);
+}
+
 AssetHandle<Texture2D> AssetManager::GetDefaultWhite()
 {
     if (auto h = m_defaultWhite.lock()) return h;

@@ -35,6 +35,8 @@ public:
     std::shared_ptr<const StaticMeshCollider> FindCollider(const std::string& path);
     void CacheCollider(const std::string& path, std::shared_ptr<const StaticMeshCollider> collider);
     AssetCacheSnapshot CaptureSnapshot();
+    // Drops the meshes and textures that only the cache still holds.
+    void ReleaseUnused();
 
     // Fallback 1×1 textures for submeshes missing a particular map.
     AssetHandle<Texture2D> GetDefaultWhite();    // flat white albedo / roughness (all channels = 1.0)

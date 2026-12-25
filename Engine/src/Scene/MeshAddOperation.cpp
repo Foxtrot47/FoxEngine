@@ -116,6 +116,7 @@ void MeshAddOperation::PumpUploads(Rhi::Device& device, AssetManager& assets)
                 }
                 assets.CacheMesh(m_path, mesh);
             }
+            m_cache.meshes[m_path] = mesh; // a scene load may release what only the asset cache holds
             m_meshUploaded = true;
         }
         else if (m_textureUploadIndex < m_cpuTextures.size())
@@ -125,7 +126,10 @@ void MeshAddOperation::PumpUploads(Rhi::Device& device, AssetManager& assets)
             if (assets.FindTexture(cpu.path)) continue;
             auto texture = std::make_shared<Texture2D>();
             if (texture->Upload(device, cpu.source))
+            {
                 assets.CacheTexture(cpu.path, texture);
+                m_cache.textures[cpu.path] = texture;
+            }
             cpu.source = {};
         }
         else

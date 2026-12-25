@@ -11,6 +11,7 @@
 #include "EditorTheme.h"
 #include "EditorWidgets.h"
 #include "Engine/Scene/SceneLoader.h"
+#include "Engine/Scene/MeshMaterialUtil.h"
 #include "Engine/Scene/SceneRuntime.h"
 
 namespace fs = std::filesystem;
@@ -468,7 +469,7 @@ bool ContentBrowser::AddPresetEmitter(const std::string& path, const DirectX::XM
     SE::SceneRuntime::ApplyParticleDescToSystem(preset, ps);
     scene.particleEmitterDescs[index] = preset;
     if (!preset.texture.empty())
-        ps.SetTexture(assets.FindTexture(preset.texture));
+        ps.SetTexture(SE::LoadTextureNow(assets, device, preset.texture));
     if (oldMax != ps.config.maxParticles)
         ps.Init(device);
 

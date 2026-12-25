@@ -283,6 +283,8 @@ void SceneRuntime::BeginAsyncSceneLoad(const std::string& scenePath)
     sceneLoadError.clear();
     m_completeSceneLoadNextFrame = false;
     m_loadingScenePath = scenePath;
+    // What earlier scenes left behind. Not after the load: actors that spawn later need what it prepares for them.
+    m_assets->ReleaseUnused();
     m_levelLoad.Start(scenePath, m_assets->CaptureSnapshot(), lastRequestedSceneJson,
                       ResolvePlacedActorClasses(scenePath, lastRequestedSceneJson, actorClassResolver));
 }
