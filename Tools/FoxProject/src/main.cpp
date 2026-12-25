@@ -33,9 +33,10 @@ void PrintUsage()
         "  new <Name> [--dir <subdir>] [--actor]\n"
         "                         create Assets/Scripts[/<subdir>]/<Name>.lua and <Name>_test.lua\n"
         "                         (--actor: a placeable fox.actor class instead of a fox.script)\n"
-        "  publish [--out <dir>] [--clean]\n"
+        "  publish [--out <dir>] [--clean] [--archive]\n"
         "                         check, then copy a standalone build to\n"
-        "                         out/Publish/<ProjectName>/ (incremental unless --clean)\n"
+        "                         out/Publish/<ProjectName>/ (incremental unless --clean);\n"
+        "                         --archive: from scratch, and packed as a zip or tar.gz\n"
         "  upgrade [scene...]     rewrite legacy unversioned scenes (default: every scene in\n"
         "                         Assets/Scenes) as FoxLevel version 2\n"
         "  help                   show this text\n",

@@ -41,3 +41,31 @@ jobs:
           cmake --preset linux
       - run: cmake --build --preset linux
       - run: ctest --preset linux
+
+  # No GPU here: tests that need one skip themselves.
+  windows:
+    runs-on: windows-2025
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v4
+      - run: git lfs pull --include "Engine/Textures/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds,Projects/Showcase/Assets/Vehicles/Porsche911GT3R/body.*"
+      - uses: actions/cache@v4
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-windows-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-windows-
+      - name: Build and test
+        run: |
+          if not exist "%VCPKG_DEFAULT_BINARY_CACHE%" mkdir "%VCPKG_DEFAULT_BINARY_CACHE%"
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg "%RUNNER_TEMP%\vcpkg" || exit /b 1
+          call "%RUNNER_TEMP%\vcpkg\bootstrap-vcpkg.bat" -disableMetrics || exit /b 1
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          set "VCPKG_ROOT=%RUNNER_TEMP%\vcpkg"
+          set "PATH=%ProgramFiles%\LLVM\bin;%PATH%"
+          cmake --preset windows || exit /b 1
+          cmake --build --preset windows || exit /b 1
+          ctest --preset windows

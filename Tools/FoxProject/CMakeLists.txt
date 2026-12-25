@@ -15,6 +15,7 @@ else()
 endif()
 target_compile_definitions(FoxProject PRIVATE
     FOX_PLAYER_EXE="${_player}"
+    FOX_LIBRARY_LICENSES="${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share"
 )
 
 if(FOX_NRD)

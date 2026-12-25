@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <map>
 #include <set>
@@ -504,12 +505,68 @@ void CopyFiles(const PublishSet& set, const fs::path& output, bool force, CopySt
     }
 }
 
+// The notices of everything the player contains, which most of the licences ask to pass on.
+void AddLicenses(PublishSet& set)
+{
+    // FSR's libraries may only be passed on with this one.
+    set.Add(SE::EnginePath("ThirdParty/fsr/docs/license.md").generic_string(), "Licenses/FidelityFX.md");
+#ifdef FOX_NRD_LICENSE
+    set.Add(FOX_NRD_LICENSE, "Licenses/NRD.txt");
+#endif
+    size_t libraries = 0;
+    std::error_code ec;
+    for (fs::directory_iterator it(FOX_LIBRARY_LICENSES, ec), end; !ec && it != end; it.increment(ec))
+    {
+        const std::string library = it->path().filename().string();
+        if (StartsWith(library, "vcpkg-") || !IsRegularFile((it->path() / "copyright").generic_string()))
+            continue;
+        set.Add((it->path() / "copyright").generic_string(), "Licenses/" + library + ".txt");
+        ++libraries;
+    }
+    if (libraries == 0)
+        set.Report(Severity::Error, FOX_LIBRARY_LICENSES, {}, "the licences of the libraries in the player are missing");
+    for (const auto& [destination, source] : set.files)
+        if (ToLower(destination).find("fmod") != std::string::npos)
+        {
+            set.generated.emplace("Licenses/FMOD.txt", "Made using FMOD Studio by Firelight Technologies Pty Ltd.\n"
+                                                       "https://www.fmod.com/legal\n");
+            break;
+        }
+}
+
+// What a shell would not pass on as it is, even in quotes.
+#ifdef _WIN32
+constexpr const char* k_unquotable = "%\"";
+#else
+constexpr const char* k_unquotable = "'";
+#endif
+
+// Packs `directory` beside itself with the tar of Windows 10 and Linux; empty when it fails.
+std::string Archive(const fs::path& directory)
+{
+    fs::path archive = directory;
+#ifdef _WIN32
+    archive += "-windows-x64.zip";
+    const std::string tar = "\"%SystemRoot%\\System32\\tar.exe\" -a -c -f "; // not another tar on the PATH, which may not know zip
+    const std::string quote = "\"", outer = "\""; // cmd removes the outer pair
+#else
+    archive += "-linux-x64.tar.gz";
+    const std::string tar = "tar -c -z -f ", quote = "'", outer;
+#endif
+    std::error_code ec;
+    fs::remove(archive, ec);
+    const std::string command = outer + tar + quote + archive.string() + quote + " -C " + quote + directory.parent_path().string() + quote +
+                                " " + quote + directory.filename().string() + quote + outer;
+    std::fflush(stdout);
+    return std::system(command.c_str()) == 0 && fs::file_size(archive, ec) > 0 && !ec ? archive.generic_string() : std::string();
+}
+
 } // namespace
 
 int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
 {
     std::string outArgument;
-    bool clean = false;
+    bool clean = false, archive = false;
     for (size_t i = 0; i < args.size(); ++i)
     {
         if (args[i] == "--out")
@@ -520,6 +577,8 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
         }
         else if (args[i] == "--clean")
             clean = true;
+        else if (args[i] == "--archive")
+            clean = archive = true; // nothing left over from earlier builds
         else
             return UsageError("publish", "unexpected argument '" + args[i] + "'");
     }
@@ -542,6 +601,10 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
     output = fs::weakly_canonical(output, ec);
     if (ec)
         return UsageError("publish", "invalid output directory '" + outArgument + "': " + ec.message());
+    if (output.filename().empty()) // a slash at the end
+        output = output.parent_path();
+    if (archive && output.string().find_first_of(k_unquotable) != std::string::npos)
+        return UsageError("publish", std::string("--archive cannot pack a directory with one of ") + k_unquotable + " in its path");
     // The output is deleted by --clean and must never contain the sources it copies.
     if (IsSameOrInside(root, output))
         return UsageError("publish", "output '" + output.generic_string() + "' contains the project");
@@ -578,11 +641,7 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
 #endif
                 set.Add(it->path().generic_string(), it->path().filename().string());
         }
-        // The FSR libraries may only be passed on with their notice.
-        set.Add(SE::EnginePath("ThirdParty/fsr/docs/license.md").generic_string(), "Licenses/FidelityFX.md");
-#ifdef FOX_NRD_LICENSE
-        set.Add(FOX_NRD_LICENSE, "Licenses/NRD.txt");
-#endif
+        AddLicenses(set);
 #ifdef SE_DEBUG
         // FOX_PLAYER_EXE comes from this tool's own configuration.
         set.Report(Severity::Warning, player.generic_string(), {},
@@ -670,7 +729,19 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
                 static_cast<unsigned long long>(stats.totalBytes),
                 static_cast<double>(stats.totalBytes) / (1024.0 * 1024.0),
                 static_cast<unsigned long long>(stats.copiedBytes), output.generic_string().c_str());
-    return stats.failed > 0 ? k_exitFailure : k_exitSuccess;
+    if (stats.failed > 0)
+        return k_exitFailure;
+    if (archive)
+    {
+        const std::string file = Archive(output);
+        if (file.empty())
+        {
+            PrintDiagnostic(Severity::Error, output.generic_string(), "packing the archive failed");
+            return k_exitFailure;
+        }
+        std::printf("publish: packed %s (%.1f MB)\n", file.c_str(), static_cast<double>(fs::file_size(file, ec)) / (1024.0 * 1024.0));
+    }
+    return k_exitSuccess;
 }
 
 } // namespace FoxProject

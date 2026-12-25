@@ -260,7 +260,11 @@ bool CaptureSession::AfterFrame(SE::Renderer& renderer, SE::SceneRuntime& scene)
         scene.RequestSceneLoad(m_scenes[m_scene].path);
         return true;
     }
-    if (WriteManifest())
+    // Debug builds run the validation layer; images can look right in spite of what it found.
+    renderer.GetRhi().WaitIdle();
+    if (renderer.GetRhi().ValidationMessages() > 0)
+        Fail("the validation layer reported errors, see the log");
+    else if (WriteManifest())
         m_finished = true;
     return false;
 }

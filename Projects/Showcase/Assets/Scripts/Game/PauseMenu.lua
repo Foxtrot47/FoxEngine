@@ -26,9 +26,20 @@ local AA_LABELS = {
 local FPS_COLOR = fox.ui.rgba(1, 1, 1, 220 / 255)
 local FPS_SHADOW = fox.ui.rgba(0, 0, 0, 200 / 255)
 
-local function aa_index(mode)
-    for i, name in ipairs(AA_MODES) do
-        if name == mode then return i end
+-- fox.graphics.ray_tracing values and their menu labels, in menu order.
+local RAY_PRESETS = { "default", "off", "low", "medium", "high" } -- default: what the level or project asks for
+local RAY_LABELS = { "Default", "Off", "Low", "Medium", "High" }
+
+local CREDITS = {
+    "Made using FMOD Studio by Firelight Technologies Pty Ltd.",
+    "AMD FidelityFX Super Resolution",
+    "Jolt Physics, SDL, Dear ImGui, Lua, Slang",
+    "Full notices: the Licenses folder of the game",
+}
+
+local function index_of(list, value)
+    for i, name in ipairs(list) do
+        if name == value then return i end
     end
     return 1
 end
@@ -53,6 +64,8 @@ function PauseMenu:on_scene_loaded(scene)
     self.paused = false -- without set_paused: the new scene chose its own action set
     fox.time.scale = 1
     fox.window.set_title(fox.app.project_name() .. " - " .. scene.name)
+    self.default_ray_tracing = fox.graphics.ray_tracing
+    if self.ray_tracing then fox.graphics.ray_tracing = self.ray_tracing end -- scene loads reset it
 end
 
 function PauseMenu:on_disable()
@@ -136,6 +149,12 @@ function PauseMenu:draw_menu()
         self:draw_level_select()
 
         fox.ui.spacing()
+        self.show_credits = fox.ui.checkbox("Credits", self.show_credits or false)
+        if self.show_credits then
+            for _, line in ipairs(CREDITS) do fox.ui.text(line) end
+        end
+
+        fox.ui.spacing()
         fox.ui.separator()
         fox.ui.spacing()
         if fox.ui.button("Quit", content) then
@@ -148,7 +167,7 @@ end
 function PauseMenu:draw_graphics_settings()
     local graphics = fox.graphics
     local mode = graphics.aa_mode
-    local index, changed = fox.ui.combo("Anti-Aliasing", aa_index(mode), AA_LABELS)
+    local index, changed = fox.ui.combo("Anti-Aliasing", index_of(AA_MODES, mode), AA_LABELS)
     if changed then
         mode = AA_MODES[index]
         graphics.aa_mode = mode
@@ -162,6 +181,12 @@ function PauseMenu:draw_graphics_settings()
                 fox.ui.slider_float("Sharpness", graphics.fsr_sharpness, 0, 1, "%.2f")
             if sharpness_changed then graphics.fsr_sharpness = sharpness end
         end
+    end
+
+    local preset, preset_changed = fox.ui.combo("Ray Tracing", index_of(RAY_PRESETS, self.ray_tracing), RAY_LABELS)
+    if preset_changed then
+        self.ray_tracing = preset > 1 and RAY_PRESETS[preset] or nil
+        graphics.ray_tracing = self.ray_tracing or self.default_ray_tracing
     end
 
     local bloom, bloom_changed = fox.ui.checkbox("Bloom", graphics.bloom)
