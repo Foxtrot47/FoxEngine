@@ -1,4 +1,5 @@
 #include "Engine/Scene/LevelAssetLoader.h"
+#include "Engine/Core/GraphicsSettings.h"
 #include "Engine/Core/Logger.h"
 
 #include <algorithm>
@@ -668,6 +669,13 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
 
         }
     }
+
+    GraphicsSettings::RayTracing rayTracing;
+    if (result.asset.settings.contains("rayTracing") &&
+        (!result.asset.settings["rayTracing"].is_string() ||
+         !ParseRayTracing(result.asset.settings["rayTracing"].get<std::string>(), rayTracing)))
+        AddDiagnostic(result, Severity::Error, "/settings/rayTracing",
+                      "expected 'custom', 'off', 'low', 'medium' or 'high'");
 
     // These moved to the project's `graphics` settings; a level's copy is ignored.
     for (const char* field : { "shadows", "toneMapping", "bloom", "motionBlur" })

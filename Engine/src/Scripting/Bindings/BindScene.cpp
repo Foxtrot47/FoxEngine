@@ -1153,6 +1153,10 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
         { "\"off\"", "\"fxaa\"", "\"taa\"", "\"fsr_native\" # FSR 3.1 native-resolution AA",
           "\"fsr_quality\"", "\"fsr_balanced\"", "\"fsr_performance\"" });
 
+    api.DocAlias("fox.RayTracing", "What is ray-traced, where the GPU can trace rays; each includes the one before.",
+        { "\"off\"", "\"low\" # ambient occlusion", "\"medium\" # and reflections", "\"high\" # and global illumination",
+          "\"custom\" # the project's individual settings" });
+
     api.Module("graphics", "Rendering settings of the scene runtime (readable and writable).")
         .Property("aa_mode", "fox.AAMode", "Anti-aliasing / upscaling mode.",
             [&ctx] { return std::string(CurrentAAMode(RequireRuntime(ctx, "fox.graphics"))); },
@@ -1182,6 +1186,14 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
             "Ray-traced indirect light, where the GPU can trace rays (reset by scene loads).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").globalIlluminationEnabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").globalIlluminationEnabled = value; })
+        .Property("ray_tracing", "fox.RayTracing", "The ray tracing preset last chosen; the switches of single effects still work after it (reset by scene loads to the level's or the project's).",
+            [&ctx] { return std::string(RayTracingName(RequireRuntime(ctx, "fox.graphics").RayTracing())); },
+            [&ctx](const std::string& value) {
+                GraphicsSettings::RayTracing preset;
+                if (!ParseRayTracing(value, preset))
+                    Raise("unknown ray tracing preset '%s' (off, low, medium, high, custom)", value.c_str());
+                RequireRuntime(ctx, "fox.graphics").SetRayTracing(preset);
+            })
         .Property("ray_traced_reflections", "boolean",
             "Ray-traced reflections on smooth surfaces, where the GPU can trace rays (reset by scene loads).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").rayReflectionsEnabled; },

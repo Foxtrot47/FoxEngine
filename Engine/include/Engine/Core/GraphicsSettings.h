@@ -14,6 +14,11 @@ namespace SE {
 // the engine renders with when project.json has no `graphics` object.
 struct GraphicsSettings
 {
+    // What is ray-traced, where the GPU can. Custom leaves it to ambientOcclusion.technique, reflections.rayTraced
+    // and globalIllumination.enabled; the others set those (ApplyRayTracing). A level may name another one.
+    enum class RayTracing { Custom, Off, Low, Medium, High };
+    RayTracing rayTracing = RayTracing::Custom;
+
     struct Shadows
     {
         float distance       = 0.0f; // sun cascade range in metres; 0 = automatic (camera far plane, at most 400 m)
@@ -157,6 +162,12 @@ struct GraphicsSettings
 using GraphicsErrorFn = std::function<void(const std::string& where, const std::string& message)>;
 void ParseGraphicsSettings(const nlohmann::json& value, const std::string& where,
                            GraphicsSettings& out, const GraphicsErrorFn& error);
+
+// "custom", "off", "low", "medium", "high".
+const char* RayTracingName(GraphicsSettings::RayTracing value);
+bool ParseRayTracing(const std::string& name, GraphicsSettings::RayTracing& out);
+// Low: ambient occlusion. Medium: also reflections, of smooth surfaces only. High: also global illumination.
+void ApplyRayTracing(GraphicsSettings& settings, GraphicsSettings::RayTracing value);
 
 // Every setting, in the order the Project Settings window lists them.
 nlohmann::ordered_json GraphicsSettingsToJson(const GraphicsSettings& settings);

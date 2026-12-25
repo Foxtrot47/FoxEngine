@@ -126,6 +126,15 @@ void DrawSunProps(SE::SceneRuntime& scene)
         PG::Slider("Diffuse IBL Saturation", lights.diffuseIBLSaturation,
                    desc.diffuseIBLSaturation, 0.0f, 1.0f, "%.2f", 0,
                    "Colour transfer from the panorama into the diffuse ambient.");
+        int preset = scene.levelRayTracing ? static_cast<int>(*scene.levelRayTracing) + 1 : 0;
+        const char* presets[] = { "Project's", "Custom", "Off", "Low", "Medium", "High" };
+        if (PG::Combo("Ray Tracing", preset, 0, presets, IM_ARRAYSIZE(presets), "This level's preset, in place of the project's."))
+        {
+            scene.levelRayTracing.reset();
+            if (preset > 0)
+                scene.levelRayTracing = static_cast<SE::GraphicsSettings::RayTracing>(preset - 1);
+            scene.SetRayTracing(scene.levelRayTracing.value_or(scene.graphics.rayTracing));
+        }
     }
     PG::EndCategory();
 

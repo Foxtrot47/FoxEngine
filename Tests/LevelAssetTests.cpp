@@ -494,6 +494,7 @@ static void TestGraphicsSettingsRoundTrip()
             { "ssao", { { "radius", 0.8f }, { "bias", 0.03f }, { "power", 3.0f } } },
             { "gtao", { { "radius", 1.5f }, { "slices", 3 }, { "steps", 6 }, { "temporalFrames", 8 } } },
             { "rtao", { { "radius", 3.5f }, { "samples", 2 }, { "halfRate", false } } } } },
+        { "rayTracing", "medium" },
         { "reflections", { { "rayTraced", true }, { "maxRoughness", 0.35f }, { "halfRate", false } } },
         { "globalIllumination", { { "enabled", true }, { "probeSpacing", 1.5f } } },
         { "antiAliasing", {
@@ -526,6 +527,7 @@ static void TestGraphicsSettingsRoundTrip()
             parsed.ambientOcclusion.rtao.radius == 3.5f && parsed.ambientOcclusion.rtao.samples == 2 && !parsed.ambientOcclusion.rtao.halfRate &&
             parsed.ambientOcclusion.rtao.power == GraphicsSettings{}.ambientOcclusion.rtao.power,
             "graphics: ambient occlusion (an omitted key must keep its default)");
+    Require(parsed.rayTracing == GraphicsSettings::RayTracing::Medium, "graphics: ray tracing preset");
     Require(parsed.reflections.rayTraced && parsed.reflections.maxRoughness == 0.35f && !parsed.reflections.halfRate, "graphics: reflections");
     Require(parsed.globalIllumination.enabled && parsed.globalIllumination.probeSpacing == 1.5f, "graphics: global illumination");
     Require(parsed.antiAliasing.method == GraphicsSettings::AntiAliasing::Method::TAA &&
@@ -547,6 +549,44 @@ static void TestGraphicsSettingsRoundTrip()
     Require(SE::GraphicsSettingsToJson(GraphicsSettings{}).dump(2) ==
             SE::GraphicsSettingsToJson(reparsed = GraphicsSettings{}).dump(2),
             "default graphics settings serialize differently");
+}
+
+static void TestRayTracingPresets()
+{
+    using SE::GraphicsSettings;
+    using Preset = GraphicsSettings::RayTracing;
+    using Technique = GraphicsSettings::AmbientOcclusion::Technique;
+    const auto with = [](Preset preset, Technique technique) {
+        GraphicsSettings settings;
+        settings.ambientOcclusion.technique = technique;
+        settings.reflections.rayTraced = true;
+        SE::ApplyRayTracing(settings, preset);
+        return settings;
+    };
+    const auto traces = [&](Preset preset, bool occlusion, bool reflections, bool global) {
+        const GraphicsSettings s = with(preset, Technique::GTAO);
+        return (s.ambientOcclusion.technique == Technique::RTAO) == occlusion && s.reflections.rayTraced == reflections &&
+               s.globalIllumination.enabled == global;
+    };
+    Require(traces(Preset::Custom, false, true, false), "custom must keep the project's switches");
+    Require(traces(Preset::Off, false, false, false) && traces(Preset::Low, true, false, false) &&
+            traces(Preset::Medium, true, true, false) && traces(Preset::High, true, true, true),
+            "ray tracing presets: each adds an effect");
+    Require(with(Preset::Off, Technique::RTAO).ambientOcclusion.technique == Technique::GTAO &&
+            with(Preset::Off, Technique::SSAO).ambientOcclusion.technique == Technique::SSAO,
+            "the off preset replaces only ray-traced ambient occlusion");
+
+    const auto level = [](const json& value) {
+        return LevelAssetLoader::Parse({ { "format", "FoxLevel" }, { "version", 2 }, { "name", "Rays" },
+                                         { "settings", { { "rayTracing", value } } }, { "entities", json::array() } }, "rays");
+    };
+    SE::SceneDescriptor desc, reloaded;
+    Require(SE::SceneLoader::BuildDescriptor(level("high").asset, desc) && desc.rayTracing == Preset::High,
+            "a level's ray tracing preset did not load");
+    Require(SE::SceneLoader::BuildDescriptor(LevelAssetLoader::Parse(json::parse(SE::SceneSaver::ToJson(desc)), "rays").asset, reloaded) &&
+            reloaded.rayTracing == Preset::High, "a level's ray tracing preset did not survive saving");
+    Require(SE::SceneSaver::ToJson({}).find("rayTracing") == std::string::npos, "a level without a preset must not save one");
+    Require(!level("ultra").Succeeded() && !level(2).Succeeded(), "unknown ray tracing presets must be rejected");
 }
 
 // Bad `graphics` values are reported with the project.json location and never applied.
@@ -2472,6 +2512,7 @@ static void RunTests()
     TestSaveRoundTrip();
     TestSaverFloatPrecision();
     TestGraphicsSettingsRoundTrip();
+    TestRayTracingPresets();
     TestInputActionParsing();
     TestGraphicsSettingsErrors();
     TestSaveGraphicsKeepsProjectFile();

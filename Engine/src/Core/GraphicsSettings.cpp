@@ -1,9 +1,11 @@
 #include "Engine/Core/GraphicsSettings.h"
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <nlohmann/json.hpp>
 
@@ -301,18 +303,53 @@ void ShortenFloats(ojson& value)
 }
 
 const char* const k_techniqueNames[] = { "SSAO", "GTAO", "RTAO" };
+const char* const k_rayTracingNames[] = { "custom", "off", "low", "medium", "high" };
 const char* const k_methodNames[] = { "off", "fsr", "taa" };
 const char* const k_qualityNames[] = { "quality", "balanced", "performance", "native" };
 
 } // namespace
 
+const char* RayTracingName(GraphicsSettings::RayTracing value)
+{
+    return k_rayTracingNames[static_cast<int>(value)];
+}
+
+bool ParseRayTracing(const std::string& name, GraphicsSettings::RayTracing& out)
+{
+    for (int i = 0; i < static_cast<int>(std::size(k_rayTracingNames)); ++i)
+        if (name == k_rayTracingNames[i])
+        {
+            out = static_cast<GraphicsSettings::RayTracing>(i);
+            return true;
+        }
+    return false;
+}
+
+void ApplyRayTracing(GraphicsSettings& settings, GraphicsSettings::RayTracing value)
+{
+    using RayTracing = GraphicsSettings::RayTracing;
+    using Technique = GraphicsSettings::AmbientOcclusion::Technique;
+    settings.rayTracing = value;
+    if (value == RayTracing::Custom)
+        return;
+    if (value != RayTracing::Off)
+        settings.ambientOcclusion.technique = Technique::RTAO;
+    else if (settings.ambientOcclusion.technique == Technique::RTAO)
+        settings.ambientOcclusion.technique = Technique::GTAO;
+    settings.reflections.rayTraced = value >= RayTracing::Medium;
+    if (value == RayTracing::Medium)
+        settings.reflections.maxRoughness = (std::min)(settings.reflections.maxRoughness, 0.3f);
+    settings.globalIllumination.enabled = value == RayTracing::High;
+}
+
 void ParseGraphicsSettings(const json& value, const std::string& where, GraphicsSettings& out,
                            const GraphicsErrorFn& error)
 {
     const Reader reader{ error };
-    if (!reader.Object(value, where, { "shadows", "toneMapping", "bloom", "motionBlur",
+    if (!reader.Object(value, where, { "rayTracing", "shadows", "toneMapping", "bloom", "motionBlur",
                                        "ambientOcclusion", "reflections", "globalIllumination", "antiAliasing" }))
         return;
+    reader.Choice(value, "rayTracing", where, out.rayTracing, { "custom", "off", "low", "medium", "high" });
     if (value.contains("shadows"))
         ReadShadows(reader, value["shadows"], reader.Path(where, "shadows"), out.shadows);
     if (value.contains("toneMapping"))
@@ -368,6 +405,7 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
     const auto& ao = s.ambientOcclusion;
     const auto& aa = s.antiAliasing;
     ojson result{
+        { "rayTracing", RayTracingName(s.rayTracing) },
         { "shadows", {
             { "distance", s.shadows.distance },
             { "contactShadows", s.shadows.contactShadows } } },

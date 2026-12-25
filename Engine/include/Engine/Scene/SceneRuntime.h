@@ -545,6 +545,10 @@ public:
     SSAO                   ssao;
     GTAO                   gtao;
     RTAO                   rtao;
+    // What is ray-traced now; the next scene load starts from the level's or the project's again.
+    GraphicsSettings::RayTracing RayTracing() const { return m_rayTracing; }
+    void SetRayTracing(GraphicsSettings::RayTracing value);
+    std::optional<GraphicsSettings::RayTracing> levelRayTracing; // the level's, in place of the project's
     bool                   rayReflectionsEnabled = false; // where supported
     RayReflections         rayReflections;
     bool                   globalIlluminationEnabled = false; // where supported
@@ -719,6 +723,7 @@ private:
     void RenderMirrorViews();
     // Ambient occlusion and contact shadows for the lit pass, from the prepass.
     void ComputeScreenOcclusion();
+    GraphicsSettings::RayTracing m_rayTracing = GraphicsSettings::RayTracing::Custom;
     bool UsesGlobalIllumination() const;
     void UpdateGlobalIllumination();
     DirectX::XMFLOAT3 m_giSunDirection = {}; // at the last update, to notice jumps

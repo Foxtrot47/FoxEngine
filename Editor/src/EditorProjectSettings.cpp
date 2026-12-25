@@ -188,6 +188,22 @@ bool DrawMotionBlurCategory(Graphics::MotionBlur& mb)
     return changed;
 }
 
+bool DrawRayTracingCategory(SE::GraphicsSettings::RayTracing& rayTracing)
+{
+    bool changed = false;
+    if (PG::BeginCategory("Ray Tracing", { ICON_MD_BLUR_ON, "Ray tracing preset quality" }))
+    {
+        const char* presets[] = { "Custom", "Off", "Low", "Medium", "High" };
+        int preset = static_cast<int>(rayTracing);
+        changed = PG::Combo("Preset", preset, static_cast<int>(Defaults().rayTracing), presets, IM_ARRAYSIZE(presets),
+                            "Low: ambient occlusion. Medium: also reflections. High: also global illumination.\n"
+                            "Custom: the switches below and the ambient occlusion technique. Levels can name another preset.");
+        rayTracing = static_cast<SE::GraphicsSettings::RayTracing>(preset);
+    }
+    PG::EndCategory();
+    return changed;
+}
+
 bool DrawReflectionsCategory(Graphics::Reflections& reflections)
 {
     const auto& d = Defaults().reflections;
@@ -370,6 +386,11 @@ void ProjectSettingsWindow::ResetSection(SE::GraphicsSettings& graphics) const
         graphics.motionBlur       = d.motionBlur;
         graphics.ambientOcclusion = d.ambientOcclusion;
         break;
+    case Section::RayTracing:
+        graphics.rayTracing = d.rayTracing;
+        graphics.reflections = d.reflections;
+        graphics.globalIllumination = d.globalIllumination;
+        break;
     case Section::AntiAliasing:
         graphics.antiAliasing = d.antiAliasing;
         break;
@@ -429,6 +450,7 @@ void ProjectSettingsWindow::DrawSectionList()
     static constexpr Entry k_rendering[] = {
         { Section::Shadows,        ICON_MD_TONALITY "  Shadows" },
         { Section::PostProcessing, ICON_MD_HDR_STRONG "  Post Processing" },
+        { Section::RayTracing,     ICON_MD_BLUR_ON "  Ray Tracing" },
         { Section::AntiAliasing,   ICON_MD_ASPECT_RATIO "  Anti-Aliasing" },
     };
     ImGui::SeparatorText("Rendering");
@@ -478,6 +500,9 @@ bool ProjectSettingsWindow::DrawWindow(bool& open, SE::SceneRuntime& scene, uint
         changed |= DrawBloomCategory(graphics.bloom);
         changed |= DrawMotionBlurCategory(graphics.motionBlur);
         changed |= DrawAoCategory(graphics.ambientOcclusion);
+        break;
+    case Section::RayTracing:
+        changed |= DrawRayTracingCategory(graphics.rayTracing);
         changed |= DrawReflectionsCategory(graphics.reflections);
         changed |= DrawGlobalIlluminationCategory(graphics.globalIllumination);
         break;
