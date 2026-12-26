@@ -410,7 +410,7 @@ bool Mesh::Import(const char* path, MeshSourceData& output,
         : ImportAssimp(path, output, progress, error);
 }
 
-bool SplitMeshVB::Create(ID3D11Device* device, const MeshVertex* verts, size_t count)
+bool SplitMeshVB::Create(ID3D11Device* device, const MeshVertex* verts, size_t count, bool dynamic)
 {
     if (!verts || count == 0)
         return false;
@@ -422,6 +422,15 @@ bool SplitMeshVB::Create(ID3D11Device* device, const MeshVertex* verts, size_t c
         positions[i] = { v.x, v.y, v.z };
         attrs[i]     = { v.nx, v.ny, v.nz, v.u, v.v, v.tx, v.ty, v.tz,
                          v.bx, v.by, v.bz, v.u1, v.v1, v.u2, v.v2, v.color };
+    }
+    if (dynamic)
+    {
+        if (!CreateDynamic(device, count))
+            return false;
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+        device->GetImmediateContext(&ctx);
+        Update(ctx.Get(), positions.data(), attrs.data(), count);
+        return true;
     }
     return pos.Create(device, positions.data(),
                       static_cast<uint32_t>(count * sizeof(MeshVertexPos)), sizeof(MeshVertexPos)) &&
@@ -455,7 +464,7 @@ void SplitMeshVB::BindPositionOnly(ID3D11DeviceContext* ctx) const
     pos.Bind(ctx, 0);
 }
 
-bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source)
+bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source, bool dynamicVertices)
 {
     m_subMeshes.clear();
     m_subMeshes.reserve(source.subMeshes.size());
@@ -463,7 +472,7 @@ bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source)
     {
         SubMesh sm;
         if (input.vertexCount == 0 || input.indexCount == 0 ||
-            !sm.vb.Create(device, source.vertices.data() + input.firstVertex, input.vertexCount) ||
+            !sm.vb.Create(device, source.vertices.data() + input.firstVertex, input.vertexCount, dynamicVertices) ||
             !sm.ib.Create(device, source.indices.data() + input.firstIndex, input.indexCount))
             return false;
         sm.drawIndexCount = sm.ib.GetCount();
@@ -474,6 +483,19 @@ bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source)
     m_directory = std::move(source.directory);
     m_bounds = source.bounds;
     return true;
+}
+
+void Mesh::UpdateVertices(ID3D11DeviceContext* ctx, uint32_t index, const MeshVertexPos* positions,
+                          const MeshVertexAttrs* attrs, uint32_t vertexCount, const AABB& bounds)
+{
+    m_subMeshes[index].vb.Update(ctx, positions, attrs, vertexCount);
+    m_subMeshes[index].bounds = bounds;
+    m_bounds = {};
+    for (const SubMesh& sm : m_subMeshes)
+    {
+        m_bounds.Expand(sm.bounds.min);
+        m_bounds.Expand(sm.bounds.max);
+    }
 }
 
 bool Mesh::CreateDynamicQuadMesh(ID3D11Device* device, uint32_t maxQuads, const SubMeshInfo& info)

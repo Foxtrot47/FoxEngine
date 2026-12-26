@@ -1,17 +1,13 @@
 #pragma once
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <unordered_map>
-#include <vector>
 #include <DirectXMath.h>
-#include <wrl/client.h>
-#include "Engine/Audio/AudioClip.h"
 
-struct IXAudio2;
-struct IXAudio2MasteringVoice;
-struct IXAudio2SourceVoice;
+namespace FMOD {
+class Sound;
+class System;
+} // namespace FMOD
 
 namespace SE {
 
@@ -24,97 +20,49 @@ struct AudioListener
     DirectX::XMFLOAT3 velocity = {}; // m/s, for Doppler
 };
 
-// World-space sound source. Gain is 1 up to refDistance and falls as 1/d
-// beyond; with a cone, gain blends from 1 inside the inner angle to
-// coneOuterGain outside the outer angle (full angles around `forward`).
-struct AudioEmitter
+struct AudioDeviceDesc
 {
-    DirectX::XMFLOAT3 position = {};
-    DirectX::XMFLOAT3 velocity = {};
-    DirectX::XMFLOAT3 forward  = { 0.0f, 0.0f, 1.0f };
-    DirectX::XMFLOAT3 up       = { 0.0f, 1.0f, 0.0f };
-    bool  cone          = false;
-    float coneInnerDeg  = 360.0f;
-    float coneOuterDeg  = 360.0f;
-    float coneOuterGain = 1.0f;
-    float refDistance   = 1.0f;
+    // Renders to this WAV instead of the sound card, one mix block per Update.
+    std::string offlineWav;
 };
 
-class AudioDevice;
-
-// One playing clip. Changes apply together at the device's next CommitChanges.
-class AudioVoice
-{
-public:
-    AudioVoice() = default;
-    ~AudioVoice();
-    AudioVoice(AudioVoice&& other) noexcept;
-    AudioVoice& operator=(AudioVoice&& other) noexcept;
-    AudioVoice(const AudioVoice&) = delete;
-    AudioVoice& operator=(const AudioVoice&) = delete;
-
-    explicit operator bool() const { return m_voice != nullptr; }
-
-    // pitch is the playback rate before Doppler (1 = recorded pitch).
-    void Update(const AudioEmitter& emitter, float volume, float pitch);
-    // Plays from the listener's head: no distance, panning or Doppler.
-    void UpdateHeadLocked(float volume, float pitch);
-    void SetRunning(bool running);
-    // A one-shot voice that has played to its end.
-    bool IsFinished() const;
-
-private:
-    friend class AudioDevice;
-    void Destroy();
-
-    AudioDevice*                     m_device  = nullptr;
-    IXAudio2SourceVoice*             m_voice   = nullptr;
-    std::shared_ptr<const AudioClip> m_clip; // the voice reads its samples in place
-    bool                             m_running = false;
-};
-
-// XAudio2 output with a mastering limiter and X3DAudio placement. Without an
-// audio endpoint Init fails and IsAvailable stays false; callers then skip
-// sound.
+// FMOD Studio + Core output. Vectors are engine space (left-handed, FMOD's
+// default). Without an audio endpoint Init fails and IsAvailable stays false;
+// callers then skip sound.
 class AudioDevice
 {
 public:
-    static constexpr float k_maxPitch = 4.0f;
-
     AudioDevice();
     ~AudioDevice();
     AudioDevice(const AudioDevice&) = delete;
     AudioDevice& operator=(const AudioDevice&) = delete;
 
-    bool Init();
-    // Every AudioVoice must be destroyed first.
+    bool Init(const AudioDeviceDesc& desc = {});
+    // Every sound must be released first.
     void Shutdown();
-    bool IsAvailable() const { return m_xaudio != nullptr; }
+    bool IsAvailable() const { return m_impl != nullptr; }
 
-    // Shared while any voice or caller holds the clip.
-    std::shared_ptr<const AudioClip> LoadClip(const std::string& path, std::string* error = nullptr);
-    // Stopped voice for the clip: loops from loopStart (frames) to the end
-    // when `loop`, otherwise plays once.
-    AudioVoice CreateVoice(std::shared_ptr<const AudioClip> clip, bool loop, uint32_t loopStart = 0);
+    void SetListener(const AudioListener& listener);
+    const AudioListener& GetListener() const { return m_listener; }
+    // Limits the mix to full scale. For layered loops that sum above it.
+    void EnableLimiter();
+    // Applies this frame's changes and advances playback.
+    void Update();
+    // Seconds one Update renders (offline output only).
+    float OfflineBlockSeconds() const;
+    // Frames rendered so far; loading can render some before the first Update.
+    uint64_t OfflineFrames() const;
 
-    void SetListener(const AudioListener& listener) { m_listener = listener; }
-    void SetMasterVolume(float volume);
-    void CommitChanges();
+    // Mono (stereo is mixed down) WAV, looping, 3D without FMOD's own distance
+    // attenuation. Shared while any caller holds it.
+    std::shared_ptr<FMOD::Sound> LoadSample(const std::string& path, std::string* error = nullptr);
+
+    FMOD::System* GetCore() const;
 
 private:
-    friend class AudioVoice;
-    void Place(IXAudio2SourceVoice* voice, uint16_t channels, const AudioEmitter& emitter, float volume,
-               float pitch);
-    void PlaceHeadLocked(IXAudio2SourceVoice* voice, uint16_t channels, float volume, float pitch);
-
-    Microsoft::WRL::ComPtr<IXAudio2> m_xaudio;
-    IXAudio2MasteringVoice*          m_master = nullptr;
-    uint32_t                         m_outputChannels = 0;
-    std::array<uint8_t, 20>          m_x3d = {}; // X3DAUDIO_HANDLE
-    AudioListener                    m_listener;
-    std::vector<float>               m_matrix;
-    std::unordered_map<std::string, std::weak_ptr<const AudioClip>> m_clips;
-    bool                             m_comInitialized = false;
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+    AudioListener         m_listener;
 };
 
 } // namespace SE

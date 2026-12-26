@@ -37,6 +37,9 @@
 #include "Engine/Renderer/ShadowMaterial.h"
 #include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/MirrorRenderer.h"
+#include "Engine/Renderer/CabinOcclusion.h"
+#include "Engine/Renderer/DriverRig.h"
+#include "Engine/Renderer/VehicleDash.h"
 #include "Engine/Renderer/ReflectionProbes.h"
 #include "Engine/Renderer/RenderTarget.h"
 #include "Engine/Renderer/GTAO.h"
@@ -322,6 +325,14 @@ public:
         std::vector<DirectX::XMFLOAT2> outline; // glass corners (right, up) from `position`; empty: the rectangle
         float             reflectivity = 0.9f;  // fraction of the scene's light the glass returns
         uint32_t          resolution   = 512;   // width in pixels of the image it shows
+        bool              hideCar      = false; // a camera's screen: its image leaves out the car itself
+    };
+    // A camera position from the definition's "cameras" block.
+    struct VehicleCameraMount
+    {
+        DirectX::XMFLOAT3 position = {}; // vehicle space
+        float             pitch    = 0.0f; // degrees, > 0 = up
+        float             fov      = 0.0f; // vertical, degrees; 0 = the script's choice
     };
     struct VehicleMirror
     {
@@ -346,8 +357,8 @@ public:
         std::unique_ptr<AIDriver> driver;
         std::unique_ptr<Vehicle> vehicle;
         std::unique_ptr<VehicleSound> sound; // null without audio or a sound definition
-        std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // vehicle space; "driver", "bumper"
-        bool                     onboardListener = false; // the camera rides a mount: inside sound bank
+        std::unordered_map<std::string, VehicleCameraMount> cameraMounts; // "driver", "bumper"
+        VehicleListenerView      listenerView = VehicleListenerView::Chase; // the camera, while this car is focused
         std::string              definitionPath;          // vehicle.json, keys its racing lines
         bool                     lineAssist = false;      // ground arrows along its optimal line
         int                      trackHint = -1;          // last main-loop segment (TrackPath::Project)
@@ -373,6 +384,22 @@ public:
         }
         VehiclePart              body;
         VehiclePart              steeringWheel; // optional
+        VehiclePart              driverFigure;  // optional; posed by driverRig
+        std::unique_ptr<DriverRig> driverRig;
+        // The interior: `cockpit` is what the driver's camera sees (loaded once the car is
+        // the focused one), `cockpitOutside` what every other camera sees instead. Without
+        // an outside interior (cockpitAlways) `cockpit` is drawn for all of them.
+        VehiclePart              cockpit;
+        VehiclePart              cockpitOutside;
+        bool                     cockpitAlways = false;
+        std::string              cockpitPath;  // glTF still to load; empty once loaded
+        std::unique_ptr<MeshAddOperation> cockpitLoad;
+        CabinOcclusion::Desc     cabin; // no volume: the interior is lit like the outside
+        bool                     insideView = false; // the camera sits at the driver's eye this frame
+        // The live display ("dash"): its texture exists once the car has been seen from inside.
+        std::unique_ptr<VehicleDash::Definition> dashDefinition; // until `dash` is created
+        std::unique_ptr<VehicleDash> dash;
+        LapClock                 lapClock;
         std::array<VehiclePart, VehicleDesc::WheelCount> wheels;   // suspension, steering, spin
         std::array<VehiclePart, VehicleDesc::WheelCount> spindles; // suspension, steering; optional
         std::array<std::unique_ptr<ParticleSystem>, VehicleDesc::WheelCount> tireSmoke;
@@ -619,6 +646,7 @@ public:
     bool                    rayHitValid  = false;
     // Declared after physicsWorld and world: vehicles and balls are destroyed first.
     std::vector<std::unique_ptr<VehicleInstance>> vehicles;
+    uint32_t focusedVehicle = 0; // id of the car the camera follows (picks its inside/outside sounds); 0 = none
     std::vector<PhysicsBall> balls;
 
     // --- Debug toggles ---
@@ -799,6 +827,7 @@ private:
     float             m_lastUpdateDt          = 0.0f;
     ReflectionProbes  m_reflectionProbes;
     MirrorRenderer    m_mirrorRenderer;
+    uint32_t          m_hiddenVehicle         = 0; // vehicle id left out of the view being rendered
     std::vector<SceneDescriptor::ReflectionProbeDesc> m_reflectionProbeDescs;
     bool                     m_probesDirty       = false;
     SceneDescriptor::SkyMode m_builtSkyMode      = SceneDescriptor::SkyMode::Panorama;
@@ -853,6 +882,14 @@ private:
     int GatherActiveSpotLights(SpotLight* outLights, int maxCount) const;
     // Brake state and lamp visibility of every vehicle for this frame.
     void UpdateVehicleLamps();
+    // Per frame, before anything is drawn: which car the camera sits in, its interior,
+    // the drivers' arms and the live dash.
+    void UpdateVehicleCockpits(ID3D11DeviceContext* ctx);
+    void UpdateLapClocks(float dt);
+    CabinOcclusion m_cabin;             // of the vehicle m_cabinVehicle, the one in view
+    uint32_t       m_cabinVehicle = 0;
+    // Moves a finished mesh into the part; nothing for an optional part without one.
+    static void TakeVehiclePart(MeshAddOperation& operation, VehiclePart& part);
     void UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt);
     void UpdateVehicleTireMarks(ID3D11DeviceContext* ctx);
     // Lays the line assist arrows ahead of the first vehicle with lineAssist set.
@@ -870,18 +907,33 @@ private:
         std::string       definitionPath;
         VehicleDesc       desc;
         VehicleSoundDesc  sound;
-        std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts;
+        std::unordered_map<std::string, VehicleCameraMount> cameraMounts;
         std::vector<VehicleMirrorDesc> mirrors;
+        std::unique_ptr<DriverRig> driverRig;
+        std::unique_ptr<VehicleDash::Definition> dash;
+        std::string       cockpitPath;
+        CabinOcclusion::Desc cabin;
+        bool              cockpitAlways = false;
         std::vector<VehicleLightDesc> headlights;
         std::vector<VehicleLightDesc> taillights;
         std::vector<VehicleLampDesc>  lampDescs;
-        bool              hasSound = false;
         DirectX::XMFLOAT3 groundPosition = {};
         float             yawDeg = 0.0f;
-        // Body, wheels, spindles, then steering wheel; empty paths (absent optional parts)
-        // leave their operations Idle. Started when the spawn reaches the front of the queue.
-        std::array<std::string, 2 + 2 * VehicleDesc::WheelCount> meshPaths;
-        std::array<MeshAddOperation, 2 + 2 * VehicleDesc::WheelCount> meshes;
+        // Empty paths (absent optional parts) leave their operations Idle. Started when
+        // the spawn reaches the front of the queue.
+        enum MeshSlot : size_t
+        {
+            Body,
+            Wheels,
+            Spindles       = Wheels + VehicleDesc::WheelCount,
+            SteeringWheel  = Spindles + VehicleDesc::WheelCount,
+            Driver,
+            Cockpit,
+            CockpitOutside,
+            MeshSlotCount
+        };
+        std::array<std::string, MeshSlotCount> meshPaths;
+        std::array<MeshAddOperation, MeshSlotCount> meshes;
         std::array<MeshAddOperation, k_maxVehicleLamps> lampMeshes; // one per lampDescs entry
         bool              started = false;
     };

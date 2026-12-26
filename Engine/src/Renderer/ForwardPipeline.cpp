@@ -560,7 +560,7 @@ void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& o
                           mat.clearcoatRoughnessSlot.offset[0], mat.clearcoatRoughnessSlot.offset[1] };
     mc.clearcoatUV = { static_cast<float>(mat.clearcoatSlot.uvSet),
                        static_cast<float>(mat.clearcoatRoughnessSlot.uvSet), 0.0f, 0.0f };
-    mc.extraParams = { mat.billboard ? 1.0f : 0.0f, mat.emissiveExposureWeight, 0.0f, 0.0f };
+    mc.extraParams = { mat.billboard ? 1.0f : 0.0f, mat.emissiveExposureWeight, mat.cabin ? 1.0f : 0.0f, 0.0f };
 
     // In k_materialTextureSlots order; null leaves the register unbound.
     const Texture2D** t = out.textures;

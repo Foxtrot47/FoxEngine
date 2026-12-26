@@ -46,6 +46,9 @@
     "rmblflat": {
       "type": "kerb",
       "grip": 0.98,
+      "sounds": {
+        "lmu": "rumbleflat"
+      },
       "bump": [
         0.0002,
         0.5
@@ -55,6 +58,9 @@
     "rmblrazor": {
       "type": "kerb",
       "grip": 0.98,
+      "sounds": {
+        "lmu": "rumble"
+      },
       "bump": [
         0.0005,
         1.5
@@ -64,6 +70,9 @@
     "rmblridge": {
       "type": "kerb",
       "grip": 0.98,
+      "sounds": {
+        "lmu": "rumble"
+      },
       "bump": [
         0.04,
         0.2

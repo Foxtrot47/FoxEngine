@@ -29,13 +29,13 @@ local k_droneFloorDnRate = 2.0  -- 1/s: how fast the ground-clearance floor rela
 -- its shot until the car is far away or out of view; `drone` follows the
 -- action up close (and widens to frame a nearby car during an overtake).
 local k_cameraModes = {
-    { label = "Chase" },
-    { label = "Bumper", mount = "bumper", fov = 70 },
-    { label = "Driver", mount = "driver", fov = 60 },
-    { label = "Trackside", fov = 32,
+    { label = "Chase", listener = "chase" },
+    { label = "Bumper", listener = "bumper", mount = "bumper", fov = 70 },
+    { label = "Driver", listener = "cockpit", mount = "driver", fov = 60 },
+    { label = "Trackside", listener = "trackside", fov = 32,
       spot = { ahead = 140, side = 14, height = 3.0, pass = 220, max = 320,
                min_fov = 14, max_fov = 44 } },
-    { label = "Drone", fov = 52,
+    { label = "Drone", listener = "free", fov = 52,
       drone = { distance = 6.8, side = 3.2, height = 2.6, look_ahead = 2.0,
                 rival_range = 26, rival_full = 12, min_ground = 1.2,
                 fov = 52, fov_max = 60 } },
@@ -266,7 +266,7 @@ function CarCamera:update(dt, car, owner, chase)
         self.base_fov = fox.camera.fov
     end
     local mode = k_cameraModes[self.mode]
-    car.onboard_sound = mode.mount ~= nil
+    car.listener_view = mode.listener
     if mode.mount then
         self:update_mounted(dt, car, mode)
     elseif mode.spot then
@@ -291,12 +291,10 @@ function CarCamera:update_orbit(dt, rate)
 end
 
 -- Bumper and driver cameras ride the chassis and pitch and roll with it; both
--- hear the inside sound bank (onboard_sound), as in LMU.
+-- hear the car's inside sounds (listener_view).
 function CarCamera:update_mounted(dt, car, mode)
-    local position, forward, up = car:camera_mount(mode.mount)
-    if mode.pitch then
-        forward, up = CarCameraMath.pitch_view(forward, up, mode.pitch)
-    end
+    local position, forward, up, fov = car:camera_mount(mode.mount)
+    fox.camera.fov = fov or mode.fov
     -- First frame of the view (or after a mode switch) starts on the chassis up.
     self.camera_up = self.camera_up and CarCameraMath.smooth_up(self.camera_up, up, dt) or up
     fox.camera.position = position

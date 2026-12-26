@@ -230,6 +230,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!bloom.Init(device, shaders, width, height)) return false;
     if (!m_motionBlur.Init(device, shaders, width, height)) return false;
     if (!m_reflectionProbes.Init(device, shaders)) return false;
+    if (!m_cabin.Init(device)) return false;
     // Order matches GpuScope; timings are optional (a failure only logs).
     m_gpuProfiler.Init(device, { "shadows", "planar", "mirrors", "probes", "forward",
                                  "contact_shadows", "ao", "fog",
@@ -1528,6 +1529,7 @@ void SceneRuntime::Update(float dt, float totalTime)
     UpdateVehicleSmoke(ctx, dt);
     UpdateVehicleTireMarks(ctx);
     UpdateLineAssist(ctx);
+    UpdateLapClocks(simulatePhysics ? dt : 0.0f);
     UpdateRuntimeDecals(dt);
     for (auto& ps : particleSystems)
         ps->Update(ctx, dt);
@@ -1649,6 +1651,7 @@ void SceneRuntime::Render(float aspect)
     if (!specularSRV) specularSRV = fallbackEnvironment;
     if (!brdfLutSRV) brdfLutSRV = fallbackEnvironment;
 
+    UpdateVehicleCockpits(ctx);
     // Decals first: every lit pass of the frame (probes, planar, mirrors, main) shades them.
     PrepareDecals(ctx, camera->eye);
 
@@ -1689,8 +1692,7 @@ void SceneRuntime::Render(float aspect)
                 if (!hasSecondaryView)
                 {
                     for (const auto& vehicle : vehicles)
-                        for (const VehicleMirror& mirror : vehicle->mirrors)
-                            if (mirror.image.GetRTV()) { hasSecondaryView = true; break; }
+                        hasSecondaryView |= vehicle->insideView && !vehicle->mirrors.empty();
                 }
                 Frustum camFrustum;
                 if (!hasSecondaryView)
@@ -1800,6 +1802,8 @@ void SceneRuntime::ForEachVehicleMeshInstance(Fn& fn) const
 {
     for (const auto& vehicle : vehicles)
     {
+        if (vehicle->id == m_hiddenVehicle)
+            continue;
         const XMMATRIX chassis = vehicle->transform->GetWorldMatrix();
         // Wheels follow the chassis; reusing the previous chassis keeps their
         // motion vectors consistent with the body they are attached to.
@@ -1824,6 +1828,11 @@ void SceneRuntime::ForEachVehicleMeshInstance(Fn& fn) const
             fn(instance);
         };
         submit(vehicle->body, chassis, prevChassis);
+        submit(vehicle->driverFigure, chassis, prevChassis);
+        if (vehicle->insideView || vehicle->cockpitAlways)
+            submit(vehicle->cockpit, chassis, prevChassis);
+        if (!vehicle->insideView)
+            submit(vehicle->cockpitOutside, chassis, prevChassis);
         for (const VehicleInstance::Lamp& lamp : vehicle->lamps)
             if (lamp.lit)
                 submit(lamp.part, chassis, prevChassis, /*castsShadows=*/false);
@@ -2015,12 +2024,6 @@ void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
     m_planarReflectionRT.GenerateMips(ctx);
 }
 
-namespace {
-
-constexpr float k_mirrorRange = 3.0f; // m: like the 2 m LODOut of LMU's cockpit-only meshes, with slack
-
-} // namespace
-
 void SceneRuntime::RenderMirrorViews(ID3D11DeviceContext* ctx,
                                      ID3D11ShaderResourceView* irradianceSRV,
                                      ID3D11ShaderResourceView* specularSRV,
@@ -2029,7 +2032,6 @@ void SceneRuntime::RenderMirrorViews(ID3D11DeviceContext* ctx,
     const bool lit = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
     Frustum frustum;
     frustum.ExtractFromVP(m_cachedView * m_cachedProj);
-    const XMVECTOR eye = XMLoadFloat3(&camera->eye);
     const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 
     for (auto& vehicle : vehicles)
@@ -2037,26 +2039,25 @@ void SceneRuntime::RenderMirrorViews(ID3D11DeviceContext* ctx,
         const XMMATRIX vehicleWorld = vehicle->transform->GetWorldMatrix();
         for (VehicleMirror& mirror : vehicle->mirrors)
         {
+            // Only the driver's own mirrors: every image is a scene render, and from
+            // outside the body's own glass is in the picture.
             mirror.visible = false;
-            if (!lit || !mirror.image.GetRTV())
+            if (!lit || !vehicle->insideView || !mirror.image.GetRTV())
                 continue;
             mirror.frame = MakeMirrorFrame(mirror.desc.position, mirror.desc.normal, mirror.desc.aim, mirror.desc.size,
                                            vehicleWorld);
 
-            // Only mirrors the camera is close to, in view and in front of: the others keep
-            // the body's own glass. A far mirror is a few pixels, not worth a scene render.
             const float radius = 0.5f * std::hypot(mirror.frame.width, mirror.frame.height);
-            const AABB bounds = AABB::FromCenterExtents(mirror.frame.center, { radius, radius, radius });
-            if (XMVectorGetX(XMVector3LengthSq(XMVectorSubtract(XMLoadFloat3(&mirror.frame.center), eye))) >
-                    k_mirrorRange * k_mirrorRange ||
-                !frustum.TestAABB(bounds))
+            if (!frustum.TestAABB(AABB::FromCenterExtents(mirror.frame.center, { radius, radius, radius })))
                 continue;
 
             if (!MakeMirrorView(mirror.frame, camera->eye, camera->farZ, mirror.view))
                 continue;
             mirror.image.Begin(ctx, black);
+            m_hiddenVehicle = mirror.desc.hideCar ? vehicle->id : 0;
             RenderSceneToTarget(ctx, mirror.view.view, mirror.view.proj, mirror.view.eye,
                                 irradianceSRV, specularSRV, brdfLutSRV, false);
+            m_hiddenVehicle = 0;
             ctx->RSSetState(nullptr);
             mirror.image.End(ctx);
             mirror.image.GenerateMips(ctx);

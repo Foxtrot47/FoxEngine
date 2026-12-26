@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include "Engine/Audio/AudioDevice.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Scene/Entity.h"
@@ -23,10 +24,17 @@ struct VehicleVisual
 {
     std::string                                      bodyMesh;
     std::string                                      steeringWheelMesh; // optional, modelled around pivot
+    std::string                                      driverMesh;        // optional
+    std::unique_ptr<DriverRig>                       driverRig;         // optional, with driverMesh
+    std::string                                      cockpitMesh;       // optional
+    std::string                                      cockpitOutsideMesh; // optional, with cockpitMesh
+    bool                                             cockpitAlways = false;
+    CabinOcclusion::Desc                             cabin;             // optional, with cockpitMesh
+    std::unique_ptr<VehicleDash::Definition>         dash;              // optional
     std::array<std::string, VehicleDesc::WheelCount> wheelMeshes;   // modelled around the wheel center
     std::array<std::string, VehicleDesc::WheelCount> spindleMeshes; // same origin; empty when absent
-    std::string                                      sound;         // FoxVehicleSound file; empty when absent
-    std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // optional "cameras" block, vehicle space
+    VehicleSoundDesc                                 sound;         // optional "audio" block
+    std::unordered_map<std::string, SceneRuntime::VehicleCameraMount> cameraMounts; // optional "cameras" block
     std::vector<SceneRuntime::VehicleMirrorDesc> mirrors; // optional "mirrors" list
     std::vector<SceneRuntime::VehicleLightDesc> headlights; // optional "headlights" list
     std::vector<SceneRuntime::VehicleLightDesc> taillights; // optional "taillights" list
@@ -106,6 +114,35 @@ bool ParseVehicleLights(const nlohmann::json& j, const char* key, const SceneRun
     return true;
 }
 
+// Emission of the cockpit's screens (materials whose emissive texture is
+// textures/dash_*): white text just below clipping at a daylight exposure, so the
+// labels keep their colours and the panels' dark grey background stays dark.
+constexpr float k_screenEmission = 0.3f;
+constexpr float k_insideDistance = 0.4f;  // m from the driver's eye: the camera is the driver's
+constexpr float k_armsDistance   = 25.0f; // m: farther drivers keep their last pose
+
+std::string FileName(const std::string& path)
+{
+    const size_t slash = path.find_last_of("/\\");
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+void MarkCabin(SceneRuntime::VehiclePart& part)
+{
+    for (auto& material : part.materials)
+        material.cabin = true;
+}
+
+// Puts the live readout on the part's display materials.
+void ShowReadout(SceneRuntime::VehiclePart& part, const VehicleDash& dash)
+{
+    if (!part.mesh)
+        return;
+    for (uint32_t i = 0; i < part.materials.size() && i < part.mesh->GetSubMeshCount(); ++i)
+        if (FileName(part.mesh->GetSubMeshInfo(i).emissive.path) == VehicleDash::k_readoutTexture)
+            part.materials[i].albedo = part.materials[i].emissive = dash.GetTexture();
+}
+
 bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string& error)
 {
     namespace fs = std::filesystem;
@@ -132,22 +169,70 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
                 out.spindleMeshes[w] = resolve(visual.at("spindles").at(k_wheelKeys[w]));
         if (visual.contains("steeringWheel"))
             out.steeringWheelMesh = resolve(visual.at("steeringWheel").at("mesh"));
-        if (j.contains("audio"))
-            out.sound = resolve(j.at("audio"));
+        if (visual.contains("driver"))
+        {
+            const nlohmann::json& driver = visual.at("driver");
+            out.driverMesh = resolve(driver.at("mesh"));
+            if (driver.contains("rig"))
+            {
+                out.driverRig = std::make_unique<DriverRig>();
+                if (!out.driverRig->Load(resolve(driver.at("rig")), error))
+                    return false;
+            }
+        }
+        if (visual.contains("cockpit"))
+        {
+            const nlohmann::json& cockpit = visual.at("cockpit");
+            out.cockpitMesh   = resolve(cockpit.at("mesh"));
+            out.cockpitAlways = cockpit.value("always", false);
+            if (cockpit.contains("outside"))
+                out.cockpitOutsideMesh = resolve(cockpit.at("outside"));
+            if (cockpit.contains("occlusion"))
+            {
+                const nlohmann::json& occlusion = cockpit.at("occlusion");
+                const nlohmann::json& center = occlusion.at("center");
+                const nlohmann::json& size   = occlusion.at("size");
+                out.cabin.volume = resolve(occlusion.at("volume"));
+                out.cabin.center = { center.at(0).get<float>(), center.at(1).get<float>(), center.at(2).get<float>() };
+                out.cabin.size   = { size.at(0).get<float>(), size.at(1).get<float>(), size.at(2).get<float>() };
+                out.cabin.range  = occlusion.at("range").get<float>();
+            }
+        }
+        if (visual.contains("dash"))
+        {
+            out.dash = std::make_unique<VehicleDash::Definition>();
+            if (!VehicleDash::LoadDefinition(resolve(visual.at("dash")), *out.dash, error))
+                return false;
+        }
+        std::string soundError;
+        if (j.contains("audio") && !ParseVehicleSoundDesc(j.at("audio"), dir.generic_string(), out.sound, &soundError))
+        {
+            error = path + ": " + soundError;
+            return false;
+        }
         if (j.contains("cameras"))
-            for (const auto& [name, point] : j.at("cameras").items())
+            for (const auto& [name, entry] : j.at("cameras").items())
             {
                 if (name != "driver" && name != "bumper")
                 {
                     error = path + ": \"cameras\" has unknown mount \"" + name + "\" (expected \"driver\" or \"bumper\")";
                     return false;
                 }
+                const nlohmann::json& point = entry.is_object() ? entry.at("position") : entry;
                 if (!point.is_array() || point.size() != 3)
                 {
-                    error = path + ": \"cameras\"/\"" + name + "\" must be [x, y, z] in vehicle space";
+                    error = path + ": \"cameras\"/\"" + name + "\" must be [x, y, z] in vehicle space, or an object "
+                            "with that \"position\" and optional \"pitch\" and \"fov\" in degrees";
                     return false;
                 }
-                out.cameraMounts[name] = { point[0].get<float>(), point[1].get<float>(), point[2].get<float>() };
+                SceneRuntime::VehicleCameraMount mount;
+                mount.position = { point[0].get<float>(), point[1].get<float>(), point[2].get<float>() };
+                if (entry.is_object())
+                {
+                    mount.pitch = entry.value("pitch", 0.0f);
+                    mount.fov   = entry.value("fov", 0.0f);
+                }
+                out.cameraMounts[name] = mount;
             }
         if (j.contains("mirrors"))
             for (const auto& entry : j.at("mirrors"))
@@ -223,6 +308,7 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
                         mirror.outline.push_back(point);
                     }
                 }
+                mirror.hideCar = entry.value("hideCar", false);
                 mirror.reflectivity = entry.value("reflectivity", mirror.reflectivity);
                 mirror.resolution = (std::min)(2048u, (std::max)(64u, entry.value("resolution", mirror.resolution)));
                 out.mirrors.push_back(std::move(mirror));
@@ -300,24 +386,23 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
     return true;
 }
 
-// The sound is optional: the generated samples are not in the repository, so
-// a definition naming a missing sound spawns silent.
-bool LoadVehicleSound(const std::string& vehiclePath, const std::string& path, VehicleSoundDesc& out)
+// The sound is optional: the games' files are not in the repository, so a
+// definition naming a missing sound spawns silent.
+std::unique_ptr<VehicleSound> CreateVehicleSound(AudioDevice& audio, const VehicleSoundDesc& sound,
+                                                 const VehicleDesc& vehicle)
 {
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec))
+    if (!std::filesystem::is_regular_file(sound.lmuTree, ec))
     {
         SE_LOG_WARN("Vehicle %s has no sound: %s is missing (run Tools/External/LMU/export_lmu_audio.py)",
-                    vehiclePath.c_str(), path.c_str());
-        return false;
+                    vehicle.name.c_str(), sound.lmuTree.c_str());
+        return nullptr;
     }
     std::string error;
-    if (!LoadVehicleSoundDesc(path, out, &error))
-    {
-        SE_LOG_ERROR("Vehicle %s has no sound: %s", vehiclePath.c_str(), error.c_str());
-        return false;
-    }
-    return true;
+    auto instance = VehicleSound::Create(audio, sound, vehicle, &error);
+    if (!instance)
+        SE_LOG_ERROR("Vehicle %s has no sound: %s", vehicle.name.c_str(), error.c_str());
+    return instance;
 }
 
 constexpr float k_listenerVelocitySeconds = 0.1f; // camera velocity smoothing
@@ -394,16 +479,28 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
     pending->headlights = std::move(visual.headlights);
     pending->taillights = std::move(visual.taillights);
     pending->lampDescs = std::move(visual.lamps);
-    if (m_audio && m_audio->IsAvailable() && !visual.sound.empty())
-        pending->hasSound = LoadVehicleSound(vehiclePath, visual.sound, pending->sound);
+    pending->sound = std::move(visual.sound);
 
-    pending->meshPaths[0] = visual.bodyMesh;
+    pending->driverRig = std::move(visual.driverRig);
+    pending->dash = std::move(visual.dash);
+    pending->cockpitAlways = visual.cockpitAlways;
+    pending->cabin = std::move(visual.cabin);
+
+    pending->meshPaths[PendingVehicle::Body] = visual.bodyMesh;
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
-        pending->meshPaths[1 + w] = visual.wheelMeshes[w];
-        pending->meshPaths[1 + VehicleDesc::WheelCount + w] = visual.spindleMeshes[w];
+        pending->meshPaths[PendingVehicle::Wheels + w] = visual.wheelMeshes[w];
+        pending->meshPaths[PendingVehicle::Spindles + w] = visual.spindleMeshes[w];
     }
-    pending->meshPaths[1 + 2 * VehicleDesc::WheelCount] = visual.steeringWheelMesh;
+    pending->meshPaths[PendingVehicle::SteeringWheel] = visual.steeringWheelMesh;
+    pending->meshPaths[PendingVehicle::Driver] = visual.driverMesh;
+    pending->meshPaths[PendingVehicle::CockpitOutside] = visual.cockpitOutsideMesh;
+    // An interior only the driver's camera sees waits until the car is driven: a grid
+    // of opponents never needs theirs.
+    if (visual.cockpitAlways)
+        pending->meshPaths[PendingVehicle::Cockpit] = visual.cockpitMesh;
+    else
+        pending->cockpitPath = visual.cockpitMesh;
     const uint32_t id = pending->id;
     m_pendingVehicles.push_back(std::move(pending));
     // Plan this car's racing lines on the level's track (cached in Cache/AI; a no-op once requested).
@@ -470,11 +567,28 @@ void SceneRuntime::RemoveVehicles()
         world.GetScene().DestroyEntity(instance->entity);
     }
     vehicles.clear();
+    focusedVehicle = 0;
+    m_cabinVehicle = 0;
     m_traffic.reset();
     tireMarks.Clear();
     m_pendingVehicles.clear();
     m_failedVehicleSpawns.clear();
     m_vehicleSpawnError.clear();
+}
+
+void SceneRuntime::TakeVehiclePart(MeshAddOperation& operation, VehiclePart& part)
+{
+    if (operation.GetState() != MeshAddState::Complete)
+        return;
+    std::unique_ptr<MeshAddOperation::Result> result = operation.TakeResult();
+    part.mesh      = std::move(result->mesh);
+    part.materials = std::move(result->materials);
+    for (uint32_t i = 0; i < part.materials.size() && i < part.mesh->GetSubMeshCount(); ++i)
+        if (FileName(part.mesh->GetSubMeshInfo(i).emissive.path).rfind("dash_", 0) == 0)
+            part.materials[i].emissiveIntensity = k_screenEmission;
+    // Alpha-tested/transparent glass must be filtered out of the shadow passes
+    // exactly like level meshes; vehicle parts are otherwise opaque casters.
+    part.shadowSubMeshes = BuildShadowSubMeshes(part.materials);
 }
 
 void SceneRuntime::PumpVehicleSpawn()
@@ -531,23 +645,35 @@ void SceneRuntime::PumpVehicleSpawn()
             SE_LOG_WARN("Vehicle %s: mirror '%s' has no image target; it stays a plain surface",
                         pending.desc.name.c_str(), mirror.desc.name.c_str());
     }
-    auto takePart = [&pending](size_t index, VehiclePart& part) {
-        if (pending.meshes[index].GetState() != MeshAddState::Complete)
-            return;
-        std::unique_ptr<MeshAddOperation::Result> result = pending.meshes[index].TakeResult();
-        part.mesh      = std::move(result->mesh);
-        part.materials = std::move(result->materials);
-        // Alpha-tested/transparent glass must be filtered out of the shadow passes
-        // exactly like level meshes; vehicle parts are otherwise opaque casters.
-        part.shadowSubMeshes = BuildShadowSubMeshes(part.materials);
-    };
-    takePart(0, instance->body);
+    TakeVehiclePart(pending.meshes[PendingVehicle::Body], instance->body);
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
-        takePart(1 + w, instance->wheels[w]);
-        takePart(1 + VehicleDesc::WheelCount + w, instance->spindles[w]);
+        TakeVehiclePart(pending.meshes[PendingVehicle::Wheels + w], instance->wheels[w]);
+        TakeVehiclePart(pending.meshes[PendingVehicle::Spindles + w], instance->spindles[w]);
     }
-    takePart(1 + 2 * VehicleDesc::WheelCount, instance->steeringWheel);
+    TakeVehiclePart(pending.meshes[PendingVehicle::SteeringWheel], instance->steeringWheel);
+    TakeVehiclePart(pending.meshes[PendingVehicle::Driver], instance->driverFigure);
+    TakeVehiclePart(pending.meshes[PendingVehicle::Cockpit], instance->cockpit);
+    TakeVehiclePart(pending.meshes[PendingVehicle::CockpitOutside], instance->cockpitOutside);
+    instance->cockpitPath    = std::move(pending.cockpitPath);
+    instance->cockpitAlways  = pending.cockpitAlways;
+    instance->cabin          = std::move(pending.cabin);
+    if (!instance->cabin.volume.empty())
+        for (VehiclePart* part : { &instance->steeringWheel, &instance->driverFigure, &instance->cockpit,
+                                   &instance->cockpitOutside })
+            MarkCabin(*part);
+    instance->dashDefinition = std::move(pending.dash);
+    if (pending.driverRig && instance->driverFigure.mesh)
+    {
+        if (auto posable = pending.driverRig->CreateMesh(m_renderer->GetDevice(), *instance->driverFigure.mesh))
+        {
+            instance->driverFigure.mesh = std::move(posable);
+            instance->driverRig   = std::move(pending.driverRig);
+        }
+        else
+            SE_LOG_WARN("Vehicle %s: driver.rig does not match the driver mesh; the arms stay still",
+                        pending.desc.name.c_str());
+    }
     instance->lamps.resize(pending.lampDescs.size());
     for (size_t i = 0; i < pending.lampDescs.size(); ++i)
     {
@@ -575,15 +701,8 @@ void SceneRuntime::PumpVehicleSpawn()
         return;
     }
     instance->vehicle->SetSurfaces(surfaces);
-    if (pending.hasSound)
-    {
-        std::string soundError;
-        auto sound = std::make_unique<VehicleSound>();
-        if (sound->Init(*m_audio, pending.sound, &soundError))
-            instance->sound = std::move(sound);
-        else
-            SE_LOG_ERROR("Vehicle %s has no sound: %s", pending.desc.name.c_str(), soundError.c_str());
-    }
+    if (m_audio && m_audio->IsAvailable() && pending.sound.format != VehicleSoundDesc::Format::None)
+        instance->sound = CreateVehicleSound(*m_audio, pending.sound, pending.desc);
     if (m_renderer && m_shaders && m_assets)
     {
         const AssetHandle<Texture2D> smokeTex = LoadTextureByPath(*m_assets, m_renderer->GetDevice(), k_tireSmokeTexture);
@@ -648,6 +767,112 @@ void SceneRuntime::UpdateVehicleLamps()
                 material.emissiveIntensity = lamp.desc.intensity * level;
         }
     }
+}
+
+void SceneRuntime::UpdateLapClocks(float dt)
+{
+    if (!track)
+        return;
+    for (const auto& instance : vehicles)
+    {
+        if (!instance->dash && !instance->dashDefinition)
+            continue;
+        const TrackProjection p = track->Main().Project(instance->transform->position, instance->trackHint);
+        instance->trackHint = p.segment;
+        instance->lapClock.Update(p.s, track->Main().Length(), dt);
+    }
+}
+
+void SceneRuntime::UpdateVehicleCockpits(ID3D11DeviceContext* ctx)
+{
+    using namespace DirectX;
+    const XMVECTOR eye = XMLoadFloat3(&camera->eye);
+    const VehicleInstance* inView = nullptr; // the car whose cabin the camera sees best
+    for (const auto& instance : vehicles)
+    {
+        const XMMATRIX chassis = instance->transform->GetWorldMatrix();
+        const float distance = XMVectorGetX(XMVector3Length(XMVectorSubtract(chassis.r[3], eye)));
+        const auto mount = instance->cameraMounts.find("driver");
+        instance->insideView = mount != instance->cameraMounts.end() &&
+            XMVectorGetX(XMVector3Length(XMVectorSubtract(
+                XMVector3Transform(XMLoadFloat3(&mount->second.position), chassis), eye))) < k_insideDistance;
+        if (instance->insideView || (!inView && instance->id == focusedVehicle))
+            inView = instance.get();
+
+        if (!instance->cockpitPath.empty() && !instance->cockpitLoad &&
+            (instance->id == focusedVehicle || instance->insideView))
+        {
+            instance->cockpitLoad = std::make_unique<MeshAddOperation>();
+            instance->cockpitLoad->Start(instance->cockpitPath, m_assets->CaptureSnapshot());
+        }
+        if (instance->cockpitLoad)
+        {
+            MeshAddOperation& load = *instance->cockpitLoad;
+            load.PumpUploads(m_renderer->GetDevice(), *m_assets);
+            const MeshAddState state = load.GetState();
+            if (state == MeshAddState::Complete || state == MeshAddState::Failed)
+            {
+                if (state == MeshAddState::Failed)
+                    SE_LOG_ERROR("Vehicle cockpit: %s: %s", load.GetPath().c_str(), load.GetError().c_str());
+                TakeVehiclePart(load, instance->cockpit);
+                if (!instance->cabin.volume.empty())
+                    MarkCabin(instance->cockpit);
+                if (instance->dash)
+                    ShowReadout(instance->cockpit, *instance->dash);
+                instance->cockpitLoad.reset();
+                instance->cockpitPath.clear();
+            }
+        }
+
+        if (instance->driverRig && distance < k_armsDistance)
+            instance->driverRig->SetAngle(ctx, instance->vehicle->GetSteeringWheel() *
+                                                   instance->vehicle->GetDesc().steeringWheel.maxAngleDeg);
+
+        if (!instance->insideView)
+            continue;
+        if (instance->dashDefinition)
+        {
+            auto dash = std::make_unique<VehicleDash>();
+            if (dash->Init(m_renderer->GetDevice(), *m_shaders, m_renderer->GetStateCache(), *m_assets,
+                           std::move(*instance->dashDefinition)))
+            {
+                for (VehiclePart* part : { &instance->cockpit, &instance->steeringWheel })
+                    ShowReadout(*part, *dash);
+                instance->dash = std::move(dash);
+            }
+            else
+                SE_LOG_ERROR("Vehicle %s: the dash display could not be created", instance->definitionPath.c_str());
+            instance->dashDefinition.reset();
+        }
+        if (instance->dash)
+        {
+            const Vehicle& vehicle = *instance->vehicle;
+            const VehicleTelemetry& telemetry = vehicle.GetTelemetry();
+            DashState state;
+            state.gear                  = telemetry.gear;
+            state.speedKmh              = telemetry.speed * 3.6f;
+            state.rpm                   = telemetry.engineRpm;
+            state.rpmLimit              = vehicle.GetDesc().engine.limiterRpm;
+            state.tractionControlLevel  = vehicle.GetTractionControlLevel();
+            state.tractionControlActive = telemetry.tractionControlActive;
+            state.absActive             = telemetry.absActive;
+            state.headlightsOn          = instance->headlightsOn;
+            state.clock                 = track ? &instance->lapClock : nullptr;
+            instance->dash->Render(ctx, state);
+        }
+    }
+
+    if (!inView || inView->cabin.volume.empty())
+    {
+        m_cabin.Unbind(ctx);
+        return;
+    }
+    if (m_cabinVehicle != inView->id)
+    {
+        m_cabinVehicle = inView->id;
+        m_cabin.Load(m_renderer->GetDevice(), inView->cabin);
+    }
+    m_cabin.Bind(ctx, inView->transform->GetWorldMatrix());
 }
 
 void SceneRuntime::UpdateVehicleSmoke(ID3D11DeviceContext* ctx, float dt)
@@ -776,22 +1001,36 @@ void SceneRuntime::UpdateAudio(float frameDt)
     XMStoreFloat3(&listener.forward, XMVectorSubtract(XMLoadFloat3(&camera->target), eye));
     listener.up       = camera->up;
     listener.velocity = m_listenerVelocity;
+
+    const VehicleInstance* focused = nullptr;
+    for (const auto& instance : vehicles)
+        if (instance->id == focusedVehicle)
+            focused = instance.get();
+
+    const VehicleListenerView view = focused ? focused->listenerView : VehicleListenerView::Free;
+    const bool external = view == VehicleListenerView::Trackside || view == VehicleListenerView::Free;
+    // A camera carried by the car moves with it, without the smoothing lag.
+    if (focused && !external)
+        listener.velocity = physicsWorld.GetBodyState(focused->vehicle->GetBody()).linearVelocity;
     m_audio->SetListener(listener);
 
     for (const auto& instance : vehicles)
     {
-        if (!instance->sound)
+        VehicleInstance& car = *instance;
+        if (!car.sound)
             continue;
-        VehicleSound::Frame frame;
-        frame.telemetry = &instance->vehicle->GetTelemetry();
-        XMStoreFloat4x4(&frame.world, instance->transform->GetWorldMatrix());
-        frame.velocity = physicsWorld.GetBodyState(instance->vehicle->GetBody()).linearVelocity;
-        frame.dt       = frameDt;
-        frame.paused   = paused;
-        frame.onboard  = instance->onboardListener;
-        instance->sound->Update(frame);
+        VehicleSoundFrame frame;
+        frame.telemetry = &car.vehicle->GetTelemetry();
+        frame.surfaces  = surfaces.get();
+        XMStoreFloat4x4(&frame.world, car.transform->GetWorldMatrix());
+        frame.velocity    = physicsWorld.GetBodyState(car.vehicle->GetBody()).linearVelocity;
+        frame.dt          = frameDt;
+        frame.paused      = paused;
+        frame.view        = view;
+        frame.focused     = &car == focused;
+        car.sound->Update(frame);
     }
-    m_audio->CommitChanges();
+    m_audio->Update();
 }
 
 } // namespace SE

@@ -1,6 +1,7 @@
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -44,6 +45,8 @@ void ReadAxle(const json& j, VehicleDesc::Axle& axle)
         o.bumpStopRate       = s.value("bumpStopRate", o.bumpStopRate);
         o.antiRollRate       = s.value("antiRollRate", o.antiRollRate);
         o.rollCenterHeight   = s.value("rollCenterHeight", o.rollCenterHeight);
+        o.heaveStopGap       = s.value("heaveStopGap", o.heaveStopGap);
+        o.heaveStopRate      = s.value("heaveStopRate", o.heaveStopRate);
     }
     axle.relaxationLengthLat = j.value("relaxationLengthLat", axle.relaxationLengthLat);
     axle.camberDeg        = j.value("camberDeg", axle.camberDeg);
@@ -257,7 +260,7 @@ void ReadTireAxle(StrictReader& r, const json& root, const char* key, TireParams
 {
     const json& a = r.Object(root, "", key, { "lateral", "longitudinal", "speedEffects", "camber",
                                               "rollingResistance", "verticalStiffness" },
-                                        { "verticalDamping" });
+                                        { "verticalDamping", "radiusPerRpm" });
     const std::string at = key;
     ReadTireAxis(r, a, at, "lateral", out.lateral);
     ReadTireAxis(r, a, at, "longitudinal", out.longitudinal);
@@ -288,6 +291,11 @@ void ReadTireAxle(StrictReader& r, const json& root, const char* key, TireParams
     {
         out.verticalDamping = r.Number(a, at, "verticalDamping");
         r.NonNegative(out.verticalDamping, at + ".verticalDamping");
+    }
+    if (a.contains("radiusPerRpm"))
+    {
+        out.radiusPerRpm = r.Number(a, at, "radiusPerRpm");
+        r.NonNegative(out.radiusPerRpm, at + ".radiusPerRpm");
     }
     r.Positive(out.camberPeakDeg, at + ".camber[0]");
     r.Positive(out.verticalStiffness, at + ".verticalStiffness");

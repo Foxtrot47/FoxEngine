@@ -100,6 +100,7 @@ public:
         // follows exposure (ToneMap::SelfLitScale weight).
         float     emissiveIntensity = 1.0f;
         float     emissiveExposureWeight = ToneMap::k_defaultEmissiveExposureWeight;
+        bool      cabin = false; // reflects the sky only through the windows (CabinOcclusion)
     };
 
     bool Init(ID3D11Device* device, AssetManager& assets, ShaderLibrary& shaders);

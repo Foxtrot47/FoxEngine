@@ -129,16 +129,6 @@ test.case("smooth_up follows a banked chassis without overshooting and stays uni
     test.expect_near(up.y, banked.y, 1e-3)
 end)
 
-test.case("pitch_view tilts forward and up together about the chassis right axis", function()
-    local forward, up = CarCameraMath.pitch_view(vec3(0, 0, 1), vec3(0, 1, 0), -5)
-    test.expect_near(forward.y, -math.sin(math.rad(5)), EPS)
-    test.expect_near(forward:length(), 1, EPS)
-    test.expect_near(forward:dot(up), 0, EPS)
-    test.expect_near(forward.x, 0, EPS)
-    local same = CarCameraMath.pitch_view(vec3(0, 0, 1), vec3(0, 1, 0), 0)
-    test.expect_near(same.z, 1, EPS)
-end)
-
 test.case("slope_frame tilts a level view along the slope and keeps up perpendicular", function()
     local flat_forward, flat_up = CarCameraMath.slope_frame(vec3(0, 0, 1), 0)
     test.expect_near(flat_forward.z, 1, EPS)

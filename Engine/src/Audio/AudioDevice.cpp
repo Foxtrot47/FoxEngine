@@ -1,10 +1,12 @@
 #include "Engine/Audio/AudioDevice.h"
 
 #include <algorithm>
-#include <cmath>
-#include <xaudio2.h>
-#include <x3daudio.h>
-#include <xapofx.h>
+#include <filesystem>
+#include <unordered_map>
+#include <fmod_errors.h>
+#include <fmod_studio.hpp>
+#include "Audio/FmodUtil.h"
+#include "Engine/Audio/AudioClip.h"
 #include "Engine/Core/Logger.h"
 
 namespace SE {
@@ -13,272 +15,204 @@ using namespace DirectX;
 
 namespace {
 
-constexpr UINT32 k_operationSet = 1;
-static_assert(sizeof(X3DAUDIO_HANDLE) == 20, "AudioDevice::m_x3d size");
+constexpr int   k_maxChannels      = 2048;
+constexpr int   k_softwareChannels = 256;
+constexpr float k_virtualVolume    = 0.0005f; // quieter channels stop mixing
 
-X3DAUDIO_VECTOR ToX3D(const XMFLOAT3& v) { return { v.x, v.y, v.z }; }
+constexpr int          k_offlineRate  = 48000;
+constexpr unsigned int k_offlineBlock = 512; // frames per Update
 
-// X3DAudio needs an orthonormal front/top pair.
-void Orthonormalize(const XMFLOAT3& forward, const XMFLOAT3& up, X3DAUDIO_VECTOR& front, X3DAUDIO_VECTOR& top)
+bool Fail(std::string* error, const std::string& message)
 {
-    XMVECTOR f = XMVector3Normalize(XMLoadFloat3(&forward));
-    XMVECTOR u = XMLoadFloat3(&up);
-    u = XMVectorSubtract(u, XMVectorMultiply(f, XMVector3Dot(u, f)));
-    if (XMVectorGetX(XMVector3LengthSq(u)) < 1e-8f)
-        u = XMVector3Orthogonal(f);
-    u = XMVector3Normalize(u);
-    XMFLOAT3 a, b;
-    XMStoreFloat3(&a, f);
-    XMStoreFloat3(&b, u);
-    front = ToX3D(a);
-    top = ToX3D(b);
+    if (error)
+        *error = message;
+    return false;
+}
+
+std::string CacheKey(const std::string& path)
+{
+    std::error_code ec;
+    const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, ec);
+    return ec ? path : canonical.generic_string();
 }
 
 } // namespace
 
-// --- AudioVoice ----------------------------------------------------------------
-
-AudioVoice::~AudioVoice() { Destroy(); }
-
-AudioVoice::AudioVoice(AudioVoice&& other) noexcept { *this = std::move(other); }
-
-AudioVoice& AudioVoice::operator=(AudioVoice&& other) noexcept
+bool FmodOk(FMOD_RESULT result, const char* what)
 {
-    if (this != &other)
-    {
-        Destroy();
-        m_device  = other.m_device;
-        m_voice   = other.m_voice;
-        m_clip    = std::move(other.m_clip);
-        m_running = other.m_running;
-        other.m_device = nullptr;
-        other.m_voice  = nullptr;
-        other.m_running = false;
-    }
-    return *this;
-}
-
-void AudioVoice::Destroy()
-{
-    if (m_voice)
-        m_voice->DestroyVoice(); // blocks until the audio thread releases it
-    m_voice = nullptr;
-    m_clip.reset();
-}
-
-void AudioVoice::Update(const AudioEmitter& emitter, float volume, float pitch)
-{
-    if (m_voice)
-        m_device->Place(m_voice, m_clip->channels, emitter, volume, pitch);
-}
-
-void AudioVoice::UpdateHeadLocked(float volume, float pitch)
-{
-    if (m_voice)
-        m_device->PlaceHeadLocked(m_voice, m_clip->channels, volume, pitch);
-}
-
-void AudioVoice::SetRunning(bool running)
-{
-    if (!m_voice || running == m_running)
-        return;
-    if (running)
-        m_voice->Start(0, k_operationSet);
-    else
-        m_voice->Stop(0, k_operationSet);
-    m_running = running;
-}
-
-bool AudioVoice::IsFinished() const
-{
-    if (!m_voice)
+    if (result == FMOD_OK)
         return true;
-    XAUDIO2_VOICE_STATE state;
-    m_voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
-    return state.BuffersQueued == 0;
+    SE_LOG_WARN("Audio: %s: %s", what, FMOD_ErrorString(result));
+    return false;
 }
 
-// --- AudioDevice ---------------------------------------------------------------
+struct AudioDevice::Impl
+{
+    FMOD::Studio::System* studio  = nullptr;
+    FMOD::System*         core    = nullptr;
+    FMOD::DSP*            limiter = nullptr;
+    std::unordered_map<std::string, std::weak_ptr<FMOD::Sound>> samples; // by canonical path
+
+    ~Impl()
+    {
+        if (limiter)
+        {
+            FMOD::ChannelGroup* master = nullptr;
+            if (core->getMasterChannelGroup(&master) == FMOD_OK)
+                master->removeDSP(limiter);
+            limiter->release();
+        }
+        if (studio)
+            studio->release(); // shuts the core system down too
+    }
+};
 
 AudioDevice::AudioDevice() = default;
 AudioDevice::~AudioDevice() { Shutdown(); }
 
-bool AudioDevice::Init()
+bool AudioDevice::Init(const AudioDeviceDesc& desc)
 {
-    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    m_comInitialized = SUCCEEDED(com);
+    auto impl = std::make_unique<Impl>();
+    if (!FmodOk(FMOD::Studio::System::create(&impl->studio), "create the FMOD system") ||
+        !FmodOk(impl->studio->getCoreSystem(&impl->core), "get the FMOD core system"))
+        return false;
 
-    HRESULT hr = XAudio2Create(&m_xaudio, 0, XAUDIO2_DEFAULT_PROCESSOR);
-    if (SUCCEEDED(hr))
-        hr = m_xaudio->CreateMasteringVoice(&m_master);
-    if (FAILED(hr))
+    FMOD_ADVANCEDSETTINGS coreSettings = {};
+    coreSettings.cbSize         = sizeof(coreSettings);
+    coreSettings.vol0virtualvol = k_virtualVolume;
+    impl->core->setAdvancedSettings(&coreSettings);
+    impl->core->setSoftwareChannels(k_softwareChannels);
+
+    FMOD_STUDIO_INITFLAGS studioFlags = FMOD_STUDIO_INIT_NORMAL;
+    void* driverData = nullptr;
+    if (!desc.offlineWav.empty())
     {
-        SE_LOG_WARN("Audio unavailable (XAudio2 0x%08X); continuing without sound",
-                    static_cast<unsigned>(hr));
-        Shutdown();
+        impl->core->setOutput(FMOD_OUTPUTTYPE_WAVWRITER_NRT);
+        impl->core->setSoftwareFormat(k_offlineRate, FMOD_SPEAKERMODE_STEREO, 0);
+        impl->core->setDSPBufferSize(k_offlineBlock, 4);
+        studioFlags = FMOD_STUDIO_INIT_SYNCHRONOUS_UPDATE;
+        driverData  = const_cast<char*>(desc.offlineWav.c_str());
+    }
+    const FMOD_RESULT result = impl->studio->initialize(
+        k_maxChannels, studioFlags, FMOD_INIT_VOL0_BECOMES_VIRTUAL, driverData);
+    if (result != FMOD_OK)
+    {
+        SE_LOG_WARN("Audio unavailable (%s); continuing without sound", FMOD_ErrorString(result));
         return false;
     }
 
-    XAUDIO2_VOICE_DETAILS details;
-    m_master->GetVoiceDetails(&details);
-    m_outputChannels = details.InputChannels;
-    DWORD channelMask = 0;
-    m_master->GetChannelMask(&channelMask);
-    X3DAudioInitialize(channelMask, X3DAUDIO_SPEED_OF_SOUND, m_x3d.data());
-    m_matrix.resize(2u * m_outputChannels);
-
-    // Layered engine loops sum well above full scale; the limiter keeps the
-    // mix from clipping.
-    Microsoft::WRL::ComPtr<IUnknown> limiter;
-    FXMASTERINGLIMITER_PARAMETERS limits = { FXMASTERINGLIMITER_DEFAULT_RELEASE,
-                                             FXMASTERINGLIMITER_DEFAULT_LOUDNESS };
-    if (SUCCEEDED(CreateFX(__uuidof(FXMasteringLimiter), &limiter, &limits, sizeof(limits))))
-    {
-        XAUDIO2_EFFECT_DESCRIPTOR effect = { limiter.Get(), TRUE, m_outputChannels };
-        XAUDIO2_EFFECT_CHAIN chain = { 1, &effect };
-        if (FAILED(m_master->SetEffectChain(&chain)))
-            SE_LOG_WARN("Audio: mastering limiter unavailable");
-    }
-    SE_LOG_INFO("Audio: XAudio2, %u output channels at %u Hz", m_outputChannels, details.InputSampleRate);
+    int rate = 0;
+    FMOD_SPEAKERMODE mode = FMOD_SPEAKERMODE_DEFAULT;
+    int channels = 0;
+    impl->core->getSoftwareFormat(&rate, &mode, nullptr);
+    impl->core->getSpeakerModeChannels(mode, &channels);
+    SE_LOG_INFO("Audio: FMOD Studio %x.%02x.%02x, %d output channels at %d Hz", FMOD_VERSION >> 16,
+                (FMOD_VERSION >> 8) & 0xFF, FMOD_VERSION & 0xFF, channels, rate);
+    m_impl = std::move(impl);
     return true;
 }
 
-void AudioDevice::Shutdown()
+void AudioDevice::Shutdown() { m_impl.reset(); }
+
+FMOD::System* AudioDevice::GetCore() const { return m_impl ? m_impl->core : nullptr; }
+
+void AudioDevice::SetListener(const AudioListener& listener)
 {
-    m_clips.clear();
-    if (m_master)
-        m_master->DestroyVoice();
-    m_master = nullptr;
-    if (m_xaudio)
-        m_xaudio->StopEngine();
-    m_xaudio.Reset();
-    if (m_comInitialized)
-        CoUninitialize();
-    m_comInitialized = false;
+    m_listener = listener;
+    if (!m_impl)
+        return;
+    // FMOD needs an orthonormal pair.
+    const XMVECTOR forward = XMVector3Normalize(XMLoadFloat3(&listener.forward));
+    XMVECTOR up = XMLoadFloat3(&listener.up);
+    up = XMVectorSubtract(up, XMVectorMultiply(forward, XMVector3Dot(up, forward)));
+    if (XMVectorGetX(XMVector3LengthSq(up)) < 1e-8f)
+        up = XMVector3Orthogonal(forward);
+    XMStoreFloat3(&m_listener.forward, forward);
+    XMStoreFloat3(&m_listener.up, XMVector3Normalize(up));
+
+    const FMOD_3D_ATTRIBUTES attributes = { ToFmod(m_listener.position), ToFmod(m_listener.velocity),
+                                            ToFmod(m_listener.forward), ToFmod(m_listener.up) };
+    m_impl->studio->setListenerAttributes(0, &attributes);
+    // Studio applies its copy at the next update; the core one places samples now.
+    m_impl->core->set3DListenerAttributes(0, &attributes.position, &attributes.velocity, &attributes.forward,
+                                          &attributes.up);
 }
 
-std::shared_ptr<const AudioClip> AudioDevice::LoadClip(const std::string& path, std::string* error)
+void AudioDevice::EnableLimiter()
 {
-    if (auto cached = m_clips[path].lock())
-        return cached;
-    auto clip = std::make_shared<AudioClip>();
-    if (!LoadWav(path, *clip, error))
+    FMOD::ChannelGroup* master = nullptr;
+    if (!m_impl || m_impl->limiter || m_impl->core->getMasterChannelGroup(&master) != FMOD_OK)
+        return;
+    if (!FmodOk(m_impl->core->createDSPByType(FMOD_DSP_TYPE_LIMITER, &m_impl->limiter), "create the limiter"))
+        return;
+    m_impl->limiter->setParameterFloat(FMOD_DSP_LIMITER_CEILING, 0.0f);
+    m_impl->limiter->setParameterFloat(FMOD_DSP_LIMITER_RELEASETIME, 10.0f);
+    master->addDSP(FMOD_CHANNELCONTROL_DSP_HEAD, m_impl->limiter);
+}
+
+void AudioDevice::Update()
+{
+    if (m_impl)
+        m_impl->studio->update();
+}
+
+float AudioDevice::OfflineBlockSeconds() const
+{
+    return static_cast<float>(k_offlineBlock) / static_cast<float>(k_offlineRate);
+}
+
+uint64_t AudioDevice::OfflineFrames() const
+{
+    FMOD::ChannelGroup* master = nullptr;
+    unsigned long long clock = 0;
+    if (m_impl && m_impl->core->getMasterChannelGroup(&master) == FMOD_OK)
+        master->getDSPClock(&clock, nullptr);
+    return clock;
+}
+
+std::shared_ptr<FMOD::Sound> AudioDevice::LoadSample(const std::string& path, std::string* error)
+{
+    if (!m_impl)
         return nullptr;
-    m_clips[path] = clip;
-    return clip;
-}
+    const std::string key = CacheKey(path);
+    if (auto cached = m_impl->samples[key].lock())
+        return cached;
 
-AudioVoice AudioDevice::CreateVoice(std::shared_ptr<const AudioClip> clip, bool loop, uint32_t loopStart)
-{
-    AudioVoice voice;
-    if (!m_xaudio || !clip || clip->samples.empty())
-        return voice;
-
-    WAVEFORMATEX format = {};
-    format.wFormatTag      = WAVE_FORMAT_PCM;
-    format.nChannels       = clip->channels;
-    format.nSamplesPerSec  = clip->sampleRate;
-    format.wBitsPerSample  = 16;
-    format.nBlockAlign     = static_cast<WORD>(2 * clip->channels);
-    format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
-
-    IXAudio2SourceVoice* source = nullptr;
-    if (FAILED(m_xaudio->CreateSourceVoice(&source, &format, 0, k_maxPitch)))
+    AudioClip clip;
+    if (!LoadWav(path, clip, error))
+        return nullptr;
+    if (clip.samples.empty())
     {
-        SE_LOG_WARN("Audio: could not create a source voice");
-        return voice;
+        Fail(error, path + ": no samples");
+        return nullptr;
     }
-    XAUDIO2_BUFFER buffer = {};
-    buffer.Flags      = XAUDIO2_END_OF_STREAM;
-    buffer.AudioBytes = static_cast<UINT32>(clip->samples.size() * sizeof(int16_t));
-    buffer.pAudioData = reinterpret_cast<const BYTE*>(clip->samples.data());
-    if (loop)
+    if (clip.channels == 2)
     {
-        buffer.LoopBegin = (std::min)(loopStart, clip->FrameCount() - 1);
-        buffer.LoopCount = XAUDIO2_LOOP_INFINITE;
+        const size_t frames = clip.samples.size() / 2;
+        for (size_t i = 0; i < frames; ++i)
+            clip.samples[i] = static_cast<int16_t>((clip.samples[2 * i] + clip.samples[2 * i + 1]) / 2);
+        clip.samples.resize(frames);
     }
-    if (FAILED(source->SubmitSourceBuffer(&buffer)))
+
+    FMOD_CREATESOUNDEXINFO info = {};
+    info.cbsize           = sizeof(info);
+    info.length           = static_cast<unsigned int>(clip.samples.size() * sizeof(int16_t));
+    info.numchannels      = 1;
+    info.defaultfrequency = static_cast<int>(clip.sampleRate);
+    info.format           = FMOD_SOUND_FORMAT_PCM16;
+    FMOD::Sound* sound = nullptr;
+    const FMOD_RESULT result = m_impl->core->createSound(
+        reinterpret_cast<const char*>(clip.samples.data()),
+        FMOD_OPENMEMORY | FMOD_OPENRAW | FMOD_CREATESAMPLE | FMOD_LOOP_NORMAL | FMOD_3D | FMOD_3D_CUSTOMROLLOFF,
+        &info, &sound);
+    if (result != FMOD_OK)
     {
-        source->DestroyVoice();
-        SE_LOG_WARN("Audio: could not queue a clip");
-        return voice;
+        Fail(error, path + ": " + FMOD_ErrorString(result));
+        return nullptr;
     }
-    source->SetVolume(0.0f);
-    voice.m_device = this;
-    voice.m_voice  = source;
-    voice.m_clip   = std::move(clip);
-    return voice;
-}
-
-void AudioDevice::SetMasterVolume(float volume)
-{
-    if (m_master)
-        m_master->SetVolume((std::max)(volume, 0.0f), k_operationSet);
-}
-
-void AudioDevice::CommitChanges()
-{
-    if (m_xaudio)
-        m_xaudio->CommitChanges(k_operationSet);
-}
-
-void AudioDevice::Place(IXAudio2SourceVoice* voice, uint16_t channels, const AudioEmitter& emitter, float volume,
-                        float pitch)
-{
-    X3DAUDIO_LISTENER listener = {};
-    Orthonormalize(m_listener.forward, m_listener.up, listener.OrientFront, listener.OrientTop);
-    listener.Position = ToX3D(m_listener.position);
-    listener.Velocity = ToX3D(m_listener.velocity);
-
-    X3DAUDIO_CONE cone = {};
-    float azimuths[2] = {};
-    X3DAUDIO_EMITTER source = {};
-    if (emitter.cone)
-    {
-        cone.InnerAngle  = XMConvertToRadians(std::clamp(emitter.coneInnerDeg, 0.0f, 360.0f));
-        cone.OuterAngle  = XMConvertToRadians(std::clamp(emitter.coneOuterDeg, emitter.coneInnerDeg, 360.0f));
-        cone.InnerVolume = 1.0f;
-        cone.OuterVolume = emitter.coneOuterGain;
-        cone.InnerLPF = cone.OuterLPF = 1.0f;
-        source.pCone = &cone;
-    }
-    Orthonormalize(emitter.forward, emitter.up, source.OrientFront, source.OrientTop);
-    source.Position            = ToX3D(emitter.position);
-    source.Velocity            = ToX3D(emitter.velocity);
-    source.ChannelCount        = channels;
-    source.pChannelAzimuths    = azimuths;
-    source.CurveDistanceScaler = (std::max)(emitter.refDistance, 0.01f);
-    source.DopplerScaler       = 1.0f;
-
-    X3DAUDIO_DSP_SETTINGS dsp = {};
-    dsp.SrcChannelCount     = channels;
-    dsp.DstChannelCount     = m_outputChannels;
-    dsp.pMatrixCoefficients = m_matrix.data();
-    X3DAudioCalculate(m_x3d.data(), &listener, &source, X3DAUDIO_CALCULATE_MATRIX | X3DAUDIO_CALCULATE_DOPPLER,
-                      &dsp);
-
-    voice->SetOutputMatrix(m_master, channels, m_outputChannels, m_matrix.data(), k_operationSet);
-    voice->SetFrequencyRatio(std::clamp(pitch * dsp.DopplerFactor, XAUDIO2_MIN_FREQ_RATIO, k_maxPitch),
-                             k_operationSet);
-    voice->SetVolume((std::max)(volume, 0.0f), k_operationSet);
-}
-
-void AudioDevice::PlaceHeadLocked(IXAudio2SourceVoice* voice, uint16_t channels, float volume, float pitch)
-{
-    // Mono feeds both front channels at the constant-power centre gain X3DAudio
-    // gives a source straight ahead; stereo maps left/right straight through.
-    std::fill(m_matrix.begin(), m_matrix.end(), 0.0f);
-    const uint32_t front = (std::min)(m_outputChannels, 2u);
-    for (uint32_t d = 0; d < front; ++d)
-    {
-        if (channels == 1)
-            m_matrix[d] = front == 2 ? 0.70710678f : 1.0f;
-        else
-            m_matrix[d * channels + d] = 1.0f;
-    }
-    voice->SetOutputMatrix(m_master, channels, m_outputChannels, m_matrix.data(), k_operationSet);
-    voice->SetFrequencyRatio(std::clamp(pitch, XAUDIO2_MIN_FREQ_RATIO, k_maxPitch), k_operationSet);
-    voice->SetVolume((std::max)(volume, 0.0f), k_operationSet);
+    std::shared_ptr<FMOD::Sound> shared(sound, [](FMOD::Sound* s) { s->release(); });
+    m_impl->samples[key] = shared;
+    return shared;
 }
 
 } // namespace SE

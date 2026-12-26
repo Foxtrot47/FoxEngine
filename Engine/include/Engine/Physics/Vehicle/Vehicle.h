@@ -7,19 +7,21 @@
 #include "Engine/Physics/PhysicsWorld.h"
 #include "Engine/Physics/Surface.h"
 #include "Engine/Physics/Vehicle/AeroModel.h"
+#include "Engine/Physics/Vehicle/GamepadSteering.h"
 #include "Engine/Physics/Vehicle/TireModel.h"
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
 
 namespace SE {
 
-// Driver controls, already filtered (steering assists, pedal maps and
-// reverse logic belong to the caller).
+// Driver controls, already filtered (pedal maps and reverse logic belong to
+// the caller), except a thumbstick's steer with gamepadSteering set.
 struct VehicleInput
 {
     float throttle  = 0.0f; // 0..1
     float brake     = 0.0f; // 0..1
     float steer     = 0.0f; // -1..1 of full lock, + = right
     float handbrake = 0.0f; // 0..1
+    bool  gamepadSteering = false; // steer is a raw thumbstick for GamepadSteering
 };
 
 struct WheelTelemetry
@@ -38,6 +40,7 @@ struct WheelTelemetry
     DirectX::XMFLOAT3 contactNormal = { 0.0f, 1.0f, 0.0f };
     DirectX::XMFLOAT3 slipVelocity  = {}; // world-space tread velocity relative to road (m/s)
     float slideSpeed     = 0.0f; // |slipVelocity|, m/s
+    float suspensionVelocity = 0.0f; // m/s, > 0 compressing
     float smokeIntensity = 0.0f; // 0..1 from the tread's sliding heat (lockup, wheelspin, slide)
     float availableForce = 0.0f; // N, peak lateral force the tire can carry at its load (rFactor "available force")
     float tireDeflection    = 0.0f; // m, radial (load / vertical stiffness)
@@ -53,10 +56,12 @@ struct VehicleTelemetry
     int   gear       = 1;    // -1 = reverse, 0 = neutral, 1..n forward
     float clutch     = 0.0f; // engagement 0..1
     float throttle   = 0.0f; // effective (after limiter/idle control)
+    float brake      = 0.0f; // the driver's pedal
     float transmissionRpm    = 0.0f; // gearbox output shaft: driven wheels' mean speed x final drive
     float transmissionTorque = 0.0f; // N·m through the clutch: > 0 driving, < 0 engine braking
     bool  shifting   = false;
     bool  tractionControlActive = false;
+    float tractionControlCut = 0.0f; // 0..1 share of the throttle traction control takes away
     bool  absActive  = false;
     DirectX::XMFLOAT3 acceleration = {}; // chassis-space, m/s^2 (x right, y up, z forward)
     float downforceFront  = 0.0f; // N, aero -Y force at the front axle (lever rule)
@@ -124,7 +129,12 @@ public:
     // Ground surface properties by SurfaceId (the level's table); null = defaults.
     void SetSurfaces(std::shared_ptr<const SurfaceTable> surfaces) { m_surfaces = std::move(surfaces); }
 
-    void SetInput(const VehicleInput& input) { m_input = input; m_steeringWheel = input.steer; }
+    void SetInput(const VehicleInput& input)
+    {
+        m_input = input;
+        if (!input.gamepadSteering) // else turned by the step that filters it
+            m_steeringWheel = input.steer;
+    }
     // While set, the controller writes the input at the start of every
     // physics step (SetInput is overridden). Not owned; null hands control back.
     void SetController(VehicleController* controller) { m_controller = controller; }
@@ -181,7 +191,8 @@ private:
         float compression = 0.0f; // suspension, m from full droop
         float compressionRate = 0.0f; // m/s, > 0 compressing
         float preload    = 0.0f;
-        float freeRadius = 0.0f; // unloaded tire radius
+        float restRadius = 0.0f; // unloaded tire radius at rest
+        float freeRadius = 0.0f; // the same, grown with the wheel's speed
         float staticLoad = 0.0f; // N, corner weight at rest
         float steer      = 0.0f;
         float camber     = 0.0f; // TireInput::camber
@@ -245,6 +256,8 @@ private:
     bool  AdvanceShiftTimer(float dt);
     void  TryAutomaticShift(float drivelineRpm, float roadRpm);
     bool  CanDownshift(float roadRpm) const;
+    void  UpdateGamepadSteering(const PhysicsWorld::BodyState& state, float dt,
+                                DirectX::FXMVECTOR right, DirectX::FXMVECTOR fwd);
     void  ComputeSteering();
     void  ResetState();
 
@@ -307,6 +320,8 @@ private:
 
     VehicleInput     m_input;
     VehicleController* m_controller = nullptr;
+    GamepadSteering  m_gamepadSteering;
+    float            m_steer = 0.0f; // -1..1 of full lock, applied this step
     float            m_steeringWheel = 0.0f; // -1..1, + = right (clockwise)
     VehicleTelemetry m_telemetry;
     bool  m_automatic   = true;

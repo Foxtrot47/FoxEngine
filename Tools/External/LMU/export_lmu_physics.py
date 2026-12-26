@@ -2,14 +2,15 @@
 
 Usage:
     python Tools/External/LMU/export_lmu_physics.py <raw_dir> --hdv <file.hdv>
-        --out <vehicle dir> [--set <section>.<key>=<index> ...]
+        --out <vehicle dir> [--setup <file.svm>] [--set <section>.<key>=<index> ...]
 
 <raw_dir> holds files extracted from the car's .mas archives: the .hdv (aero
 map, setup defaults, TireBrand and compound indices) and the TireBrand .tbc
 (slip curves, compounds). <out>/layout.json (importer output) gives the axle
 Z positions. Writes <out>/tires.json (FoxTires 1) and <out>/aero.json
 (FoxAero 1); a sanity table (Cl*A, Cd*A, front balance, tire peaks at 200 and
-250 km/h) is printed, never written. --set replaces a setting index the .hdv
+250 km/h) is printed, never written. --setup takes the setting indices of a
+garage setup (LMU ships its own as *_Balanced_*.svm); --set replaces an index the .hdv
 stores (e.g. rearwing.RWSetting=4, rearleft.RideHeightSetting=20) so the export
 follows a garage setup instead of the .hdv defaults; the key must exist.
 
@@ -18,8 +19,11 @@ Choices:
       TBC tire is LMU's simplified AI tire; AIGripMult scales it to the TGM
       tire players drive). TabPeak values are exported as written: the engine
       compares them with sin(alpha).
-    - rF2 applies HDV aero coefficients per rho*v^2; FoxAero uses 0.5*rho*v^2,
-      so they are doubled (RF2_COEFFICIENT_SCALE).
+    - LMU's force is HDV coefficient * v^2, without air density; FoxAero uses
+      0.5*rho*v^2, so they are divided by 0.5*rho (RF2_COEFFICIENT_SCALE).
+    - LMU looks the front wing's height factor up at the height of the wing's
+      centre, FoxAero at the reference plane under it: the exported range is
+      shifted down by FWCenter's height.
     - Element centres are offsets from the axle at static ride height:
       engine centre = (-cx, rideHeight[axle] + cy, axleZ - cz); directions
       map as (-x, y, -z). Values use the default setup settings.
@@ -221,7 +225,12 @@ def read_curve(sections, name):
     raise SystemExit(f"slip curve {name} not found")
 
 
-def axle_tire(compound, pressure_kpa, grip_mult_override=None):
+# The .tbc's vertical stiffness is the simplified AI tire's (260-290 kN/m). The TGM tire players
+# drive measured 467-498 kN/m on both axles of the 963 and the GMR-001 in LMU's telemetry.
+MEASURED_STIFFNESS = {"M29-71-18x12.5_M34-71-18x14": 480000.0}  # by tire size in the .tbc name
+
+
+def axle_tire(compound, pressure_kpa, grip_mult_override=None, stiffness_override=None):
     # AIGripMult scales LMU's simplified AI tire (.tbc) to the TGM tire players
     # drive; without it the grip lands 12-20% low. On spec LMGT3 tires, per-car
     # AIGripMult can diverge by 8-10% between front and rear even though all
@@ -229,6 +238,8 @@ def axle_tire(compound, pressure_kpa, grip_mult_override=None):
     # calibrated spec TGM scale when requested.
     grip_mult = grip_mult_override if grip_mult_override is not None else scalar(compound["aigripmult"])
     dry_lat, dry_long = pair(compound["drylatlong"])
+    stiffness = scalar(compound["springbase"]) + scalar(compound["springkpa"]) * pressure_kpa
+    stiffer = stiffness_override / stiffness if stiffness_override else 1.0
     return {
         "lateral": {
             "mu": dry_lat * grip_mult,
@@ -245,10 +256,11 @@ def axle_tire(compound, pressure_kpa, grip_mult_override=None):
         },
         "speedEffects": pair(compound["speedeffects"]),
         "camber": triple(compound["camberlatlong"]),
-        "rollingResistance": scalar(compound["rollingresistance"]),
-        "verticalStiffness": scalar(compound["springbase"])
-        + scalar(compound["springkpa"]) * pressure_kpa,
+        # Per metre of deflection: a stiffer tire keeps its torque at the same load.
+        "rollingResistance": scalar(compound["rollingresistance"]) * stiffer,
+        "verticalStiffness": stiffness * stiffer,
         "verticalDamping": scalar(compound["damper"]),
+        "radiusPerRpm": scalar(compound["radiusrpm"]),
     }
 
 
@@ -276,21 +288,14 @@ def yaw_block(sec, sideways_key, peak_key):
     }
 
 
-def require_zero(sec, key, label):
-    if key not in sec.values:
-        return
-    if any(abs(v) > 1e-12 for v in numbers(sec.value(key))):
-        raise SystemExit(f"{label}: unsupported non-zero {key}={sec.value(key)}")
-
-
 def polynomial(text, value):
     a, b, c = triple(text)
     return a + b * value + c * value * value
 
 
-# rF2 applies aero coefficients per rho*v^2, FoxAero per 0.5*rho*v^2, so
-# Cl*A and Cd*A are twice the HDV numbers (confirmed against LMU telemetry).
-RF2_COEFFICIENT_SCALE = 2.0
+# LMU multiplies the HDV coefficients by v^2 alone (read from its force code; tire loads of
+# the 963 and GMR-001 in its telemetry agree), FoxAero by 0.5*rho*v^2.
+RF2_COEFFICIENT_SCALE = 1.0 / (0.5 * AIR_DENSITY)
 
 
 def coeff(value):
@@ -318,6 +323,38 @@ def direction(text):
     return coeffs(r2_direction(text))
 
 
+def add_fenders(aero, fenders, front_axle_z, rear_axle_z, front_rh, rear_rh):
+    """Folds the dive planes ([LEFTFENDER]/[RIGHTFENDER]) into the front wing: same force
+    and centre of pressure at the static ride height, where the wing's height factor is divided out."""
+    drag, lift = sum(f[0] for f in fenders), sum(f[1] for f in fenders)
+    if drag == 0.0 and lift == 0.0:
+        return
+    wing = aero["frontWing"]
+    centers = [[-f[2][0], front_rh + f[2][1], front_axle_z - f[2][2]] for f in fenders]
+    height = rear_rh + (front_rh - rear_rh) * (wing["center"][2] - rear_axle_z) / (front_axle_z - rear_axle_z)
+    factor = lut_value(wing["heightLut"]["range"], wing["heightLut"]["values"], height)
+    wing_lift = wing["lift"] * factor
+    total = wing_lift + coeff(lift)
+    if total != 0.0:
+        wing["center"] = [(wing_lift * w + sum(coeff(f[1]) * c[i] for f, c in zip(fenders, centers))) / total
+                          for i, w in enumerate(wing["center"])]
+    wing["drag"] += coeff(drag)
+    wing["lift"] = total / factor
+
+
+def read_setup(path):
+    """The setting indices of a garage setup (.svm): {(section, key): index}, lower case."""
+    out, name = {}, ""
+    for raw in Path(path).read_text(encoding="latin-1").splitlines():
+        line = strip_comment(raw).strip()
+        if line.startswith("["):
+            name = line.strip("[]").lower()
+        elif re.fullmatch(r"\w+Setting\s*=\s*-?\d+", line, re.IGNORECASE):
+            key, value = line.split("=")
+            out[name, key.strip().lower()] = int(value)
+    return out
+
+
 def build_aero(sections, layout, hdv_name):
     general = section(sections, "general")
     frontleft = section(sections, "frontleft")
@@ -325,21 +362,27 @@ def build_aero(sections, layout, hdv_name):
     fw = section(sections, "frontwing")
     rw = section(sections, "rearwing")
     body = section(sections, "bodyaero")
-    diff = section(sections, "diffuser")
+    diff = section(sections, "diffuser", required=False)
+    if diff is None:  # road cars
+        diff = Section("diffuser")
+        diff.values = {"diffuserbaseplus": "(0,0,0,0)", "diffuserfrontheightplus": "(0,0,0,0.1)",
+                       "diffuserrake": "(0,0,0)", "diffuserlimits": "(0.01,0.1,0.1)", "diffuserstall": "(0,0)",
+                       "diffusersideways": "(0)", "diffuserpeakyaw": "(0,1)", "diffusercenter": "(0,0,0)"}
 
     # Reject the parts of the rF2 aero map this model cannot represent.
-    if "fwliftheightplus" in fw.values:
-        raise SystemExit("FWLiftHeightPlus: unsupported (front-wing lift vs ride height slope)")
     for sec in (fw, rw, body, diff):
         for key in sec.values:
             if key.startswith("flap"):
                 raise SystemExit(f"Flap*: unsupported aero key {key} in [{sec.name}]")
+    fenders = []
     for name in ("leftfender", "rightfender"):
         fender = section(sections, name, required=False)
-        if fender is None:
-            continue
-        require_zero(fender, "fenderdragparams", f"[{name}]")
-        require_zero(fender, "fenderliftparams", f"[{name}]")
+        if fender is not None:
+            field = lambda key, default: fender.values.get("fender" + key, default)
+            setting = setting_value(field("range", "(0,0,1)"), field("setting", "0"))
+            fenders.append((polynomial(field("dragparams", "(0,0,0)"), setting),
+                            polynomial(field("liftparams", "(0,0,0)"), setting),
+                            triple(field("center", "(0,0,0)"))))
     diff_offset_z = 0.0
     if "diffuseroffsetz" in diff.values:
         oz = numbers(diff.value("diffuseroffsetz"))
@@ -356,10 +399,22 @@ def build_aero(sections, layout, hdv_name):
     rear_axle_z = (wheels["rl"]["center"][2] + wheels["rr"]["center"][2]) / 2.0
 
     fw_max_height = scalar(fw.value("fwmaxheight"))
-    lut_range = pair(fw.value("fwliftheightrange"))
+    fw_lift = polynomial(fw.value("fwliftparams"), setting_value(fw.value("fwrange"), fw.value("fwsetting")))
+    if "fwliftheightplus" in fw.values:
+        # Older cars add a sqrt(h) + b h + c h^2 to the lift coefficient, like the diffuser's terms.
+        a, b, c = triple(fw.value("fwliftheightplus"))
+        lut_range = [0.0, fw_max_height]
+        heights = [fw_max_height * i / 40 for i in range(41)]
+        lut_values = [1.0 + (a * math.sqrt(h) + b * h + c * h * h) / fw_lift for h in heights]
+    else:
+        lut_range = pair(fw.value("fwliftheightrange"))
+        lut_values = numbers(fw.value("fwliftheightlut"))
     if abs(fw_max_height - lut_range[1]) > 1e-9:
         raise SystemExit(
             f"FWMaxHeight {fw_max_height} != FWLiftHeightRange max {lut_range[1]}")
+
+    fw_center_height = triple(fw.value("fwcenter"))[1]
+    lut_range = [h - fw_center_height for h in lut_range]
 
     fw_index, fw_value, fw_label = label_and_value(fw, "fwrange", "fwsetting", "fwspecial")
     rw_index, rw_value, rw_label = label_and_value(rw, "rwrange", "rwsetting", "rwspecial")
@@ -417,7 +472,7 @@ def build_aero(sections, layout, hdv_name):
             },
             "heightLut": {
                 "range": lut_range,
-                "values": numbers(fw.value("fwliftheightlut")),
+                "values": lut_values,
             },
         },
         "rearWing": {
@@ -464,6 +519,7 @@ def build_aero(sections, layout, hdv_name):
             "undertrayHalfWidth": abs(triple(general.value("undertray00"))[0]),
         },
     }
+    add_fenders(aero, fenders, front_axle_z, rear_axle_z, front_rh, rear_rh)
     setup = {
         "frontRideHeight": front_rh,
         "rearRideHeight": rear_rh,
@@ -654,6 +710,7 @@ def main():
     parser.add_argument("--hdv", required=True, help="the car's .hdv file name inside raw_dir")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT,
                         help="vehicle directory holding layout.json")
+    parser.add_argument("--setup", type=Path, help="garage setup (.svm) whose setting indices replace the .hdv's")
     parser.add_argument("--set", action="append", default=[], metavar="SECTION.KEY=INDEX",
                         help="override one setting index of the .hdv (repeatable)")
     parser.add_argument("--grip-mult", metavar="FRONT,REAR",
@@ -663,6 +720,11 @@ def main():
     hdv_path = args.raw_dir / args.hdv
     out_dir = args.out
     hdv = read_sections(hdv_path)
+    for (name, key), index in (read_setup(args.setup) if args.setup else {}).items():
+        # Tire compounds stay the .hdv's: their index means another tire in every .tbc.
+        sec = section(hdv, name, required=False)
+        if sec is not None and key in sec.values and "compound" not in key:
+            sec.values[key] = str(index)
     for item in args.set:
         target, _, value = item.partition("=")
         section_name, _, key = target.partition(".")
@@ -696,8 +758,11 @@ def main():
         gm_front = gm_parts[0]
         gm_rear = gm_parts[1] if len(gm_parts) > 1 else gm_parts[0]
 
-    front_tire = axle_tire(front_compound.sub("front", required=False) or front_compound.sub("all"), front_pressure, gm_front)
-    rear_tire = axle_tire(rear_compound.sub("rear", required=False) or rear_compound.sub("all"), rear_pressure, gm_rear)
+    measured = next((k for size, k in MEASURED_STIFFNESS.items() if size in tbc_name), None)
+    front_tire = axle_tire(front_compound.sub("front", required=False) or front_compound.sub("all"), front_pressure,
+                           gm_front, measured)
+    rear_tire = axle_tire(rear_compound.sub("rear", required=False) or rear_compound.sub("all"), rear_pressure,
+                          gm_rear, measured)
 
     curve_names = []
     for tire in (front_tire, rear_tire):

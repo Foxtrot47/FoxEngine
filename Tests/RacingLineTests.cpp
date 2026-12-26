@@ -153,17 +153,17 @@ const SE::VehicleEnvelope& Envelope()
 }
 
 // The measured envelope matches the car's own launch, braking and skidpad
-// results (VehicleTests): 0-100 ~3.7 s, 100-0 ~23 m, 1.64 g at 94 km/h on
-// R 40, 2.21 g at 238 km/h on R 200, top speed ~265 km/h.
+// results (VehicleTests): 0-100 ~3.7 s, 100-0 ~23 m, 1.56 g at 92 km/h on
+// R 40, 1.86 g at 219 km/h on R 200, top speed ~285 km/h.
 void TestEnvelope()
 {
     const SE::VehicleEnvelope& e = Envelope();
     for (float kmh : { 30.0f, 60.0f, 100.0f, 150.0f, 200.0f, 250.0f })
         std::printf("  %3.0f km/h: lateral %.2f g, accel %.2f g, brake %.2f g\n", kmh, e.Lateral(kmh / 3.6f) / 9.81f,
                     e.Accel(kmh / 3.6f) / 9.81f, e.Brake(kmh / 3.6f) / 9.81f);
-    Require(e.topSpeed * 3.6f > 250.0f && e.topSpeed * 3.6f < 285.0f, "top speed as in the launch test");
-    Require(fabsf(e.Lateral(94.0f / 3.6f) / 9.81f - 1.64f) < 0.12f, "lateral limit at 94 km/h matches the R 40 skidpad");
-    Require(fabsf(e.Lateral(238.0f / 3.6f) / 9.81f - 2.21f) < 0.15f, "lateral limit at 238 km/h matches the R 200 skidpad");
+    Require(e.topSpeed * 3.6f > 270.0f && e.topSpeed * 3.6f < 295.0f, "top speed as in the launch test");
+    Require(fabsf(e.Lateral(92.0f / 3.6f) / 9.81f - 1.56f) < 0.12f, "lateral limit at 92 km/h matches the R 40 skidpad");
+    Require(fabsf(e.Lateral(219.0f / 3.6f) / 9.81f - 1.86f) < 0.15f, "lateral limit at 219 km/h matches the R 200 skidpad");
     Require(e.Lateral(250.0f / 3.6f) > e.Lateral(60.0f / 3.6f) + 3.0f, "downforce raises the limit with speed");
     Require(e.Accel(30.0f / 3.6f) > 6.0f && e.Accel(250.0f / 3.6f) < 1.5f, "traction-limited launch, drag-limited top end");
     // 100-0 from the curve: integrate v dv / a.

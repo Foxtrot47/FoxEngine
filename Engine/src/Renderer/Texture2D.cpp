@@ -210,7 +210,20 @@ bool Texture2D::Upload(ID3D11Device* device, const TextureSourceData& source)
 bool Texture2D::CreateFromMemory(ID3D11Device* device, ID3D11DeviceContext* ctx,
                                  const uint8_t* rgba, uint32_t width, uint32_t height)
 {
-    return CreateSRV(device, ctx, rgba, width, height);
+    if (!CreateRgba8(device, width, height)) return false;
+    ctx->UpdateSubresource(m_texture.Get(), 0, nullptr, rgba, width * 4, 0);
+    ctx->GenerateMips(m_srv.Get());
+    return true;
+}
+
+bool Texture2D::CreateRenderable(ID3D11Device* device, uint32_t width, uint32_t height,
+                                 ComPtr<ID3D11RenderTargetView>& target)
+{
+    if (!CreateRgba8(device, width, height)) return false;
+    D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+    rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    return SUCCEEDED(device->CreateRenderTargetView(m_texture.Get(), &rd, &target));
 }
 
 void Texture2D::BindPS(ID3D11DeviceContext* ctx, uint32_t slot) const
@@ -223,8 +236,7 @@ void Texture2D::BindPSSrgb(ID3D11DeviceContext* ctx, uint32_t slot) const
     ctx->PSSetShaderResources(slot, 1, m_srvSrgb.GetAddressOf());
 }
 
-bool Texture2D::CreateSRV(ID3D11Device* device, ID3D11DeviceContext* ctx,
-                          const uint8_t* rgba, uint32_t width, uint32_t height)
+bool Texture2D::CreateRgba8(ID3D11Device* device, uint32_t width, uint32_t height)
 {
     m_width = width;
     m_height = height;
@@ -247,9 +259,6 @@ bool Texture2D::CreateSRV(ID3D11Device* device, ID3D11DeviceContext* ctx,
     sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     m_srvSrgb.Reset();
     if (FAILED(device->CreateShaderResourceView(m_texture.Get(), &sd, &m_srvSrgb))) return false;
-
-    ctx->UpdateSubresource(m_texture.Get(), 0, nullptr, rgba, width * 4, 0);
-    ctx->GenerateMips(m_srv.Get());
     m_hasAlpha = true;
     return true;
 }

@@ -125,7 +125,7 @@ function PauseMenu:draw_menu()
 
             fox.ui.spacing()
             fox.ui.separator_text("Driving")
-            local assist, assist_changed = fox.ui.checkbox("Steering assist", active.steering_assist)
+            local assist, assist_changed = fox.ui.checkbox("Steering assist (gamepad)", active.steering_assist)
             if assist_changed then
                 active.steering_assist = assist
             end

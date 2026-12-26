@@ -276,6 +276,8 @@ class TerrainFeedback:
             else:
                 kind = "road" if legal else "runoff"
             surface = {"type": kind, "grip": float(section["dry"])}
+            if sound in ("rumble", "rumbleflat"):  # the branch of the car's sound tree; others follow `type`
+                surface["sounds"] = {"lmu": sound}
             resistance = float(section.get("resistance", 0.0))
             if resistance > 0.0:
                 surface["rollingResistance"] = round(RESISTANCE_MAX * resistance / (resistance + RESISTANCE_HALF), 6)

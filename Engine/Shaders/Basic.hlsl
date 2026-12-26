@@ -82,7 +82,7 @@ cbuffer MaterialCB : register(b3)
     float4 Clearcoat;      // x factor, y roughness, z maskFromAlbedoAlpha, w hasTextures bitmask (1 coat, 2 rough)
     float4 ClearcoatST[2]; // 0 coat, 1 coat roughness: xy scale, zw offset
     float4 ClearcoatUV;    // x coat uv set, y coat-roughness uv set
-    float4 ExtraParams; // x = 1 cylindrical billboard (VS: TexCoord2 is the card offset), y emissive exposure weight, zw unused
+    float4 ExtraParams; // x = 1 cylindrical billboard (VS: TexCoord2 is the card offset), y emissive exposure weight, z = 1 inside a cabin (CabinCB)
 };
 
 // Per-frame forward parameters.
@@ -135,6 +135,14 @@ cbuffer ReflectionProbeCB : register(b9)
     float4 ProbeCenter[8];
     float4 ProbeExtents[8];  // xyz half extents, w blendDistance
     float4 ProbeInfo;        // x count, y mip count, z radiance scale (sky now / at capture)
+};
+
+// The vehicle cabin in view (CabinOcclusion): distance to its shell, windows open.
+cbuffer CabinCB : register(b10)
+{
+    row_major matrix WorldToCabin; // world -> volume uvw; all zero without a cabin
+    float CabinRange;              // m at the texel value 1
+    float3 _cabinPad;
 };
 
 // Unified Reversed-Z local shadow atlas tile metadata (LocalShadowAtlas::TileGPU).
@@ -193,6 +201,7 @@ struct DecalData
     float  Metallic; float NormalStrength; int AlbedoSlice; int NormalSlice; // slice -1 = none
     uint   Flags;  float3 _decalPad;     // 1 affect albedo, 2 affect roughness/metallic
 };
+Texture3D                      g_cabinDistance      : register(t33);
 StructuredBuffer<DecalData>    g_decals             : register(t30);
 Texture2DArray                 g_decalAlbedo        : register(t31);
 Texture2DArray                 g_decalNormal        : register(t32);
@@ -456,6 +465,32 @@ float3 SampleDiffuseEnv(float3 N, float3 worldPos)
     return irradiance;
 }
 
+// Light bounced around the cabin, which the sky's irradiance alone lacks: matched to the
+// shaded roof, pillars and shell of LMU's cockpits in daylight.
+static const float CABIN_FILL       = 2.0f;
+static const float CABIN_REFLECTION = 0.2f; // of a surface that reflects no window
+
+// Share of a cone of light from outside the cabin that reaches the point through
+// the windows: a march through the shell's distance field. 1 outside the volume.
+float CabinVisibility(float3 origin, float3 dir, float coneTan)
+{
+    float visibility = 1.0f;
+    float t = 0.08f;
+    [loop] for (int i = 0; i < 14; ++i)
+    {
+        float3 uvw = mul(float4(origin + dir * t, 1.0f), WorldToCabin).xyz;
+        if (any(uvw <= 0.0f) || any(uvw >= 1.0f))
+            break;
+        float d = g_cabinDistance.SampleLevel(g_decalSampler, uvw, 0).r * CabinRange;
+        // Half a voxel of slack: the shell is thinner than the grid.
+        visibility = min(visibility, saturate((d - 0.025f) / (coneTan * t)));
+        if (visibility < 0.01f)
+            break;
+        t += max(d, 0.04f);
+    }
+    return visibility;
+}
+
 // IBL ambient:
 //   Diffuse  — global + local probe cosine-convolved irradiance.
 //   Specular — split-sum approximation: prefiltered env × BRDF(NdotV, roughness).
@@ -480,6 +515,13 @@ float3 IBL(float3 N, float3 V, float3 worldPos, float3 albedo,
 
     float3 specular = envColor * (F0 * brdf.x + brdf.y) * IBLIntensity;
 
+    // The interior's baked occlusion maps shade the diffuse part.
+    if (ExtraParams.z > 0.5f)
+    {
+        diffuse  *= CABIN_FILL;
+        specular *= lerp(CABIN_REFLECTION, 1.0f,
+                         CabinVisibility(worldPos + N * 0.04f, R, lerp(0.15f, 0.8f, roughness)));
+    }
     return diffuse + specular;
 }
 

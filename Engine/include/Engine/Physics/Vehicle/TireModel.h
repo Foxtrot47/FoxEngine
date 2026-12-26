@@ -33,6 +33,7 @@ struct TireParams
     float rollingResistance = 0.0f; // N*m per m of tire deflection
     float verticalStiffness = 1.0f; // N/m at the setup pressure
     float verticalDamping   = 500.0f; // N*s/m
+    float radiusPerRpm      = 0.0f;   // m the radius grows per rpm of wheel speed
 };
 
 // Tire state in the contact frame. The slip angle is the relaxed (transient)

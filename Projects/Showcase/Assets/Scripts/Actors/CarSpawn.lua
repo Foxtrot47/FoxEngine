@@ -8,7 +8,7 @@
 -- Controls: drive_throttle/drive_brake pedals, drive_left/drive_right steer,
 -- drive_handbrake drifts, drive_shift_up/down shifts (forces manual), reset
 -- returns to the spawn, drive_toggle_auto toggles the gearbox, drive_tc and
--- drive_abs toggle the driver aids (the speed-sensitive steering lock is off by
+-- drive_abs toggle the driver aids (the gamepad steering assist is on by
 -- default; the pause menu toggles it). A gamepad uses the left stick to steer,
 -- the triggers for pedals, the right stick to orbit the chase/drone camera and
 -- the shoulders to shift.
@@ -17,11 +17,6 @@
 
 local CarCamera = require("Actors.CarCamera")
 
--- Below k_steerFullLockSpeed the assist keeps full lock (hairpins, donuts: a
--- sliding car relaunching at walking pace must not lose steering); above it the
--- lock halves k_steerRefSpeed later, close to the old 1 / (1 + v / 18) at speed.
-local k_steerFullLockSpeed = 12.0  -- m/s
-local k_steerRefSpeed      = 13.7  -- m/s past full-lock speed where the assisted lock halves
 local k_steerStiffnessPad  = 10.0  -- 1/s: how fast steering follows the thumbstick
 local k_steerStiffnessKeys = 6.0   -- 1/s: how fast steering follows keyboard input
 local k_reverseDelay       = 0.25  -- s held at standstill before engaging reverse
@@ -63,8 +58,8 @@ local CarSpawn = fox.actor {
         { name = "squeeze", type = "number", default = 1, min = 0, max = 1 },
         { name = "own_camera", type = "boolean", default = true,
           tooltip = "Whether this car owns the game camera and HUD (disable on extra AI grid cars; press Tab in Play mode to cycle cars)." },
-        { name = "steering_assist", type = "boolean", default = false,
-          tooltip = "Reduce steering lock above 43 km/h, so a thumbstick or keys cannot overload the front tires (toggle in the pause menu)." },
+        { name = "steering_assist", type = "boolean", default = true,
+          tooltip = "Gamepad steering as in Le Mans Ultimate: the stick cannot overload the front tires, and the car countersteers slides (toggle in the pause menu). Keys are not assisted." },
     },
 }
 
@@ -160,6 +155,7 @@ function CarSpawn:on_start()
     self.spawn_position = transform.world_position
     self.spawn_yaw = transform.rotation.y
     self.steer = 0
+    self.pad_steering = false
     self.reverse_timer = 0
     self.camera = CarCamera.new()
     self.lights_manual = false
@@ -183,7 +179,6 @@ function CarSpawn:on_update(dt)
         return
     end
     if not self.own_camera then
-        car.onboard_sound = false
         if not self.lights_manual then
             car.headlights = fox.lighting.sun_elevation < k_headlights_sun_elevation
         end
@@ -201,7 +196,6 @@ function CarSpawn:on_update(dt)
                 if actor == self then
                     local next_actor = spawns[i % #spawns + 1]
                     self.own_camera = false
-                    car.onboard_sound = false
                     next_actor.own_camera = true
                     next_actor._camera_switched_this_frame = true
                     next_actor:ensure_camera():reset()
@@ -234,11 +228,10 @@ function CarSpawn:on_update(dt)
     local pad = fox.input.gamepad()
     local throttle = pedal_value(pad.right_trigger, "drive_throttle")
     local brake = pedal_value(pad.left_trigger, "drive_brake")
-    self:update_steering(car, pad, dt)
+    local assisted = self:update_steering(car, pad, dt)
     throttle, brake = self:resolve_reverse(car, throttle, brake, dt)
-    car:set_input(throttle, brake, self.steer,
-                  fox.input.action_down("drive_handbrake") and 1 or 0)
-    car.steering_wheel = self.steer
+    car:set_input(throttle, brake, assisted and pad.left_x or self.steer,
+                  fox.input.action_down("drive_handbrake") and 1 or 0, assisted)
 end
 
 function CarSpawn:handle_driver_actions(car)
@@ -260,18 +253,27 @@ function CarSpawn:handle_driver_actions(car)
     end
 end
 
--- Progressive stick curve, plus with steering_assist reduced lock with speed
--- (a thumbstick has no force feedback to find the grip limit).
+-- Which device steers: the last one used, so the assist keeps countersteering
+-- while the stick is centred.
+function CarSpawn.steers_with_pad(pad_steering, stick, keys)
+    if keys ~= 0 then return math.abs(stick) > 0.5 end
+    return pad_steering or stick ~= 0
+end
+
+-- Returns true when the car's gamepad steering takes the raw stick; otherwise
+-- self.steer is the lock, from a progressive stick curve or the keys.
 function CarSpawn:update_steering(car, pad, dt)
     local stick = stick_curve(pad.left_x)
     local keys = key_steer()
-    local using_stick = math.abs(stick) > math.abs(keys) * 0.5
-    local lock = self.steering_assist
-        and 1 / (1 + math.max(math.abs(car.speed) - k_steerFullLockSpeed, 0) / k_steerRefSpeed)
-        or 1
-    local target = (using_stick and stick or keys) * lock
-    local stiffness = using_stick and k_steerStiffnessPad or k_steerStiffnessKeys
+    self.pad_steering = CarSpawn.steers_with_pad(self.pad_steering, stick, keys)
+    if self.pad_steering and self.steering_assist then
+        self.steer = car.steering_wheel
+        return true
+    end
+    local target = self.pad_steering and stick or keys
+    local stiffness = self.pad_steering and k_steerStiffnessPad or k_steerStiffnessKeys
     self.steer = self.steer + (target - self.steer) * (1 - math.exp(-dt * stiffness))
+    return false
 end
 
 -- Automatic: holding the brake at a standstill selects reverse, where the
@@ -325,7 +327,7 @@ function CarSpawn:on_gui()
         fox.ui.draw_text(24, height - 48, "Loading car...", fox.ui.rgba(1, 1, 1, 0.9))
         return
     end
-    CarSpawn.draw_dashboard(car, width, height, self.steering_assist)
+    CarSpawn.draw_dashboard(car, width, height, self.steering_assist and self.pad_steering)
     local multi = #fox.world.actors("Assets/Scripts/Actors/CarSpawn.lua") > 1
     local cam_text = "Camera: " .. self:ensure_camera():label() .. "  (C to switch)"
     if multi then

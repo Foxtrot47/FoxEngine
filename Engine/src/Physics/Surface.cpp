@@ -102,6 +102,20 @@ void SurfaceTable::Set(const std::string& name, const SurfaceProperties& propert
     m_defined[id] = id != k_defaultSurface;
 }
 
+const char* SurfaceProperties::LmuSound() const
+{
+    if (!soundLmu.empty())
+        return soundLmu.c_str();
+    switch (type)
+    {
+    case SurfaceType::Kerb:   return "rumble";
+    case SurfaceType::Grass:  return "grass";
+    case SurfaceType::Gravel:
+    case SurfaceType::Dirt:   return "gravel";
+    default:                  return "road";
+    }
+}
+
 bool SurfaceTable::Load(const std::string& path, std::string* error)
 {
     using json = nlohmann::json;
@@ -159,6 +173,17 @@ bool SurfaceTable::Load(const std::string& path, std::string* error)
                 if (!value.is_boolean())
                     return Fail(error, at + ".legal: expected a boolean");
                 p.legal = value.get<bool>();
+            }
+            else if (key == "sounds")
+            {
+                if (!value.is_object())
+                    return Fail(error, at + ".sounds: expected an object");
+                for (const auto& sound : value.items())
+                {
+                    if (sound.key() != "lmu" || !sound.value().is_string())
+                        return Fail(error, at + ".sounds." + sound.key() + ": expected \"lmu\" with a name");
+                    p.soundLmu = sound.value().get<std::string>();
+                }
             }
             else if (key == "bump")
             {

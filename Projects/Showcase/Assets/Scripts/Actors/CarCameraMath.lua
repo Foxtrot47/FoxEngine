@@ -143,13 +143,6 @@ function CarCameraMath.smooth_up(current, target, dt)
     return (current + (target - current) * blend):normalized()
 end
 
--- Tilts a chassis view about the chassis right axis: negative degrees look
--- down. Returns the new forward and up.
-function CarCameraMath.pitch_view(forward, up, degrees)
-    local c, s = math.cos(math.rad(degrees)), math.sin(math.rad(degrees))
-    return (forward * c + up * s):normalized(), (up * c - forward * s):normalized()
-end
-
 -- Forward and up of a view along the ground direction `dir` on a slope of
 -- `pitch` degrees (positive uphill).
 function CarCameraMath.slope_frame(dir, pitch)

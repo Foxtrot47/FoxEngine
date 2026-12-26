@@ -283,7 +283,8 @@ void Vehicle::ResetState()
         m_wheels[w].staticLoad  = staticLoad;
         m_wheels[w].preload     = staticLoad - axle.unsprungMass * gravity - sus.springRate * sus.droopTravel;
         m_wheels[w].compression = sus.droopTravel;
-        m_wheels[w].freeRadius  = m_desc.wheels[w].radius + staticLoad / axle.tire.verticalStiffness;
+        m_wheels[w].restRadius  = m_desc.wheels[w].radius + staticLoad / axle.tire.verticalStiffness;
+        m_wheels[w].freeRadius  = m_wheels[w].restRadius;
         m_wheels[w].load        = staticLoad;
         m_contacts[w].history   = false;
     }
@@ -297,6 +298,8 @@ void Vehicle::ResetState()
     m_slideHeat   = {};
     m_prevVelocity = {};
     m_steeringWheel = 0.0f;
+    m_steer = 0.0f;
+    m_gamepadSteering.Reset();
     m_telemetry = VehicleTelemetry{};
 }
 
@@ -425,6 +428,28 @@ bool Vehicle::CanDownshift(float roadRpm) const
     return demanding && lowerRpm < gb.autoUpshiftRpm - k_kickdownMarginRpm;
 }
 
+void Vehicle::UpdateGamepadSteering(const PhysicsWorld::BodyState& state, float dt, FXMVECTOR right, FXMVECTOR fwd)
+{
+    const XMVECTOR velocity = Load(state.linearVelocity);
+    GamepadSteeringInput in;
+    in.stick = m_input.steer;
+    in.lateralVelocity = Dot(velocity, right);
+    const float forward = Dot(velocity, fwd);
+    in.speed = sqrtf(in.lateralVelocity * in.lateralVelocity + forward * forward);
+    in.lateralAcceleration = m_telemetry.acceleration.x;
+    // Peak grip at the static loads plus the current downforce.
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    {
+        const float downforce = w < VehicleDesc::RearLeft ? m_telemetry.downforceFront : m_telemetry.downforceRear;
+        const float load = (std::max)(m_wheels[w].staticLoad + 0.5f * downforce, 0.0f);
+        in.maxLateralAcceleration += m_tires[w].PeakLateralForce(load, in.speed) / m_desc.chassis.mass;
+    }
+    in.maxSteerAngle = XMConvertToRadians(m_desc.front.maxSteerAngleDeg);
+    in.trackWidth = fabsf(m_desc.wheels[VehicleDesc::RearRight].center.x -
+                          m_desc.wheels[VehicleDesc::RearLeft].center.x);
+    m_steer = m_steeringWheel = m_gamepadSteering.Step(in, dt);
+}
+
 void Vehicle::ComputeSteering()
 {
     const auto& w = m_desc.wheels;
@@ -433,7 +458,7 @@ void Vehicle::ComputeSteering()
         const auto& def = axle == 0 ? m_desc.front : m_desc.rear;
         const int left  = axle == 0 ? VehicleDesc::FrontLeft : VehicleDesc::RearLeft;
         const int right = left + 1;
-        const float delta = std::clamp(m_input.steer, -1.0f, 1.0f) * XMConvertToRadians(def.maxSteerAngleDeg);
+        const float delta = m_steer * XMConvertToRadians(def.maxSteerAngleDeg);
         m_wheels[left].steer = m_wheels[right].steer = delta;
         if (fabsf(delta) < 1e-4f || def.ackermann <= 0.0f)
             continue;
@@ -470,6 +495,13 @@ void Vehicle::OnPhysicsStep(PhysicsWorld& world, float dt)
     const XMVECTOR fwd   = XMVector3Rotate(XMVectorSet(0, 0, 1, 0), rotation);
     m_gravityUp = Dot(Load(world.GetSettings().gravity), up);
     const float yawRate = XMVectorGetY(XMVector3InverseRotate(Load(state.angularVelocity), rotation)); // + = right
+    if (m_input.gamepadSteering)
+        UpdateGamepadSteering(state, dt, right, fwd);
+    else
+    {
+        m_steer = std::clamp(m_input.steer, -1.0f, 1.0f);
+        m_gamepadSteering.Reset();
+    }
 
     StepState step;
     PrepareDrivetrain(dt, yawRate, step);
@@ -809,11 +841,14 @@ void Vehicle::SolveWheelDynamics(float dt, const StepState& step)
         engineOmega = IntegrateSubstep(h, step, engineOmega);
     }
     m_engineOmega = engineOmega;
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+        m_wheels[w].freeRadius = m_wheels[w].restRadius +
+                                 m_desc.AxleOf(w).tire.radiusPerRpm * fabsf(m_wheels[w].omega) * k_rpmPerRad;
 }
 
 void Vehicle::IntegrateSuspension(float h, float fraction)
 {
-    // Spring (slack once fully extended past its preload), dampers, bump stop, anti-roll bars.
+    // Spring (slack once fully extended past its preload), dampers, bump stop, anti-roll bars, heave stop.
     float spring[VehicleDesc::WheelCount];
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
@@ -833,6 +868,14 @@ void Vehicle::IntegrateSuspension(float h, float fraction)
                           (m_wheels[left].compression - m_wheels[left + 1].compression);
         spring[left] += bar;
         spring[left + 1] -= bar;
+        const auto& sus = m_desc.AxleOf(left).suspension;
+        const float heave = 0.5f * (m_wheels[left].compression + m_wheels[left + 1].compression) - sus.droopTravel;
+        if (sus.heaveStopGap >= 0.0f && heave > sus.heaveStopGap)
+        {
+            const float stop = sus.heaveStopRate * (heave - sus.heaveStopGap);
+            spring[left] += stop;
+            spring[left + 1] += stop;
+        }
     }
 
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
@@ -1156,14 +1199,15 @@ void Vehicle::ApplyAerodynamics(PhysicsWorld& world, XMVECTOR position, XMVECTOR
     // The aero reference plane follows suspension travel from the static ride heights.
     const AeroParams& aero = m_desc.aero;
     float rideHeight[VehicleDesc::WheelCount];
-    // Suspension travel and tire deflection beyond their static values lower the car.
+    // Suspension travel and tire deflection beyond their static values lower the car, tire growth lifts it.
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
         const WheelState& ws = m_wheels[w];
         const auto& axle = m_desc.AxleOf(w);
         rideHeight[w] = aero.staticRideHeight[w < VehicleDesc::RearLeft ? 0 : 1] -
                         (ws.compression - axle.suspension.droopTravel) -
-                        (ws.load - ws.staticLoad) / axle.tire.verticalStiffness;
+                        (ws.load - ws.staticLoad) / axle.tire.verticalStiffness +
+                        (ws.freeRadius - ws.restRadius);
     }
     AeroInput& in = m_aeroInput;
     in.frontRideHeight = 0.5f * (rideHeight[VehicleDesc::FrontLeft] + rideHeight[VehicleDesc::FrontRight]);
@@ -1200,7 +1244,9 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
     t.transmissionRpm    = fabsf(carrier) * m_desc.gearbox.finalDrive * k_rpmPerRad;
     t.transmissionTorque = m_clutchTorque;
     t.shifting  = step.shifting;
+    t.brake     = std::clamp(m_input.brake, 0.0f, 1.0f);
     t.tractionControlActive = m_tcFactor < 0.95f && m_input.throttle > 0.0f;
+    t.tractionControlCut    = t.tractionControlActive ? 1.0f - m_tcFactor : 0.0f;
     const float minAbs = (std::min)((std::min)(m_absFactor[0], m_absFactor[1]),
                                     (std::min)(m_absFactor[2], m_absFactor[3]));
     t.absActive = step.brake > 0.0f && minAbs < 0.95f;
@@ -1220,6 +1266,7 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
         WheelTelemetry& wt = t.wheels[w];
         wt.contact           = ws.contact;
         wt.compression       = ws.compression;
+        wt.suspensionVelocity = ws.compressionRate;
         wt.load              = ws.load;
         wt.slipRatio         = ws.slipRatio;
         wt.slipAngle         = atanf(ws.tanSlip);

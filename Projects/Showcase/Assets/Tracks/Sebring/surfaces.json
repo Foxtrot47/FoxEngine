@@ -27,6 +27,9 @@
     "pcrb": {
       "type": "road",
       "grip": 0.988,
+      "sounds": {
+        "lmu": "rumbleflat"
+      },
       "bump": [
         0.0001,
         0.6
@@ -35,6 +38,9 @@
     "rmbl": {
       "type": "kerb",
       "grip": 0.988,
+      "sounds": {
+        "lmu": "rumble"
+      },
       "bump": [
         0.0002,
         0.5

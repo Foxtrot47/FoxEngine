@@ -344,16 +344,21 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             [&ctx](const ScriptVehicle& self, bool value) {
                 RequireVehicle(ctx, self, "fox.Vehicle.abs").vehicle->SetAbs(value);
             })
-        .Property("onboard_sound", "boolean",
-            "True while the camera rides one of the car's camera mounts (driver,\n"
-            "bumper): the engine plays its inside sound bank head-locked, as LMU's\n"
-            "onboard cameras do. False (default) for every other camera, which hears\n"
-            "the outside bank in 3D.",
+        .Property("listener_view", "\"cockpit\"|\"bonnet\"|\"bumper\"|\"chase\"|\"trackside\"|\"free\"",
+            "The camera that hears the car. Setting it makes this the focused car, the one\n"
+            "the camera follows (one at a time): in the cockpit, bonnet and bumper views it\n"
+            "plays its inside sounds, everywhere else and for every other car the outside\n"
+            "ones, with the levels the car's original game uses for that view.",
             [&ctx](const ScriptVehicle& self) {
-                return RequireVehicle(ctx, self, "fox.Vehicle.onboard_sound").onboardListener;
+                return std::string(VehicleListenerViewName(
+                    RequireVehicle(ctx, self, "fox.Vehicle.listener_view").listenerView));
             },
-            [&ctx](const ScriptVehicle& self, bool value) {
-                RequireVehicle(ctx, self, "fox.Vehicle.onboard_sound").onboardListener = value;
+            [&ctx](const ScriptVehicle& self, const std::string& value) {
+                auto& vehicle = RequireVehicle(ctx, self, "fox.Vehicle.listener_view");
+                if (!ParseVehicleListenerView(value, vehicle.listenerView))
+                    Raise("fox.Vehicle.listener_view: unknown view \"%s\" (expected cockpit, bonnet, bumper, "
+                          "chase, trackside or free)", value.c_str());
+                ctx.host.scene->focusedVehicle = vehicle.id;
             })
         .Property("line_assist", "boolean",
             "Driving line assist: arrows on the ground along the car's optimal racing line\n"
@@ -389,17 +394,21 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                     ClampValue(value, -1.0, 1.0, "fox.Vehicle.steering_wheel"));
                 RequireVehicle(ctx, self, "fox.Vehicle.steering_wheel").vehicle->SetSteeringWheel(clamped);
             })
-        .Method("set_input", "(throttle: number, brake: number, steer: number, handbrake?: number) -> nil",
+        .Method("set_input", "(throttle: number, brake: number, steer: number, handbrake?: number, gamepad_steering?: boolean) -> nil",
             "Driver controls for the next physics step: pedals 0..1, steer -1..1\n"
-            "(+ = right). Held until changed.",
+            "(+ = right). Held until changed. With gamepad_steering, steer is a raw\n"
+            "thumbstick rather than the lock: the car limits the front tires' slip,\n"
+            "smooths the stick and countersteers a slide, as Le Mans Ultimate does on a\n"
+            "gamepad, and steering_wheel follows the result.",
             [&ctx](const ScriptVehicle& self, double throttle, double brake, double steer,
-                   sol::optional<double> handbrake) {
+                   sol::optional<double> handbrake, sol::optional<bool> gamepadSteering) {
                 VehicleInput input;
                 input.throttle  = static_cast<float>(ClampValue(throttle, 0.0, 1.0, "fox.Vehicle.set_input throttle"));
                 input.brake     = static_cast<float>(ClampValue(brake, 0.0, 1.0, "fox.Vehicle.set_input brake"));
                 input.steer     = static_cast<float>(ClampValue(steer, -1.0, 1.0, "fox.Vehicle.set_input steer"));
                 input.handbrake = static_cast<float>(ClampValue(handbrake.value_or(0.0), 0.0, 1.0,
                                                                 "fox.Vehicle.set_input handbrake"));
+                input.gamepadSteering = gamepadSteering.value_or(false);
                 RequireVehicle(ctx, self, "fox.Vehicle.set_input").vehicle->SetInput(input);
             })
         .Method("set_ai_driver", "(options?: fox.AIDriverOptions) -> nil",
@@ -540,22 +549,27 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 const float heading = static_cast<float>(yaw.value_or(instance.transform->eulerDeg.y));
                 instance.vehicle->Reset(ground, heading);
             })
-        .Method("camera_mount", "(name: string) -> fox.Vec3, fox.Vec3, fox.Vec3",
+        .Method("camera_mount", "(name: string) -> fox.Vec3, fox.Vec3, fox.Vec3, number?",
             "World-space eye position, forward and up of the definition's camera mount\n"
-            "(\"driver\" or \"bumper\"); forward and up follow the chassis pitch and roll.\n"
-            "Raises when the definition has no such mount.",
+            "(\"driver\" or \"bumper\") and its vertical field of view in degrees, nil when\n"
+            "the definition leaves it open. Forward and up follow the chassis pitch and\n"
+            "roll and include the mount's own pitch. Raises when the definition has no\n"
+            "such mount.",
             [&ctx](const ScriptVehicle& self, const std::string& name) {
                 const SceneRuntime::VehicleInstance& instance = RequireVehicle(ctx, self, "fox.Vehicle.camera_mount");
                 const auto mount = instance.cameraMounts.find(name);
                 if (mount == instance.cameraMounts.end())
                     Raise("fox.Vehicle.camera_mount: '%s' is not a camera mount of this vehicle "
                           "(its definition's \"cameras\" block names \"driver\" and \"bumper\")", name.c_str());
+                const SceneRuntime::VehicleCameraMount& view = mount->second;
                 const XMMATRIX world = instance.transform->GetWorldMatrix();
+                const XMMATRIX look = XMMatrixRotationX(-XMConvertToRadians(view.pitch)) * world;
                 XMFLOAT3 position, forward, up;
-                XMStoreFloat3(&position, XMVector3Transform(XMLoadFloat3(&mount->second), world));
-                XMStoreFloat3(&forward, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0, 0, 1, 0), world)));
-                XMStoreFloat3(&up, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0, 1, 0, 0), world)));
-                return std::make_tuple(FromFloat3(position), FromFloat3(forward), FromFloat3(up));
+                XMStoreFloat3(&position, XMVector3Transform(XMLoadFloat3(&view.position), world));
+                XMStoreFloat3(&forward, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0, 0, 1, 0), look)));
+                XMStoreFloat3(&up, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0, 1, 0, 0), look)));
+                return std::make_tuple(FromFloat3(position), FromFloat3(forward), FromFloat3(up),
+                                       view.fov > 0.0f ? sol::optional<double>(view.fov) : sol::nullopt);
             })
         .Operator(sol::meta_function::to_string, "",
             [&ctx](const ScriptVehicle& self) {

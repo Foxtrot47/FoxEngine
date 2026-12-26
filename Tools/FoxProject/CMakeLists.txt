@@ -22,4 +22,4 @@ target_compile_options(FoxProject PRIVATE
 set_target_properties(FoxProject PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
-fox_deploy_vcpkg_deps(FoxProject)
+fox_deploy_runtime_deps(FoxProject)

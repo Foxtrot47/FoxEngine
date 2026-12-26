@@ -50,7 +50,7 @@ struct SplitMeshVB
     VertexBuffer pos;
     VertexBuffer attr;
 
-    bool Create(ID3D11Device* device, const MeshVertex* verts, size_t count);
+    bool Create(ID3D11Device* device, const MeshVertex* verts, size_t count, bool dynamic = false);
     bool CreateDynamic(ID3D11Device* device, size_t maxVertices);
     void Update(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
                 const MeshVertexAttrs* attrs, size_t count);
@@ -194,7 +194,11 @@ public:
     static MeshImporter ResolveImporter(const std::string& path, MeshImporter importer = MeshImporter::Auto);
     // Directory part of `path` including the trailing separator, or "" if none.
     static std::string SourceDirectory(const std::string& path);
-    bool Upload(ID3D11Device* device, MeshSourceData&& source);
+    // `dynamicVertices`: the vertices can be rewritten with UpdateVertices.
+    bool Upload(ID3D11Device* device, MeshSourceData&& source, bool dynamicVertices = false);
+    // Replaces a submesh's vertices (as many as were uploaded) and bounds.
+    void UpdateVertices(ID3D11DeviceContext* ctx, uint32_t index, const MeshVertexPos* positions,
+                        const MeshVertexAttrs* attrs, uint32_t vertexCount, const AABB& bounds);
     bool CreateDynamicQuadMesh(ID3D11Device* device, uint32_t maxQuads, const SubMeshInfo& info);
     void UpdateDynamicSubMesh(ID3D11DeviceContext* ctx, const MeshVertexPos* positions,
                               const MeshVertexAttrs* attrs, uint32_t vertexCount,

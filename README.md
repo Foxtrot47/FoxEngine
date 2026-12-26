@@ -45,6 +45,7 @@ A from-scratch DirectX 11 rendering engine built on Windows with C++17. Features
 - Visual Studio 2022 (MSVC v143 toolchain)
 - CMake 3.20+
 - [vcpkg](https://github.com/microsoft/vcpkg) (refer microsoft docs on how to setup)
+- [FMOD Studio API for Windows](https://www.fmod.com/download) 2.04 (not redistributable; pass `-DFMOD_SDK_DIR=<dir>` if it is not installed in its default location)
 
 ## Building
 

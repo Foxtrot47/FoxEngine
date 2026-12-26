@@ -119,7 +119,7 @@ void TestLaunchAndTopSpeed()
     Require(t100 > 3.0f && t100 < 4.0f, "0-100 km/h within 3.0-4.0 s");
     Require(t200 > 8.5f && t200 < 11.0f, "0-200 km/h within 8.5-11 s");
     Require(tm.gear == 6, "top speed reached in 6th");
-    Require(topSpeed > 250.0f && topSpeed < 285.0f, "drag-limited top speed in 6th, below the limiter");
+    Require(topSpeed > 270.0f && topSpeed < 295.0f, "drag-limited top speed in 6th, below the limiter");
     Require(std::fabs(track.transform.position.x) < 2.0f, "straight-line run stays straight");
 }
 
@@ -504,6 +504,47 @@ void TestLoaderValidation()
 float HoldSpeed(float speedKmh, float targetKmh)
 {
     return std::clamp((targetKmh - speedKmh) * 0.2f + 0.5f, 0.0f, 1.0f);
+}
+
+void TestHeaveStop()
+{
+    // The front axle's compression past rest at 220 km/h, without and with a third-spring stop.
+    const auto squat = [](float gap) {
+        SE::PhysicsWorld world;
+        SE::TransformComponent transform;
+        SE::RigidBodyComponent body;
+        SE::Vehicle car;
+        world.AddStaticBox(SE::OBB::FromAABB({ -2000.0f, -1.0f, -2000.0f }, { 2000.0f, 0.0f, 20000.0f }), 1.0f, 0.0f);
+        SE::VehicleDesc desc = PorscheDesc();
+        desc.front.suspension.heaveStopGap = gap;
+        std::string error;
+        Require(car.Init(world, desc, &transform, &body, &error), error.c_str());
+        SE::VehicleInput input;
+        input.throttle = 1.0f;
+        car.SetInput(input);
+        for (float t = 0.0f; car.GetTelemetry().speed < 220.0f * k_kmh && t < 40.0f; t += k_dt)
+            world.Step(k_dt);
+        float sum = 0.0f;
+        int samples = 0;
+        for (float t = 0.0f; t < 4.0f; t += k_dt)
+        {
+            input.throttle = HoldSpeed(car.GetTelemetry().speed * 3.6f, 220.0f);
+            car.SetInput(input);
+            world.Step(k_dt);
+            if (t < 2.0f)
+                continue;
+            const auto& wheels = car.GetTelemetry().wheels;
+            sum += 0.5f * (wheels[0].compression + wheels[1].compression) - desc.front.suspension.droopTravel;
+            ++samples;
+        }
+        return sum / static_cast<float>(samples);
+    };
+    const float gap = 0.0015f;
+    const float free = squat(-1.0f), stopped = squat(gap);
+    std::printf("  front squat at 220 km/h: %.1f mm free, %.1f mm on a %.1f mm stop\n", free * 1000.0f, stopped * 1000.0f,
+                gap * 1000.0f);
+    Require(free > gap + 0.002f, "downforce squats the front past the stop's gap");
+    Require(stopped > gap && stopped < gap + 0.001f, "the heave stop holds the front axle at its gap");
 }
 
 void TestAeroSquatAtSpeed()
@@ -1146,6 +1187,66 @@ void TestCornerExitTcPreventsSpin()
     Require(betaOff > 20.0f, "TC off spins the rear under full corner-exit throttle");
 }
 
+// A thumbstick through the gamepad steering: full lock at a standstill, a few
+// degrees at speed, countersteer with the stick released in a slide, and
+// straight again after reversing.
+void TestGamepadSteering()
+{
+    SE::VehicleInput input;
+    input.gamepadSteering = true;
+    const auto wheelDeg = [](const TestTrack& t) {
+        return t.car.GetSteeringWheel() * t.car.GetDesc().front.maxSteerAngleDeg;
+    };
+    {
+        TestTrack track;
+        const float lock = track.car.GetDesc().front.maxSteerAngleDeg;
+        input.steer = 1.0f;
+        track.Run(1.5f, input);
+        Require(wheelDeg(track) > 0.99f * lock, "full stick at a standstill is full lock");
+        input.steer = 0.0f;
+        track.car.SetInput(input);
+        track.car.Reset({ 0.0f, 0.0f, 0.0f }, 0.0f);
+        Require(track.car.GetSteeringWheel() == 0.0f, "a reset centres the steering");
+        input.throttle = 1.0f;
+        track.car.SetInput(input);
+        for (float t = 0.0f; track.SpeedKmh() < 160.0f && t < 20.0f; t += k_dt)
+            track.world.Step(k_dt);
+        input.throttle = 0.3f;
+        input.steer = -1.0f;
+        track.Run(1.0f, input);
+        const float left = wheelDeg(track);
+        std::printf("  full left stick at 160 km/h: %.1f of %.1f deg, %.2f g\n", left, lock,
+                    track.car.GetTelemetry().acceleration.x / 9.81f);
+        Require(left < -2.0f && left > -6.0f, "full stick at speed stays near the tires' peak slip");
+        Require(track.car.GetTelemetry().acceleration.x < -1.3f * 9.81f, "and still corners hard");
+        input.steer = 0.0f;
+        track.Run(2.0f, input);
+        Require(std::fabs(wheelDeg(track)) < 0.2f, "a released stick runs straight");
+    }
+    {
+        // Sliding to the car's right (its tail stepped out in a left turn).
+        TestTrack track;
+        track.Run(1.0f, input);
+        track.body.velocity = { 8.0f, 0.0f, 25.0f };
+        track.Run(k_dt * 3.0f, input);
+        std::printf("  released stick, sliding right: %.1f deg\n", wheelDeg(track));
+        Require(wheelDeg(track) > 4.0f, "a released stick steers into the slide");
+    }
+    {
+        TestTrack track;
+        track.Run(1.0f, input);
+        track.car.SelectGear(-1);
+        input.throttle = 0.4f;
+        input.steer = 1.0f;
+        track.Run(2.0f, input);
+        Require(track.SpeedKmh() < -3.0f, "the car reverses");
+        input.steer = 0.0f;
+        track.Run(2.0f, input);
+        std::printf("  released stick in reverse at %.0f km/h: %.2f deg\n", track.SpeedKmh(), wheelDeg(track));
+        Require(std::fabs(wheelDeg(track)) < 0.5f, "a released stick reverses straight");
+    }
+}
+
 // GT3 traction control levels 0..10 trade safety against exit speed: higher
 // levels keep sideslip tighter but hold back corner-exit acceleration.
 void TestTractionControlLevels()
@@ -1195,10 +1296,10 @@ void TestTractionControlLevels()
             "lower TC allows progressively larger corner-exit slip angle");
     Require(tc5.endKmh > tc10.endKmh + 5.0f, "max TC handholding noticeably slows corner exit vs balanced TC");
 
-    const float cleanTc2  = runExit(2, 0.14f, 1.5f, 1.8f).endKmh;
-    const float cleanTc5  = runExit(5, 0.14f, 1.5f, 1.8f).endKmh;
-    const float cleanTc10 = runExit(10, 0.14f, 1.5f, 1.8f).endKmh;
-    std::printf("  clean exit (steer 0.14): TC2 %.1f km/h | TC5 %.1f km/h | TC10 %.1f km/h\n",
+    const float cleanTc2  = runExit(2, 0.12f, 1.5f, 1.8f).endKmh;
+    const float cleanTc5  = runExit(5, 0.12f, 1.5f, 1.8f).endKmh;
+    const float cleanTc10 = runExit(10, 0.12f, 1.5f, 1.8f).endKmh;
+    std::printf("  clean exit (steer 0.12): TC2 %.1f km/h | TC5 %.1f km/h | TC10 %.1f km/h\n",
                 cleanTc2, cleanTc5, cleanTc10);
     Require(cleanTc2 > cleanTc10 + 3.0f && cleanTc5 > cleanTc10 + 3.0f,
             "higher TC handholding slows clean corner-exit acceleration");
@@ -1283,6 +1384,7 @@ int main()
     std::puts("cornering:");  TestSteadyStateCornering();
     std::puts("slide:");      TestSidewaysSlideStaysOnWheels();
     std::puts("aero squat:"); TestAeroSquatAtSpeed();
+    std::puts("heave stop:"); TestHeaveStop();
     std::puts("wheel spin axis:"); TestWheelSpinOnAxis();
     std::puts("sliding force direction:"); TestTireSlidingForceDirection();
     std::puts("locked braking:"); TestLockedWheelBraking();
@@ -1292,6 +1394,7 @@ int main()
     std::puts("kerbs:");      TestKerbs();
     std::puts("gravel:");     TestGravel();
     std::puts("corner exit TC:"); TestCornerExitTcPreventsSpin();
+    std::puts("gamepad steering:"); TestGamepadSteering();
     std::puts("TC levels:");    TestTractionControlLevels();
     std::puts("bump ABS:");   TestBumpAbsPreventsLockup();
     std::puts("real-life check (printed, not asserted):"); PrintRealLifeCheck();

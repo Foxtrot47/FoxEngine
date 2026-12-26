@@ -24,7 +24,6 @@ find_path(CGLTF_INCLUDE_DIR cgltf.h REQUIRED)
 target_link_libraries(FoxEngine PUBLIC
     d3d11.lib
     dxgi.lib
-    xaudio2.lib
     d3dcompiler.lib
     dxguid.lib
     assimp::assimp
@@ -34,6 +33,9 @@ target_link_libraries(FoxEngine PUBLIC
     ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64.lib
     ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_backend_dx11_x64.lib
 )
+
+# FMOD stays private: only Engine/src/Audio includes its headers.
+target_link_libraries(FoxEngine PRIVATE fmodstudio)
 
 target_link_libraries(FoxEngine PRIVATE zstd::libzstd)
 # glTF import (cgltf, header-only) and MikkTSpace tangents stay private to Renderer/GltfImport.cpp.
