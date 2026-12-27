@@ -3,10 +3,7 @@
   "version": 1,
   "source": "F488GTE_lm.hdv; RWSetting 3 (P4), FWSetting 0 (0), WaterRadiator 0 (No tape), OilRadiator 0 (No tape), BrakeDuct 1 (33%), BrakeDuctRear 1 (33%)",
   "airDensity": 1.225,
-  "staticRideHeight": [
-    0.055,
-    0.065
-  ],
+  "staticRideHeight": [0.0528, 0.0622],
   "frontAxleZ": 1.34954,
   "rearAxleZ": -1.34954,
   "frontWing": {

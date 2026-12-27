@@ -3,10 +3,7 @@
   "version": 1,
   "source": "720SEVO_GT3.hdv; RWSetting 23 (8.8), FWSetting 0 (0), WaterRadiator 1 (10%), OilRadiator 1 (10%), BrakeDuct 7 (70%), BrakeDuctRear 10 (Closed)",
   "airDensity": 1.225,
-  "staticRideHeight": [
-    0.054,
-    0.066
-  ],
+  "staticRideHeight": [0.0508, 0.0621],
   "frontAxleZ": 1.34168,
   "rearAxleZ": -1.34168,
   "frontWing": {

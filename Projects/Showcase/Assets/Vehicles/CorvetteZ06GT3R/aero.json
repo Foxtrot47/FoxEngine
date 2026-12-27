@@ -3,10 +3,7 @@
   "version": 1,
   "source": "CCZ06GT3R24.hdv; RWSetting 7 (7.5), FWSetting 0 (0), WaterRadiator 2 (20%), OilRadiator 2 (20%), BrakeDuct 1 (10%), BrakeDuctRear 1 (10%)",
   "airDensity": 1.225,
-  "staticRideHeight": [
-    0.06,
-    0.069
-  ],
+  "staticRideHeight": [0.0556, 0.0649],
   "frontAxleZ": 1.35822,
   "rearAxleZ": -1.35822,
   "frontWing": {

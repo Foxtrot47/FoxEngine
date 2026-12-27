@@ -3,10 +3,7 @@
   "version": 1,
   "source": "MAMGGT3Evo.hdv; RWSetting 5 (5.0), FWSetting 0 (0), WaterRadiator 0 (Open), OilRadiator 0 (Open), BrakeDuct 0 (Open), BrakeDuctRear 0 (Open)",
   "airDensity": 1.225,
-  "staticRideHeight": [
-    0.053,
-    0.076
-  ],
+  "staticRideHeight": [0.0514, 0.0695],
   "frontAxleZ": 1.32956,
   "rearAxleZ": -1.32956,
   "frontWing": {

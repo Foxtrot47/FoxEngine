@@ -24,8 +24,8 @@ car's .hdv, engine and chassis files at LMU's own Road Atlanta setup (--setup pi
     engine              full-throttle torque as tabled (GeneralTorqueMult/GeneralPowerMult do not
                         scale it: the Porsche's recorded acceleration needs the table's torque); friction fitted to the closed-throttle torque
     gearbox, diff       tooth counts, upshift point, preload, power and coast locks
-    brakes              bias from BrakeTorque x RearBrake; magnitude capped at what the tires
-                        can use at 250 km/h (LMU's full-pedal torque is well above it)
+    brakes              BrakeTorque x the pads' best friction x the axle's bias x the pedal force
+                        setting, per wheel (checked against the 963's and the GMR-001's telemetry)
 
 Assumed for every car: bump and droop travel, bump stops, roll centre heights,
 relaxation length, Ackermann. Not modelled: hybrid motors (named in the notes),
@@ -42,7 +42,7 @@ from pathlib import Path
 
 import numpy as np
 
-from export_lmu_physics import aero_totals, read_setup
+from export_lmu_physics import read_setup
 from import_lmu_vehicle import basename, import_visuals, read_veh
 from lmu_cockpit import NUMBER, numbers
 
@@ -50,8 +50,6 @@ HERE = Path(__file__).resolve().parent
 GRAVITY = 9.81
 N_PER_MM_BELOW = 5000.0      # anti-roll rates below this are in N/mm (Alpine, Isotta)
 DAMPER_KNEE = 0.06           # m/s at the damper
-BRAKE_SPEED = 250.0 / 3.6    # m/s
-MIN_BRAKING = 2.6            # g, full pedal
 RAD_PER_RPM = math.pi / 30.0
 FUEL_DENSITY = 0.742         # kg/l
 ONBOARD_MASS = 68.0          # kg of driver and equipment on top of [GENERAL] Mass: LMU's telemetry
@@ -257,19 +255,14 @@ def build_axle(car, chassis, axle, corner, section_name, brake_torque, extra_loa
     return out, ratio, heave
 
 
-def brake_torques(car, layout, tires, aero, mass):
-    """(front, rear) wheel torque at full pedal: the car's bias, sized to the grip at BRAKE_SPEED."""
-    rear_bias = car.hdv["controls"].setting("rearbrake", special=False)
-    shares = []
-    for section, bias in (("frontleft", 1.0 - rear_bias), ("rearleft", rear_bias)):
-        friction = numbers(car.hdv[section].get("brakefrictiontemperaturelut", "")) or [0.5]
-        shares.append(2.0 * bias * car.hdv[section].number("braketorque") * max(friction))
-    downforce = 0.5 * aero["airDensity"] * BRAKE_SPEED ** 2 * max(aero_totals(aero)[0], 0.0)
-    grip = 0.5 * (tires["front"]["longitudinal"]["mu"] + tires["rear"]["longitudinal"]["mu"])
-    force = max(MIN_BRAKING * mass * GRAVITY, 0.9 * grip * (mass * GRAVITY + downforce))
-    radii = [layout["wheels"][w]["radius"] for w in ("fl", "rl")]
-    scale = min(force / (2.0 * sum(t / r for t, r in zip(shares, radii))), 1.0)
-    return [t * scale for t in shares]
+def brake_torques(car):
+    """(front, rear) wheel torque at full pedal with the pads at working temperature."""
+    controls = car.hdv["controls"]
+    rear_bias = controls.setting("rearbrake", special=False)
+    pedal = controls.setting("brakepressure", special=False)
+    return [bias * pedal * car.hdv[section].number("braketorque") *
+            max(numbers(car.hdv[section].get("brakefrictiontemperaturelut")))
+            for section, bias in (("frontleft", 1.0 - rear_bias), ("rearleft", rear_bias))]
 
 
 # --------------------------------------------------------------------------- drivetrain
@@ -399,7 +392,7 @@ def build_vehicle(car, out, layout, lamps, name, setup):
     extra = [0.5 * GRAVITY * (mass * share - dry * dry_share)
              for share, dry_share in ((front_share, 1.0 - rear_share), (1.0 - front_share, rear_share))]
 
-    brakes = brake_torques(car, layout, tires, aero, mass)
+    brakes = brake_torques(car)
     axles, ratios, heaves = {}, [], []
     for i, ((axle, corner, section), brake) in enumerate(zip(AXLES, brakes)):
         axles[axle], ratio, heave = build_axle(car, chassis, axle, corner, section, brake, extra[i])

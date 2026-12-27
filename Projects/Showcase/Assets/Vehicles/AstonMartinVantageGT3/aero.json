@@ -3,10 +3,7 @@
   "version": 1,
   "source": "AMR_V_GT3_Evo.hdv; RWSetting 6 (11.0), FWSetting 0 (0), WaterRadiator 6 (60%), OilRadiator 6 (60%), BrakeDuct 1 (10%), BrakeDuctRear 1 (10%)",
   "airDensity": 1.225,
-  "staticRideHeight": [
-    0.05,
-    0.061
-  ],
+  "staticRideHeight": [0.0475, 0.0544],
   "frontAxleZ": 1.38012,
   "rearAxleZ": -1.38012,
   "frontWing": {

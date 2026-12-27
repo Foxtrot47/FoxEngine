@@ -3,10 +3,7 @@
   "version": 1,
   "source": "Lexus_RCF_GT3.hdv; RWSetting 4 (11.0), FWSetting 0 (0), WaterRadiator 0 (Open), OilRadiator 0 (Open), BrakeDuct 0 (Open), BrakeDuctRear 0 (Open)",
   "airDensity": 1.225,
-  "staticRideHeight": [
-    0.05,
-    0.075
-  ],
+  "staticRideHeight": [0.0476, 0.0672],
   "frontAxleZ": 1.36428,
   "rearAxleZ": -1.36428,
   "frontWing": {

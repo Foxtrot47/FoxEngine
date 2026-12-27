@@ -34,7 +34,7 @@
     "camberDeg": -1.0,
     "wheelInertia": 1.276,
     "unsprungMass": 37.0,
-    "maxBrakeTorque": 4020.0,
+    "maxBrakeTorque": 2460.0,
     "maxSteerAngleDeg": 15.51,
     "ackermann": 0.4,
     "driven": false
@@ -59,7 +59,7 @@
     "camberDeg": -0.5,
     "wheelInertia": 1.418,
     "unsprungMass": 40.5,
-    "maxBrakeTorque": 3400.0,
+    "maxBrakeTorque": 2080.0,
     "handbrakeTorque": 1500,
     "driven": true
   },

@@ -3,10 +3,7 @@
   "version": 1,
   "source": "BMW_M4_GT3.hdv; RWSetting 11 (4.6), FWSetting 0 (0), WaterRadiator 5 (50%), OilRadiator 5 (50%), BrakeDuct 2 (67%), BrakeDuctRear 3 (Closed)",
   "airDensity": 1.225,
-  "staticRideHeight": [
-    0.05,
-    0.075
-  ],
+  "staticRideHeight": [0.0471, 0.0689],
   "frontAxleZ": 1.4585,
   "rearAxleZ": -1.4585,
   "frontWing": {
