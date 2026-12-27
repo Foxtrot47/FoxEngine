@@ -347,8 +347,10 @@ void ParseGraphicsSettings(const json& value, const std::string& where, Graphics
 {
     const Reader reader{ error };
     if (!reader.Object(value, where, { "rayTracing", "shadows", "toneMapping", "bloom", "motionBlur",
-                                       "ambientOcclusion", "reflections", "globalIllumination", "antiAliasing" }))
+                                       "ambientOcclusion", "reflections", "globalIllumination", "antiAliasing",
+                                       "frameGeneration" }))
         return;
+    reader.Bool(value, "frameGeneration", where, out.frameGeneration);
     reader.Choice(value, "rayTracing", where, out.rayTracing, { "custom", "off", "low", "medium", "high" });
     if (value.contains("shadows"))
         ReadShadows(reader, value["shadows"], reader.Path(where, "shadows"), out.shadows);
@@ -465,7 +467,8 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
                 { "enabled", aa.fxaa.enabled },
                 { "subpixQuality", aa.fxaa.subpixQuality },
                 { "edgeThreshold", aa.fxaa.edgeThreshold },
-                { "edgeThresholdMin", aa.fxaa.edgeThresholdMin } } } } }
+                { "edgeThresholdMin", aa.fxaa.edgeThresholdMin } } } } },
+        { "frameGeneration", s.frameGeneration }
     };
     ShortenFloats(result);
     return result;

@@ -154,6 +154,10 @@ struct GraphicsSettings
         FXAA fxaa;
     };
     AntiAliasing antiAliasing;
+
+    // FidelityFX frame generation (Windows): shows a generated frame between every two rendered ones. Smoother,
+    // but input takes longer to show; wants at least 60 rendered frames per second.
+    bool frameGeneration = false;
 };
 
 // Reads a project.json `graphics` object into `out` (keys left out keep their

@@ -1165,6 +1165,11 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
             "FSR 4 where the GPU runs it (Vulkan, Radeon RX 7000 and later), else FSR 3.1; false always uses FSR 3.1, which is cheaper.",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").fsrMachineLearning; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").fsrMachineLearning = value; })
+        .Property("frame_generation", "boolean",
+            "Shows a generated frame between every two rendered ones (Windows, FoxPlayer only): smoother, but input takes\n"
+            "longer to show; wants at least 60 rendered frames per second. fox.time.fps counts rendered frames.",
+            [&ctx] { return RequireRuntime(ctx, "fox.graphics").frameGenerationEnabled; },
+            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").frameGenerationEnabled = value; })
         .Property("fsr_sharpening", "boolean", "FSR sharpening pass.",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").fsrSharpen; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").fsrSharpen = value; })

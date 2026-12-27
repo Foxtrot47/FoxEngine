@@ -363,6 +363,16 @@ bool DrawFxaaCategory(Graphics::AntiAliasing::FXAA& fxaa)
     return changed;
 }
 
+bool DrawFrameGenerationCategory(bool& enabled)
+{
+    bool changed = false;
+    if (PG::BeginCategory("Frame Generation", { ICON_MD_ASPECT_RATIO, "FSR Interpolation" }))
+        changed = PG::Bool("Enabled", enabled, Defaults().frameGeneration,
+                           "Shows a generated frame between every two rendered ones. FoxPlayer on Windows only.");
+    PG::EndCategory();
+    return changed;
+}
+
 } // namespace
 
 void ProjectSettingsWindow::SetSaved(const SE::GraphicsSettings& saved)
@@ -393,6 +403,7 @@ void ProjectSettingsWindow::ResetSection(SE::GraphicsSettings& graphics) const
         break;
     case Section::AntiAliasing:
         graphics.antiAliasing = d.antiAliasing;
+        graphics.frameGeneration = d.frameGeneration;
         break;
     }
 }
@@ -510,6 +521,7 @@ bool ProjectSettingsWindow::DrawWindow(bool& open, SE::SceneRuntime& scene, uint
         changed |= DrawTemporalAACategory(graphics.antiAliasing, sceneActive ? &scene : nullptr,
                                           outWidth, outHeight);
         changed |= DrawFxaaCategory(graphics.antiAliasing.fxaa);
+        changed |= DrawFrameGenerationCategory(graphics.frameGeneration);
         break;
     }
     PG::End();

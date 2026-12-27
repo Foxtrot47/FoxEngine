@@ -1,4 +1,5 @@
 #include "Engine/RHI/GeometryPool.h"
+#include "RHI/Vulkan/FrameGeneration.h"
 #include "RHI/Vulkan/SpirvReflection.h"
 #include "RHI/Vulkan/VulkanNative.h"
 
@@ -529,6 +530,8 @@ public:
     Texture*    BackBuffer() override { return m_inFrame ? m_backBuffer.get() : nullptr; }
     Format      BackBufferFormat() const override { return m_format; }
     void        Resize(uint32_t, uint32_t) override { m_recreate = true; }
+    bool        SetFrameGeneration(bool enabled) override;
+    void        GenerateFrame(const GenerateFrameDesc& desc) override;
     void        WaitIdle() override;
     int         ValidationMessages() override { return m_messenger ? m_messageCount : -1; }
     const std::vector<ScopeTiming>& GpuTimings() const override { return m_timings; }
@@ -686,6 +689,7 @@ private:
     VkPhysicalDevice         m_physical = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties m_properties = {};
     uint32_t                 m_queueFamily = 0;
+    uint32_t                 m_queueCount = 1; // made of that family
     VkQueue                  m_queue = VK_NULL_HANDLE;
     VulkanNative             m_native;
     std::string              m_adapterName;
@@ -709,7 +713,11 @@ private:
     SDL_Window*              m_window = nullptr;
     bool                     m_offscreen = false;
     VkSurfaceKHR             m_surface = VK_NULL_HANDLE;
-    VkSwapchainKHR           m_swapchain = VK_NULL_HANDLE;
+    VkSwapchainKHR           m_swapchain = VK_NULL_HANDLE; // m_generation's while that exists
+    std::unique_ptr<FrameGeneration> m_generation;
+    bool                     m_generate = false;       // wanted
+    bool                     m_generateFailed = false; // until it is asked for again
+    TexturePtr               m_scene;                  // for m_generation: the frame without its user interface
     Format                   m_format = Format::RGBA8_UNorm;
     std::vector<std::shared_ptr<VulkanTexture>> m_images; // the swap chain's
     // Frames are drawn here and copied to m_images when done: under load the desktop still shows
@@ -1386,6 +1394,7 @@ bool VulkanDevice::PickAdapter()
             m_physical = device;
             m_properties = properties.properties;
             m_queueFamily = i;
+            m_queueCount = m_surface ? (std::min)(queues[i].queueCount, FrameGeneration::k_queues) : 1;
             m_adapterName = m_properties.deviceName;
             m_adapterLuid = 0;
             if (id.deviceLUIDValid)
@@ -1542,11 +1551,11 @@ bool VulkanDevice::CreateLogicalDevice()
         chain = &rayQueries;
     }
 
-    const float priority = 1.0f;
+    const float priorities[FrameGeneration::k_queues] = { 1.0f, 1.0f, 1.0f, 1.0f };
     VkDeviceQueueCreateInfo queue = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
     queue.queueFamilyIndex = m_queueFamily;
-    queue.queueCount = 1;
-    queue.pQueuePriorities = &priority;
+    queue.queueCount = m_queueCount;
+    queue.pQueuePriorities = priorities;
     VkDeviceCreateInfo info = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, chain };
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &queue;
@@ -1683,6 +1692,8 @@ VulkanDevice::~VulkanDevice()
 {
     if (const VkDevice device = m_context->device)
     {
+        if (m_generation)
+            DestroySwapchain();
         vkDeviceWaitIdle(device);
         m_commands.InvalidateState();
         for (Frame& frame : m_frames)
@@ -1836,16 +1847,19 @@ bool VulkanDevice::BeginFrame()
     if (m_recreate || !m_swapchain)
         if (!CreateSwapchain())
             return false;
-    VkResult result = vkAcquireNextImageKHR(m_context->device, m_swapchain, UINT64_MAX, m_frames[m_frame].acquired,
-                                            VK_NULL_HANDLE, &m_image);
+    const auto acquire = [this] {
+        const auto function = m_generation ? m_generation->acquire : vkAcquireNextImageKHR;
+        return function(m_context->device, m_swapchain, UINT64_MAX, m_frames[m_frame].acquired, VK_NULL_HANDLE, &m_image);
+    };
+    VkResult result = acquire();
     if (result == VK_ERROR_OUT_OF_DATE_KHR)
     {
         if (!CreateSwapchain())
             return false;
-        result = vkAcquireNextImageKHR(m_context->device, m_swapchain, UINT64_MAX, m_frames[m_frame].acquired, VK_NULL_HANDLE,
-                                       &m_image);
+        result = acquire();
     }
-    if (result == VK_ERROR_OUT_OF_DATE_KHR || !Check(result, "acquiring an image"))
+    // Neither of the last two signals the semaphore.
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || !Check(result, "acquiring an image") || result == VK_NOT_READY || result == VK_TIMEOUT)
     {
         m_recreate = true;
         return false;
@@ -1867,7 +1881,8 @@ void VulkanDevice::EndFrame(bool vsync)
         RecordBarriers(Main(), { ImageBarrier(*m_backBuffer, drawn, source, 0, 1, 0, 1),
                                  ImageBarrier(image, ToVk(State::Undefined, false), dest, 0, 1, 0, 1) });
         m_commands.CopyTexture(image, *m_backBuffer);
-        RecordBarriers(Main(), { ImageBarrier(image, dest, drawn, 0, 1, 0, 1) });
+        // AMD's swap chain hands out images of its own, which it samples.
+        RecordBarriers(Main(), { ImageBarrier(image, dest, m_generation ? ToVk(State::ShaderRead, false) : drawn, 0, 1, 0, 1) });
     }
     if (Flush(m_swapchain != VK_NULL_HANDLE) && m_swapchain)
     {
@@ -1877,7 +1892,7 @@ void VulkanDevice::EndFrame(bool vsync)
         present.swapchainCount = 1;
         present.pSwapchains = &m_swapchain;
         present.pImageIndices = &m_image;
-        const VkResult result = vkQueuePresentKHR(m_queue, &present);
+        const VkResult result = m_generation ? m_generation->Present(m_queue, present) : vkQueuePresentKHR(m_queue, &present);
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
             m_recreate = true;
         else
@@ -1895,7 +1910,11 @@ void VulkanDevice::EndFrame(bool vsync)
 void VulkanDevice::WaitIdle()
 {
     Flush(false);
-    vkDeviceWaitIdle(m_context->device);
+    // AMD's threads present on queues of their own at any time, which vkDeviceWaitIdle must not overlap.
+    if (m_generation)
+        vkQueueWaitIdle(m_queue);
+    else
+        vkDeviceWaitIdle(m_context->device);
 }
 
 // --- Device: swap chain ----------------------------------------------------------
@@ -1905,12 +1924,42 @@ void VulkanDevice::DestroySwapchain()
     WaitIdle();
     m_images.clear();
     m_backBuffer.reset();
+    m_scene.reset();
     m_context->Collect(/*all=*/true); // nothing is in flight or being recorded
-    vkDestroySwapchainKHR(m_context->device, m_swapchain, nullptr); // it may still wait for the semaphores
+    if (m_generation)
+        m_generation.reset(); // with its swap chain
+    else
+        vkDestroySwapchainKHR(m_context->device, m_swapchain, nullptr); // it may still wait for the semaphores
     m_swapchain = VK_NULL_HANDLE;
     for (const VkSemaphore semaphore : m_rendered)
         vkDestroySemaphore(m_context->device, semaphore, nullptr);
     m_rendered.clear();
+}
+
+bool VulkanDevice::SetFrameGeneration(bool enabled)
+{
+    if (enabled != m_generate)
+    {
+        m_generate = enabled;
+        m_generateFailed = false;
+        m_recreate = m_window != nullptr;
+    }
+    return m_generation != nullptr && m_generate;
+}
+
+void VulkanDevice::GenerateFrame(const GenerateFrameDesc& desc)
+{
+    if (!m_generation || !m_inFrame)
+        return;
+    const Access target = ToVk(State::RenderTarget, false), source = ToVk(State::CopySource, false);
+    const Access dest = ToVk(State::CopyDest, false), read = ToVk(State::ShaderRead, false);
+    RecordBarriers(Main(), { ImageBarrier(*m_backBuffer, target, source, 0, 1, 0, 1),
+                             ImageBarrier(*m_scene, ToVk(State::Undefined, false), dest, 0, 1, 0, 1) });
+    m_commands.CopyTexture(*m_scene, *m_backBuffer);
+    RecordBarriers(Main(), { ImageBarrier(*m_backBuffer, source, target, 0, 1, 0, 1),
+                             ImageBarrier(*m_scene, dest, read, 0, 1, 0, 1) });
+    m_generation->Prepare(Main(), desc, *m_scene);
+    m_commands.InvalidateState();
 }
 
 bool VulkanDevice::CreateBackBuffer(uint32_t width, uint32_t height)
@@ -1994,12 +2043,37 @@ bool VulkanDevice::CreateSwapchain()
                                                                                          : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     info.presentMode = mode;
     info.clipped = VK_TRUE;
-    if (!CreateBackBuffer(extent.width, extent.height) ||
-        !Check(vkCreateSwapchainKHR(m_context->device, &info, nullptr, &m_swapchain), "creating the swap chain"))
+    if (!CreateBackBuffer(extent.width, extent.height))
         return false;
-    vkGetSwapchainImagesKHR(m_context->device, m_swapchain, &count, nullptr);
+    if (m_generate && !m_generateFailed)
+    {
+        if (m_queueCount == FrameGeneration::k_queues)
+        {
+            VkQueue queues[FrameGeneration::k_queues];
+            for (uint32_t i = 0; i < FrameGeneration::k_queues; ++i)
+                vkGetDeviceQueue(m_context->device, m_queueFamily, i, &queues[i]);
+            TextureDesc scene = m_backBuffer->Desc();
+            scene.usage = Usage::ShaderRead | Usage::CopyDest;
+            scene.name = "frame without user interface";
+            m_scene = CreateTexture(scene, {});
+            if (m_scene)
+                m_generation = FrameGeneration::Create(m_native, queues, m_queueFamily, info, m_format);
+        }
+        else
+            SE_LOG_WARN("Frame generation is not available (%s has %u graphics queue(s), it needs %u)", m_adapterName.c_str(),
+                        m_queueCount, FrameGeneration::k_queues);
+        m_generateFailed = !m_generation;
+        if (!m_generation)
+            m_scene.reset();
+    }
+    if (m_generation)
+        m_swapchain = m_generation->swapchain;
+    else if (!Check(vkCreateSwapchainKHR(m_context->device, &info, nullptr, &m_swapchain), "creating the swap chain"))
+        return false;
+    const auto getImages = m_generation ? m_generation->getImages : vkGetSwapchainImagesKHR;
+    getImages(m_context->device, m_swapchain, &count, nullptr);
     std::vector<VkImage> images(count);
-    vkGetSwapchainImagesKHR(m_context->device, m_swapchain, &count, images.data());
+    getImages(m_context->device, m_swapchain, &count, images.data());
     for (const VkImage image : images)
     {
         TextureDesc desc;

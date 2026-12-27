@@ -609,6 +609,7 @@ void SceneRuntime::ApplyGraphicsSettings()
         taa.ResetHistory();
     fsrEnabled = newFsr;
     taa.enabled = newTaa;
+    frameGenerationEnabled = g.frameGeneration;
     fsrQuality = static_cast<int>(aa.fsr.quality);
     // FSR 4 keeps state across a reset, so its output depends on what ran before; not every GPU
     // has it either.
@@ -1591,6 +1592,7 @@ void SceneRuntime::ResetTemporalHistory()
     rtao.ResetHistory();
     rayReflections.ResetHistory();
     m_havePrevViewProj = false;
+    m_resetGeneration = true;
 }
 
 void SceneRuntime::SetDeterministic(bool enabled)
@@ -2979,6 +2981,47 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
             toneMap.Apply(device, outRT, output);
         }
     }
+}
+
+void SceneRuntime::GenerateFrame()
+{
+    Rhi::Device& device = m_renderer->GetRhi();
+    const bool running = device.SetFrameGeneration(frameGenerationEnabled && !m_deterministic);
+    if (!running || camera->orthographic)
+    {
+        m_resetGeneration = true;
+        return;
+    }
+    Rhi::CommandList& commands = device.Commands();
+    Rhi::GpuScope scope(commands, "frame_generation");
+    m_forwardHDR_RT.DepthTo(commands, Rhi::State::ShaderRead);
+    m_velocityRT.To(commands, Rhi::State::ShaderRead);
+
+    Rhi::GenerateFrameDesc desc;
+    desc.depth         = m_forwardHDR_RT.GetDepthTexture().get();
+    desc.motionVectors = m_velocityRT.GetTexture().get();
+    XMFLOAT4X4 proj, still;
+    XMStoreFloat4x4(&proj, m_cachedProj);
+    XMStoreFloat4x4(&still, m_cachedProjNoJitter);
+    desc.jitter[0] = (proj.m[2][0] - still.m[2][0]) * 0.5f * static_cast<float>(m_velocityRT.GetWidth());
+    desc.jitter[1] = (proj.m[2][1] - still.m[2][1]) * -0.5f * static_cast<float>(m_velocityRT.GetHeight());
+    desc.frameTimeSeconds = m_frameDelta;
+    desc.cameraNear = camera->nearZ;
+    desc.cameraFar  = camera->farZ;
+    desc.cameraFovY = XMConvertToRadians(camera->fovDeg);
+    XMFLOAT4X4 view;
+    XMStoreFloat4x4(&view, m_cachedView);
+    for (int i = 0; i < 3; ++i)
+    {
+        desc.cameraRight[i]   = view.m[i][0];
+        desc.cameraUp[i]      = view.m[i][1];
+        desc.cameraForward[i] = view.m[i][2];
+    }
+    desc.cameraPosition[0] = camera->eye.x;
+    desc.cameraPosition[1] = camera->eye.y;
+    desc.cameraPosition[2] = camera->eye.z;
+    desc.reset = std::exchange(m_resetGeneration, false);
+    device.GenerateFrame(desc);
 }
 
 const std::vector<Rhi::Device::ScopeTiming>& SceneRuntime::GetGpuTimings() const

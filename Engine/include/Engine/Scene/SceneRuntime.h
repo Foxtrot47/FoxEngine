@@ -174,6 +174,8 @@ public:
     // AO (SSAO or GTAO) -> fog -> FSR/TAA -> bloom -> tonemap (-> FXAA) into all of `output`
     // (display format, State::RenderTarget): the back buffer or an offscreen target.
     void PostProcess(const Rhi::TextureView& output, float frameDt);
+    // After PostProcess into the back buffer and before the user interface: hands the frame to frame generation, if on.
+    void GenerateFrame();
 
     // Jittered matrices used for this frame's scene rendering.
     DirectX::XMMATRIX GetView() const { return m_cachedView; }
@@ -564,6 +566,7 @@ public:
     bool                   fsrSharpen        = true;
     float                  fsrSharpness      = 0.4f;
     float                  fsrVelocityFactor = 0.0f; // 0 = stable thin features
+    bool                   frameGenerationEnabled = false; // where supported; only for GenerateFrame's callers
 
     // Global material overrides (scale texture-driven values)
     float matTint[3]     = { 1.0f, 1.0f, 1.0f };
@@ -783,6 +786,7 @@ private:
     DirectX::XMMATRIX m_prevSkyViewProjNoJitter = DirectX::XMMatrixIdentity();
     bool              m_havePrevViewProj     = false;
     DirectX::XMMATRIX m_cachedView           = DirectX::XMMatrixIdentity();
+    bool              m_resetGeneration      = true; // the next frame has nothing in common with the last
     DirectX::XMMATRIX m_cachedProj           = DirectX::XMMatrixIdentity();
     DirectX::XMMATRIX m_cachedProjNoJitter   = DirectX::XMMatrixIdentity();
     float             m_shadowDistance        = 0.0f; // metres; 0 = camera far plane

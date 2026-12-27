@@ -16,6 +16,8 @@ inline FfxApiResource Resource(const Rhi::Texture* texture, uint32_t state, uint
     resource.description.format = desc.format == Rhi::Format::RGBA16_Float ? FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT
                                 : desc.format == Rhi::Format::RG16_Float   ? FFX_API_SURFACE_FORMAT_R16G16_FLOAT
                                 : desc.format == Rhi::Format::R32_UInt     ? FFX_API_SURFACE_FORMAT_R32_UINT
+                                : desc.format == Rhi::Format::RGBA8_UNorm  ? FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM
+                                : desc.format == Rhi::Format::BGRA8_UNorm  ? FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM
                                                                            : FFX_API_SURFACE_FORMAT_R32_FLOAT;
     resource.description.width = desc.width;
     resource.description.height = desc.height;

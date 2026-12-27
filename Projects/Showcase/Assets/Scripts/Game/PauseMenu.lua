@@ -64,6 +64,7 @@ function PauseMenu:on_scene_loaded(scene)
     self.paused = false -- without set_paused: the new scene chose its own action set
     fox.time.scale = 1
     fox.window.set_title(fox.app.project_name() .. " - " .. scene.name)
+    if self.frame_generation ~= nil then fox.graphics.frame_generation = self.frame_generation end
     self.default_ray_tracing = fox.graphics.ray_tracing
     if self.ray_tracing then fox.graphics.ray_tracing = self.ray_tracing end -- scene loads reset it
 end
@@ -181,6 +182,13 @@ function PauseMenu:draw_graphics_settings()
                 fox.ui.slider_float("Sharpness", graphics.fsr_sharpness, 0, 1, "%.2f")
             if sharpness_changed then graphics.fsr_sharpness = sharpness end
         end
+    end
+
+    -- Kept here, since scene loads return to the project's setting.
+    local generate, generate_changed = fox.ui.checkbox("Frame Generation", graphics.frame_generation)
+    if generate_changed then
+        self.frame_generation = generate
+        graphics.frame_generation = generate
     end
 
     local preset, preset_changed = fox.ui.combo("Ray Tracing", index_of(RAY_PRESETS, self.ray_tracing), RAY_LABELS)

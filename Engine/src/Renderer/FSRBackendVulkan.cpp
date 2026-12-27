@@ -1,52 +1,18 @@
 #include "Renderer/FSRBackend.h"
 #include "Engine/Core/Logger.h"
 #include "RHI/Vulkan/VulkanNative.h"
+#include "Renderer/FidelityFX.h"
 #include "Renderer/FSRVulkan.h"
 #include <array>
 #include <cstdlib>
 #include <string>
 #include <vector>
-#include <SDL3/SDL_loadso.h>
-#include <api/include/ffx_api.h>
 #include <api/include/vk/ffx_api_vk.h>
 #include <upscalers/include/ffx_upscale.h>
 
 namespace SE {
 
 namespace {
-
-// AMD's loader, which finds the upscaler library beside it. Loaded at the first use, so a
-// program runs without the libraries as long as it does not use FSR.
-struct Library
-{
-    PfnFfxCreateContext  create = nullptr;
-    PfnFfxDestroyContext destroy = nullptr;
-    PfnFfxConfigure      configure = nullptr;
-    PfnFfxQuery          query = nullptr;
-    PfnFfxDispatch       dispatch = nullptr;
-
-    static const Library* Get()
-    {
-        static const Library library = Load();
-        const bool complete = library.create && library.destroy && library.configure && library.query && library.dispatch;
-        return complete ? &library : nullptr;
-    }
-
-private:
-    static Library Load()
-    {
-        Library library;
-        SDL_SharedObject* object = SDL_LoadObject("amd_fidelityfx_loader_vk.dll"); // kept until the process ends
-        if (!object)
-            return library;
-        library.create    = reinterpret_cast<PfnFfxCreateContext>(SDL_LoadFunction(object, "ffxCreateContext"));
-        library.destroy   = reinterpret_cast<PfnFfxDestroyContext>(SDL_LoadFunction(object, "ffxDestroyContext"));
-        library.configure = reinterpret_cast<PfnFfxConfigure>(SDL_LoadFunction(object, "ffxConfigure"));
-        library.query     = reinterpret_cast<PfnFfxQuery>(SDL_LoadFunction(object, "ffxQuery"));
-        library.dispatch  = reinterpret_cast<PfnFfxDispatch>(SDL_LoadFunction(object, "ffxDispatch"));
-        return library;
-    }
-};
 
 void OnMessage(uint32_t type, const wchar_t* message)
 {
@@ -60,7 +26,7 @@ void OnMessage(uint32_t type, const wchar_t* message)
 }
 
 // The newest version before FSR 4, whose networks need a recent GPU and more time; 0 = none.
-uint64_t AnalyticVersion(const Library& library, VkDeviceContext& device)
+uint64_t AnalyticVersion(const FidelityFX& library, VkDeviceContext& device)
 {
     uint64_t count = 0;
     ffxQueryDescGetVersions query = {};
@@ -96,7 +62,7 @@ uint64_t AnalyticVersion(const Library& library, VkDeviceContext& device)
 
 struct Backend final : FSRUpscaler::Impl
 {
-    explicit Backend(const Library& l) : library(l) {}
+    explicit Backend(const FidelityFX& l) : library(l) {}
     ~Backend() override
     {
         if (!context)
@@ -150,7 +116,7 @@ struct Backend final : FSRUpscaler::Impl
         MoveDepth(native, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     }
 
-    const Library& library;
+    const FidelityFX& library;
     Rhi::Device*   device = nullptr;
     ffxContext     context = nullptr;
 
@@ -167,7 +133,7 @@ std::unique_ptr<FSRUpscaler::Impl> FSRUpscaler::Impl::Create(Rhi::Device& device
                                                                    uint32_t renderHeight, uint32_t displayWidth,
                                                                    uint32_t displayHeight, bool machineLearning)
 {
-    const Library* library = Library::Get();
+    const FidelityFX* library = FidelityFX::Get();
     if (!library)
     {
         SE_LOG_WARN("FSR is not available (no FidelityFX library); rendering at full resolution");

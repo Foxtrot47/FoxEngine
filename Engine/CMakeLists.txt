@@ -79,7 +79,8 @@ else()
     set(FOX_FSR_SOURCE ON)
 endif()
 if(FOX_FSR_SOURCE)
-    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendVulkan.cpp")
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendVulkan.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/RHI/Vulkan/FrameGenerationFsr.cpp")
     set(_fsr ${CMAKE_SOURCE_DIR}/ThirdParty/fsr)
     # Objects, not an archive: it calls back into FSRShaders.cpp, and linkers read archives once.
     add_library(fox_fsr3 OBJECT
@@ -99,7 +100,8 @@ if(FOX_FSR_SOURCE)
     endif()
 else()
     list(REMOVE_ITEM ENGINE_SOURCES
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendSource.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRShaders.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRBackendSource.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/Renderer/FSRShaders.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/RHI/Vulkan/FrameGenerationNull.cpp")
 endif()
 
 # NRD denoises the ray-traced effects. NVIDIA's licence allows games to ship it as object code only, so it is

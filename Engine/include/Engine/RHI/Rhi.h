@@ -523,6 +523,18 @@ private:
 
 class GeometryPool;
 
+// What a frame generator needs to know of the frame being drawn.
+struct GenerateFrameDesc
+{
+    Texture* depth = nullptr;         // State::ShaderRead, like the next one
+    Texture* motionVectors = nullptr; // current - previous position, in UV
+    float    jitter[2] = {};          // of the camera, in pixels of `depth`
+    float    frameTimeSeconds = 0.0f;
+    float    cameraNear = 0.0f, cameraFar = 0.0f, cameraFovY = 0.0f; // radians
+    float    cameraPosition[3] = {}, cameraRight[3] = {}, cameraUp[3] = {}, cameraForward[3] = {};
+    bool     reset = false;           // nothing in common with the frame before
+};
+
 // --- Device ----------------------------------------------------------------------
 
 class Device
@@ -589,6 +601,11 @@ public:
     // RGBA8_UNorm or BGRA8_UNorm, fixed for the life of the device.
     virtual Format BackBufferFormat() const = 0;
     virtual void Resize(uint32_t width, uint32_t height) = 0;
+    // Shows a generated frame between every two rendered ones, from the next frame on; needs a window. True while it runs.
+    virtual bool SetFrameGeneration(bool enabled) = 0;
+    // Each frame while it runs, outside render passes: the back buffer (State::RenderTarget) holds the scene, still
+    // without the user interface. A frame without this call is shown alone. The pipeline and bindings must then be set again.
+    virtual void GenerateFrame(const GenerateFrameDesc& desc) = 0;
     virtual void WaitIdle() = 0;
     // Errors and warnings the validation layer has reported so far (logged); -1 without the layer.
     virtual int ValidationMessages() = 0;

@@ -224,7 +224,10 @@ protected:
     void OnPostProcess() override
     {
         if (m_scene.HasScene() && !m_scene.IsLoading()) // else the loading UI draws over the cleared back buffer
+        {
             m_scene.PostProcess(GetRenderer().GetRhi().BackBuffer(), GetClock().GetDeltaTime());
+            m_scene.GenerateFrame();
+        }
     }
 
     void OnPrePresent() override

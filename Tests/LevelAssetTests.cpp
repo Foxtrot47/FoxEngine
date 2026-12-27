@@ -501,7 +501,8 @@ static void TestGraphicsSettingsRoundTrip()
             { "method", "taa" },
             { "fsr", { { "quality", "balanced" }, { "machineLearning", false }, { "sharpen", false }, { "sharpness", 0.6f }, { "velocityFactor", 0.5f } } },
             { "taa", { { "blendFactor", 0.9f }, { "clampGamma", 1.5f } } },
-            { "fxaa", { { "enabled", true }, { "subpixQuality", 0.5f }, { "edgeThreshold", 0.125f }, { "edgeThresholdMin", 0.0312f } } } } }
+            { "fxaa", { { "enabled", true }, { "subpixQuality", 0.5f }, { "edgeThreshold", 0.125f }, { "edgeThresholdMin", 0.0312f } } } } },
+        { "frameGeneration", true }
     };
     std::vector<std::string> errors;
     GraphicsSettings parsed;
@@ -528,6 +529,7 @@ static void TestGraphicsSettingsRoundTrip()
             parsed.ambientOcclusion.rtao.power == GraphicsSettings{}.ambientOcclusion.rtao.power,
             "graphics: ambient occlusion (an omitted key must keep its default)");
     Require(parsed.rayTracing == GraphicsSettings::RayTracing::Medium, "graphics: ray tracing preset");
+    Require(parsed.frameGeneration && !GraphicsSettings{}.frameGeneration, "graphics: frame generation (off unless asked for)");
     Require(parsed.reflections.rayTraced && parsed.reflections.maxRoughness == 0.35f && !parsed.reflections.halfRate, "graphics: reflections");
     Require(parsed.globalIllumination.enabled && parsed.globalIllumination.probeSpacing == 1.5f, "graphics: global illumination");
     Require(parsed.antiAliasing.method == GraphicsSettings::AntiAliasing::Method::TAA &&
