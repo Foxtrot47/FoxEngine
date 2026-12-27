@@ -13,7 +13,7 @@ struct VehicleDesc;
 // driver (M80) only approaches it.
 struct VehicleEnvelope
 {
-    static constexpr int k_version = 5;
+    static constexpr int k_version = 6;
     static constexpr float k_speedStep = 2.5f; // m/s between curve samples
 
     // Per speed sample i (speed i * k_speedStep), flat ground, at 1 g of load:

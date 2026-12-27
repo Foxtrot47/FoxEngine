@@ -113,16 +113,18 @@ bool MeasureStraight(const VehicleDesc& desc, VehicleEnvelope& out, std::string*
     }
     out.topSpeed = top;
 
-    // Time the car falls below each grid speed under `input`, from the current speed.
+    // Time the car falls below each grid speed under `input`, from the current speed;
+    // -1 for the grid speeds above it.
     const auto slowDown = [&](const VehicleInput& input, float until, float limit) {
         std::vector<float> times(upTimes.size(), -1.0f);
+        const int first = (std::min)(static_cast<int>(rig.Speed() / step), static_cast<int>(times.size()) - 1);
         float time = 0.0f;
         while (rig.Speed() > until && time < limit)
         {
             rig.Step(input);
             time += k_dt;
             const int k = static_cast<int>(rig.Speed() / step);
-            for (int j = static_cast<int>(times.size()) - 1; j > k; --j)
+            for (int j = first; j > k; --j)
                 if (times[j] < 0.0f)
                     times[j] = time;
         }
@@ -155,7 +157,9 @@ bool MeasureStraight(const VehicleDesc& desc, VehicleEnvelope& out, std::string*
     {
         const int a = (std::max)(k - 1, 0), b = (std::min)(k + 1, measured - 1);
         out.accel[k] = (b - a) * step / (std::max)(upTimes[b] - upTimes[a], 1e-3f);
-        out.brake[k] = (std::max)(decel(downTimes, k), 0.0f);
+        out.brake[k] = decel(downTimes, k);
+        if (out.brake[k] < 0.0f) // above the speed the braking run started at
+            out.brake[k] = k > 0 ? out.brake[k - 1] : 0.0f;
         out.coast[k] = decel(coastTimes, k);
     }
     out.brake[0] = out.brake[1];
@@ -221,13 +225,20 @@ float MeasureLateral(const VehicleDesc& desc, float speed, float& atSpeed, std::
     Rig rig;
     if (!rig.Init(desc, FlatFloor, 0.0f, 0.0f, nullptr, error))
         return -1.0f;
-    rig.loadFactor = loadFactor;
     for (int i = 0; i < 60; ++i)
         rig.Step({});
     VehicleInput input;
     input.throttle = 1.0f;
     for (float t = 0.0f; rig.Speed() < speed && t < 90.0f; t += k_dt)
         rig.Step(input);
+    if (rig.Speed() < 0.9f * speed)
+    {
+        if (error)
+            *error = "the car does not reach its skidpad speed";
+        return -1.0f;
+    }
+    // Pressed down only once rolling: traction control holds some cars at a standstill under it.
+    rig.loadFactor = loadFactor;
     for (float t = 0.0f; t < 1.0f; t += k_dt)
     {
         input.throttle = HoldSpeedThrottle(rig.Speed(), speed);
