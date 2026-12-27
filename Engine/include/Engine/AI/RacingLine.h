@@ -106,6 +106,11 @@ float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& later
                           std::vector<float>* speed = nullptr, std::vector<LinePhase>* phase = nullptr,
                           const SpeedProfileScale& scale = {});
 
+// The highest speed per station a car can have there and still make everything
+// that follows, braking and cornering at `scale` of its limits.
+std::vector<float> ComputeSpeedCeiling(const TrackPath& main, const std::vector<float>& lateral,
+                                       const VehicleEnvelope& envelope, const SpeedProfileScale& scale = {});
+
 // The braking zone of `corner` on a speed profile (one value per main
 // station): the s where the speed starts falling toward the corner's slowest
 // point (`slowestS`) and the speed lost (`drop`); 40 m before the corner when

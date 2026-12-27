@@ -15,10 +15,11 @@ class PhysicsWorld;
 class TrackPath;
 
 // Driving line assist: chevrons painted on the ground along a racing line ahead
-// of the car, green where the plan accelerates, yellow where it holds the speed
-// the corner allows, red where it brakes (RacingLine::phase). Drawn as lit,
-// alpha-blended meshes just above the ground with a glow so they stay readable
-// at night.
+// of the car. Each compares the car's speed now with the highest it could have
+// there and still make what follows: green with speed to spare, yellow at the
+// limit, red over it, blending as the car speeds up and slows down. Drawn as
+// lit, alpha-blended meshes just above the ground with a glow so they stay
+// readable at night.
 class RacingLineAssist
 {
 public:
@@ -37,17 +38,20 @@ public:
     void Upload(ID3D11DeviceContext* ctx);
     void Submit(ForwardPipeline& pipeline) const;
 
+    // Colour of a chevron: 0 green, 0.5 yellow (at the limit), 1 red.
+    static float Urgency(float carSpeed, float ceiling);
+
 private:
     struct Arrow
     {
         float s = 0.0f;
-        LinePhase phase = LinePhase::Throttle;
+        float ceiling = 0.0f;           // m/s
         DirectX::XMFLOAT3 centre = {};  // on the ground
         DirectX::XMFLOAT3 forward = {}; // along the line, in the ground plane
         DirectX::XMFLOAT3 side = {};    // to the right, in the ground plane
         DirectX::XMFLOAT3 normal = {};  // ground normal
     };
-    static constexpr int k_phases = 3;
+    static constexpr int k_shades = 9; // green .. yellow .. red
     struct Layer
     {
         Mesh mesh;
@@ -59,7 +63,7 @@ private:
 
     void AppendArrow(Layer& layer, const Arrow& arrow, float alpha);
 
-    std::array<Layer, k_phases> m_layers; // LinePhase order
+    std::array<Layer, k_shades> m_layers; // by urgency
     std::vector<Arrow> m_arrows;          // by s
     std::shared_ptr<const RacingLineSet> m_set; // what m_arrows were built from
     bool m_ready = false;

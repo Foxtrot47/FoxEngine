@@ -275,6 +275,8 @@ public:
     }
 
     float Speed(int i) const { return (std::min)(m_fwd[i], m_bwd[i]); }
+    // The cornering limits and the braking for them, without what the engine reaches.
+    float Ceiling(int i) const { return m_bwd[i]; }
 
     // Pedal phases with runs shorter than k_minPhaseTime merged away: into the
     // neighbours when both agree, into braking when it borders braking (trail
@@ -1078,6 +1080,17 @@ float ComputeSpeedProfile(const TrackPath& main, const std::vector<float>& later
     if (phase)
         *phase = evaluator.Phases();
     return time;
+}
+
+std::vector<float> ComputeSpeedCeiling(const TrackPath& main, const std::vector<float>& lateral,
+                                       const VehicleEnvelope& envelope, const SpeedProfileScale& scale)
+{
+    ProfileEvaluator evaluator(main, envelope, scale);
+    evaluator.Evaluate(lateral);
+    std::vector<float> ceiling(lateral.size());
+    for (int i = 0; i < evaluator.Count(); ++i)
+        ceiling[i] = evaluator.Ceiling(i);
+    return ceiling;
 }
 
 bool ComputeRacingLines(const TrackNav& track, const SurfaceTable& surfaces, const VehicleDesc& desc,

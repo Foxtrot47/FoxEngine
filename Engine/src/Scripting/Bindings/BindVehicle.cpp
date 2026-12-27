@@ -362,10 +362,11 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             })
         .Property("line_assist", "boolean",
             "Driving line assist: arrows on the ground along the car's optimal racing line\n"
-            "ahead of it, green to accelerate, yellow to hold the corner's speed, red to\n"
-            "brake (default false). Needs a level with an AI track; the arrows appear once\n"
-            "its lines are planned (they start when the car spawns) and follow the first\n"
-            "vehicle that has it on.",
+            "ahead of it, coloured by the car's speed now against the highest it could have\n"
+            "there: green with speed to spare, yellow at the limit, red too fast (default\n"
+            "false). Needs a level with an AI track; the arrows appear once its lines are\n"
+            "planned (they start when the car spawns) and follow the first vehicle that has\n"
+            "it on.",
             [&ctx](const ScriptVehicle& self) {
                 return RequireVehicle(ctx, self, "fox.Vehicle.line_assist").lineAssist;
             },

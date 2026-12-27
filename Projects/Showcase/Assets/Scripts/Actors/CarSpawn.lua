@@ -44,7 +44,7 @@ local CarSpawn = fox.actor {
         { name = "camera_look_ahead", type = "number", default = 6, min = 0, max = 50,
           tooltip = "How far past the car the camera aims, in m." },
         { name = "line_assist", type = "boolean", default = true,
-          tooltip = "Arrows on the ground along the car's optimal racing line: green full throttle, yellow partial throttle, red brake (toggle in the pause menu)." },
+          tooltip = "Arrows on the ground along the car's optimal racing line, coloured by the car's speed: green has speed to spare, yellow is at the limit, red is too fast (toggle in the pause menu)." },
         { name = "ai_driver", type = "boolean", default = false,
           tooltip = "An AI driver drives the car round its racing line (on a level with an AI track; toggle in the pause menu). The drive actions are ignored meanwhile." },
         { name = "aggression", type = "number", default = 0.55, min = 0, max = 1,

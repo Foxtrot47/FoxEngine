@@ -6,6 +6,7 @@
 #include "Engine/Physics/PhysicsWorld.h"
 #include "Engine/Physics/Vehicle/Vehicle.h"
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
+#include "Engine/Renderer/RacingLineAssist.h"
 #include <algorithm>
 #include <memory>
 #include <chrono>
@@ -153,7 +154,7 @@ const SE::VehicleEnvelope& Envelope()
 }
 
 // The measured envelope matches the car's own launch, braking and skidpad
-// results (VehicleTests): 0-100 ~3.7 s, 100-0 ~23 m, 1.56 g at 92 km/h on
+// results (VehicleTests): 0-100 ~4.1 s, 100-0 ~23 m, 1.56 g at 92 km/h on
 // R 40, 1.86 g at 219 km/h on R 200, top speed ~285 km/h.
 void TestEnvelope()
 {
@@ -1016,6 +1017,57 @@ void TestRacecraft()
 }
 
 
+// The line assist on the stadium's straight: a car on the plan never sees red
+// where it is, and flat out into the corner, slower or faster than the plan, the
+// chevron at the car turns yellow where full braking still makes the corner.
+void TestAssist()
+{
+    const SE::VehicleEnvelope& e = Envelope();
+    const SE::TrackNav nav = Stadium(600.0f, 40.0f, 6.0f);
+    const int n = static_cast<int>(nav.Main().Stations().size());
+    const float ds = nav.Main().Spacing();
+    SE::SpeedProfileScale scale;
+    scale.braking = 0.92f;
+    const std::vector<float> centre(n, 0.0f);
+    std::vector<float> speed;
+    SE::ComputeSpeedProfile(nav.Main(), centre, e, &speed, nullptr, scale);
+    const std::vector<float> ceiling = SE::ComputeSpeedCeiling(nav.Main(), centre, e, scale);
+    for (int i = 0; i < n; ++i)
+        Require(SE::RacingLineAssist::Urgency(speed[i], ceiling[i]) <= 0.51f, "the plan's own speed is never too fast");
+
+    int top = 0;
+    for (int i = 1; i < n; ++i)
+        if (speed[i] > speed[top])
+            top = i;
+    int corner = top;
+    while (speed[(corner + 1) % n] < speed[corner % n] - 1e-3f)
+        ++corner;
+    const float cornerSpeed = speed[corner % n];
+    Require(SE::RacingLineAssist::Urgency(speed[top], cornerSpeed) == 1.0f, "from the straight the corner is red");
+    Require(fabsf(SE::RacingLineAssist::Urgency(cornerSpeed, ceiling[corner % n]) - 0.5f) < 0.1f,
+            "yellow once slowed to its speed");
+    Require(SE::RacingLineAssist::Urgency(0.9f * cornerSpeed, ceiling[corner % n]) == 0.0f, "green when slower");
+
+    const int from = top - static_cast<int>(150.0f / ds);
+    float brakeAt[3] = {};
+    const float offset[3] = { -12.0f, 0.0f, 8.0f };
+    for (int c = 0; c < 3; ++c)
+    {
+        int i = from;
+        float v = speed[(from + n) % n] + offset[c];
+        for (; SE::RacingLineAssist::Urgency(v, ceiling[(i + n) % n]) < 0.5f; ++i)
+            v = sqrtf(v * v + 2.0f * ds * e.Accel(v));
+        brakeAt[c] = (corner - i) * ds;
+        float needed = 0.0f;
+        for (float u = v; u > cornerSpeed; u -= 0.05f)
+            needed += u * 0.05f / e.Brake(u);
+        std::printf("  %+3.0f km/h: yellow at the car %.0f m before the corner's speed, full braking needs %.0f m\n",
+                    offset[c] * 3.6f, brakeAt[c], needed);
+        Require(needed < brakeAt[c] && needed > 0.75f * brakeAt[c], "the colour turns where full braking makes the corner");
+    }
+    Require(brakeAt[0] < brakeAt[1] - 5.0f && brakeAt[2] > brakeAt[1] + 5.0f, "a slower car brakes later, a faster one earlier");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1032,6 +1084,8 @@ int main(int argc, char** argv)
     TestSpeedProfileOnCircle();
     std::printf("kerbs:\n");
     TestKerbClassification();
+    std::printf("line assist:\n");
+    TestAssist();
     std::printf("stadium:\n");
     TestStadiumLines();
     std::printf("driver:\n");
