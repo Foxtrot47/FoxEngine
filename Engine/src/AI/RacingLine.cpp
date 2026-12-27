@@ -45,11 +45,6 @@ constexpr float k_minGain = 1.0e-5f; // s a local change must save to be kept
 constexpr int k_curvatureReach = 2;
 // A driver holds a pedal phase at least this long; shorter runs merge into a neighbour.
 constexpr float k_minPhaseTime = 0.3f; // s
-// Lanes: the optimal line's shift for side-by-side running is smoothed over
-// 2 * k_laneEase + 1 stations, k_laneEasePasses times.
-constexpr int k_laneEase = 12;
-constexpr int k_laneEasePasses = 8;
-constexpr int k_laneSmooth = 5; // stations either side the lanes are finally eased over (twice)
 // Cover lines: held to the inside from this long before the braking point
 // (moving over during the second before that) to turn-in, for corners that
 // shed at least k_coverMinDrop.
@@ -1240,79 +1235,53 @@ bool ComputeRacingLines(const TrackNav& track, const SurfaceTable& surfaces, con
         return solveControls(name, lower, upper, lo, hi, from, span, evaluations);
     };
 
-    // Lanes: the optimal line shifted sideways by just enough for k cars to run
-    // side by side (a car's width plus clearance between neighbours), pushed
-    // back inside the bounds where the track is narrow. A free search per lane
-    // wanders far from the optimal line, and a car that follows one lifts and
-    // brakes where the optimal line would not.
-    const std::vector<float> optimalLateral = out.lines.front().lateral; // out.lines grows below
+    // Lanes: the optimal line's B-spline shifted sideways in control space by
+    // just enough for k cars to run side by side (a car's width plus clearance
+    // between neighbours), slid inward where the control bounds [clo, chi] are
+    // narrow. Working in B-spline control space guarantees every lane is C2-
+    // smooth (no probed-wall V-notches or curvature spikes) and strictly inside
+    // [out.lower, out.upper] by the B-spline convex-hull property.
     const float slot = 2.0f * envelope.halfWidth + options.laneClearance;
     std::vector<float> lower(n), upper(n);
     for (int k = 2; k <= 3; ++k)
     {
-        // The first lane's lateral: the block of k lanes centred on the optimal
-        // line, slid inward where the bounds are narrow. The slide is eased
-        // over k_laneEase stations so the lanes' curvature stays the optimal
-        // line's, and put back inside the bounds (a block always fits where
-        // the track is wider than it).
         const float block = (k - 1) * slot;
-        std::vector<float> lo(n), hi(n), first(n), eased(n);
-        // The slide is the offset from the optimal line, eased on its own so
-        // the lane keeps the optimal line's own shape (and curvature) around it.
-        for (int i = 0; i < n; ++i)
+        std::vector<float> lo(m), hi(m), offset(m), eased(m);
+        for (int j = 0; j < m; ++j)
         {
-            const float low = out.lower[i], high = (std::max)(out.upper[i] - block, low);
-            lo[i] = low - optimalLateral[i];
-            hi[i] = high - optimalLateral[i];
-            first[i] = std::clamp(-0.5f * block, lo[i], hi[i]);
+            const float low = clo[j], high = (std::max)(chi[j] - block, low);
+            lo[j] = low - controls[j];
+            hi[j] = high - controls[j];
+            offset[j] = std::clamp(-0.5f * block, lo[j], hi[j]);
         }
-        // Easing and clamping alternate, so the slide follows the bounds
-        // without the kink a single clamp leaves where they start to bind (a
-        // kink is a curvature spike: the lane's speed profile drops there and
-        // a car on the lane brakes for it down the whole straight).
-        const auto ease = [&](int reach) {
-            for (int i = 0; i < n; ++i)
+        // Smooth the offset across neighbouring controls (alternating with
+        // clamping) so the block slides gently around tight corners without
+        // kinks while keeping the optimal line's own shape everywhere else.
+        constexpr int k_ctrlEase = 3;
+        constexpr int k_ctrlPasses = 8;
+        for (int pass = 0; pass < k_ctrlPasses; ++pass)
+        {
+            for (int j = 0; j < m; ++j)
             {
                 float sum = 0.0f;
-                for (int d = -reach; d <= reach; ++d)
-                    sum += first[Wrap(i + d, n)];
-                eased[i] = sum / static_cast<float>(2 * reach + 1);
+                for (int d = -k_ctrlEase; d <= k_ctrlEase; ++d)
+                    sum += offset[Wrap(j + d, m)];
+                eased[j] = std::clamp(sum / static_cast<float>(2 * k_ctrlEase + 1), lo[j], hi[j]);
             }
-            first.swap(eased);
-        };
-        for (int pass = 0; pass < k_laneEasePasses; ++pass)
-        {
-            ease(k_laneEase);
-            for (int i = 0; i < n; ++i)
-                first[i] = std::clamp(first[i], lo[i], hi[i]);
+            offset.swap(eased);
         }
-        std::vector<std::vector<float>> lanes(k, std::vector<float>(n));
-        for (int i = 0; i < n; ++i)
-            for (int lane = 0; lane < k; ++lane)
-                lanes[lane][i] = std::clamp(optimalLateral[i] + first[i] + lane * slot, out.lower[i], out.upper[i]);
-        // A lane pressed against a bound takes the bound's own kinks (the
-        // probed edge is not smooth): a short easing takes them out, at the
-        // cost of a few centimetres either way of the bound.
-        std::vector<float> smooth(n);
-        for (auto& lateral : lanes)
-            for (int pass = 0; pass < 2; ++pass)
-            {
-                for (int i = 0; i < n; ++i)
-                {
-                    float sum = 0.0f;
-                    for (int d = -k_laneSmooth; d <= k_laneSmooth; ++d)
-                        sum += lateral[Wrap(i + d, n)];
-                    smooth[i] = sum / static_cast<float>(2 * k_laneSmooth + 1);
-                }
-                lateral.swap(smooth);
-            }
         for (int lane = 0; lane < k; ++lane)
         {
-            RacingLine line;
-            line.name = "lane" + std::to_string(k) + "_" + std::to_string(lane);
-            line.lateral = std::move(lanes[lane]);
-            line.lapTime = ComputeSpeedProfile(main, line.lateral, envelope, &line.speed, &line.phase);
-            out.lines.push_back(std::move(line));
+            std::vector<float> laneCtrl(m);
+            for (int j = 0; j < m; ++j)
+            {
+                const float avail = chi[j] - clo[j];
+                if (avail < block)
+                    laneCtrl[j] = clo[j] + avail * (static_cast<float>(lane) / static_cast<float>(k - 1));
+                else
+                    laneCtrl[j] = std::clamp(controls[j] + offset[j] + lane * slot, clo[j], chi[j]);
+            }
+            finishWithin("lane" + std::to_string(k) + "_" + std::to_string(lane), laneCtrl, out.lower, out.upper);
         }
     }
 

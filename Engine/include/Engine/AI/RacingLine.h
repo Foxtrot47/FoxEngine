@@ -64,7 +64,7 @@ struct KerbClass
 // edge of the ones it only touches, minus `margin`.
 struct RacingLineSet
 {
-    static constexpr int k_version = 19;
+    static constexpr int k_version = 21;
     std::string key;
     std::vector<float> lower, upper; // m, per main station
     std::vector<KerbClass> kerbs;

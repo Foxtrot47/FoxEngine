@@ -88,3 +88,24 @@ test.case("ai_label shows what traffic makes the driver do", function()
                                        mistake_corner = 0, traffic = "yielding" }),
                    "AI driver: lap 1  0:04.000   recovering, waiting for traffic")
 end)
+
+test.case("duel_info returns nil in clear air and describes active duels", function()
+    test.expect(CarSpawn.duel_info({ status = "driving", move = "none", side_by_side = 0, traffic = "clear" }) == nil)
+
+    local atk = CarSpawn.duel_info({
+        status = "driving", move = "inside", move_corner = 3, side_by_side = 2, lane_index = 1,
+        line = "lane2_1", pass_lead = 2.4, lateral = 1.5, lane = 2.1, target_speed = 40,
+    }, { speed = 42 })
+    test.expect_eq(atk.role, "attack")
+    test.expect_eq(atk.title, "DUEL: ATTACKING (2-WIDE)")
+    test.expect_eq(atk.now, "Now: 2-wide Right lane (lane2_1)")
+    test.expect_eq(atk.plan, "Plan: Overtake INSIDE at T3 (exit lead +2.4 m)")
+
+    local def = CarSpawn.duel_info({
+        status = "driving", move = "cover", move_corner = 7, side_by_side = 0,
+        line = "cover7", traffic = "clear",
+    })
+    test.expect_eq(def.role, "defend")
+    test.expect_eq(def.title, "DUEL: DEFENDING")
+    test.expect_eq(def.plan, "Plan: Defend INSIDE at T7 (cover7)")
+end)

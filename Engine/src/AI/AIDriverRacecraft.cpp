@@ -59,6 +59,7 @@ constexpr float k_racingHeading = 0.5f; // rad off the track's direction: furthe
 constexpr float k_sideSlack = 0.5f;     // m
 constexpr float k_sideKeep = 3.0f;      // m
 constexpr float k_sideLateral = 5.0f;   // m of road between them at most
+constexpr float k_sideOrderHyst = 0.35f; // m a side-by-side partner must cross past self's centre to swap lane order
 constexpr float k_sideJoinOverlap = 0.3f; // m their bodies may overlap sideways to join (more: one is behind the other)
 constexpr float k_sideKeepOverlap = 0.8f; // ... to stay
 constexpr float k_sideSpeed = 0.5f;     // m/s: stopped cars are obstacles, not lane partners (low enough for standing starts)
@@ -76,7 +77,6 @@ constexpr float k_exitLead = 0.9f;
 constexpr float k_exitLeadAggressive = 0.15f;
 constexpr float k_exitTime = 2.0f;      // s past the corner's end a move is judged at most
 constexpr float k_paceShare = 0.5f;     // weight of each corner a rival is timed through in its learned pace
-constexpr float k_unlimited = 120.0f;   // m/s: a line's limit where the engine sets its speed
 
 float Unit(float x) { return std::clamp(x, 0.0f, 1.0f); }
 
@@ -121,11 +121,19 @@ const char* RaceMoveName(RaceMove move)
 
 float AIDriver::FollowedCurvature(float s) const
 {
-    if (m_follow)
-        for (const auto& [owner, curv] : m_lineCurvatures)
-            if (owner == m_follow)
-                return StationValue(curv, s);
-    return LineCurvature(s);
+    const auto curvOf = [&](const RacingLine* line) {
+        if (line)
+            for (const auto& [owner, curv] : m_lineCurvatures)
+                if (owner == line)
+                    return StationValue(curv, s);
+        return LineCurvature(s);
+    };
+    const float target = curvOf(m_follow);
+    if (m_followBlend <= 0.0f)
+        return target;
+    const float from = curvOf(m_followFrom);
+    const float t = Smooth((std::max)(0.0f, m_track->Main().Delta(m_followS, s)) / m_followBlend);
+    return from + t * (target - from);
 }
 
 float AIDriver::RuleRisk() const
@@ -135,6 +143,8 @@ float AIDriver::RuleRisk() const
 
 float AIDriver::AttackTimeGap(float speed) const
 {
+    if (m_state.race.corner <= 0 || m_state.race.corner > static_cast<int>(m_opportunities.size()))
+        return 0.3f - 0.20f * m_profile.aggression;
     const Opportunity& o = m_opportunities[m_state.race.corner - 1];
     const float toBrake = m_track->Main().Delta(m_state.s, o.brakeS);
     // Tuck in only with time to pull out. Restore the normal margin well
@@ -231,32 +241,13 @@ float AIDriver::FollowedLateral(float s, float own) const
 void AIDriver::PlanLimits()
 {
     const TrackPath& main = m_track->Main();
-    const auto& st = main.Stations();
-    const int n = static_cast<int>(st.size());
+    const size_t n = main.Stations().size();
     const VehicleEnvelope& e = m_lines->envelope;
     m_limits.clear();
     for (const RacingLine& line : m_lines->lines)
     {
-        std::vector<float> limit = line.speed;
-        if (e.Valid() && line.phase.size() == line.speed.size() && line.lateral.size() == line.speed.size())
-        {
-            for (int i = 0; i < n; ++i)
-                if (line.phase[i] == LinePhase::Throttle)
-                    limit[i] = k_unlimited;
-            // Back from every limited station at full braking: the approach to
-            // each braking zone at any speed (twice round for the wrap). The
-            // planned stations keep the planner's own speeds.
-            for (int pass = 0; pass < 2; ++pass)
-                for (int i = n - 1; i >= 0; --i)
-                {
-                    if (line.phase[i] != LinePhase::Throttle)
-                        continue;
-                    const int j = (i + 1) % n;
-                    const float d = Ahead(st[i].s, st[j].s) * PathFactor(st[i].curvature, line.lateral[i]);
-                    limit[i] = (std::min)(limit[i], sqrtf(limit[j] * limit[j] + 2.0f * e.Brake(limit[j]) * d));
-                }
-        }
-        m_limits.emplace_back(&line, std::move(limit));
+        const bool measured = e.Valid() && line.lateral.size() == n;
+        m_limits.emplace_back(&line, measured ? ComputeSpeedCeiling(main, line.lateral, e) : line.speed);
     }
 }
 
@@ -281,34 +272,14 @@ void AIDriver::PlanSelfLimits()
         return; // driver uses 100% envelope: m_limits and line.speed already match
 
     const TrackPath& main = m_track->Main();
-    const auto& st = main.Stations();
-    const int n = static_cast<int>(st.size());
     const VehicleEnvelope& e = m_lines->envelope;
     m_selfLines.reserve(m_lines->lines.size());
     for (const RacingLine& line : m_lines->lines)
     {
         SelfLineData data;
         data.line = &line;
-        std::vector<LinePhase> phase;
-        ComputeSpeedProfile(main, line.lateral, e, &data.speed, &phase, scale);
-        data.limit = data.speed;
-        if (phase.size() == data.speed.size() && line.lateral.size() == data.speed.size())
-        {
-            for (int i = 0; i < n; ++i)
-                if (phase[i] == LinePhase::Throttle)
-                    data.limit[i] = k_unlimited;
-            for (int pass = 0; pass < 2; ++pass)
-                for (int i = n - 1; i >= 0; --i)
-                {
-                    if (phase[i] != LinePhase::Throttle)
-                        continue;
-                    const int j = (i + 1) % n;
-                    const float d = Ahead(st[i].s, st[j].s) * PathFactor(st[i].curvature, line.lateral[i]);
-                    const float bShare = scale.braking * (scale.stationBraking.empty() ? 1.0f : scale.stationBraking[i]);
-                    data.limit[i] = (std::min)(data.limit[i],
-                                               sqrtf(data.limit[j] * data.limit[j] + 2.0f * e.Brake(data.limit[j]) * bShare * d));
-                }
-        }
+        ComputeSpeedProfile(main, line.lateral, e, &data.speed, nullptr, scale);
+        data.limit = ComputeSpeedCeiling(main, line.lateral, e, scale);
         m_selfLines.push_back(std::move(data));
     }
 }
@@ -445,7 +416,11 @@ void AIDriver::PredictPass(const TrafficCar& self, const RacingLine* mine, float
     const TrackPath& main = m_track->Main();
     const auto& st = main.Stations();
     const int n = static_cast<int>(st.size());
-    const auto stations = [&](float from) { return static_cast<int>(Ahead(from, exitS) / main.Spacing()) + 3; };
+    const auto stations = [&](float from) {
+        if (main.Delta(exitS, from) >= 0.0f)
+            return 1;
+        return (std::min)(static_cast<int>(Ahead(from, exitS) / main.Spacing()) + 3, n);
+    };
     const auto pathSpeed = [&](const TrafficCar& car) {
         return car.speed * PathFactor(st[main.SegmentAt(main.Wrap(car.s))].curvature, car.lateral);
     };
@@ -555,6 +530,12 @@ void AIDriver::SideBySide(const TrafficCar& self, int* count, int* index)
     const auto inGroup = [&](const Vehicle* v) {
         return v == self.vehicle || std::find(m_group.begin(), m_group.end(), v) != m_group.end();
     };
+    const auto prevSideOf = [&](const Vehicle* v) {
+        for (size_t i = 0; i < m_group.size() && i < m_groupSide.size(); ++i)
+            if (m_group[i] == v)
+                return m_groupSide[i];
+        return 0;
+    };
     const auto overlapping = [&](const TrafficCar& a, const TrafficCar& b) {
         // Partners already in the group stay a little longer than new ones join
         // (symmetrically across all pairs in the group so 3-wide stays coherent).
@@ -566,22 +547,44 @@ void AIDriver::SideBySide(const TrafficCar& self, int* count, int* index)
         return d - a.front - b.rear < slack && -d - a.rear - b.front < slack &&
                apart > (partner ? -k_sideKeepOverlap : -k_sideJoinOverlap) && apart < k_sideLateral;
     };
-    // The group: every racing car overlapping one already in it.
+    // The group: every racing car overlapping one already in it, capped by
+    // longitudinal proximity to `self` so a long staggered pack never merges
+    // distant cars into a false 3-wide group.
+    const float maxGroupGap = (self.front + self.rear) + k_sideKeep;
     std::vector<const TrafficCar*> group = { &self };
     for (size_t k = 0; k < group.size(); ++k)
         for (const TrafficCar& car : cars)
-            if (std::find(group.begin(), group.end(), &car) == group.end() && car.vehicle != self.vehicle &&
-                racing(car) && overlapping(*group[k], car))
-                group.push_back(&car);
-    std::sort(group.begin(), group.end(), [](const TrafficCar* a, const TrafficCar* b) { return a->lateral < b->lateral; });
+        {
+            if (std::find(group.begin(), group.end(), &car) != group.end() || car.vehicle == self.vehicle ||
+                !racing(car) || !overlapping(*group[k], car))
+                continue;
+            const float dSelf = main.Delta(self.s, car.s);
+            if (dSelf - self.front - car.rear > maxGroupGap || -dSelf - self.rear - car.front > maxGroupGap)
+                continue;
+            group.push_back(&car);
+        }
+    // Sort by lateral, with hysteresis against `self` so minor rubbing jitter
+    // never flips laneIndex 0 <-> 1 while two cars are still overlapping.
+    const auto effectiveLat = [&](const TrafficCar* c) {
+        if (c == &self)
+            return c->lateral;
+        const int prev = prevSideOf(c->vehicle);
+        if (prev != 0 && prev * (c->lateral - self.lateral) > -k_sideOrderHyst)
+            return prev < 0 ? (std::min)(c->lateral, self.lateral - 1e-3f)
+                            : (std::max)(c->lateral, self.lateral + 1e-3f);
+        return c->lateral;
+    };
+    std::sort(group.begin(), group.end(),
+              [&](const TrafficCar* a, const TrafficCar* b) { return effectiveLat(a) < effectiveLat(b); });
+    const int me = static_cast<int>(std::find(group.begin(), group.end(), &self) - group.begin());
     m_group.clear();
-    int me = 0;
-    for (size_t k = 0; k < group.size(); ++k)
+    m_groupSide.clear();
+    for (int k = 0; k < static_cast<int>(group.size()); ++k)
     {
-        if (group[k] == &self)
-            me = static_cast<int>(k);
-        else
-            m_group.push_back(group[k]->vehicle);
+        if (k == me)
+            continue;
+        m_group.push_back(group[k]->vehicle);
+        m_groupSide.push_back(k < me ? -1 : 1);
     }
     // Four or more abreast does not fit: the outer cars share the outer lanes.
     *count = (std::min)(static_cast<int>(group.size()), 3);
@@ -604,13 +607,16 @@ void AIDriver::PlanRace(const TrafficCar& self, float aimS, float desiredLateral
     if (rolling)
         SideBySide(self, &count, &index);
     else
+    {
         m_group.clear();
+        m_groupSide.clear();
+    }
     // No room for side by side through the corners ahead (a chicane in lanes
-    // is much slower than in single file): nobody takes the lanes there, the
-    // car ahead leads on its own line (kept clear of the others sideways) and
-    // the others fall in behind. Judged over the corners linked to the one it
-    // is in or approaching (a chicane as a whole).
-    const TrackCorner* ahead = m_track->CornerAt(self.s) ? m_track->CornerAt(self.s) : next;
+    // is much slower than in single file): only a trailing car yields and
+    // tucks in behind the leader, while the leading car holds its line until
+    // clear. Judged over the corners linked to the one it is in or approaching.
+    const TrackCorner* inCorner = m_track->CornerAt(self.s);
+    const TrackCorner* ahead = inCorner ? inCorner : next;
     for (int n = 0; ahead && n < 4; ++n)
     {
         const TrackCorner* linked = m_track->NextCorner(ahead->end + 1.0f);
@@ -619,7 +625,10 @@ void AIDriver::PlanRace(const TrafficCar& self, float aimS, float desiredLateral
         ahead = linked;
     }
     if (m_yieldUntil && main.Delta(self.s, m_yieldUntil->end) <= 0.0f)
+    {
         m_yieldUntil = nullptr;
+        m_yieldTo = nullptr;
+    }
     const int heldCount = count >= 2 ? count : m_sideCount;
     const int heldIndex = count >= 2 ? index : m_sideIndex;
     if (heldCount >= 2 && ahead && !m_yieldUntil && m_lanes[heldCount - 2][heldIndex])
@@ -629,12 +638,37 @@ void AIDriver::PlanRace(const TrafficCar& self, float aimS, float desiredLateral
         TimeAlong(nullptr, -1.0f, self.s, v, stations, 0.0f, self.s, m_timesB, m_speedsB);
         const float lane = m_timesA.back(), own = m_timesB.back();
         if (lane > k_sideMaxCost * own && lane - own > k_sideMinLoss)
-            m_yieldUntil = ahead;
+        {
+            // Only the trailing car yields (if dead-level within 0.5 m, the
+            // outside car yields so both never converge onto optimal together).
+            const TrafficCar* leader = nullptr;
+            float bestLead = -1.0e9f;
+            for (const Vehicle* partnerVehicle : m_group)
+            {
+                const TrafficCar* partner = m_traffic->Find(partnerVehicle);
+                if (!partner)
+                    continue;
+                const float lead = main.Delta(self.s, partner->s);
+                const bool tieOutside = fabsf(lead) <= 0.5f &&
+                                        ahead->direction * (partner->lateral - self.lateral) > 0.0f;
+                if ((lead > 0.5f || tieOutside) && lead > bestLead)
+                {
+                    bestLead = lead;
+                    leader = partner;
+                }
+            }
+            if (leader)
+            {
+                m_yieldUntil = ahead;
+                m_yieldTo = leader->vehicle;
+            }
+        }
     }
     if (m_yieldUntil)
     {
         count = 1;
         m_group.clear();
+        m_groupSide.clear();
         m_sideCount = 1;
     }
     if (count >= 2)
@@ -642,9 +676,16 @@ void AIDriver::PlanRace(const TrafficCar& self, float aimS, float desiredLateral
         m_sideCount = count;
         m_sideIndex = index;
         m_sideHold = k_sideHoldTime;
-        // Broken up in the run to a corner, the lanes hold through it.
-        const float toBrake = main.Delta(self.s, m_opportunities[next->number - 1].brakeS);
-        m_sideUntil = toBrake > 0.0f && toBrake < k_sideHoldReach * v ? next : nullptr;
+        // Broken up in the run to a corner, under braking, or inside a corner,
+        // the lanes hold through that corner's exit.
+        if (inCorner)
+            m_sideUntil = inCorner;
+        else
+        {
+            const float toBrake = main.Delta(self.s, m_opportunities[next->number - 1].brakeS);
+            const float toEnd = main.Delta(self.s, next->end);
+            m_sideUntil = (toBrake < k_sideHoldReach * v && toEnd > 0.0f && toEnd < 0.5f * main.Length()) ? next : nullptr;
+        }
     }
     else if (m_sideCount >= 2)
     {
@@ -760,7 +801,9 @@ void AIDriver::PlanRace(const TrafficCar& self, float aimS, float desiredLateral
     {
         const float side = static_cast<float>(move == RaceMove::Outside ? -corner->direction : corner->direction);
         const float bodyGap = side > 0.0f ? (rival->right + self.left) : (rival->left + self.right);
-        const float clear = rival->lateral + 0.5f * rival->lateralSpeed + side * (bodyGap + 0.45f);
+        const RacingLine* refLine = m_follow ? m_follow : m_line;
+        const float lineShift = refLine->LateralAt(main, aimS) - refLine->LateralAt(main, rival->s);
+        const float clear = rival->lateral + lineShift + side * (bodyGap + 0.45f);
         const float lo = StationValue(m_lines->lower, aimS), hi = StationValue(m_lines->upper, aimS);
         const float wanted = std::clamp(side > 0.0f ? (std::max)(plan.lateral, clear) : (std::min)(plan.lateral, clear),
                                         lo, hi);
@@ -1295,7 +1338,10 @@ void AIDriver::PlanDuel(const TrafficCar& self, float aimS, float desiredLateral
         const float towRun = toBrake - k_towEndTime * v;
         const bool towing = m_duel.towPass && towRun > 0.0f;
         const float towEndS = main.Wrap(self.s + (std::max)(towRun, 1.0f));
-        PredictPass(self, m_lanes[0][lane], 0.0f, *rival, m_lanes[0][1 - lane], towing ? towEndS : m_duel.corner->start, slow,
+        // Before overlap, an outside defender stays on optimal; only check
+        // against the outside lane once we are judging an outside move.
+        const RacingLine* preOverlapRival = m_duel.move == RaceMove::Inside ? nullptr : m_lanes[0][1 - lane];
+        PredictPass(self, m_lanes[0][lane], 0.0f, *rival, preOverlapRival, towing ? towEndS : m_duel.corner->start, slow,
                     towing ? towEndS : exitS, &leadIn, &leadOut, &over, k_towBonus, towUntil);
         plan.passLead = leadOut;
         const bool blocked = myRoom < separation - 0.15f;
@@ -1344,7 +1390,8 @@ void AIDriver::PlanDuel(const TrafficCar& self, float aimS, float desiredLateral
 float AIDriver::RaceSpeed(float s) const
 {
     const RacePlan& plan = m_state.race;
-    if (plan.move == RaceMove::None || plan.move == RaceMove::Follow)
+    if (m_sideCount >= 2 || plan.move == RaceMove::None || plan.move == RaceMove::Follow ||
+        plan.corner <= 0 || plan.corner > static_cast<int>(m_opportunities.size()))
         return LineSpeed(m_follow, s);
     const Opportunity& o = m_opportunities[plan.corner - 1];
     const float speed = LineSpeed(m_follow, s - plan.brakeOffset);
@@ -1393,7 +1440,7 @@ float AIDriver::LaneSpeed(float s, float from, float lateral, float speed, float
         const float line = (std::max)(fabsf(LineCurvature(st[i].s)), 1.0e-3f);
         if (lane < 2.5e-3f || lane <= 1.05f * line)
             continue;
-        const float corner = TargetSpeed(st[i].s) * sqrtf(line / lane);
+        const float corner = TargetSpeed(st[i].s) * (std::max)(sqrtf(line / lane), 0.65f);
         cap = (std::min)(cap, sqrtf(corner * corner + 2.0f * braking * d));
     }
     return cap;

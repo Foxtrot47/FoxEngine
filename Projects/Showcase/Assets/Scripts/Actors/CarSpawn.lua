@@ -337,6 +337,7 @@ function CarSpawn:on_gui()
     local ai = car:ai_state()
     if ai then
         fox.ui.draw_text(24, 48, CarSpawn.ai_label(ai), fox.ui.rgba(1, 1, 1, 0.85))
+        CarSpawn.draw_duel_debug(ai, car)
     end
     if car.wake > 0.01 then
         fox.ui.draw_text(24, 72, string.format("Tow %.0f%%", car.wake * 100), fox.ui.rgba(0.6, 0.9, 1, 0.9))
@@ -379,6 +380,132 @@ function CarSpawn.ai_label(ai)
     end
     if ai.squeezing then text = text .. "   squeezing" end
     return text
+end
+
+local function lane_slot_name(count, index)
+    if not index then return "?" end
+    if count == 2 then
+        return index == 0 and "Left" or "Right"
+    end
+    if index == 0 then return "Left" end
+    if index == 1 then return "Middle" end
+    return "Right"
+end
+
+-- Structured debug readout for duel / side-by-side mode, or nil when in clear air.
+function CarSpawn.duel_info(ai, car)
+    if not ai or ai.status ~= "driving" then return nil end
+    local move = ai.move or "none"
+    local sbs = ai.side_by_side or 0
+    local traffic = ai.traffic or "clear"
+    local active = sbs >= 2 or move ~= "none" or traffic == "alongside" or traffic == "passing"
+    if not active then return nil end
+
+    local corner = (ai.move_corner and ai.move_corner > 0) and ("T" .. tostring(ai.move_corner)) or "next corner"
+    local line = ai.line or "optimal"
+
+    -- Role / header
+    local role = "stalking"
+    local title = "DUEL: FOLLOWING"
+    if move == "inside" or move == "outside" or move == "cutback" or move == "divebomb" or move == "attack" then
+        role = "attack"
+        title = sbs >= 2 and string.format("DUEL: ATTACKING (%d-WIDE)", sbs) or "DUEL: ATTACKING"
+    elseif move == "cover" or move == "late_block" or move == "concede" then
+        role = "defend"
+        title = sbs >= 2 and string.format("DUEL: DEFENDING (%d-WIDE)", sbs) or "DUEL: DEFENDING"
+    elseif sbs >= 2 then
+        role = "side"
+        title = string.format("DUEL: SIDE-BY-SIDE (%d-WIDE)", sbs)
+    elseif traffic == "passing" then
+        role = "side"
+        title = "TRAFFIC: PASSING"
+    end
+
+    -- What it is currently doing
+    local now_text
+    if sbs >= 2 then
+        now_text = string.format("Now: %d-wide %s lane (%s)", sbs, lane_slot_name(sbs, ai.lane_index), line)
+    elseif traffic == "alongside" then
+        now_text = string.format("Now: Alongside rival (%s)", line)
+    elseif traffic == "passing" then
+        now_text = string.format("Now: Going round slower car (%s)", line)
+    elseif traffic == "following" and ai.gap then
+        now_text = string.format("Now: Following %.1f m behind (%s)", ai.gap, line)
+    else
+        now_text = string.format("Now: On %s", line)
+    end
+    if ai.squeezing then
+        now_text = now_text .. "  [SQUEEZING]"
+    end
+
+    -- What it is going to do
+    local lead = ai.pass_lead or 0
+    local lead_str = math.abs(lead) >= 0.1 and string.format(" (exit lead %+.1f m)", lead) or ""
+    local plan_text
+    if move == "inside" then
+        plan_text = string.format("Plan: Overtake INSIDE at %s%s", corner, lead_str)
+    elseif move == "outside" then
+        plan_text = string.format("Plan: Overtake OUTSIDE at %s%s", corner, lead_str)
+    elseif move == "cutback" then
+        plan_text = string.format("Plan: Switchback CUTBACK at %s%s", corner, lead_str)
+    elseif move == "divebomb" then
+        plan_text = string.format("Plan: DIVEBOMB inside at %s%s", corner, lead_str)
+    elseif move == "attack" then
+        plan_text = string.format("Plan: Looking for opening at %s (chance %.0f%%)", corner, (ai.chance or 0) * 100)
+    elseif move == "cover" then
+        plan_text = string.format("Plan: Defend INSIDE at %s (%s)", corner, line)
+    elseif move == "late_block" then
+        plan_text = string.format("Plan: LATE BLOCK at %s", corner)
+    elseif move == "concede" then
+        plan_text = string.format("Plan: Concede inside, hold outside at %s", corner)
+    elseif move == "follow" then
+        plan_text = string.format("Plan: Hold station into %s (no clean pass)", corner)
+    elseif sbs >= 2 then
+        plan_text = "Plan: Hold side-by-side lane through corner"
+    else
+        plan_text = "Plan: Clear obstacle and rejoin optimal"
+    end
+
+    -- Live lateral / speed targets
+    local lat_str = (ai.lateral and ai.lane)
+        and string.format("Lat: %+.1f -> %+.1f m", ai.lateral, ai.lane)
+        or string.format("Line: %s", line)
+    local spd_now = car and car.speed and (math.abs(car.speed) * 3.6) or nil
+    local spd_tgt = ai.target_speed and (ai.target_speed * 3.6) or nil
+    local spd_str = (spd_now and spd_tgt)
+        and string.format("Spd: %.0f / %.0f km/h", spd_now, spd_tgt)
+        or (spd_tgt and string.format("Tgt: %.0f km/h", spd_tgt) or "")
+    local brake_str = (ai.brake_offset and math.abs(ai.brake_offset) >= 0.4)
+        and string.format("  Brake %+.1fm", ai.brake_offset) or ""
+    local detail_text = lat_str .. (spd_str ~= "" and ("   " .. spd_str) or "") .. brake_str
+
+    return {
+        role = role,
+        title = title,
+        now = now_text,
+        plan = plan_text,
+        detail = detail_text,
+    }
+end
+
+function CarSpawn.draw_duel_debug(ai, car)
+    local info = CarSpawn.duel_info(ai, car)
+    if not info then return end
+    local x, y, w, h = 24, 98, 390, 96
+    local accent = fox.ui.rgba(0.75, 0.78, 0.85, 1)
+    if info.role == "attack" then
+        accent = fox.ui.rgba(1.0, 0.62, 0.18, 1)
+    elseif info.role == "defend" then
+        accent = fox.ui.rgba(0.42, 0.72, 1.0, 1)
+    elseif info.role == "side" then
+        accent = fox.ui.rgba(0.32, 0.95, 0.72, 1)
+    end
+    fox.ui.draw_rect(x, y, w, h, fox.ui.rgba(0.05, 0.06, 0.09, 0.72), true, 6)
+    fox.ui.draw_rect(x, y, 4, h, accent, true, 2)
+    fox.ui.draw_text(x + 12, y + 8,  info.title,  accent)
+    fox.ui.draw_text(x + 12, y + 30, info.now,    fox.ui.rgba(0.95, 0.95, 0.95, 0.95))
+    fox.ui.draw_text(x + 12, y + 50, info.plan,   fox.ui.rgba(1.0, 0.94, 0.72, 0.95))
+    fox.ui.draw_text(x + 12, y + 70, info.detail, fox.ui.rgba(0.72, 0.78, 0.86, 0.9))
 end
 
 function CarSpawn.draw_dashboard(car, width, height, steering_assist)

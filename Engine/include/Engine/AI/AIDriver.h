@@ -415,7 +415,9 @@ private:
     float m_sideHold = 0.0f;    // s the group is kept after the overlap ends
     const TrackCorner* m_sideUntil = nullptr; // ... or until past this corner's exit
     const TrackCorner* m_yieldUntil = nullptr; // not side by side (tucked in behind) until past this corner's exit
+    const Vehicle* m_yieldTo = nullptr;        // car it is tucking in behind while m_yieldUntil is active
     std::vector<const Vehicle*> m_group; // the other cars side by side with it now
+    std::vector<int> m_groupSide;        // previous side of each partner (-1 = left of self, +1 = right) for hysteresis
     std::vector<RivalPace> m_paces;
     std::vector<float> m_cornerTime; // s it took through each corner last time in clear air, 0 until then
     float m_clock = 0.0f;            // s driven, for timing rivals

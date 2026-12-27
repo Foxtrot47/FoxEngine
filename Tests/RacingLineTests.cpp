@@ -1017,6 +1017,177 @@ void TestRacecraft()
 }
 
 
+// Loads a real FoxTrack JSON flattened to y = 0 (keeping its exact 2D layout,
+// curvature, corners and probed widths) for physics testing on a flat plane.
+SE::TrackNav LoadFlatTrack(const char* path)
+{
+    SE::TrackSource src;
+    std::string error;
+    Require(SE::TrackNav::ReadSource(path, src, &error), error.c_str());
+    for (XMFLOAT3& p : src.main.points)
+        p.y = 0.0f;
+    src.main.right.clear();
+    src.main.up.clear();
+    src.pitLane.reset();
+    SE::TrackNav nav;
+    Require(nav.Build(src, &error), error.c_str());
+    return nav;
+}
+
+void TestRealTracks()
+{
+    const SE::VehicleEnvelope& e = Envelope();
+    const SE::VehicleDesc porsche = LoadPorsche();
+    const auto runTrack = [&](const char* label, const char* trackPath, const std::vector<TrafficCarSetup>& setups,
+                              float maxTime, bool checkSideBySide) {
+        std::printf("  %s:\n", label);
+        auto nav = std::make_shared<SE::TrackNav>(LoadFlatTrack(trackPath));
+        const SE::TrackPath& main = nav->Main();
+        auto set = std::make_shared<SE::RacingLineSet>();
+        std::string error;
+        SE::RacingLineOptions opt;
+        opt.maxEvaluations = 25000;
+        opt.coverEvaluations = 8000;
+        Require(SE::ComputeRacingLines(*nav, SE::SurfaceTable(), porsche, e, opt, *set, &error), error.c_str());
+        const SE::RacingLine* optimal = set->Optimal();
+        Require(optimal != nullptr, "real track optimal line");
+
+        SE::PhysicsWorld world;
+        world.AddStaticBox(SE::OBB::FromAABB({ -5000.0f, -1.0f, -5000.0f }, { 5000.0f, 0.0f, 5000.0f }), 1.0f, 0.0f);
+        auto traffic = std::make_shared<SE::Traffic>(nav);
+        const size_t n = setups.size();
+        std::vector<SE::TransformComponent> transforms(n);
+        std::vector<SE::RigidBodyComponent> bodies(n);
+        std::vector<std::unique_ptr<SE::Vehicle>> cars;
+        std::vector<std::unique_ptr<SE::AIDriver>> drivers;
+        CarContacts contacts;
+        std::vector<const SE::Vehicle*> trafficCars;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const TrafficCarSetup& setup = setups[i];
+            const SE::TrackStation start = main.Sample(setup.startS);
+            const float line = setup.absolute ? 0.0f : optimal->LateralAt(main, setup.startS);
+            transforms[i].position = main.Point(setup.startS, line + setup.lateral);
+            transforms[i].eulerDeg = { 0.0f, atan2f(start.forward.x, start.forward.z) * 180.0f / k_pi, 0.0f };
+            cars.push_back(std::make_unique<SE::Vehicle>());
+            Require(cars.back()->Init(world, porsche, &transforms[i], &bodies[i], &error), error.c_str());
+            contacts.bodies.push_back(cars.back()->GetBody());
+            trafficCars.push_back(cars.back().get());
+            drivers.push_back(std::make_unique<SE::AIDriver>(nav, setup.profile));
+            drivers.back()->SetLines(set);
+            drivers.back()->SetTraffic(traffic);
+            cars.back()->SetController(drivers.back().get());
+        }
+        traffic->SetVehicles(trafficCars);
+        world.AddStepListener(&contacts);
+
+        constexpr float k_dt = 1.0f / 120.0f;
+        std::vector<float> sideTime(n, 0.0f), maxOff(n, 0.0f), minLaneShare(n, 1.0f);
+        std::vector<int> overtakes(n, 0), recoveries(n, 0);
+        std::vector<float> progress(n), lastS(n);
+        for (size_t i = 0; i < n; ++i)
+            lastS[i] = progress[i] = setups[i].startS;
+        std::vector<std::vector<int>> order(n, std::vector<int>(n, 0));
+        for (float t = 0.0f; t < maxTime; t += k_dt)
+        {
+            world.Step(k_dt);
+            for (size_t i = 0; i < n; ++i)
+            {
+                const SE::DriverState& st = drivers[i]->State();
+                progress[i] += main.Delta(lastS[i], st.s);
+                lastS[i] = st.s;
+                if (st.race.sideBySide >= 2)
+                    sideTime[i] += k_dt;
+                if (st.status == SE::DriverStatus::Recovering)
+                    ++recoveries[i];
+                const SE::TrackStation station = main.Sample(st.s);
+                maxOff[i] = (std::max)({ maxOff[i], st.lateral - station.Side(SE::TrackSideIndex::Right).legal,
+                                         -st.lateral - station.Side(SE::TrackSideIndex::Left).legal });
+                if (st.race.sideBySide >= 2 && st.gap < 0.0f && st.targetSpeed < cars[i]->GetTelemetry().speed)
+                    if (const SE::RacingLine* lane = set->Find(st.race.line))
+                        minLaneShare[i] = (std::min)(minLaneShare[i],
+                                                     st.targetSpeed / (std::max)(lane->SpeedAt(main, st.s), 1.0f));
+                Require(st.status == SE::DriverStatus::Driving || st.status == SE::DriverStatus::Recovering,
+                        "keeps driving on real track");
+            }
+            for (size_t i = 0; i < n; ++i)
+                for (size_t j = 0; j < n; ++j)
+                {
+                    if (i == j)
+                        continue;
+                    const float ahead = progress[i] - progress[j];
+                    const int now = ahead > 5.0f ? 1 : (ahead < -5.0f ? -1 : 0);
+                    if (now == 1 && order[i][j] == -1)
+                        ++overtakes[i];
+                    if (now != 0)
+                        order[i][j] = now;
+                }
+        }
+        world.RemoveStepListener(&contacts);
+        for (auto& car : cars)
+            car->SetController(nullptr);
+        std::printf("    planned %.2f s; %d contacts, %d hits (hardest %.1f m/s)\n", optimal->lapTime, contacts.count,
+                    contacts.hits, contacts.hardest);
+        for (size_t i = 0; i < n; ++i)
+            std::printf("    car %zu: dist %.0f m; side %.1f s; overtakes %d; lane share %.2f; off %.2f m%s\n", i,
+                        progress[i] - setups[i].startS, sideTime[i], overtakes[i], minLaneShare[i], maxOff[i],
+                        recoveries[i] > 0 ? "; RECOVERED" : "");
+        Require(contacts.hits == 0, "no hard hits on real track");
+        if (checkSideBySide)
+            Require(sideTime[0] > 3.0f && sideTime[1] > 3.0f, "sustains the side-by-side battle");
+    };
+
+    // Sebring: 2-wide side-by-side battle from the start/finish straight through T1-T7.
+    {
+        std::vector<TrafficCarSetup> s2(2);
+        s2[0].startS = 20.0f;
+        s2[0].lateral = -1.3f;
+        s2[0].profile.aggression = 0.8f;
+        s2[1].startS = 21.0f;
+        s2[1].lateral = 1.3f;
+        s2[1].profile.aggression = 0.8f;
+        runTrack("Sebring 2-wide battle (45 s)", "Assets/Tracks/Sebring/track.json", s2, 45.0f, true);
+    }
+
+    // Sebring: Sunset Bend (T17 under the bridge) 2-wide side-by-side battle.
+    {
+        std::vector<TrafficCarSetup> t17(2);
+        t17[0].startS = 5150.0f;
+        t17[0].lateral = 0.0f;
+        t17[0].profile.aggression = 0.8f;
+        t17[1].startS = 5152.0f;
+        t17[1].lateral = 2.5f;
+        t17[1].profile.aggression = 0.8f;
+        runTrack("Sebring T17 Sunset Bend 2-wide (25 s)", "Assets/Tracks/Sebring/track.json", t17, 25.0f, true);
+    }
+
+    // Sebring: 4-car pack race with staggered pace and defence.
+    {
+        std::vector<TrafficCarSetup> s4(4);
+        for (int i = 0; i < 4; ++i)
+        {
+            s4[i].startS = 20.0f + 12.0f * i;
+            s4[i].lateral = (i % 2 == 0) ? -1.4f : 1.4f;
+            s4[i].profile.grip = 1.0f - 0.025f * i;
+            s4[i].profile.braking = 1.0f - 0.02f * i;
+            s4[i].profile.aggression = 0.85f;
+            s4[i].profile.defence = 0.7f;
+        }
+        runTrack("Sebring 4-car pack (60 s)", "Assets/Tracks/Sebring/track.json", s4, 60.0f, false);
+    }
+
+    // Road Atlanta: long back straight slipstream & braking into T10a chicane.
+    {
+        std::vector<TrafficCarSetup> ra(2);
+        ra[0].startS = 2350.0f; // exiting T7 onto the long back straight
+        ra[0].profile.aggression = 0.9f;
+        ra[1].startS = 2375.0f;
+        ra[1].profile.grip = ra[1].profile.braking = 0.90f;
+        ra[1].profile.defence = 0.75f;
+        runTrack("Road Atlanta back straight + T10a (40 s)", "Assets/Tracks/RoadAtlanta/track.json", ra, 40.0f, false);
+    }
+}
+
 // The line assist on the stadium's straight: a car on the plan never sees red
 // where it is, and flat out into the corner, slower or faster than the plan, the
 // chevron at the car turns yellow where full braking still makes the corner.
@@ -1076,6 +1247,11 @@ int main(int argc, char** argv)
     {
         TestTraffic();
         TestRacecraft();
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--tracks")
+    {
+        TestRealTracks();
         return 0;
     }
     std::printf("envelope:\n");
