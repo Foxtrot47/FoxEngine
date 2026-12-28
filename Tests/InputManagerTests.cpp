@@ -55,6 +55,20 @@ void TestFallbackWhenSlotZeroDisconnected()
     Require(!input.GetActiveGamepad().connected, "disconnected active pad reports not connected");
 }
 
+void TestWheelIsReportedUntilUnplugged()
+{
+    SE::InputManager input;
+    RawPads raw{};
+    raw[0] = IdlePad();
+    raw[0].isWheel = true;
+    input.UpdateGamepads(raw);
+    Require(input.GetActiveGamepad().isWheel, "a wheel should be reported as one");
+
+    raw[0] = SE::GamepadRawInput{};
+    input.UpdateGamepads(raw);
+    Require(!input.GetActiveGamepad().isWheel, "an unplugged wheel should not be reported");
+}
+
 void TestSwitchBetweenTwoConnectedControllers()
 {
     SE::InputManager input;
@@ -143,6 +157,7 @@ void TestNormalizationBoundsAndActionMap()
 int main()
 {
     TestFallbackWhenSlotZeroDisconnected();
+    TestWheelIsReportedUntilUnplugged();
     TestSwitchBetweenTwoConnectedControllers();
     TestIdleDriftDoesNotStealActivePad();
     TestNormalizationBoundsAndActionMap();

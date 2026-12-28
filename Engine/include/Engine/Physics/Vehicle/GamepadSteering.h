@@ -13,11 +13,10 @@ struct GamepadSteeringInput
     float trackWidth = 0.0f;          // m
 };
 
-// Steers a car from a thumbstick the way Le Mans Ultimate does on a gamepad
-// (decoded from its exe, at its default gamepad.json options). A stick cannot
-// feel the tires, so it does not command the lock: full stick is the angle the
-// corner needs plus a slip angle, within a window that follows the direction
-// the car is really travelling, and a released stick steers halfway into a slide.
+// Steers a car from a thumbstick or keys. They cannot feel the tires, so they
+// do not command the lock: full stick is the angle the corner needs plus a slip
+// angle, within a window that follows the direction the car is really
+// travelling, and a released stick steers halfway into a slide.
 class GamepadSteering
 {
 public:

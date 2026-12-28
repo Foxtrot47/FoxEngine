@@ -107,6 +107,7 @@ void BindInput(ScriptApi& api, ScriptContext& ctx)
     ApiDocs::Block& pad = api.DocClass("fox.Gamepad", "Snapshot returned by fox.input.gamepad.");
     pad.fields = {
         { "connected", "boolean", "" },
+        { "is_wheel", "boolean", "True for a steering wheel; left_x is then its rotation." },
         { "left_x", "number", "Left stick, -1..1 with dead zone." },
         { "left_y", "number", "" },
         { "right_x", "number", "" },
@@ -161,6 +162,7 @@ void BindInput(ScriptApi& api, ScriptContext& ctx)
                       const GamepadState empty;
                       const GamepadState& state = input ? input->GetGamepad(padIndex) : empty;
                       result["connected"] = ctx.host.input && ctx.host.input->GetGamepad(padIndex).connected;
+                      result["is_wheel"] = state.isWheel;
                       result["left_x"] = state.leftX;
                       result["left_y"] = state.leftY;
                       result["right_x"] = state.rightX;

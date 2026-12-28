@@ -458,6 +458,7 @@ function fox.Vec3.is(value) end
 ---Snapshot returned by fox.input.gamepad.
 ---@class fox.Gamepad
 ---@field connected boolean
+---@field is_wheel boolean True for a steering wheel; left_x is then its rotation.
 ---@field left_x number Left stick, -1..1 with dead zone.
 ---@field left_y number
 ---@field right_x number
@@ -1002,7 +1003,7 @@ fox.lighting = {}
 ---@field traction_control boolean Traction control on/off (on by default; true restores the last non-zero level).
 ---@field traction_control_level integer GT3 traction control level, 0..10 (0 off, 1 minimal race slip control, 5 default balanced, 10 maximum wet/beginner intervention at the cost of exit speed).
 ---@field abs boolean Anti-lock brakes (on by default).
----@field listener_view "cockpit"|"bonnet"|"bumper"|"chase"|"trackside"|"free" The camera that hears the car. Setting it makes this the focused car, the one the camera follows (one at a time): in the cockpit, bonnet and bumper views it plays its inside sounds, everywhere else and for every other car the outside ones, with the levels the car's original game uses for that view.
+---@field listener_view "cockpit"|"bonnet"|"bumper"|"chase"|"trackside"|"free" The camera that hears the car. Setting it makes this the focused car, the one the camera follows (one at a time): in the cockpit, bonnet and bumper views it plays its inside sounds, everywhere else and for every other car the outside ones.
 ---@field line_assist boolean Driving line assist: arrows on the ground along the car's optimal racing line ahead of it, coloured by the car's speed now against the highest it could have there: green with speed to spare, yellow at the limit, red too fast (default false). Needs a level with an AI track; the arrows appear once its lines are planned (they start when the car spawns) and follow the first vehicle that has it on.
 ---@field headlights boolean True while the car's headlights are on: their beams (spot lights) and lamp glow, and the tail lights at idle brightness (defaults to true when the vehicle definition has headlights or lamps). Brake lights follow the brake pedal either way.
 ---@field steering_wheel number Visual steering wheel turn in -1..1 (+ = right/clockwise). Updated by set_input, or set directly by the car script.
@@ -1011,9 +1012,9 @@ fox.Vehicle = {}
 
 ---Driver controls for the next physics step: pedals 0..1, steer -1..1
 ---(+ = right). Held until changed. With gamepad_steering, steer is a raw
----thumbstick rather than the lock: the car limits the front tires' slip,
----smooths the stick and countersteers a slide, as Le Mans Ultimate does on a
----gamepad, and steering_wheel follows the result.
+---thumbstick (or -1, 0, 1 from keys) rather than the lock: the car limits the
+---front tires' slip, smooths it and countersteers a slide, and steering_wheel
+---follows the result.
 ---@param throttle number
 ---@param brake number
 ---@param steer number
@@ -1257,7 +1258,7 @@ function fox.track.racing_line(vehicle, name, s) end
 ---@return number?
 function fox.track.racing_line_lap_time(vehicle, name) end
 
----A reference line from the track file (an LMU import has "fastest", "fast",
+---A reference line from the track file (imported tracks have "fastest", "fast",
 ---"block", "left" and "right"); nil when the file has no such line.
 ---@param name string
 ---@param s number

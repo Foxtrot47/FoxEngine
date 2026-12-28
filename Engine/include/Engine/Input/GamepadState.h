@@ -25,6 +25,7 @@ namespace GamepadButton {
 struct GamepadRawInput
 {
     bool     connected    = false;
+    bool     isWheel      = false; // steering wheel; leftX is its rotation
     uint16_t buttons      = 0;
     int16_t  leftX        = 0;
     int16_t  leftY        = 0;
@@ -37,6 +38,7 @@ struct GamepadRawInput
 struct GamepadState
 {
     bool connected = false;
+    bool isWheel   = false; // steering wheel; leftX is its rotation
 
     float leftX  = 0.0f;   // [-1, 1] with dead zone applied
     float leftY  = 0.0f;

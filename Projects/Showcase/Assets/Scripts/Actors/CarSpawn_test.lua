@@ -40,6 +40,13 @@ test.case("the pad keeps steering while its stick is centred, until a key is pre
     test.expect(CarSpawn.steers_with_pad(false, -0.8, 1))
 end)
 
+test.case("steering is assisted on keys and pad, not on a wheel", function()
+    test.expect(CarSpawn.assists_steering(true, { connected = false, is_wheel = false }))
+    test.expect(CarSpawn.assists_steering(true, { connected = true, is_wheel = false }))
+    test.expect(not CarSpawn.assists_steering(true, { connected = true, is_wheel = true }))
+    test.expect(not CarSpawn.assists_steering(false, { connected = true, is_wheel = false }))
+end)
+
 test.case("wants_reverse only at a standstill while braking", function()
     test.expect(CarSpawn.wants_reverse(1, true, 0, 0.5))
     test.expect(not CarSpawn.wants_reverse(-1, true, 0, 0.5))

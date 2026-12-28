@@ -7,12 +7,11 @@ namespace SE {
 
 namespace {
 
-// Le Mans Ultimate's gamepad.json options.
 constexpr float k_sensitivity     = 0.1f;   // 0 = quadratic stick response, 1 = linear
 constexpr float k_steeringRate    = 0.095f;
 constexpr float k_returnRateScale = 1.45f;  // faster while the wheels return to straight
 constexpr float k_snap            = 0.9f;
-constexpr float k_slipAngle       = 4.5f / 57.29578f; // rad, "Combined Slip Angle Target"
+constexpr float k_slipAngle       = 4.5f / 57.29578f; // rad, that full stick adds
 
 // Lateral acceleration over which steering past the slide is taken away.
 constexpr float k_slideAccelStart = 0.2f; // m/s^2

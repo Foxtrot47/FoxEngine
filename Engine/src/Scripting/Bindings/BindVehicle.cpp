@@ -348,7 +348,7 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             "The camera that hears the car. Setting it makes this the focused car, the one\n"
             "the camera follows (one at a time): in the cockpit, bonnet and bumper views it\n"
             "plays its inside sounds, everywhere else and for every other car the outside\n"
-            "ones, with the levels the car's original game uses for that view.",
+            "ones.",
             [&ctx](const ScriptVehicle& self) {
                 return std::string(VehicleListenerViewName(
                     RequireVehicle(ctx, self, "fox.Vehicle.listener_view").listenerView));
@@ -398,9 +398,9 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         .Method("set_input", "(throttle: number, brake: number, steer: number, handbrake?: number, gamepad_steering?: boolean) -> nil",
             "Driver controls for the next physics step: pedals 0..1, steer -1..1\n"
             "(+ = right). Held until changed. With gamepad_steering, steer is a raw\n"
-            "thumbstick rather than the lock: the car limits the front tires' slip,\n"
-            "smooths the stick and countersteers a slide, as Le Mans Ultimate does on a\n"
-            "gamepad, and steering_wheel follows the result.",
+            "thumbstick (or -1, 0, 1 from keys) rather than the lock: the car limits the\n"
+            "front tires' slip, smooths it and countersteers a slide, and steering_wheel\n"
+            "follows the result.",
             [&ctx](const ScriptVehicle& self, double throttle, double brake, double steer,
                    sol::optional<double> handbrake, sol::optional<bool> gamepadSteering) {
                 VehicleInput input;

@@ -261,7 +261,7 @@ void BindTrack(ScriptApi& api, ScriptContext& ctx)
                 return line ? sol::make_object(st, line->lapTime) : sol::make_object(st, sol::lua_nil);
             })
         .Function("reference", "(name: string, s: number) -> fox.TrackReference?",
-            "A reference line from the track file (an LMU import has \"fastest\", \"fast\",\n"
+            "A reference line from the track file (imported tracks have \"fastest\", \"fast\",\n"
             "\"block\", \"left\" and \"right\"); nil when the file has no such line.",
             [&ctx](const std::string& name, double s, sol::this_state st) {
                 const TrackNav& track = RequireTrack(ctx, "fox.track.reference");

@@ -86,6 +86,7 @@ void InputManager::UpdateGamepads(const std::array<GamepadRawInput, k_MaxGamepad
         }
 
         gs.connected = true;
+        gs.isWheel   = raw[i].isWheel;
 
         const uint16_t cur  = raw[i].buttons;
         const uint16_t prev = m_prevButtons[i];
@@ -151,6 +152,12 @@ void InputManager::UpdateGamepads(const std::array<GamepadRawInput, k_MaxGamepad
     }
 }
 
+static bool IsWheel(uint32_t index)
+{
+    XINPUT_CAPABILITIES caps = {};
+    return XInputGetCapabilities(index, 0, &caps) == ERROR_SUCCESS && caps.SubType == XINPUT_DEVSUBTYPE_WHEEL;
+}
+
 void InputManager::PollGamepads()
 {
     std::array<GamepadRawInput, k_MaxGamepads> raw{};
@@ -161,6 +168,7 @@ void InputManager::PollGamepads()
             continue;
 
         raw[i].connected    = true;
+        raw[i].isWheel      = m_gamepads[i].connected ? m_gamepads[i].isWheel : IsWheel(i);
         raw[i].buttons      = xs.Gamepad.wButtons;
         raw[i].leftX        = xs.Gamepad.sThumbLX;
         raw[i].leftY        = xs.Gamepad.sThumbLY;
