@@ -8,6 +8,21 @@ namespace SE {
 
 using namespace DirectX;
 
+namespace {
+
+constexpr float k_lightStep = 0.05f * XM_PI / 180.0f; // sun movement that dates a cached cascade
+constexpr float k_lightJump = 0.25f * XM_PI / 180.0f; // redraws it without waiting for its turn
+constexpr float k_levelDepthPad = 2.0f;
+constexpr int   k_refitFrames = 30; // steady zoom before a cascade gives up its slack
+
+int32_t PositiveMod(int32_t value, int32_t size)
+{
+    const int32_t rest = value % size;
+    return rest < 0 ? rest + size : rest;
+}
+
+} // namespace
+
 bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint32_t resolution)
 {
     m_resolution = resolution;
@@ -16,6 +31,8 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
     if (!m_opaquePerm) { SE_LOG_ERROR("CSM: failed to compile ShadowDepth.hlsl"); return false; }
     m_cutoutPerm = shaders.Get(L"Engine/Shaders/ShadowDepth.hlsl", { { "SHADOW_ALPHA_TEST", "1" } });
     if (!m_cutoutPerm) { SE_LOG_ERROR("CSM: failed to compile ShadowDepth.hlsl (cutout)"); return false; }
+    m_resolvePerm = shaders.Get(L"Engine/Shaders/ShadowCacheResolve.hlsl");
+    if (!m_resolvePerm) { SE_LOG_ERROR("CSM: failed to compile ShadowCacheResolve.hlsl"); return false; }
     // Texture2DArray: one D16_UNORM slice per cascade (4 x 2048^2 = 32 MiB, -33% VRAM
     // and -50% bandwidth/cascade vs 3 x 2048^2 D32_FLOAT).
     D3D11_TEXTURE2D_DESC td = {};
@@ -48,6 +65,31 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
     srvDesc.Texture2DArray.ArraySize       = CSM_NUM_CASCADES;
     srvDesc.Texture2DArray.FirstArraySlice = 0;
     SE_HR(device->CreateShaderResourceView(m_depthTex.Get(), &srvDesc, &m_srv));
+
+    // Static depth cache, same layout (64 MiB). D32_FLOAT: its depth range is the whole level's,
+    // so it survives camera movement along the light.
+    D3D11_TEXTURE2D_DESC cacheDesc = td;
+    cacheDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> cacheTex;
+    SE_HR(device->CreateTexture2D(&cacheDesc, nullptr, &cacheTex));
+    for (int i = 0; i < CSM_NUM_CASCADES; ++i)
+    {
+        D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
+        dsvDesc.Format        = DXGI_FORMAT_D32_FLOAT;
+        dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+        dsvDesc.Texture2DArray.FirstArraySlice = (UINT)i;
+        dsvDesc.Texture2DArray.ArraySize       = 1;
+        SE_HR(device->CreateDepthStencilView(cacheTex.Get(), &dsvDesc, &m_cacheDSV[i]));
+    }
+    D3D11_SHADER_RESOURCE_VIEW_DESC cacheSrvDesc = srvDesc;
+    cacheSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+    SE_HR(device->CreateShaderResourceView(cacheTex.Get(), &cacheSrvDesc, &m_cacheSRV));
+
+    D3D11_DEPTH_STENCIL_DESC overwrite = {};
+    overwrite.DepthEnable    = TRUE;
+    overwrite.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    overwrite.DepthFunc      = D3D11_COMPARISON_ALWAYS;
+    SE_HR(device->CreateDepthStencilState(&overwrite, &m_overwriteDSS));
 
     // Lightweight 512x512 1-slice Texture2DArray for reflection probe captures (0.5 MiB).
     D3D11_TEXTURE2D_DESC ptd = td;
@@ -90,9 +132,55 @@ bool CascadedShadowMap::Init(ID3D11Device* device, ShaderLibrary& shaders, uint3
     SE_HR(device->CreateRasterizerState(&rsDesc, &m_cutoutRS));
 
     if (!m_cb.Create(device))    return false;
+    if (!m_resolveCB.Create(device)) return false;
     if (!m_csmCB.Create(device)) return false;
     SE_LOG_INFO("CSM: initialised %d cascades @ %ux%u (D16_UNORM)", CSM_NUM_CASCADES, resolution, resolution);
     return true;
+}
+
+// A cascade keeps its light direction until the sun has moved a step; the most outdated one
+// follows per frame.
+void CascadedShadowMap::FollowLight(FXMVECTOR toLight)
+{
+    float lag[CSM_NUM_CASCADES];
+    int   next = 0;
+    for (int c = 0; c < CSM_NUM_CASCADES; ++c)
+    {
+        lag[c] = XMVectorGetX(XMVector3Length(XMVectorSubtract(toLight, XMLoadFloat3(&m_cache[c].toLight))));
+        if (lag[c] > lag[next])
+            next = c;
+    }
+    for (int c = 0; c < CSM_NUM_CASCADES; ++c)
+    {
+        StaticCache& cache = m_cache[c];
+        const float  allowed = c == next ? k_lightStep : k_lightJump;
+        if (cache.valid && lag[c] <= allowed)
+            continue;
+        cache.valid = false;
+        XMStoreFloat3(&cache.toLight, toLight);
+        XMStoreFloat4x4(&cache.basis, ShadowLightBasis(toLight));
+    }
+}
+
+// A zooming camera keeps the radius while the slice still fits without wasting much of the map,
+// and growing takes some headroom, so the cache is not redrawn every frame. Once the zoom rests,
+// the cascades return to the exact size, one per frame.
+void CascadedShadowMap::FitRadius(int cascade, float sphereRadius)
+{
+    StaticCache& cache = m_cache[cascade];
+    // Quantize to 1/16 m so floating-point noise during rotation cannot alter texel size.
+    const float fit = (std::max)(ceilf(sphereRadius * 16.0f) / 16.0f, 1e-3f);
+    const int   refitFrames = k_refitFrames + cascade;
+    cache.steadyFrames = fit == cache.fit ? (std::min)(cache.steadyFrames + 1, refitFrames) : 0;
+    cache.fit = fit;
+
+    const bool grows = fit > cache.radius;
+    const bool rests = cache.steadyFrames == refitFrames;
+    if (fit == cache.radius || (!rests && !grows && fit >= 0.85f * cache.radius))
+        return;
+    const bool zoomingOut = !rests && grows && cache.valid && fit < 1.1f * cache.radius;
+    cache.radius = zoomingOut ? 1.1f * fit : fit;
+    cache.valid  = false;
 }
 
 void CascadedShadowMap::Update(XMFLOAT3 lightDir,
@@ -128,15 +216,7 @@ void CascadedShadowMap::Update(XMFLOAT3 lightDir,
         m_splits[i] = splitLambda * logSplit + (1.0f - splitLambda) * linSplit;
     }
 
-    XMVECTOR dir = XMVector3Normalize(XMLoadFloat3(&lightDir));
-    XMStoreFloat3(&m_toLight, dir);
-    XMVECTOR up  = XMVectorSet(0, 1, 0, 0);
-    if (fabsf(XMVectorGetY(dir)) > 0.99f)
-        up = XMVectorSet(0, 0, 1, 0);
-
-    // Rotation-only light basis (world -> light space looking away from the sun).
-    // Independent of camera position/orientation so texel grid stays locked in world space.
-    const XMMATRIX lightBasis = XMMatrixLookToLH(XMVectorZero(), XMVectorNegate(dir), up);
+    FollowLight(XMVector3Normalize(XMLoadFloat3(&lightDir)));
 
     // Inverse camera view to unproject frustum corners
     XMMATRIX invView = XMMatrixInverse(nullptr, cameraView);
@@ -187,16 +267,22 @@ void CascadedShadowMap::Update(XMFLOAT3 lightDir,
             sphereRadius = (std::max)(sphereRadius, XMVectorGetX(XMVector3Length(delta)));
         }
 
-        // Quantize radius to 1/16 m so floating-point noise during rotation cannot alter texel size.
-        const float r     = (std::max)(ceilf(sphereRadius * 16.0f) / 16.0f, 1e-3f);
+        FitRadius(c, sphereRadius);
+        StaticCache& cache = m_cache[c];
+        const float r     = cache.radius;
         const float texel = (2.0f * r) / static_cast<float>(m_resolution);
+        const XMMATRIX lightBasis = XMLoadFloat4x4(&cache.basis);
 
         // Snap the sphere centre in light space to integer texel multiples, then build
         // symmetric [cx - r, cx + r] x [cy - r, cy + r] ortho bounds. Every world point
         // now projects to the exact same sub-texel coordinate under camera translation and rotation.
         const XMVECTOR lightCenter = XMVector3TransformCoord(center, lightBasis);
-        const float cx = floorf(XMVectorGetX(lightCenter) / texel) * texel;
-        const float cy = floorf(XMVectorGetY(lightCenter) / texel) * texel;
+        const int32_t half = static_cast<int32_t>(m_resolution / 2);
+        const int32_t tx = static_cast<int32_t>(floorf(XMVectorGetX(lightCenter) / texel));
+        const int32_t ty = static_cast<int32_t>(floorf(XMVectorGetY(lightCenter) / texel));
+        cache.wanted = { tx - half, -(ty + half) };
+        const float cx = static_cast<float>(tx) * texel;
+        const float cy = static_cast<float>(ty) * texel;
         const float cz = XMVectorGetZ(lightCenter);
 
         // Keep Z range tight around the cascade sphere (+2 m margin) for maximum D16_UNORM
@@ -208,46 +294,197 @@ void CascadedShadowMap::Update(XMFLOAT3 lightDir,
         const XMMATRIX lightProj = XMMatrixOrthographicOffCenterLH(
             cx - r, cx + r, cy - r, cy + r, minZ, maxZ);
 
+        cache.mapMinZ   = minZ;
+        cache.mapMaxZ   = maxZ;
         m_cascadeVP[c]  = XMMatrixMultiply(lightBasis, lightProj);
         m_texelWorld[c] = texel;
         m_depthScale[c] = 1.0f / (std::max)(maxZ - minZ, 1e-3f);
     }
 }
 
-void CascadedShadowMap::BeginCascade(ID3D11DeviceContext* ctx, int cascade)
+uint32_t CascadedShadowMap::Render(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+                                   const ShadowCasterList& casters)
 {
-    m_currentCascade = cascade;
-    m_cascadeFrustum.ExtractFromVP(m_cascadeVP[cascade]);
+    // Unbind SRV slot 3 defensively before binding cascade DSVs.
+    Unbind(ctx);
+    UINT numVPs = 1;
+    D3D11_VIEWPORT savedVP = {};
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> savedRTV;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> savedDSV;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState>  savedRS;
+    ctx->RSGetViewports(&numVPs, &savedVP);
+    ctx->OMGetRenderTargets(1, &savedRTV, &savedDSV);
+    ctx->RSGetState(&savedRS);
 
-    if (cascade == 0)
+    uint32_t draws = 0;
+    ID3D11RenderTargetView* nullRTV = nullptr;
+    for (int c = 0; c < CSM_NUM_CASCADES; ++c)
     {
-        // Unbind SRV slot 3 defensively before binding cascade DSVs.
-        Unbind(ctx);
-        UINT numVPs = 1;
-        ctx->RSGetViewports(&numVPs, &m_savedVP);
-        ctx->OMGetRenderTargets(1, &m_savedRTV, &m_savedDSV);
-        ctx->RSGetState(&m_savedRS);
+        StaticCache& cache = m_cache[c];
+        draws += UpdateStaticCache(ctx, batcher, casters, c);
+
+        D3D11_VIEWPORT vp = {};
+        vp.Width    = static_cast<float>(m_resolution);
+        vp.Height   = static_cast<float>(m_resolution);
+        vp.MaxDepth = 1.0f;
+        ctx->RSSetViewports(1, &vp);
+        ctx->OMSetRenderTargets(1, &nullRTV, m_dsv[c].Get());
+        if (!cache.IsMapCurrent())
+            ResolveCache(ctx, c);
+
+        const uint32_t moving = DrawCasters(ctx, batcher, casters, c, m_cascadeVP[c], ShadowCasterSet::Moving);
+        cache.resolved = moving == 0;
+        draws += moving;
     }
 
-    D3D11_VIEWPORT vp = {};
-    vp.Width    = (float)m_resolution;
-    vp.Height   = (float)m_resolution;
-    vp.MaxDepth = 1.0f;
-    ctx->RSSetViewports(1, &vp);
+    ctx->OMSetRenderTargets(1, savedRTV.GetAddressOf(), savedDSV.Get());
+    ctx->RSSetViewports(1, &savedVP);
+    ctx->RSSetState(savedRS.Get());
+    return draws;
+}
 
+uint32_t CascadedShadowMap::UpdateStaticCache(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+                                              const ShadowCasterList& casters, int cascade)
+{
+    StaticCache&  cache = m_cache[cascade];
+    const int32_t size  = static_cast<int32_t>(m_resolution);
+    const int32_t moved = (std::max)(std::abs(cache.wanted.u - cache.drawn.u),
+                                     std::abs(cache.wanted.v - cache.drawn.v));
+    if (!cache.valid || cache.casterHash != casters.LevelHash() || moved >= size)
+        return RedrawCache(ctx, batcher, casters, cascade);
+    return moved > 0 ? ScrollCache(ctx, batcher, casters, cascade) : 0;
+}
+
+uint32_t CascadedShadowMap::RedrawCache(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+                                        const ShadowCasterList& casters, int cascade)
+{
+    StaticCache&  cache = m_cache[cascade];
+    const int32_t size  = static_cast<int32_t>(m_resolution);
+    const Window  to    = cache.wanted;
+    cache.valid      = true;
+    cache.resolved   = false;
+    cache.casterHash = casters.LevelHash();
+    cache.drawn      = to;
+    cache.minZ = 0.0f;
+    cache.maxZ = 1.0f;
+    if (casters.LevelBounds().IsValid())
+    {
+        const AABB inLight = Frustum::TransformAABB(casters.LevelBounds(), XMLoadFloat4x4(&cache.basis));
+        cache.minZ = inLight.min.z - k_levelDepthPad;
+        cache.maxZ = inLight.max.z + k_levelDepthPad;
+    }
+    return DrawCacheRect(ctx, batcher, casters, cascade, to.u, to.v, to.u + size, to.v + size);
+}
+
+// Draws the columns exposed over the full height, then the exposed rows of the columns that stayed.
+uint32_t CascadedShadowMap::ScrollCache(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+                                        const ShadowCasterList& casters, int cascade)
+{
+    StaticCache&  cache = m_cache[cascade];
+    const int32_t size  = static_cast<int32_t>(m_resolution);
+    const Window  to    = cache.wanted;
+    const int32_t du    = to.u - cache.drawn.u, dv = to.v - cache.drawn.v;
+    uint32_t draws = 0;
+    if (du != 0)
+        draws += DrawCacheRect(ctx, batcher, casters, cascade,
+                               du > 0 ? cache.drawn.u + size : to.u, to.v,
+                               du > 0 ? to.u + size : cache.drawn.u, to.v + size);
+    if (dv != 0)
+        draws += DrawCacheRect(ctx, batcher, casters, cascade,
+                               (std::max)(to.u, cache.drawn.u), dv > 0 ? cache.drawn.v + size : to.v,
+                               (std::min)(to.u, cache.drawn.u) + size, dv > 0 ? to.v + size : cache.drawn.v);
+    cache.drawn    = to;
+    cache.resolved = false;
+    return draws;
+}
+
+uint32_t CascadedShadowMap::DrawCacheRect(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
+                                          const ShadowCasterList& casters, int cascade,
+                                          int32_t u0, int32_t v0, int32_t u1, int32_t v1)
+{
+    const StaticCache& cache = m_cache[cascade];
+    const int32_t  size  = static_cast<int32_t>(m_resolution);
+    const float    texel = m_texelWorld[cascade];
+    const XMMATRIX basis = XMLoadFloat4x4(&cache.basis);
     ID3D11RenderTargetView* nullRTV = nullptr;
-    ctx->OMSetRenderTargets(1, &nullRTV, m_dsv[cascade].Get());
-    ctx->ClearDepthStencilView(m_dsv[cascade].Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
+    ctx->OMSetRenderTargets(1, &nullRTV, m_cacheDSV[cascade].Get());
 
-    ShadowCBData cb;
-    XMStoreFloat4x4(&cb.viewProj, m_cascadeVP[cascade]);
-    m_cb.Update(ctx, cb);
-    m_cb.BindVS(ctx, 0);
+    // One piece per side of the texture's wrap-around, each its own box and viewport.
+    uint32_t draws = 0;
+    for (int32_t v = v0; v < v1;)
+    {
+        const int32_t y      = PositiveMod(v, size);
+        const int32_t height = (std::min)(v1 - v, size - y);
+        for (int32_t u = u0; u < u1;)
+        {
+            const int32_t x     = PositiveMod(u, size);
+            const int32_t width = (std::min)(u1 - u, size - x);
+            const D3D11_VIEWPORT vp = { static_cast<float>(x), static_cast<float>(y),
+                                        static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f };
+            ctx->RSSetViewports(1, &vp);
+            DrawFullscreen(ctx, nullptr);
+            const XMMATRIX proj = XMMatrixOrthographicOffCenterLH(
+                static_cast<float>(u) * texel, static_cast<float>(u + width) * texel,
+                static_cast<float>(-(v + height)) * texel, static_cast<float>(-v) * texel,
+                cache.minZ, cache.maxZ);
+            draws += DrawCasters(ctx, batcher, casters, cascade, XMMatrixMultiply(basis, proj),
+                                 ShadowCasterSet::Level);
+            u += width;
+        }
+        v += height;
+    }
+    return draws;
+}
+
+void CascadedShadowMap::ResolveCache(ID3D11DeviceContext* ctx, int cascade)
+{
+    StaticCache&  cache = m_cache[cascade];
+    const int32_t size  = static_cast<int32_t>(m_resolution);
+    const float   range = 1.0f / (cache.mapMaxZ - cache.mapMinZ);
+    ResolveCBData data = {};
+    data.origin[0]   = static_cast<uint32_t>(PositiveMod(cache.wanted.u, size));
+    data.origin[1]   = static_cast<uint32_t>(PositiveMod(cache.wanted.v, size));
+    data.resolution  = m_resolution;
+    data.slice       = static_cast<uint32_t>(cascade);
+    data.depthScale  = (cache.maxZ - cache.minZ) * range;
+    data.depthOffset = (cache.minZ - cache.mapMinZ) * range;
+    m_resolveCB.Update(ctx, data);
+    m_resolveCB.BindPS(ctx, 0);
+    ctx->PSSetShaderResources(0, 1, m_cacheSRV.GetAddressOf());
+    DrawFullscreen(ctx, m_resolvePerm->ps.Get());
+    ID3D11ShaderResourceView* nullSRV = nullptr;
+    ctx->PSSetShaderResources(0, 1, &nullSRV);
+    cache.resolvedWindow = cache.wanted;
+    cache.resolvedMinZ   = cache.mapMinZ;
+}
+
+void CascadedShadowMap::DrawFullscreen(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps)
+{
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> savedDSS;
+    UINT savedRef = 0;
+    ctx->OMGetDepthStencilState(&savedDSS, &savedRef);
+    ctx->OMSetDepthStencilState(m_overwriteDSS.Get(), 0);
+    ctx->RSSetState(m_cutoutRS.Get());
+    ctx->IASetInputLayout(nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(m_resolvePerm->vs.Get(), nullptr, 0);
+    ctx->PSSetShader(ps, nullptr, 0);
+    ctx->Draw(3, 0);
+    ctx->OMSetDepthStencilState(savedDSS.Get(), savedRef);
 }
 
 uint32_t CascadedShadowMap::DrawCasters(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
-                                        const ShadowCasterList& casters)
+                                        const ShadowCasterList& casters, int cascade,
+                                        FXMMATRIX viewProj, ShadowCasterSet set)
 {
+    ShadowCBData cb;
+    XMStoreFloat4x4(&cb.viewProj, viewProj);
+    m_cb.Update(ctx, cb);
+    m_cb.BindVS(ctx, 0);
+    Frustum frustum;
+    frustum.ExtractFromVP(viewProj);
+
+    const XMFLOAT3& toLight = m_cache[cascade].toLight;
     ShadowPassConfig cfg;
     cfg.opaqueVS = m_opaquePerm->vs.Get();
     cfg.opaquePS = nullptr; // depth-only 2x fast-Z path for opaque casters
@@ -255,24 +492,11 @@ uint32_t CascadedShadowMap::DrawCasters(ID3D11DeviceContext* ctx, ShadowBatcher&
     cfg.cutoutPS = m_cutoutPerm->ps.Get();
     cfg.opaqueRS      = m_shadowRS.Get();
     cfg.cutoutRS      = m_cutoutRS.Get();
-    cfg.facing        = { m_toLight.x, m_toLight.y, m_toLight.z, 0.0f };
+    cfg.facing        = { toLight.x, toLight.y, toLight.z, 0.0f };
     cfg.skipNearPlane = true; // pancaking clamps sunward casters to z=0 instead of clipping
-    cfg.minCasterSize = (m_currentCascade >= 1) ? (1.5f * m_texelWorld[m_currentCascade]) : 0.0f;
-    return batcher.DrawPass(ctx, casters, m_cascadeFrustum, cfg);
-}
-
-void CascadedShadowMap::EndCascade(ID3D11DeviceContext* ctx)
-{
-    // Only restore on the last cascade
-    if (m_currentCascade == CSM_NUM_CASCADES - 1)
-    {
-        ctx->OMSetRenderTargets(1, &m_savedRTV, m_savedDSV);
-        ctx->RSSetViewports(1, &m_savedVP);
-        ctx->RSSetState(m_savedRS);
-        if (m_savedRTV) { m_savedRTV->Release(); m_savedRTV = nullptr; }
-        if (m_savedDSV) { m_savedDSV->Release(); m_savedDSV = nullptr; }
-        if (m_savedRS)  { m_savedRS->Release();  m_savedRS  = nullptr; }
-    }
+    cfg.minCasterSize = (cascade >= 1) ? (1.5f * m_texelWorld[cascade]) : 0.0f;
+    cfg.casterSet     = set;
+    return batcher.DrawPass(ctx, casters, frustum, cfg);
 }
 
 uint32_t CascadedShadowMap::RenderProbeShadow(ID3D11DeviceContext* ctx, ShadowBatcher& batcher,
@@ -284,12 +508,10 @@ uint32_t CascadedShadowMap::RenderProbeShadow(ID3D11DeviceContext* ctx, ShadowBa
     m_probeMode = true;
     m_probeFar  = (std::max)(maxRange, nearZ + 1.0f);
 
-    XMVECTOR dir = XMVector3Normalize(XMLoadFloat3(&lightDir));
-    XMStoreFloat3(&m_toLight, dir);
-    XMVECTOR up = XMVectorSet(0, 1, 0, 0);
-    if (fabsf(XMVectorGetY(dir)) > 0.99f)
-        up = XMVectorSet(0, 0, 1, 0);
-    const XMMATRIX lightBasis = XMMatrixLookToLH(XMVectorZero(), XMVectorNegate(dir), up);
+    const XMVECTOR dir = XMVector3Normalize(XMLoadFloat3(&lightDir));
+    XMFLOAT3 toLight;
+    XMStoreFloat3(&toLight, dir);
+    const XMMATRIX lightBasis = ShadowLightBasis(dir);
     const XMMATRIX invView    = XMMatrixInverse(nullptr, probeView);
 
     const float tanHalfFovY = 1.0f / XMVectorGetY(probeProj.r[1]);
@@ -352,7 +574,7 @@ uint32_t CascadedShadowMap::RenderProbeShadow(ID3D11DeviceContext* ctx, ShadowBa
     cfg.cutoutPS      = m_cutoutPerm->ps.Get();
     cfg.opaqueRS      = m_shadowRS.Get();
     cfg.cutoutRS      = m_cutoutRS.Get();
-    cfg.facing        = { m_toLight.x, m_toLight.y, m_toLight.z, 0.0f };
+    cfg.facing        = { toLight.x, toLight.y, toLight.z, 0.0f };
     cfg.skipNearPlane = true;
     cfg.minCasterSize = 1.5f * m_probeTexelWorld;
     const uint32_t draws = batcher.DrawPass(ctx, casters, frustum, cfg);

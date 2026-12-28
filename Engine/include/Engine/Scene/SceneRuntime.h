@@ -26,6 +26,7 @@
 #include "Engine/Renderer/TireMarkSystem.h"
 #include "Engine/Renderer/RacingLineAssist.h"
 #include "Engine/Renderer/EnvironmentLighting.h"
+#include "Engine/Renderer/FarSunShadow.h"
 #include "Engine/Renderer/FSRUpscaler.h"
 #include "Engine/Renderer/FXAA.h"
 #include "Engine/Renderer/ForwardPipeline.h"
@@ -564,6 +565,8 @@ public:
     RacingLineAssist       lineAssist;
     CascadedShadowMap      shadowMap;
     LocalShadowAtlas       localShadowAtlas;
+    // Cached sun shadow of the level's meshes past the cascades (settings.farSunShadow).
+    FarSunShadow           farSunShadow;
     SpotLight              spotLightBinder;
     ContactShadows         contactShadows;
     ToneMap                toneMap;
@@ -717,6 +720,7 @@ private:
         const std::vector<ShadowSubMesh>*   shadowSubMeshes  = nullptr;
         bool               castsShadows      = true;
         bool               isStatic          = true;
+        bool               isLevel           = false; // from loadedMeshes
         // Projected decals shade it: off for vehicles and moving actor parts, which
         // would slide under world-fixed decals.
         bool               receivesDecals    = true;
@@ -733,6 +737,8 @@ private:
 
     // Render phases
     void GatherShadowCasters();
+    // Draws what is due of farSunShadow; needs GatherShadowCasters.
+    void UpdateFarSunShadow(ID3D11DeviceContext* ctx);
     void RenderShadowMaps(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view,
                           DirectX::XMMATRIX proj, float nearZ, float farZ);
     void RenderLocalShadowMaps(ID3D11DeviceContext* ctx, const Frustum* cameraFrustum,

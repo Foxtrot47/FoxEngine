@@ -226,6 +226,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
 
     if (!localShadowAtlas.Init(device, shaders, LocalShadowAtlas::k_defaultResolution)) return false;
     if (!contactShadows.Init(device, shaders)) return false;
+    if (!farSunShadow.Init(device, shaders)) return false;
 
     if (!bloom.Init(device, shaders, width, height)) return false;
     if (!m_motionBlur.Init(device, shaders, width, height)) return false;
@@ -821,6 +822,8 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     currentScenePath = scenePath;
     currentDesc      = desc;
     sceneLoadError.clear();
+    farSunShadow.Reset(); // cached from the previous level's meshes
+    shadowMap.InvalidateCache();
     return true;
 }
 
@@ -1762,6 +1765,7 @@ void SceneRuntime::ForEachLoadedMeshInstance(Fn& fn) const
         instance.shadowSubMeshes  = &loaded.shadowSubMeshes;
         instance.castsShadows     = loaded.def.castShadows;
         instance.isStatic         = true;
+        instance.isLevel          = true;
         fn(instance);
     }
 }
@@ -1866,7 +1870,7 @@ void SceneRuntime::GatherShadowCasters()
         if (!instance.castsShadows || !instance.shadowSubMeshes)
             return;
         m_shadowCasters.AddMesh(*instance.mesh, instance.model, *instance.shadowSubMeshes,
-                                instance.isStatic);
+                                instance.isStatic, instance.isLevel);
     });
     for (const PhysicsBall& ball : balls)
         m_shadowCasters.AddSphere(ball.transform->position, ball.radius, /*isStatic=*/false);
@@ -1879,6 +1883,21 @@ void SceneRuntime::GatherShadowCasters()
                 object.def.radius, /*isStatic=*/true);
 }
 
+void SceneRuntime::UpdateFarSunShadow(ID3D11DeviceContext* ctx)
+{
+    const auto& settings = currentDesc.farSunShadow;
+    if (!settings.enabled)
+    {
+        if (farSunShadow.IsActive())
+            farSunShadow.Reset();
+        return;
+    }
+    XMFLOAT3 lightDir, lightColor;
+    GetActiveDirectionalLight(lightDir, lightColor);
+    m_shadowDrawCalls += farSunShadow.Update(ctx, m_shadowBatcher, m_shadowCasters, lightDir, camera->eye,
+                                             settings.texelSize, settings.maxResolution);
+}
+
 // Cascaded sun shadows fitted to one view (the camera, or a probe cube face);
 // the level shadow distance clamps the far plane.
 void SceneRuntime::RenderShadowMaps(ID3D11DeviceContext* ctx, XMMATRIX view, XMMATRIX proj,
@@ -1889,16 +1908,15 @@ void SceneRuntime::RenderShadowMaps(ID3D11DeviceContext* ctx, XMMATRIX view, XMM
 
     XMFLOAT3 lightDir, lightColor;
     GetActiveDirectionalLight(lightDir, lightColor);
+    UpdateFarSunShadow(ctx);
     constexpr float k_defaultShadowDistance = 400.0f;
+    // The far maps take over past this range, so the cascades stay sharp.
+    constexpr float k_nearShadowDistance = 150.0f;
+    const float automaticDistance = farSunShadow.IsActive() ? k_nearShadowDistance : k_defaultShadowDistance;
     const float shadowFar = m_shadowDistance > 0.0f
-        ? (std::min)(farZ, m_shadowDistance) : (std::min)(farZ, k_defaultShadowDistance);
+        ? (std::min)(farZ, m_shadowDistance) : (std::min)(farZ, automaticDistance);
     shadowMap.Update(lightDir, view, proj, nearZ, shadowFar);
-    for (int c = 0; c < CSM_NUM_CASCADES; ++c)
-    {
-        shadowMap.BeginCascade(ctx, c);
-        m_shadowDrawCalls += shadowMap.DrawCasters(ctx, m_shadowBatcher, m_shadowCasters);
-        shadowMap.EndCascade(ctx);
-    }
+    m_shadowDrawCalls += shadowMap.Render(ctx, m_shadowBatcher, m_shadowCasters);
 }
 
 int SceneRuntime::GatherActiveSpotLights(SpotLight* outLights, int maxCount) const
@@ -1984,6 +2002,7 @@ void SceneRuntime::RenderPlanarReflection(ID3D11DeviceContext* ctx,
     pipeline.Begin(ctx, reflectedView, m_cachedProj);
     pipeline.BindEnvironment(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     localShadowAtlas.BindForLitPass(ctx);
+    farSunShadow.Bind(ctx, 34, 8);
     {
         SpotLight activeSpots[SpotLight::k_maxSpotLights];
         const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
@@ -2240,6 +2259,7 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
         pipeline.SetTemporalMatrices(m_prevViewProjNoJitter, m_viewProjNoJitter);
     pipeline.BindEnvironment(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     localShadowAtlas.BindForLitPass(ctx);
+    farSunShadow.Bind(ctx, 34, 8);
     {
         SpotLight activeSpots[SpotLight::k_maxSpotLights];
         const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
@@ -2523,6 +2543,8 @@ void SceneRuntime::CaptureReflectionProbes(ID3D11DeviceContext* ctx,
     m_reflectionProbes.Bind(ctx, false);
     m_shadowBatcher.BeginFrame();
     GatherShadowCasters();
+    if (lights.sunEnabled)
+        UpdateFarSunShadow(ctx);
     {
         SpotLight activeSpots[SpotLight::k_maxSpotLights];
         const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
@@ -2867,6 +2889,7 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
                                volSpot.color.z * volSpot.intensity };
         ID3D11ShaderResourceView* fogSkySRV = environmentLighting.GetIrradianceSRV();
         if (!fogSkySRV) fogSkySRV = m_assets->GetDefaultBlack()->GetSRV();
+        farSunShadow.Bind(ctx, 4, 8);
         volFog.Apply(ctx, hdrRT, hdrRT.GetDepthSRV(),
                      shadowMap.GetShadowSRV(), shadowMap.GetShadowSampler(),
                      fogSkySRV,
@@ -2881,6 +2904,7 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
                      volSpot.shadowBias, volSpot.volumetricIntensity,
                      activeSpotCount > 0 ? 1 : 0, localShadowAtlas.GetSpotViewProj(),
                      cascadeVP, splitFar, frameDt);
+        farSunShadow.Unbind(ctx, 4);
     }
 
     UpdateFsrLifetime(rw, rh, w, h);

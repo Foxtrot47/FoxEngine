@@ -229,12 +229,16 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
         return cfg.skipNearPlane ? frustum.TestAABBNoNear(bounds) : frustum.TestAABB(bounds);
     };
 
+    const auto inSet = [&](bool isLevel) {
+        return cfg.casterSet == ShadowCasterSet::All || (cfg.casterSet == ShadowCasterSet::Level) == isLevel;
+    };
+
     const auto& meshes = casters.Meshes();
     const auto& subMeshBounds = casters.SubMeshBounds();
     for (uint32_t ci = 0; ci < static_cast<uint32_t>(meshes.size()); ++ci)
     {
         const ShadowCaster& caster = meshes[ci];
-        if (!caster.mesh)
+        if (!caster.mesh || !inSet(caster.isLevel))
             continue;
         if (!testBounds(caster.worldBounds))
             continue;
@@ -283,15 +287,11 @@ uint32_t ShadowBatcher::DrawPass(ID3D11DeviceContext* ctx,
 
     for (const ShadowSphereCaster& sphere : casters.Spheres())
     {
+        if (!inSet(sphere.isStatic))
+            continue;
         if (cfg.minCasterSize > 0.0f && sphere.radius * 2.0f < cfg.minCasterSize)
             continue;
-        AABB bounds;
-        bounds.min = { sphere.position.x - sphere.radius,
-                       sphere.position.y - sphere.radius,
-                       sphere.position.z - sphere.radius };
-        bounds.max = { sphere.position.x + sphere.radius,
-                       sphere.position.y + sphere.radius,
-                       sphere.position.z + sphere.radius };
+        const AABB bounds = sphere.Bounds();
         if (!(cfg.skipNearPlane ? frustum.TestAABBNoNear(bounds) : frustum.TestAABB(bounds)))
             continue;
         XMMATRIX model = XMMatrixScaling(sphere.radius, sphere.radius, sphere.radius) *

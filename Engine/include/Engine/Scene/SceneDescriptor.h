@@ -122,6 +122,14 @@ struct SceneDescriptor
     };
     std::vector<ReflectionProbeDesc> reflectionProbes;
 
+    // Sun shadow past the cascades, cached from the level's meshes (settings.farSunShadow).
+    struct FarSunShadowDesc {
+        bool     enabled       = false;
+        float    texelSize     = 0.5f;  // m around the camera, 0.1..16
+        uint32_t maxResolution = 4096;  // side of the map over the whole level, 256..8192
+    };
+    FarSunShadowDesc farSunShadow;
+
     // Optional array of scene objects with explicit geometry and PBR material paths.
     // Rendered in addition to the main mesh. Enables a fully JSON-driven PBR showcase.
     struct SceneObject

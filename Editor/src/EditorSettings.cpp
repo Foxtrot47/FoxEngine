@@ -184,6 +184,32 @@ void DrawFogCategory(SE::SceneRuntime& scene)
     PG::EndCategory();
 }
 
+void DrawFarSunShadowCategory(SE::SceneRuntime& scene)
+{
+    const auto& d = LevelDefaults().farSunShadow;
+    auto& settings = scene.currentDesc.farSunShadow;
+    if (PG::BeginCategory("Far Sun Shadow", { ICON_MD_WB_SUNNY, "Cascades Distance Cached" }))
+    {
+        PG::Bool("Enabled", settings.enabled, d.enabled,
+                 "Cached sun shadows of the level's meshes past the cascades (settings.farSunShadow). "
+                 "With an automatic shadow distance the cascades then stop at 150 m.");
+        ImGui::BeginDisabled(!settings.enabled);
+        PG::Float("Texel Size", settings.texelSize, d.texelSize, 0.01f, 0.1f, 16.0f, "%.2f m",
+                  ImGuiSliderFlags_AlwaysClamp, "Around the camera; the map there covers 2048 texels.");
+        int resolution = static_cast<int>(settings.maxResolution);
+        if (PG::SliderInt("Max Resolution", resolution, static_cast<int>(d.maxResolution), 256, 8192,
+                          "Of the map over the whole level."))
+            settings.maxResolution = static_cast<uint32_t>(std::clamp(resolution, 256, 8192));
+        ImGui::EndDisabled();
+        if (!scene.farSunShadow.IsActive())
+            PG::Text("Status", settings.enabled ? "No level shadow casters" : "Off");
+        else
+            PG::TextF("Status", "%u px, %.2f m/texel", scene.farSunShadow.GetWideResolution(),
+                      scene.farSunShadow.GetWideTexel());
+    }
+    PG::EndCategory();
+}
+
 } // namespace
 
 void DrawWorldProps(SE::SceneRuntime& scene)
@@ -193,6 +219,7 @@ void DrawWorldProps(SE::SceneRuntime& scene)
     DrawMaterialsCategory(scene);
     DrawColorGradingCategory(scene);
     DrawFogCategory(scene);
+    DrawFarSunShadowCategory(scene);
 }
 
 } // namespace Editor

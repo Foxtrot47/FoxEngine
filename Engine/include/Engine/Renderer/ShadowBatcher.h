@@ -13,6 +13,9 @@
 
 namespace SE {
 
+// Which casters a pass draws: the level's own meshes and static spheres, the others, or both.
+enum class ShadowCasterSet : uint8_t { All, Level, Moving };
+
 // Per-pass pipeline state supplied by a shadow pass (CSM cascade, spot light, point face).
 struct ShadowPassConfig
 {
@@ -25,6 +28,7 @@ struct ShadowPassConfig
     DirectX::XMFLOAT4      facing   = {};      // w=0: direction toward light; w=1: light world pos
     float                  minCasterSize = 0.0f; // world AABB max-extent threshold (0 = no small-caster cull)
     bool                   skipNearPlane = false; // true for pancaked directional cascades
+    ShadowCasterSet        casterSet = ShadowCasterSet::All;
 };
 
 // Shared frustum-culling, state-sorting, and per-instance-VB draw executor for all shadow passes.

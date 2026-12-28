@@ -115,6 +115,11 @@ ojson WriteSettings(const SceneDescriptor& desc)
             });
         settings["reflectionProbes"] = std::move(probes);
     }
+    if (desc.farSunShadow.enabled)
+        settings["farSunShadow"] = {
+            { "texelSize", desc.farSunShadow.texelSize },
+            { "maxResolution", desc.farSunShadow.maxResolution }
+        };
     return settings;
 }
 

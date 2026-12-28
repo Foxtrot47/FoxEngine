@@ -683,6 +683,43 @@ void ValidateAiTrack(LevelAssetLoadResult& result)
         AddDiagnostic(result, Severity::Error, "/settings/ai/track", error);
 }
 
+bool IsNumberIn(const json& value, double lo, double hi)
+{
+    return value.is_number() && value.get<double>() >= lo && value.get<double>() <= hi;
+}
+
+// settings.farSunShadow opts the level into the cached sun shadow past the cascades.
+void ValidateFarSunShadow(LevelAssetLoadResult& result)
+{
+    if (!result.asset.settings.contains("farSunShadow"))
+        return;
+    const json& farShadow = result.asset.settings["farSunShadow"];
+    if (!farShadow.is_object())
+    {
+        AddDiagnostic(result, Severity::Error, "/settings/farSunShadow", "expected an object");
+        return;
+    }
+    for (const auto& item : farShadow.items())
+    {
+        const std::string& key = item.key();
+        const json& value = item.value();
+        if (key == "texelSize")
+        {
+            if (!IsNumberIn(value, 0.1, 16.0))
+                AddDiagnostic(result, Severity::Error, "/settings/farSunShadow/texelSize",
+                              "must be a number between 0.1 and 16");
+        }
+        else if (key == "maxResolution")
+        {
+            if (!value.is_number_integer() || !IsNumberIn(value, 256, 8192))
+                AddDiagnostic(result, Severity::Error, "/settings/farSunShadow/maxResolution",
+                              "must be an integer between 256 and 8192");
+        }
+        else
+            AddDiagnostic(result, Severity::Warning, "/settings/farSunShadow/" + key, "unknown key");
+    }
+}
+
 void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
 {
     if (root.contains("settings"))
@@ -751,6 +788,7 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
     ValidateReflectionProbes(result);
     ValidatePhysicsSurfaces(result);
     ValidateAiTrack(result);
+    ValidateFarSunShadow(result);
 }
 
 // Validates a project-relative .lua path, normalizing separators.

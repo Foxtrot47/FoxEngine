@@ -950,6 +950,7 @@ def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, flo
                 "gravity": True,
             },
             "ai": {"track": track},
+            "farSunShadow": {},
         },
         "entities": entities,
     }

@@ -49,9 +49,10 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no n
 | `Renderer` | D3D11 device, swap chain, surface management |
 | `ForwardPipeline` | PBR shading, vertex layout, transform/material CBs, render queue |
 | `LightEnvironment` | Directional + point light state (b1, b2 cbuffers) |
-| `CascadedShadowMap` | Stabilized 4-cascade `D16_UNORM` directional CSM (bounding-sphere texel snap, pancaking, `512²` probe-capture mode) |
+| `CascadedShadowMap` | Stabilized 4-cascade `D16_UNORM` directional CSM (bounding-sphere texel snap, pancaking, `512²` probe-capture mode). Level meshes are cached per cascade (`D32_FLOAT`, addressed by world texel modulo the map size, `ShadowCacheResolve.hlsl`): camera movement draws only the exposed strips, moving casters are drawn on top each frame. The cached light follows the sun in 0.05° steps, one cascade per frame; a zoom keeps the cascade size within 15% until it rests |
 | `LocalShadowAtlas` | Unified `2048²` `D32_FLOAT` Reversed-Z local shadow atlas (spot + up to 8 point lights, hardware PCF, frustum culling, static tile caching) |
 | `ShadowBatcher` | Shared instanced shadow draw executor (position-only `PS = nullptr` fast-Z opaque vs cutout/billboard, `MAP_WRITE_NO_OVERWRITE` ring, far small-caster cull) |
+| `FarSunShadow` | Cached sun shadow past the cascades for levels with `settings.farSunShadow` (`{ "texelSize": 0.5, "maxResolution": 4096 }`, both optional; editor World > Far Sun Shadow): two D16 maps drawn with the CSM's shaders, a 2048² one at `texelSize` around the camera and one over the whole level. Redrawn only when the light, the level meshes or the camera (near map) moved enough, one tile per frame into a back buffer, so it lags a fast-moving sun by up to 16 frames. Holds level meshes and analytic spheres only: actors, vehicles and balls cast no sun shadow past the cascades. While active the automatic CSM range is 150 m instead of 400; the fog samples it too |
 | `ContactShadows` | Near-field screen-space contact shadows ray-marched along `LightDir`, scaled by RT1 direct-sun fraction (project `graphics.shadows.contactShadows`, Lua `fox.graphics.contact_shadows`) |
 | `SpotLight` | Spot light cone/attenuation parameters (b5; shadow tile in `LocalShadowAtlas`) |
 | `VolumetricFog` | Single-scattering fog, god rays, IBL ambient |
@@ -87,6 +88,7 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no n
 | b2 | PointLightCB | PointLight[8] (pos, radius, color, per-face atlas tile indices), NumPointLights |
 | b3 | MaterialCB | AlbedoTint, RoughnessScale, Metallic, Unlit, DebugShadow, AlphaCutoff, emissive, workflow, OcclusionStrength, per-slot UV set/scale/offset (`SlotST`, `SlotUVA/B`, UV set 3 = world X/Z), slot flags, tint/detail params (`TintParams.w` = `1 / detailAlbedoNeutral` overlay neutral), terrain layer scales and params (`TerrainScale`, `TerrainParams`, `TerrainParams2`, `TerrainST`), clearcoat params (`Clearcoat`, `ClearcoatST`, `ClearcoatUV`), `ExtraParams` (x = 1 cylindrical billboard, read by the VS; y emissive exposure weight; b3 is bound to VS and PS) (`MaterialParamsCBData` mirrors it, size asserted) |
 | b4 | ForwardShadowCB | FrameIndex, CutoutDitherWidth (temporal cutout dither), PreExposure (lit output multiplier), EnvDecode (1 / global IBL storage scale), SelfLitRefExposure |
+| b8 | FarSunShadowCB | FarSunVP[2] (near, whole level), FarSunParams[2] (1/resolution, texel m, 1/depth range, enabled) (`FarSunShadow.hlsli`); also bound for the fog pass |
 | b9 | ReflectionProbeCB | ProbeCenter[8], ProbeExtents[8] (xyz half extents, w blendDistance), ProbeInfo (x count, y mip count, z radiance scale: global sky brightness now / at capture) |
 | b10 | CabinCB | WorldToCabin (world → volume uvw of the cabin in view, zero without one), CabinRange (`CabinOcclusion`) |
 
@@ -117,6 +119,7 @@ New `.cpp` files in `Engine/src/` are auto-discovered by `GLOB_RECURSE` — no n
 | t27 | Clearcoat roughness (`KHR_materials_clearcoat` `clearcoatRoughnessTexture`, G channel) |
 | t28 | Reflection probe array (Texture2DArray, 8 slices of 256×128 equirect, 8 GGX mips; box-projected, weighted over t10) |
 | t33 | Cabin distance field (`Texture3D`, `CabinOcclusion`) |
+| t34, t35 | Far sun shadow depth, near and whole level (t4, t5 in `VolumetricFog.hlsl`) |
 | t29 (VS) | Instance buffer (`StructuredBuffer<InstanceData { Model; PrevModel; }>`, instanced forward/planar draws) |
 
 ## Scripting

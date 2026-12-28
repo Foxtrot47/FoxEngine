@@ -1955,6 +1955,64 @@ static bool HasErrorAt(const SE::LevelAssetLoadResult& result, const char* path)
     return false;
 }
 
+// settings.farSunShadow: presence enables it, values round-trip, bad values are diagnosed.
+static void TestFarSunShadowSchema()
+{
+    auto level = [](const json& value) {
+        return json{
+            { "format", "FoxLevel" },
+            { "version", 2 },
+            { "name", "FarSunShadow" },
+            { "settings", { { "farSunShadow", value } } },
+            { "entities", json::array() }
+        };
+    };
+
+    const auto defaults = LevelAssetLoader::Parse(level(json::object()), "farSunDefaults");
+    Require(defaults.Succeeded(), "an empty farSunShadow object failed to parse");
+    SE::SceneDescriptor defaultDesc;
+    Require(SE::SceneLoader::BuildDescriptor(defaults.asset, defaultDesc) &&
+                defaultDesc.farSunShadow.enabled && defaultDesc.farSunShadow.texelSize == 0.5f &&
+                defaultDesc.farSunShadow.maxResolution == 4096,
+            "an empty farSunShadow object must enable it with defaults");
+
+    const auto custom = LevelAssetLoader::Parse(level({ { "texelSize", 2.0 }, { "maxResolution", 2048 } }),
+                                                "farSunCustom");
+    Require(custom.Succeeded(), "a valid farSunShadow failed to parse");
+    SE::SceneDescriptor desc;
+    Require(SE::SceneLoader::BuildDescriptor(custom.asset, desc), "farSunShadow descriptor build failed");
+    Require(desc.farSunShadow.enabled && desc.farSunShadow.texelSize == 2.0f &&
+                desc.farSunShadow.maxResolution == 2048,
+            "farSunShadow values were not propagated to the descriptor");
+    const std::string text = SE::SceneSaver::ToJson(desc);
+    const auto reparsed = LevelAssetLoader::Parse(json::parse(text), "farSunCustom");
+    SE::SceneDescriptor loaded;
+    Require(reparsed.Succeeded() && SE::SceneLoader::BuildDescriptor(reparsed.asset, loaded) &&
+                loaded.farSunShadow.enabled && loaded.farSunShadow.texelSize == 2.0f &&
+                loaded.farSunShadow.maxResolution == 2048,
+            "farSunShadow did not survive the round trip");
+    Require(SE::SceneSaver::ToJson(loaded) == text, "farSunShadow serialization is not stable");
+
+    SE::SceneDescriptor unset;
+    Require(SE::SceneSaver::ToJson(unset).find("\"farSunShadow\"") == std::string::npos,
+            "a disabled farSunShadow must not be serialized");
+
+    Require(HasErrorAt(LevelAssetLoader::Parse(level({ { "texelSize", 0.0 } }), "farSunTexel"),
+                       "/settings/farSunShadow/texelSize"),
+            "texelSize 0 was not diagnosed");
+    Require(HasErrorAt(LevelAssetLoader::Parse(level({ { "maxResolution", 10.5 } }), "farSunRes"),
+                       "/settings/farSunShadow/maxResolution"),
+            "a fractional maxResolution was not diagnosed");
+    Require(HasErrorAt(LevelAssetLoader::Parse(level(json::array()), "farSunArray"), "/settings/farSunShadow"),
+            "a non-object farSunShadow was not diagnosed");
+    const auto unknown = LevelAssetLoader::Parse(level({ { "foo", 1 } }), "farSunUnknown");
+    bool warned = false;
+    for (const auto& diagnostic : unknown.diagnostics)
+        warned |= diagnostic.severity == LevelDiagnosticSeverity::Warning &&
+                  diagnostic.path == "/settings/farSunShadow/foo";
+    Require(unknown.Succeeded() && warned, "an unknown farSunShadow key must only warn");
+}
+
 static json ScriptedEntityLevel(json scripts, bool actor = true)
 {
     json entity = json::object({
@@ -2409,6 +2467,7 @@ static void RunTests()
     TestGraphicsSettingsErrors();
     TestSaveGraphicsKeepsProjectFile();
     TestReflectionProbeSchema();
+    TestFarSunShadowSchema();
     TestLowLightEnvironmentSchema();
     TestBistroRuntimeDescriptor();
     TestScriptParsing();
