@@ -19,7 +19,7 @@ std::string SurfaceName(SurfaceId id);
 enum class SurfaceType : uint8_t { Road, Runoff, Kerb, Grass, Gravel, Dirt, Other };
 const char* SurfaceTypeName(SurfaceType type);
 
-// What a wheel feels on the surface (rFactor terrain feedback semantics).
+// What a wheel feels on the surface.
 struct SurfaceProperties
 {
     SurfaceType type = SurfaceType::Road;
@@ -29,10 +29,10 @@ struct SurfaceProperties
     float bumpWavelength = 1.0f;    // m
     float sink = 0.0f;              // m the tires sink into a loose surface
     bool  legal = true;             // inside track limits
-    std::string soundLmu;           // terrain branch of LMU vehicle sounds; empty = by type
+    std::string sound;              // branch of the car sounds' surface switches; empty = by type
 
-    // soundLmu with the by-type fallback applied.
-    const char* LmuSound() const;
+    // `sound` with the by-type fallback applied: road, rumble, grass or gravel.
+    const char* Sound() const;
 };
 
 // Procedural bump height (m) of a surface at a world X/Z position: smooth
@@ -43,7 +43,7 @@ float SurfaceBumpHeight(const SurfaceProperties& surface, float x, float z);
 //   { "format": "FoxSurfaces", "version": 1,
 //     "surfaces": { "<name>": { "type": "kerb", "grip": 0.98, "rollingResistance": 0,
 //                               "bump": [amplitude, wavelength], "sink": 0, "legal": false,
-//                               "sounds": { "lmu": "rumbleflat" } } } }
+//                               "sound": "rumbleflat" } } }
 // Every key of a surface is optional. Ids without an entry get the defaults.
 class SurfaceTable
 {

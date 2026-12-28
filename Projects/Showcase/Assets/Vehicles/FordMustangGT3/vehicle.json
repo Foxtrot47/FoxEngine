@@ -179,8 +179,7 @@
     "coastLock": 0.58
   },
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/Ford_Mustang_GT3-snd.json"
+    "sound": "Audio/sound.json"
   },
   "lamps": [
     {

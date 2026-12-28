@@ -231,7 +231,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/P9x8-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

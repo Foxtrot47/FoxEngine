@@ -124,7 +124,7 @@ struct TrackCorner
     bool chicane = false;    // part of a direction change with a neighbour
 };
 
-// Reference line from the source (e.g. LMU's FASTEST path), per main station.
+// Reference line from the track file (e.g. "fastest"), per main station.
 struct TrackReferenceLine
 {
     std::string name;

@@ -177,8 +177,7 @@
     "coastLock": 0.7
   },
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/BMW_M4_GT3-snd.json"
+    "sound": "Audio/sound.json"
   },
   "lamps": [
     {

@@ -230,7 +230,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/499P-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

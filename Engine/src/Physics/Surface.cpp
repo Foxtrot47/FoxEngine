@@ -102,10 +102,10 @@ void SurfaceTable::Set(const std::string& name, const SurfaceProperties& propert
     m_defined[id] = id != k_defaultSurface;
 }
 
-const char* SurfaceProperties::LmuSound() const
+const char* SurfaceProperties::Sound() const
 {
-    if (!soundLmu.empty())
-        return soundLmu.c_str();
+    if (!sound.empty())
+        return sound.c_str();
     switch (type)
     {
     case SurfaceType::Kerb:   return "rumble";
@@ -174,16 +174,11 @@ bool SurfaceTable::Load(const std::string& path, std::string* error)
                     return Fail(error, at + ".legal: expected a boolean");
                 p.legal = value.get<bool>();
             }
-            else if (key == "sounds")
+            else if (key == "sound")
             {
-                if (!value.is_object())
-                    return Fail(error, at + ".sounds: expected an object");
-                for (const auto& sound : value.items())
-                {
-                    if (sound.key() != "lmu" || !sound.value().is_string())
-                        return Fail(error, at + ".sounds." + sound.key() + ": expected \"lmu\" with a name");
-                    p.soundLmu = sound.value().get<std::string>();
-                }
+                if (!value.is_string())
+                    return Fail(error, at + ".sound: expected a name");
+                p.sound = value.get<std::string>();
             }
             else if (key == "bump")
             {

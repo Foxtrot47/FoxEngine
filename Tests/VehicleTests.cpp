@@ -726,7 +726,7 @@ void TestSurfaceGripAndResistance()
     SE::SurfaceProperties grassProperties;
     grassProperties.type = SE::SurfaceType::Grass;
     grassProperties.grip = 0.45f;
-    grassProperties.rollingResistance = 0.086f; // LMU grass Resistance=3000 (import_lmu_track.py)
+    grassProperties.rollingResistance = 0.086f; // as imported tracks' grass
     grassProperties.sink = 0.03f;
     grassProperties.legal = false;
     surfaces->Set("test_road", {});
@@ -855,7 +855,7 @@ void TestKerbs()
     flat.bumpWavelength = 0.5f;
     flat.legal = false;
     SE::SurfaceProperties ridge = flat;
-    ridge.bumpAmplitude = 0.04f; // LMU RmblRidge
+    ridge.bumpAmplitude = 0.04f; // a ridged rumble strip
     ridge.bumpWavelength = 0.2f;
     surfaces->Set("test_kerb_flat", flat);
     surfaces->Set("test_kerb_ridge", ridge);

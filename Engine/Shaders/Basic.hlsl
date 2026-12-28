@@ -466,7 +466,7 @@ float3 SampleDiffuseEnv(float3 N, float3 worldPos)
 }
 
 // Light bounced around the cabin, which the sky's irradiance alone lacks: matched to the
-// shaded roof, pillars and shell of LMU's cockpits in daylight.
+// shaded roof, pillars and shell of reference cockpits in daylight.
 static const float CABIN_FILL       = 2.0f;
 static const float CABIN_REFLECTION = 0.2f; // of a surface that reflects no window
 

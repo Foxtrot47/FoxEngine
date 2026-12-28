@@ -1244,6 +1244,9 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
     t.transmissionRpm    = fabsf(carrier) * m_desc.gearbox.finalDrive * k_rpmPerRad;
     t.transmissionTorque = m_clutchTorque;
     t.shifting  = step.shifting;
+    t.throttlePedal = std::clamp(m_input.throttle, 0.0f, 1.0f);
+    if (m_blipTimer > 0.0f)
+        t.throttlePedal = (std::max)(t.throttlePedal, k_blipThrottle);
     t.brake     = std::clamp(m_input.brake, 0.0f, 1.0f);
     t.tractionControlActive = m_tcFactor < 0.95f && m_input.throttle > 0.0f;
     t.tractionControlCut    = t.tractionControlActive ? 1.0f - m_tcFactor : 0.0f;

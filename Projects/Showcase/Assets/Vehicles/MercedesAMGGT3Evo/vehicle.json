@@ -177,8 +177,7 @@
     "coastLock": 0.67
   },
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/Mercedes_AMG_GT3-snd.json"
+    "sound": "Audio/sound.json"
   },
   "lamps": [
     {

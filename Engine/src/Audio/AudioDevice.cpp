@@ -4,7 +4,6 @@
 #include <filesystem>
 #include <unordered_map>
 #include <fmod_errors.h>
-#include <fmod_studio.hpp>
 #include "Audio/FmodUtil.h"
 #include "Engine/Audio/AudioClip.h"
 #include "Engine/Core/Logger.h"
@@ -48,10 +47,10 @@ bool FmodOk(FMOD_RESULT result, const char* what)
 
 struct AudioDevice::Impl
 {
-    FMOD::Studio::System* studio  = nullptr;
-    FMOD::System*         core    = nullptr;
-    FMOD::DSP*            limiter = nullptr;
-    std::unordered_map<std::string, std::weak_ptr<FMOD::Sound>> samples; // by canonical path
+    FMOD::System* core    = nullptr;
+    FMOD::DSP*    limiter = nullptr;
+    // By canonical path, mono and stereo.
+    std::unordered_map<std::string, std::weak_ptr<FMOD::Sound>> samples[2];
 
     ~Impl()
     {
@@ -62,8 +61,8 @@ struct AudioDevice::Impl
                 master->removeDSP(limiter);
             limiter->release();
         }
-        if (studio)
-            studio->release(); // shuts the core system down too
+        if (core)
+            core->release();
     }
 };
 
@@ -73,8 +72,7 @@ AudioDevice::~AudioDevice() { Shutdown(); }
 bool AudioDevice::Init(const AudioDeviceDesc& desc)
 {
     auto impl = std::make_unique<Impl>();
-    if (!FmodOk(FMOD::Studio::System::create(&impl->studio), "create the FMOD system") ||
-        !FmodOk(impl->studio->getCoreSystem(&impl->core), "get the FMOD core system"))
+    if (!FmodOk(FMOD::System_Create(&impl->core), "create the FMOD system"))
         return false;
 
     FMOD_ADVANCEDSETTINGS coreSettings = {};
@@ -83,18 +81,15 @@ bool AudioDevice::Init(const AudioDeviceDesc& desc)
     impl->core->setAdvancedSettings(&coreSettings);
     impl->core->setSoftwareChannels(k_softwareChannels);
 
-    FMOD_STUDIO_INITFLAGS studioFlags = FMOD_STUDIO_INIT_NORMAL;
     void* driverData = nullptr;
     if (!desc.offlineWav.empty())
     {
         impl->core->setOutput(FMOD_OUTPUTTYPE_WAVWRITER_NRT);
         impl->core->setSoftwareFormat(k_offlineRate, FMOD_SPEAKERMODE_STEREO, 0);
         impl->core->setDSPBufferSize(k_offlineBlock, 4);
-        studioFlags = FMOD_STUDIO_INIT_SYNCHRONOUS_UPDATE;
-        driverData  = const_cast<char*>(desc.offlineWav.c_str());
+        driverData = const_cast<char*>(desc.offlineWav.c_str());
     }
-    const FMOD_RESULT result = impl->studio->initialize(
-        k_maxChannels, studioFlags, FMOD_INIT_VOL0_BECOMES_VIRTUAL, driverData);
+    const FMOD_RESULT result = impl->core->init(k_maxChannels, FMOD_INIT_VOL0_BECOMES_VIRTUAL, driverData);
     if (result != FMOD_OK)
     {
         SE_LOG_WARN("Audio unavailable (%s); continuing without sound", FMOD_ErrorString(result));
@@ -106,7 +101,7 @@ bool AudioDevice::Init(const AudioDeviceDesc& desc)
     int channels = 0;
     impl->core->getSoftwareFormat(&rate, &mode, nullptr);
     impl->core->getSpeakerModeChannels(mode, &channels);
-    SE_LOG_INFO("Audio: FMOD Studio %x.%02x.%02x, %d output channels at %d Hz", FMOD_VERSION >> 16,
+    SE_LOG_INFO("Audio: FMOD %x.%02x.%02x, %d output channels at %d Hz", FMOD_VERSION >> 16,
                 (FMOD_VERSION >> 8) & 0xFF, FMOD_VERSION & 0xFF, channels, rate);
     m_impl = std::move(impl);
     return true;
@@ -132,8 +127,6 @@ void AudioDevice::SetListener(const AudioListener& listener)
 
     const FMOD_3D_ATTRIBUTES attributes = { ToFmod(m_listener.position), ToFmod(m_listener.velocity),
                                             ToFmod(m_listener.forward), ToFmod(m_listener.up) };
-    m_impl->studio->setListenerAttributes(0, &attributes);
-    // Studio applies its copy at the next update; the core one places samples now.
     m_impl->core->set3DListenerAttributes(0, &attributes.position, &attributes.velocity, &attributes.forward,
                                           &attributes.up);
 }
@@ -153,7 +146,7 @@ void AudioDevice::EnableLimiter()
 void AudioDevice::Update()
 {
     if (m_impl)
-        m_impl->studio->update();
+        m_impl->core->update();
 }
 
 float AudioDevice::OfflineBlockSeconds() const
@@ -170,12 +163,13 @@ uint64_t AudioDevice::OfflineFrames() const
     return clock;
 }
 
-std::shared_ptr<FMOD::Sound> AudioDevice::LoadSample(const std::string& path, std::string* error)
+std::shared_ptr<FMOD::Sound> AudioDevice::LoadSample(const std::string& path, bool stereo, std::string* error)
 {
     if (!m_impl)
         return nullptr;
     const std::string key = CacheKey(path);
-    if (auto cached = m_impl->samples[key].lock())
+    auto& cache = m_impl->samples[stereo ? 1 : 0];
+    if (auto cached = cache[key].lock())
         return cached;
 
     AudioClip clip;
@@ -186,24 +180,26 @@ std::shared_ptr<FMOD::Sound> AudioDevice::LoadSample(const std::string& path, st
         Fail(error, path + ": no samples");
         return nullptr;
     }
-    if (clip.channels == 2)
+    if (clip.channels == 2 && !stereo)
     {
         const size_t frames = clip.samples.size() / 2;
         for (size_t i = 0; i < frames; ++i)
             clip.samples[i] = static_cast<int16_t>((clip.samples[2 * i] + clip.samples[2 * i + 1]) / 2);
         clip.samples.resize(frames);
+        clip.channels = 1;
     }
 
     FMOD_CREATESOUNDEXINFO info = {};
     info.cbsize           = sizeof(info);
     info.length           = static_cast<unsigned int>(clip.samples.size() * sizeof(int16_t));
-    info.numchannels      = 1;
+    info.numchannels      = clip.channels;
     info.defaultfrequency = static_cast<int>(clip.sampleRate);
     info.format           = FMOD_SOUND_FORMAT_PCM16;
     FMOD::Sound* sound = nullptr;
     const FMOD_RESULT result = m_impl->core->createSound(
         reinterpret_cast<const char*>(clip.samples.data()),
-        FMOD_OPENMEMORY | FMOD_OPENRAW | FMOD_CREATESAMPLE | FMOD_LOOP_NORMAL | FMOD_3D | FMOD_3D_CUSTOMROLLOFF,
+        FMOD_OPENMEMORY | FMOD_OPENRAW | FMOD_CREATESAMPLE | FMOD_LOOP_NORMAL |
+            (stereo ? FMOD_2D : FMOD_3D | FMOD_3D_CUSTOMROLLOFF),
         &info, &sound);
     if (result != FMOD_OK)
     {
@@ -211,7 +207,7 @@ std::shared_ptr<FMOD::Sound> AudioDevice::LoadSample(const std::string& path, st
         return nullptr;
     }
     std::shared_ptr<FMOD::Sound> shared(sound, [](FMOD::Sound* s) { s->release(); });
-    m_impl->samples[key] = shared;
+    cache[key] = shared;
     return shared;
 }
 

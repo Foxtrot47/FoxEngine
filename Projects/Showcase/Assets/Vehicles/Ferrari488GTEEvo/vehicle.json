@@ -53,8 +53,7 @@
   },
   "aero": "aero.json",
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/F488GTE_lm-snd.json",
+    "sound": "Audio/sound.json",
     "transmissionGain": 4,
     "transmissionOutsideGain": 0.5
   },

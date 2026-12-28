@@ -35,7 +35,7 @@ target_link_libraries(FoxEngine PUBLIC
 )
 
 # FMOD stays private: only Engine/src/Audio includes its headers.
-target_link_libraries(FoxEngine PRIVATE fmodstudio)
+target_link_libraries(FoxEngine PRIVATE fmod)
 
 target_link_libraries(FoxEngine PRIVATE zstd::libzstd)
 # glTF import (cgltf, header-only) and MikkTSpace tangents stay private to Renderer/GltfImport.cpp.

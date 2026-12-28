@@ -19,9 +19,9 @@ Cache/
 Projects/Showcase/Assets/Tracks/*/*.bin
 Projects/Showcase/Assets/Tracks/*/*.gltf
 Projects/Showcase/Assets/Tracks/*/textures/*.dds
-# Extracted game sounds (proprietary); regenerate LMU's with Tools/External/LMU/export_lmu_audio.py
+# Extracted game sounds (proprietary); regenerate with the importers in Tools/External
 Projects/Showcase/Assets/Vehicles/*/Audio/
-Projects/Showcase/Assets/Audio/AC/
+Projects/Showcase/Assets/Audio/Environment/base/
 # Extracted LMU vehicle meshes, textures and driver animation (proprietary); regenerate with
 # Tools/External/LMU/import_lmu_all.py
 Projects/Showcase/Assets/Vehicles/*/*.bin

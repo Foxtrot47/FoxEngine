@@ -170,8 +170,7 @@
     "coastLock": 0.7
   },
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/CCZ06GT3R24-snd.json"
+    "sound": "Audio/sound.json"
   },
   "lamps": [
     {

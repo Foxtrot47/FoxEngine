@@ -24,7 +24,7 @@ using namespace DirectX;
 
 struct TraceRow
 {
-    float time = 0.0f, rpm = 0.0f, throttle = 0.0f, brake = 0.0f, speedKmh = 0.0f;
+    float time = 0.0f, rpm = 0.0f, throttle = 0.0f, brake = 0.0f, speedKmh = 0.0f, slideSpeed = 0.0f;
     int   gear = 0;
 };
 
@@ -64,7 +64,7 @@ bool LoadTrace(const fs::path& path, std::vector<TraceRow>& rows, std::string& e
         if (values.empty())
             continue;
         rows.push_back({ value("time"), value("rpm"), value("throttle"), value("brake"), value("speed_kmh"),
-                         static_cast<int>(value("gear")) });
+                         value("slide_speed"), static_cast<int>(value("gear")) });
     }
     if (rows.size() < 2)
         error = "needs at least two rows";
@@ -83,15 +83,17 @@ float TorqueAt(const SE::VehicleDesc::Engine& engine, float rpm)
     return curve.back().second;
 }
 
-// The car rolling without slip on a flat road at the trace's state.
+// The car rolling on a flat road at the trace's state, sliding sideways at its slide speed.
 SE::VehicleTelemetry Telemetry(const SE::VehicleDesc& desc, const TraceRow& row)
 {
     constexpr float k_rpmPerRad = 60.0f / XM_2PI;
+    constexpr float k_grip      = 1.6f; // a slick's
     SE::VehicleTelemetry t;
     t.speed           = row.speedKmh / 3.6f;
     t.engineRpm       = row.rpm;
     t.gear            = row.gear;
     t.throttle        = row.throttle;
+    t.throttlePedal   = row.throttle;
     t.brake           = row.brake;
     const int driven  = desc.rear.driven ? SE::VehicleDesc::RearLeft : SE::VehicleDesc::FrontLeft;
     t.transmissionRpm = fabsf(t.speed) / desc.wheels[driven].radius * desc.gearbox.finalDrive * k_rpmPerRad;
@@ -105,6 +107,8 @@ SE::VehicleTelemetry Telemetry(const SE::VehicleDesc& desc, const TraceRow& row)
         wheel.contact         = true;
         wheel.load            = desc.chassis.mass * 9.81f / SE::VehicleDesc::WheelCount;
         wheel.angularVelocity = t.speed / desc.wheels[w].radius;
+        wheel.availableForce  = wheel.load * k_grip;
+        wheel.slideSpeed      = row.slideSpeed;
     }
     return t;
 }
@@ -237,6 +241,7 @@ int CommandAudioRender(ToolContext& context, const std::vector<std::string>& arg
             row.throttle = a.throttle + (b.throttle - a.throttle) * u;
             row.brake    = a.brake + (b.brake - a.brake) * u;
             row.speedKmh = a.speedKmh + (b.speedKmh - a.speedKmh) * u;
+            row.slideSpeed = a.slideSpeed + (b.slideSpeed - a.slideSpeed) * u;
             const SE::VehicleTelemetry telemetry = Telemetry(desc, row);
             frame.telemetry = &telemetry;
             sound->Update(frame);

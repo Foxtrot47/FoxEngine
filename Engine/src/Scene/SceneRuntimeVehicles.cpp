@@ -339,7 +339,7 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
                 if (role == "head")
                 {
                     lamp.role = SceneRuntime::VehicleLampRole::Head;
-                    lamp.offLevel = 0.15f; // LMU keeps the LED modules glowing with the headlights off
+                    lamp.offLevel = 0.15f; // LED modules keep glowing with the headlights off
                 }
                 else if (role == "tail")
                 {
@@ -386,16 +386,16 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
     return true;
 }
 
-// The sound is optional: the games' files are not in the repository, so a
-// definition naming a missing sound spawns silent.
+// The sound is optional: recordings are not in the repository, so a definition
+// naming a missing sound spawns silent.
 std::unique_ptr<VehicleSound> CreateVehicleSound(AudioDevice& audio, const VehicleSoundDesc& sound,
                                                  const VehicleDesc& vehicle)
 {
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(sound.lmuTree, ec))
+    if (!std::filesystem::is_regular_file(sound.sound, ec))
     {
-        SE_LOG_WARN("Vehicle %s has no sound: %s is missing (run Tools/External/LMU/export_lmu_audio.py)",
-                    vehicle.name.c_str(), sound.lmuTree.c_str());
+        SE_LOG_WARN("Vehicle %s has no sound: %s is missing (run its importer in Tools/External)",
+                    vehicle.name.c_str(), sound.sound.c_str());
         return nullptr;
     }
     std::string error;
@@ -701,7 +701,7 @@ void SceneRuntime::PumpVehicleSpawn()
         return;
     }
     instance->vehicle->SetSurfaces(surfaces);
-    if (m_audio && m_audio->IsAvailable() && pending.sound.format != VehicleSoundDesc::Format::None)
+    if (m_audio && m_audio->IsAvailable() && !pending.sound.sound.empty())
         instance->sound = CreateVehicleSound(*m_audio, pending.sound, pending.desc);
     if (m_renderer && m_shaders && m_assets)
     {

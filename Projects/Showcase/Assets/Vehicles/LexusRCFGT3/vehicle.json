@@ -176,8 +176,7 @@
     "coastLock": 0.5
   },
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/Lexus_RCF_GT3-snd.json"
+    "sound": "Audio/sound.json"
   },
   "lamps": [
     {

@@ -45,7 +45,7 @@ struct VehicleDesc
         float bumpStopRate    = 400000.0f; // N/m once compression exceeds bumpTravel
         float antiRollRate    = 30000.0f; // N per m of left/right compression difference
         float rollCenterHeight = 0.05f;   // m above the contact patch where tire forces act
-        // Third-spring bump stop (LMU's packers): holds the axle once both wheels have
+        // Third-spring bump stop (packers): holds the axle once both wheels have
         // compressed this far past the design position on average, so roll does not reach it.
         float heaveStopGap     = -1.0f;   // m (< 0 = none)
         float heaveStopRate    = 1500000.0f; // N/m per wheel past the gap

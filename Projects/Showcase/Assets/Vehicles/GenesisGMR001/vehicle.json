@@ -229,7 +229,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/GMR001-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

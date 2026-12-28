@@ -5,9 +5,9 @@
 
 namespace SE {
 
-// Aero map of one car (aero.json, generated from the rFactor 2 .hdv). All
-// coefficients are force areas (m^2, multiplied by the dynamic pressure);
-// lift < 0 is downforce. Positions are vehicle space.
+// Aero map of one car (aero.json). All coefficients are force areas (m^2,
+// multiplied by the dynamic pressure); lift < 0 is downforce. Positions are
+// vehicle space.
 struct AeroParams
 {
     // c1 * t + c2 * t^2 with t = min(|rake deg|, maxDeg); rake is positive

@@ -229,7 +229,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/SC63-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

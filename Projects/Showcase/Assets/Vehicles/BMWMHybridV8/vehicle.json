@@ -229,7 +229,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/BMWMH-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

@@ -428,7 +428,7 @@ def build_vehicle(car, out, layout, lamps, name, setup):
         },
         "chassis": {"mass": mass, "centerOfMass": com, "inertia": [round(v, 1) for v in numbers(general.get("inertia"))]},
         "aero": "aero.json",
-        "audio": {"format": "lmu", "tree": f"Audio/{car.find(car.veh['sounds']).name}"},
+        "audio": {"sound": "Audio/sound.json"},
         "cameras": {"bumper": [0.0, 0.5, round(layout["bodyBounds"]["max"][2] - 0.05, 3)]},
         **build_lights(layout, lamps),
         **axles,

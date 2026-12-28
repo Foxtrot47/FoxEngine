@@ -27,8 +27,8 @@ constexpr float k_lookAheadTime = 3.5f;   // s of driving shown ahead
 constexpr float k_minLookAhead = 60.0f;   // m
 constexpr float k_maxLookAhead = 300.0f;  // m
 constexpr float k_farFade = 0.3f;         // share of the look-ahead fading out
-// Share of the car's limits the arrows plan with: at full pedal, laps recorded in
-// LMU brake at 92 % (median) of what the envelope allows.
+// Share of the car's limits the arrows plan with: at full pedal, recorded laps
+// brake at 92 % (median) of what the envelope allows.
 constexpr float k_driverGrip = 0.97f;
 constexpr float k_driverBraking = 0.92f;
 

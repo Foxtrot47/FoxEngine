@@ -231,7 +231,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/A424-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

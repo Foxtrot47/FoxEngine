@@ -54,8 +54,7 @@
   },
   "aero": "aero.json",
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/992GT3R-24-snd.json"
+    "sound": "Audio/sound.json"
   },
   "cameras": {
     "driver": {

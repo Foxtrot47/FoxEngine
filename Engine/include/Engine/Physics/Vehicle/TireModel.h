@@ -3,9 +3,9 @@
 
 namespace SE {
 
-// rFactor-style slip curve: normalised force against slip sampled at
-// x = i * step (Catmull-Rom). Slip is rescaled so the peak lands on the
-// load-dependent peak slip.
+// Slip curve: normalised force against slip sampled at x = i * step
+// (Catmull-Rom). Slip is rescaled so the peak lands on the load-dependent peak
+// slip.
 struct TireCurve
 {
     float step    = 0.01f;
@@ -20,7 +20,7 @@ struct TireAxisParams
     float peakSlip[3] = {};         // p0, p1, Lref (LatPeak/LongPeak)
 };
 
-// One axle's tire, from tires.json (generated from the car's .tbc compound).
+// One axle's tire, from tires.json.
 struct TireParams
 {
     TireAxisParams lateral, longitudinal;
@@ -54,9 +54,8 @@ struct TireForces
     float lateral      = 0.0f; // Fy along +lateral (opposes positive slip angle), N
 };
 
-// Steady-state slip-curve tire (rFactor 2 .tbc semantics); combined slip by
-// the similarity method. Temperature, pressure, wear and aligning torque are
-// not modelled.
+// Steady-state slip-curve tire; combined slip by the similarity method.
+// Temperature, pressure, wear and aligning torque are not modelled.
 class TireModel
 {
 public:

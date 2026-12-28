@@ -26,7 +26,7 @@ struct AudioDeviceDesc
     std::string offlineWav;
 };
 
-// FMOD Studio + Core output. Vectors are engine space (left-handed, FMOD's
+// FMOD Core output. Vectors are engine space (left-handed, FMOD's
 // default). Without an audio endpoint Init fails and IsAvailable stays false;
 // callers then skip sound.
 class AudioDevice
@@ -53,9 +53,10 @@ public:
     // Frames rendered so far; loading can render some before the first Update.
     uint64_t OfflineFrames() const;
 
-    // Mono (stereo is mixed down) WAV, looping, 3D without FMOD's own distance
-    // attenuation. Shared while any caller holds it.
-    std::shared_ptr<FMOD::Sound> LoadSample(const std::string& path, std::string* error = nullptr);
+    // Looping WAV: with `stereo` played as recorded, else mixed down to mono
+    // and 3D without FMOD's own distance attenuation. Shared while any caller
+    // holds it.
+    std::shared_ptr<FMOD::Sound> LoadSample(const std::string& path, bool stereo, std::string* error = nullptr);
 
     FMOD::System* GetCore() const;
 

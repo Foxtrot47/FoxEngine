@@ -3,6 +3,7 @@
 #include <string>
 #include <DirectXMath.h>
 #include <nlohmann/json_fwd.hpp>
+#include "Engine/Audio/SoundTree.h"
 
 namespace SE {
 
@@ -12,27 +13,26 @@ struct VehicleDesc;
 struct VehicleTelemetry;
 
 // Where the camera that hears a car sits. Cockpit, bonnet and bumper cameras
-// ride it; the games pick their inside/outside sounds and levels by view.
+// ride it and hear its inside sounds.
 enum class VehicleListenerView { Cockpit, Bonnet, Bumper, Chase, Trackside, Free };
 const char* VehicleListenerViewName(VehicleListenerView view);
 bool ParseVehicleListenerView(const std::string& name, VehicleListenerView& out);
 
-// The "audio" object of a vehicle definition: sounds of the game the car was
-// imported from, played by that game's own rules.
+// The "audio" object of a vehicle definition.
 struct VehicleSoundDesc
 {
-    enum class Format { None, Lmu };
-    Format      format = Format::None;
-    std::string lmuTree; // LMU: resolved path of the car's sound tree
-    // Gear whine. Race cars (all but "roadCar" ones) get more of it than the
-    // games give them, and some outside the car, where the games have none.
+    std::string sound;       // the car's own FoxSound; empty: silent
+    std::string environment; // optional: tyres, surfaces, wind and brakes, in place of the car's
+    // Gear whine. Race cars (all but "roadCar" ones) get more of it than
+    // recorded, and some outside the car.
     static constexpr float k_raceTransmissionGain        = 1.5f;
     static constexpr float k_raceTransmissionOutsideGain = 0.25f;
-    float transmissionGain        = k_raceTransmissionGain;        // 1 = as in the game
+    float transmissionGain        = k_raceTransmissionGain;        // 1 = as recorded
     float transmissionOutsideGain = k_raceTransmissionOutsideGain; // share of the inside sound heard outside
 };
 
-// Parses the definition's "audio" object; paths resolve against `directory`.
+// Parses the definition's "audio" object. "sound" resolves against `directory`;
+// "environment" is project-relative, as cars share it.
 bool ParseVehicleSoundDesc(const nlohmann::json& audio, const std::string& directory, VehicleSoundDesc& out,
                            std::string* error = nullptr);
 
@@ -48,17 +48,35 @@ struct VehicleSoundFrame
     bool                    focused   = true;    // the car the camera follows
 };
 
-// One car's running sound.
+// One car's running sound: plays its sound tree on FMOD channels.
 class VehicleSound
 {
 public:
-    virtual ~VehicleSound() = default;
+    ~VehicleSound();
+
     // Call after AudioDevice::SetListener.
-    virtual void Update(const VehicleSoundFrame& frame) = 0;
+    void Update(const VehicleSoundFrame& frame);
 
     // Null with a reason when the sound's files cannot be loaded.
     static std::unique_ptr<VehicleSound> Create(AudioDevice& device, const VehicleSoundDesc& desc,
                                                 const VehicleDesc& vehicle, std::string* error = nullptr);
+
+private:
+    struct Voice; // run-time state of a tree node
+    struct State;
+    struct Inherited;
+
+    VehicleSound();
+    bool Init(AudioDevice& device, const VehicleSoundDesc& desc, const VehicleDesc& vehicle, std::string* error);
+    void Evaluate(const SoundTree::Node& node, Voice& voice, const Inherited& parent);
+    void PlayLeaf(const SoundTree::Node& node, Voice& voice, const Inherited& at);
+    void Trigger(const SoundTree::Node& node, Voice& voice);
+    void Silence(Voice& voice);
+    uint32_t Random();
+
+    AudioDevice*           m_device = nullptr;
+    SoundTree::Tree        m_tree;
+    std::unique_ptr<State> m_state;
 };
 
 } // namespace SE

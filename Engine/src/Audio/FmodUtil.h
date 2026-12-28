@@ -1,6 +1,6 @@
 #pragma once
 #include <DirectXMath.h>
-#include <fmod_studio.hpp>
+#include <fmod.hpp>
 
 namespace SE {
 

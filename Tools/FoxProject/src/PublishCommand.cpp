@@ -9,7 +9,7 @@
 #include <nlohmann/json.hpp>
 #include "Common.h"
 #include "Engine/Assets/MeshCache.h"
-#include "Engine/Audio/LmuVehicleSound.h"
+#include "Engine/Audio/VehicleSound.h"
 #include "Engine/Core/Project.h"
 #include "Engine/Core/ProjectRoot.h"
 #include "Engine/Renderer/VehicleDash.h"
@@ -258,8 +258,8 @@ public:
             m_set.AddProjectFile(NormalizePath(bar.texture), dash, "/bars", true);
     }
 
-    // The games' sound files are optional (not in the repository): a missing
-    // one only warns and the car ships silent.
+    // Recordings are optional (not in the repository): a missing one only
+    // warns and the car ships silent.
     void AddVehicleSound(const nlohmann::json& audio, const std::string& directory, const std::string& owner)
     {
         SE::VehicleSoundDesc sound;
@@ -269,24 +269,34 @@ public:
             m_set.Report(Severity::Error, owner, {}, error);
             return;
         }
-        const std::string path = NormalizePath(sound.lmuTree);
-        m_set.AddProjectFile(path, owner, "/audio/tree", false);
+        AddSound(sound.sound, owner, "/audio/sound");
+        if (!sound.environment.empty())
+            AddSound(sound.environment, owner, "/audio/environment");
+    }
+
+    void AddSound(const std::string& file, const std::string& owner, const std::string& pointer)
+    {
+        const std::string path = NormalizePath(file);
+        m_set.AddProjectFile(path, owner, pointer, false);
         if (!IsRegularFile(path))
             return;
-        SE::LmuAudio::Tree tree;
-        if (!SE::LmuAudio::LoadTree(path, tree, &error))
+        SE::SoundTree::Tree tree;
+        std::string error;
+        std::vector<std::string> files; // the sound and what it is based on
+        if (!SE::SoundTree::Load(path, tree, &error, &files))
         {
             m_set.Report(Severity::Error, path, {}, error);
             return;
         }
-        const auto addSamples = [&](const auto& self, const SE::LmuAudio::Node& node) -> void {
+        for (const std::string& read : files)
+            m_set.AddProjectFile(NormalizePath(read), path, "/base", false);
+        const auto addSamples = [&](const auto& self, const SE::SoundTree::Node& node) -> void {
             if (!node.sample.empty())
-                m_set.AddProjectFile(NormalizePath((fs::path(path).parent_path() / node.sample).generic_string()),
-                                     path, node.name, false);
-            for (const SE::LmuAudio::Node& child : node.children)
+                m_set.AddProjectFile(NormalizePath(node.sample), path, node.name, false);
+            for (const SE::SoundTree::Node& child : node.children)
                 self(self, child);
         };
-        for (const SE::LmuAudio::Node& bank : tree.banks)
+        for (const SE::SoundTree::Node& bank : tree.banks)
             addSamples(addSamples, bank);
     }
 

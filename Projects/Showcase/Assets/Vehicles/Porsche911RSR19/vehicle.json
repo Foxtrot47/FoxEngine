@@ -216,7 +216,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/911_RSR19-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

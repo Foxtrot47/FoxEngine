@@ -17,10 +17,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(FOX_DEFAULT_PROJECT "${CMAKE_SOURCE_DIR}/Projects/Showcase" CACHE PATH "Default game project directory")
 get_filename_component(FOX_DEFAULT_PROJECT "${FOX_DEFAULT_PROJECT}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
 # FMOD's license forbids redistributing its SDK in this repository: install the
-# "FMOD Studio API Windows" 2.04 package and point FMOD_SDK_DIR at it.
+# "FMOD Studio API Windows" 2.04 package and point FMOD_SDK_DIR at it. Only its
+# core library is used.
 set(FMOD_SDK_DIR "C:/Program Files (x86)/FMOD SoundSystem/FMOD Studio API Windows" CACHE PATH
     "FMOD Studio API Windows 2.04 install directory")
-if(NOT EXISTS "${FMOD_SDK_DIR}/api/studio/inc/fmod_studio.hpp")
+if(NOT EXISTS "${FMOD_SDK_DIR}/api/core/inc/fmod.hpp")
     message(FATAL_ERROR "FMOD Studio API not found in FMOD_SDK_DIR='${FMOD_SDK_DIR}'. "
         "Install the FMOD Studio API for Windows (2.04) from https://www.fmod.com/download "
         "or pass -DFMOD_SDK_DIR=<install directory>.")
@@ -31,17 +32,10 @@ set_target_properties(fmod PROPERTIES
     IMPORTED_IMPLIB_RELEASE "${FMOD_SDK_DIR}/api/core/lib/x64/fmod_vc.lib"
     IMPORTED_LOCATION_RELEASE "${FMOD_SDK_DIR}/api/core/lib/x64/fmod.dll"
     INTERFACE_INCLUDE_DIRECTORIES "${FMOD_SDK_DIR}/api/core/inc")
-add_library(fmodstudio SHARED IMPORTED GLOBAL)
-set_target_properties(fmodstudio PROPERTIES
-    IMPORTED_CONFIGURATIONS RELEASE # what CMAKE_MAP_IMPORTED_CONFIG_* selects
-    IMPORTED_IMPLIB_RELEASE "${FMOD_SDK_DIR}/api/studio/lib/x64/fmodstudio_vc.lib"
-    IMPORTED_LOCATION_RELEASE "${FMOD_SDK_DIR}/api/studio/lib/x64/fmodstudio.dll"
-    INTERFACE_INCLUDE_DIRECTORIES "${FMOD_SDK_DIR}/api/studio/inc"
-    INTERFACE_LINK_LIBRARIES fmod)
 function(fox_deploy_fmod _tgt)
     add_custom_command(TARGET "${_tgt}" POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:fmod>" "$<TARGET_FILE:fmodstudio>" "$<TARGET_FILE_DIR:${_tgt}>"
+            "$<TARGET_FILE:fmod>" "$<TARGET_FILE_DIR:${_tgt}>"
         VERBATIM)
 endfunction()
 
@@ -130,11 +124,10 @@ if(BUILD_TESTING)
     add_test(NAME VehicleTests COMMAND VehicleTests)
     set_tests_properties(VehicleTests PROPERTIES WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}")
 
-    add_executable(LmuSoundTests Tests/LmuSoundTests.cpp)
-    target_link_libraries(LmuSoundTests PRIVATE FoxEngine)
-    target_compile_options(LmuSoundTests PRIVATE /W4 /WX /MP)
-    add_test(NAME LmuSoundTests COMMAND LmuSoundTests)
-    set_tests_properties(LmuSoundTests PROPERTIES WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}")
+    add_executable(VehicleSoundTests Tests/VehicleSoundTests.cpp)
+    target_link_libraries(VehicleSoundTests PRIVATE FoxEngine)
+    target_compile_options(VehicleSoundTests PRIVATE /W4 /WX /MP)
+    add_test(NAME VehicleSoundTests COMMAND VehicleSoundTests)
 
     add_executable(MirrorTests Tests/MirrorTests.cpp)
     target_link_libraries(MirrorTests PRIVATE FoxEngine)
@@ -154,7 +147,7 @@ if(BUILD_TESTING)
     add_test(NAME ActorPlacementCheck
         COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ActorCheckProject" check)
     set_tests_properties(ActorPlacementCheck PROPERTIES PASS_REGULAR_EXPRESSION "check: 7 error\\(s\\), 0 warning\\(s\\)")
-    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests PhysicsWorldTests VehicleTests LmuSoundTests MirrorTests VehicleDashTests InputManagerTests TrackNavTests RacingLineTests)
+    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests PhysicsWorldTests VehicleTests VehicleSoundTests MirrorTests VehicleDashTests InputManagerTests TrackNavTests RacingLineTests)
         fox_deploy_runtime_deps(${_test_tgt})
     endforeach()
 endif()

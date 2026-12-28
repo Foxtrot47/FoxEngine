@@ -231,7 +231,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/AMRValkyrieLMH-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

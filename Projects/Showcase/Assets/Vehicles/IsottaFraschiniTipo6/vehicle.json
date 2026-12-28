@@ -230,7 +230,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/IFTipo6-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

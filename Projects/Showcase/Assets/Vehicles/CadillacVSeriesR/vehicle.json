@@ -213,7 +213,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/CadV-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

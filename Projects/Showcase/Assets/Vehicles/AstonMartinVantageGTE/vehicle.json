@@ -232,7 +232,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/AMV_GTE_lm-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

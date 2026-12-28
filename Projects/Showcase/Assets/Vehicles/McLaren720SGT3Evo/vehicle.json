@@ -178,8 +178,7 @@
     "coastLock": 0.658
   },
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/720SEVO_GT3-snd.json"
+    "sound": "Audio/sound.json"
   },
   "lamps": [
     {

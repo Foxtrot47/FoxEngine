@@ -21,7 +21,7 @@ struct VehicleInput
     float brake     = 0.0f; // 0..1
     float steer     = 0.0f; // -1..1 of full lock, + = right
     float handbrake = 0.0f; // 0..1
-    bool  gamepadSteering = false; // steer is a raw thumbstick for GamepadSteering
+    bool  gamepadSteering = false; // steer is a raw thumbstick or keys for GamepadSteering
 };
 
 struct WheelTelemetry
@@ -42,7 +42,7 @@ struct WheelTelemetry
     float slideSpeed     = 0.0f; // |slipVelocity|, m/s
     float suspensionVelocity = 0.0f; // m/s, > 0 compressing
     float smokeIntensity = 0.0f; // 0..1 from the tread's sliding heat (lockup, wheelspin, slide)
-    float availableForce = 0.0f; // N, peak lateral force the tire can carry at its load (rFactor "available force")
+    float availableForce = 0.0f; // N, peak lateral force the tire can carry at its load
     float tireDeflection    = 0.0f; // m, radial (load / vertical stiffness)
     float grip              = 1.0f; // surface grip under the tread (load-weighted)
     float digDepth          = 0.0f; // m dug into a loose granular surface (gravel/dirt)
@@ -56,6 +56,7 @@ struct VehicleTelemetry
     int   gear       = 1;    // -1 = reverse, 0 = neutral, 1..n forward
     float clutch     = 0.0f; // engagement 0..1
     float throttle   = 0.0f; // effective (after limiter/idle control)
+    float throttlePedal = 0.0f; // the driver's pedal, or the electronic downshift blip
     float brake      = 0.0f; // the driver's pedal
     float transmissionRpm    = 0.0f; // gearbox output shaft: driven wheels' mean speed x final drive
     float transmissionTorque = 0.0f; // N·m through the clutch: > 0 driving, < 0 engine braking

@@ -236,7 +236,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/C8R_GTE_2020-snd.json"
+    "sound": "Audio/sound.json"
   }
 }

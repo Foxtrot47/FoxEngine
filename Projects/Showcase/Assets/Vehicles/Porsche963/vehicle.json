@@ -229,7 +229,6 @@
     }
   ],
   "audio": {
-    "format": "lmu",
-    "tree": "Audio/P963-snd.json"
+    "sound": "Audio/sound.json"
   }
 }
