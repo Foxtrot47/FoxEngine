@@ -11,7 +11,13 @@
     "Assets/Scenes/monza.json",
     "Assets/Scenes/roadatlanta.json",
     "Assets/Scenes/sebring.json",
-    "Assets/Scenes/daytona.json"
+    "Assets/Scenes/daytona.json",
+    "Assets/Scenes/delhi.json",
+    "Assets/Scenes/istanbulpark.json",
+    "Assets/Scenes/roadamerica.json",
+    "Assets/Scenes/hockenheim.json",
+    "Assets/Scenes/imola.json",
+    "Assets/Scenes/zandvoort.json"
   ],
   "autoload": [
     "Assets/Scripts/Game/PlayerController.lua",

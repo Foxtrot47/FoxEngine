@@ -15,7 +15,8 @@ editor.ini
 FoxEngine.log
 ThirdParty/fsr3-dx11/
 Cache/
-# Extracted LMU track (proprietary); regenerate with Tools/External/LMU/import_lmu_track.py
+# Extracted LMU and F1 25 tracks (proprietary); regenerate with
+# Tools/External/LMU/import_lmu_track.py and Tools/External/F1/import_f1_track.py
 Projects/Showcase/Assets/Tracks/*/*.bin
 Projects/Showcase/Assets/Tracks/*/*.gltf
 Projects/Showcase/Assets/Tracks/*/textures/*.dds

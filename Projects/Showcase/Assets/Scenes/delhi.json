@@ -1,0 +1,1619 @@
+{
+  "format": "FoxLevel",
+  "version": 2,
+  "name": "Delhi",
+  "settings": {
+    "environment": {
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.0,
+      "skyMode": "procedural"
+    },
+    "physics": {
+      "floor": {
+        "min": [
+          -1683.615,
+          -46.931,
+          -1752.163
+        ],
+        "max": [
+          1881.582,
+          -45.931,
+          1813.034
+        ],
+        "friction": 0.9,
+        "restitution": 0.05
+      },
+      "surfaces": "Assets/Tracks/Delhi/surfaces.json",
+      "characterSpawn": [
+        249.502,
+        2.431,
+        26.126
+      ],
+      "gravity": true
+    },
+    "ai": {
+      "track": "Assets/Tracks/Delhi/track.json"
+    }
+  },
+  "entities": [
+    {
+      "id": "0000000000000001",
+      "name": "Main Camera",
+      "components": {
+        "camera": {
+          "eye": [
+            241.944,
+            3.931,
+            23.503
+          ],
+          "yaw": 70.86,
+          "pitch": -8,
+          "nearZ": 0.05,
+          "farZ": 4000
+        }
+      }
+    },
+    {
+      "id": "0000000000000002",
+      "name": "Sun",
+      "components": {
+        "directionalLight": {
+          "elevation": 52.0,
+          "azimuth": -35.0,
+          "intensity": 2.6,
+          "color": [
+            1.0,
+            0.96,
+            0.9
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000003",
+      "name": "Car Spawn",
+      "actor": "Assets/Scripts/Actors/CarSpawn.lua",
+      "components": {
+        "transform": {
+          "position": [
+            249.502,
+            1.431,
+            26.126
+          ],
+          "rotationDegrees": [
+            0,
+            70.86,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000004",
+      "name": "Race Control",
+      "actor": "Assets/Scripts/Actors/RaceControl.lua",
+      "components": {
+        "transform": {
+          "position": [
+            249.502,
+            1.431,
+            26.126
+          ],
+          "rotationDegrees": [
+            0,
+            70.86,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000005",
+      "name": "collision",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/collision.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000006",
+      "name": "crowd_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000007",
+      "name": "crowd_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000008",
+      "name": "crowd_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000009",
+      "name": "crowd_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000A",
+      "name": "crowd_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000B",
+      "name": "crowd_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000C",
+      "name": "crowd_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000D",
+      "name": "crowd_-3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-3_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000E",
+      "name": "crowd_-3_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-3_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000F",
+      "name": "crowd_-3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-3_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000010",
+      "name": "crowd_-4_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-4_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000011",
+      "name": "crowd_-4_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_-4_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000012",
+      "name": "crowd_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_0_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000013",
+      "name": "crowd_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_0_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000014",
+      "name": "crowd_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_0_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000015",
+      "name": "crowd_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000016",
+      "name": "crowd_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000017",
+      "name": "crowd_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000018",
+      "name": "crowd_2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000019",
+      "name": "crowd_3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_3_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001A",
+      "name": "crowd_3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/crowd_3_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001B",
+      "name": "ground_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001C",
+      "name": "ground_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001D",
+      "name": "ground_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001E",
+      "name": "ground_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001F",
+      "name": "ground_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000020",
+      "name": "ground_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000021",
+      "name": "ground_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000022",
+      "name": "ground_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000023",
+      "name": "ground_-3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-3_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000024",
+      "name": "ground_-3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-3_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000025",
+      "name": "ground_-3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-3_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000026",
+      "name": "ground_-4_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-4_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000027",
+      "name": "ground_-4_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_-4_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000028",
+      "name": "ground_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_0_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000029",
+      "name": "ground_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_0_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002A",
+      "name": "ground_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_0_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002B",
+      "name": "ground_0_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_0_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002C",
+      "name": "ground_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002D",
+      "name": "ground_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002E",
+      "name": "ground_1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002F",
+      "name": "ground_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000030",
+      "name": "ground_2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000031",
+      "name": "ground_2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000032",
+      "name": "ground_3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_3_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000033",
+      "name": "ground_wide",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/ground_wide.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000034",
+      "name": "scenery_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-1_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000035",
+      "name": "scenery_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-1_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000036",
+      "name": "scenery_-1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-1_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000037",
+      "name": "scenery_-1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-1_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000038",
+      "name": "scenery_-1_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-1_-5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000039",
+      "name": "scenery_-1_-6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-1_-6.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003A",
+      "name": "scenery_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-1_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003B",
+      "name": "scenery_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-1_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003C",
+      "name": "scenery_-1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-1_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003D",
+      "name": "scenery_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-2_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003E",
+      "name": "scenery_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-2_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003F",
+      "name": "scenery_-2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-2_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000040",
+      "name": "scenery_-2_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-2_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000041",
+      "name": "scenery_-2_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-2_-5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000042",
+      "name": "scenery_-2_-6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-2_-6.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000043",
+      "name": "scenery_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-2_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000044",
+      "name": "scenery_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-2_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000045",
+      "name": "scenery_-2_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-2_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000046",
+      "name": "scenery_-3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-3_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000047",
+      "name": "scenery_-3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-3_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000048",
+      "name": "scenery_-3_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-3_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000049",
+      "name": "scenery_-3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-3_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004A",
+      "name": "scenery_-3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-3_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004B",
+      "name": "scenery_-3_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-3_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004C",
+      "name": "scenery_-4_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-4_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004D",
+      "name": "scenery_-4_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-4_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004E",
+      "name": "scenery_-4_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-4_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004F",
+      "name": "scenery_-5_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-5_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000050",
+      "name": "scenery_-5_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-5_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000051",
+      "name": "scenery_-5_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-5_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000052",
+      "name": "scenery_-6_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-6_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000053",
+      "name": "scenery_-6_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-6_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000054",
+      "name": "scenery_-6_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-6_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000055",
+      "name": "scenery_-6_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-6_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000056",
+      "name": "scenery_-7_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-7_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000057",
+      "name": "scenery_-7_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_-7_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000058",
+      "name": "scenery_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_0_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000059",
+      "name": "scenery_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_0_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005A",
+      "name": "scenery_0_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_0_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005B",
+      "name": "scenery_0_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_0_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005C",
+      "name": "scenery_0_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_0_-5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005D",
+      "name": "scenery_0_-6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_0_-6.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005E",
+      "name": "scenery_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_0_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005F",
+      "name": "scenery_0_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_0_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000060",
+      "name": "scenery_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_1_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000061",
+      "name": "scenery_1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_1_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000062",
+      "name": "scenery_1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_1_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000063",
+      "name": "scenery_1_-6",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_1_-6.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000064",
+      "name": "scenery_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_1_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000065",
+      "name": "scenery_1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_1_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000066",
+      "name": "scenery_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_2_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000067",
+      "name": "scenery_2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_2_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000068",
+      "name": "scenery_2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_2_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000069",
+      "name": "scenery_2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_2_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006A",
+      "name": "scenery_3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_3_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006B",
+      "name": "scenery_3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_3_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006C",
+      "name": "scenery_3_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_3_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006D",
+      "name": "scenery_3_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_3_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006E",
+      "name": "scenery_3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_3_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000006F",
+      "name": "scenery_3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_3_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000070",
+      "name": "scenery_4_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_4_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000071",
+      "name": "scenery_4_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_4_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000072",
+      "name": "scenery_4_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_4_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000073",
+      "name": "scenery_5_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_5_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000074",
+      "name": "scenery_5_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_5_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000075",
+      "name": "scenery_5_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_5_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000076",
+      "name": "scenery_5_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_5_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000077",
+      "name": "scenery_6_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_6_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000078",
+      "name": "scenery_6_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Delhi/scenery_6_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    }
+  ]
+}
