@@ -120,6 +120,7 @@ private:
     std::vector<CutoutGroup>         m_cutoutGroups;
     std::vector<DirectX::XMFLOAT4X4> m_instances;
     std::vector<DirectX::XMFLOAT4X4> m_visibleSpheres;
+    std::vector<uint8_t>             m_clusterVisible; // per instance cluster of the current mesh
 };
 
 } // namespace SE

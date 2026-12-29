@@ -23,16 +23,18 @@ namespace {
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
-constexpr uint32_t k_meshCacheVersion = 14;
+constexpr uint32_t k_meshCacheVersion = 15;
 constexpr uint32_t k_blockSize = 256 * 1024;
 constexpr int k_compressionLevel = 3;
 constexpr uint64_t k_ioChunk = 16ull * 1024 * 1024;
 constexpr char k_magic[4] = { 'F', 'X', 'M', 'C' };
 
 static_assert(sizeof(MeshVertex) == 76, "MeshVertex layout is part of the .fxmesh format");
+static_assert(sizeof(MeshInstance) == 88, "MeshInstance layout is part of the .fxmesh format");
 
 // On-disk layout (little-endian): FileHeader, DependencyRecord[dependencyCount],
-// SubMeshRecord[subMeshCount], uint32_t storedSize[vertexBlockCount + indexBlockCount],
+// SubMeshRecord[subMeshCount], MeshInstance[instanceCount],
+// uint32_t storedSize[vertexBlockCount + indexBlockCount],
 // string blob, then vertex blocks followed by index blocks. A block whose stored
 // size equals its raw size is stored uncompressed; smaller means zstd.
 struct StringRef { uint32_t offset, length; };
@@ -46,9 +48,11 @@ struct FileHeader
     uint32_t dependencyCount, subMeshCount;
     uint32_t vertexCount, indexCount;
     uint32_t vertexBlockCount, indexBlockCount;
+    uint32_t instanceCount;
     uint32_t stringBytes;
     StringRef sourceKey;
     float boundsMin[3], boundsMax[3];
+    uint32_t pad;
     uint64_t payloadBytes;
 };
 
@@ -75,6 +79,7 @@ constexpr size_t k_terrainSlotCount = 2 * k_maxTerrainLayers + 2;
 struct SubMeshRecord
 {
     uint32_t firstVertex, vertexCount, firstIndex, indexCount;
+    uint32_t firstInstance, instanceCount;
     SlotRecord slots[k_slotCount];
     float alphaCutoff, roughnessFactor, glossinessFactor;
     float occlusionStrength, detailAlbedoStrength, detailAlbedoNeutral, detailNormalStrength;
@@ -92,10 +97,10 @@ struct SubMeshRecord
 };
 
 static_assert(sizeof(StringRef) == 8, ".fxmesh StringRef size");
-static_assert(sizeof(FileHeader) == 96, ".fxmesh FileHeader size");
+static_assert(sizeof(FileHeader) == 104, ".fxmesh FileHeader size");
 static_assert(sizeof(DependencyRecord) == 24, ".fxmesh DependencyRecord size");
 static_assert(sizeof(SlotRecord) == 28, ".fxmesh SlotRecord size");
-static_assert(sizeof(SubMeshRecord) == 652, ".fxmesh SubMeshRecord size");
+static_assert(sizeof(SubMeshRecord) == 660, ".fxmesh SubMeshRecord size");
 
 // SubMeshInfo slots in SubMeshRecord::slots order (const or mutable pointers).
 template <typename Info>
@@ -334,6 +339,7 @@ bool WriteEntry(const std::string& entry, const std::string& key, const MeshSour
     header.subMeshCount = static_cast<uint32_t>(data.subMeshes.size());
     header.vertexCount = static_cast<uint32_t>(data.vertices.size());
     header.indexCount = static_cast<uint32_t>(data.indices.size());
+    header.instanceCount = static_cast<uint32_t>(data.instances.size());
     const uint64_t vertexBytes = uint64_t(header.vertexCount) * sizeof(MeshVertex);
     const uint64_t indexBytes = uint64_t(header.indexCount) * sizeof(uint32_t);
     header.vertexBlockCount = BlockCount(vertexBytes);
@@ -373,6 +379,8 @@ bool WriteEntry(const std::string& entry, const std::string& key, const MeshSour
         record.vertexCount = sub.vertexCount;
         record.firstIndex = sub.firstIndex;
         record.indexCount = sub.indexCount;
+        record.firstInstance = sub.firstInstance;
+        record.instanceCount = sub.instanceCount;
         const auto slots = Slots(sub.material);
         for (size_t s = 0; s < k_slotCount; ++s)
             WriteSlot(record.slots[s], *slots[s], addString(slots[s]->path));
@@ -459,11 +467,12 @@ bool WriteEntry(const std::string& entry, const std::string& key, const MeshSour
 
     std::vector<uint8_t> meta;
     meta.reserve(sizeof(FileHeader) + dependencies.size() * sizeof(DependencyRecord) +
-                 subMeshes.size() * sizeof(SubMeshRecord) + storedSizes.size() * sizeof(uint32_t) +
-                 strings.size());
+                 subMeshes.size() * sizeof(SubMeshRecord) + data.instances.size() * sizeof(MeshInstance) +
+                 storedSizes.size() * sizeof(uint32_t) + strings.size());
     Append(meta, &header, 1);
     Append(meta, dependencies.data(), dependencies.size());
     Append(meta, subMeshes.data(), subMeshes.size());
+    Append(meta, data.instances.data(), data.instances.size());
     Append(meta, storedSizes.data(), storedSizes.size());
     Append(meta, strings.data(), strings.size());
 
@@ -539,6 +548,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
     const size_t blockCount = size_t(header.vertexBlockCount) + header.indexBlockCount;
     const uint64_t metaBytes = uint64_t(header.dependencyCount) * sizeof(DependencyRecord) +
                                uint64_t(header.subMeshCount) * sizeof(SubMeshRecord) +
+                               uint64_t(header.instanceCount) * sizeof(MeshInstance) +
                                uint64_t(blockCount) * sizeof(uint32_t) + header.stringBytes;
     if (header.payloadBytes > fileBytes || sizeof(FileHeader) + metaBytes != fileBytes - header.payloadBytes)
         return miss("size mismatch");
@@ -547,6 +557,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
     if (!ReadAll(file.handle, meta.data(), metaBytes)) return miss("read failed");
     std::vector<DependencyRecord> dependencies(header.dependencyCount);
     std::vector<SubMeshRecord> subMeshes(header.subMeshCount);
+    std::vector<MeshInstance> instances(header.instanceCount);
     std::vector<uint32_t> storedSizes(blockCount);
     const uint8_t* cursor = meta.data();
     const auto take = [&cursor](auto& items) {
@@ -556,6 +567,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
     };
     take(dependencies);
     take(subMeshes);
+    take(instances);
     take(storedSizes);
     const char* strings = reinterpret_cast<const char*>(cursor);
     const auto validRef = [&header](const StringRef& ref) {
@@ -594,6 +606,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
         if (!validRef(sub.surface)) return miss("corrupt string table");
         if (uint64_t(sub.firstVertex) + sub.vertexCount > header.vertexCount ||
             uint64_t(sub.firstIndex) + sub.indexCount > header.indexCount ||
+            uint64_t(sub.firstInstance) + sub.instanceCount > header.instanceCount ||
             sub.alphaMode > 2 || sub.workflow > 2 || sub.occlusionChannel > 1 ||
             sub.vertexTint > 2 || sub.detailAlbedoBlend > 2 || sub.kind > 1 ||
             sub.terrainLayerCount > k_maxTerrainLayers || sub.terrainAlbedoAlphaIsRoughness > 1 ||
@@ -640,6 +653,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
     file.Close();
 
     *out = {};
+    out->instances = std::move(instances);
     out->subMeshes.reserve(subMeshes.size());
     for (const SubMeshRecord& record : subMeshes)
     {
@@ -648,6 +662,8 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
         sub.vertexCount = record.vertexCount;
         sub.firstIndex = record.firstIndex;
         sub.indexCount = record.indexCount;
+        sub.firstInstance = record.firstInstance;
+        sub.instanceCount = record.instanceCount;
         const auto slots = Slots(sub.material);
         for (size_t s = 0; s < k_slotCount; ++s)
             ReadSlot(record.slots[s], *slots[s], text(record.slots[s].path));

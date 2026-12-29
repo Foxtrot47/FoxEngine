@@ -17,6 +17,8 @@ struct RenderItem
     bool               decal;         // mesh decal: after opaque, before transparent
     int8_t             decalOrder;    // overlapping mesh decals: higher draws later
     uint64_t           decalMask;     // projected decals touching the item (DecalRenderer order)
+    uint32_t           firstInstance; // visible placements of an instanced submesh, whose
+    uint32_t           instanceCount; // matrices replace the two above; 0 = drawn once
 };
 
 class RenderQueue

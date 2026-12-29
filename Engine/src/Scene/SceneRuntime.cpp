@@ -227,6 +227,7 @@ bool SceneRuntime::Init(Renderer& renderer, ShaderLibrary& shaders, AssetManager
     if (!localShadowAtlas.Init(device, shaders, LocalShadowAtlas::k_defaultResolution)) return false;
     if (!contactShadows.Init(device, shaders)) return false;
     if (!farSunShadow.Init(device, shaders)) return false;
+    if (!occlusionCuller.Init(device, shaders)) return false;
 
     if (!bloom.Init(device, shaders, width, height)) return false;
     if (!m_motionBlur.Init(device, shaders, width, height)) return false;
@@ -823,6 +824,7 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     currentDesc      = desc;
     sceneLoadError.clear();
     farSunShadow.Reset(); // cached from the previous level's meshes
+    occlusionCuller.Reset();
     shadowMap.InvalidateCache();
     return true;
 }
@@ -2256,7 +2258,14 @@ void SceneRuntime::RenderSceneToTarget(ID3D11DeviceContext* ctx, XMMATRIX view, 
                 &activeDir, &activeColor);
     pipeline.Begin(ctx, view, proj);
     if (mainView)
+    {
         pipeline.SetTemporalMatrices(m_prevViewProjNoJitter, m_viewProjNoJitter);
+        if (occlusionCuller.enabled && !camera->orthographic)
+        {
+            occlusionCuller.BeginFrame(ctx, view, eye);
+            pipeline.SetOcclusionCuller(&occlusionCuller);
+        }
+    }
     pipeline.BindEnvironment(ctx, irradianceSRV, specularSRV, brdfLutSRV);
     localShadowAtlas.BindForLitPass(ctx);
     farSunShadow.Bind(ctx, 34, 8);
@@ -2840,6 +2849,17 @@ void SceneRuntime::PostProcess(uint32_t outputWidth, uint32_t outputHeight, floa
     {
         ID3D11RenderTargetView* nullRTV[3] = { nullptr, nullptr, nullptr };
         ctx->OMSetRenderTargets(3, nullRTV, nullptr);
+    }
+
+    if (occlusionCuller.enabled && !camera->orthographic)
+    {
+        OcclusionGrid::View captured;
+        XMStoreFloat4x4(&captured.view, m_cachedView);
+        XMStoreFloat4x4(&captured.proj, m_cachedProjNoJitter);
+        captured.eye    = camera->eye;
+        captured.width  = hdrRT.GetWidth();
+        captured.height = hdrRT.GetHeight();
+        occlusionCuller.Capture(ctx, hdrRT.GetDepthSRV(), captured);
     }
 
     const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;

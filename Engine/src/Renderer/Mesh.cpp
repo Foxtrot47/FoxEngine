@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -464,6 +465,70 @@ void SplitMeshVB::BindPositionOnly(ID3D11DeviceContext* ctx) const
     pos.Bind(ctx, 0);
 }
 
+namespace {
+
+// Splits order[0, count) at the median of the longest axis until each cluster is small;
+// clusterOf[i] becomes the cluster of instance i.
+void BuildInstanceClusters(const std::vector<MeshInstance>& instances, uint32_t* order, size_t count,
+                           std::vector<uint32_t>& clusterOf, std::vector<AABB>& clusters)
+{
+    constexpr size_t k_clusterSize = 64;
+    AABB bounds;
+    for (size_t i = 0; i < count; ++i)
+    {
+        bounds.Expand(instances[order[i]].bounds.min);
+        bounds.Expand(instances[order[i]].bounds.max);
+    }
+    if (count <= k_clusterSize)
+    {
+        for (size_t i = 0; i < count; ++i)
+            clusterOf[order[i]] = static_cast<uint32_t>(clusters.size());
+        clusters.push_back(bounds);
+        return;
+    }
+    const DirectX::XMFLOAT3 size = bounds.Extents();
+    float DirectX::XMFLOAT3::* const axis = size.x >= size.y && size.x >= size.z ? &DirectX::XMFLOAT3::x
+        : (size.y >= size.z ? &DirectX::XMFLOAT3::y : &DirectX::XMFLOAT3::z);
+    const size_t half = count / 2;
+    std::nth_element(order, order + half, order + count, [&instances, axis](uint32_t a, uint32_t b) {
+        const AABB& x = instances[a].bounds;
+        const AABB& y = instances[b].bounds;
+        return x.min.*axis + x.max.*axis < y.min.*axis + y.max.*axis;
+    });
+    BuildInstanceClusters(instances, order, half, clusterOf, clusters);
+    BuildInstanceClusters(instances, order + half, count - half, clusterOf, clusters);
+}
+
+} // namespace
+
+void Mesh::UploadInstances(const MeshSourceData& source)
+{
+    m_instanceClusters.clear();
+    if (source.instances.empty())
+        return;
+    std::vector<uint32_t> order(source.instances.size()), clusterOf(source.instances.size());
+    std::iota(order.begin(), order.end(), 0u);
+    BuildInstanceClusters(source.instances, order.data(), order.size(), clusterOf, m_instanceClusters);
+
+    for (size_t s = 0; s < m_subMeshes.size(); ++s)
+    {
+        const MeshSubMeshSource& input = source.subMeshes[s];
+        SubMesh& sm = m_subMeshes[s];
+        order.resize(input.instanceCount);
+        std::iota(order.begin(), order.end(), input.firstInstance);
+        std::sort(order.begin(), order.end(),
+                  [&clusterOf](uint32_t a, uint32_t b) { return clusterOf[a] < clusterOf[b]; });
+        sm.instances.reserve(order.size());
+        for (const uint32_t i : order)
+        {
+            if (sm.runs.empty() || sm.runs.back().cluster != clusterOf[i])
+                sm.runs.push_back({ clusterOf[i], static_cast<uint32_t>(sm.instances.size()), 0 });
+            ++sm.runs.back().count;
+            sm.instances.push_back(source.instances[i]);
+        }
+    }
+}
+
 bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source, bool dynamicVertices)
 {
     m_subMeshes.clear();
@@ -480,6 +545,7 @@ bool Mesh::Upload(ID3D11Device* device, MeshSourceData&& source, bool dynamicVer
         sm.bounds = input.bounds;
         m_subMeshes.push_back(std::move(sm));
     }
+    UploadInstances(source);
     m_directory = std::move(source.directory);
     m_bounds = source.bounds;
     return true;

@@ -1174,6 +1174,9 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
         .Property("ambient_occlusion", "boolean", "Ambient occlusion (GTAO or SSAO, chosen in the editor).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").aoEnabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").aoEnabled = value; })
+        .Property("occlusion_culling", "boolean", "Skip drawing what is hidden behind other geometry (on by default).",
+            [&ctx] { return RequireRuntime(ctx, "fox.graphics").occlusionCuller.enabled; },
+            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").occlusionCuller.enabled = value; })
         .Property("contact_shadows", "boolean", "Screen-space contact shadows (reset by scene loads).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").contactShadows.enabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").contactShadows.enabled = value; })

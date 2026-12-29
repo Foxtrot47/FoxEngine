@@ -1051,18 +1051,123 @@ void AppendInstance(const PrimitiveGeometry& geometry, const Mat4& world, const 
     output.subMeshes.push_back(std::move(record));
 }
 
+// Appends the geometry once with one placement per transform. Mirrored transforms share a
+// copy flipped along X, so that no placement reverses the winding.
+void AppendInstanced(const PrimitiveGeometry& geometry, const std::vector<Mat4>& worlds, bool mirrored,
+                     const SubMeshInfo& material, MeshSourceData& output)
+{
+    using namespace DirectX;
+    if (worlds.empty())
+        return;
+    const AABB meshBounds = output.bounds;
+    Mat4 flip = k_identity;
+    if (mirrored)
+        flip[0] = -1.0f;
+    AppendInstance(geometry, flip, material, output);
+    output.bounds = meshBounds;
+
+    MeshSubMeshSource& record = output.subMeshes.back();
+    record.bounds = AABB {};
+    record.firstInstance = static_cast<uint32_t>(output.instances.size());
+    record.instanceCount = static_cast<uint32_t>(worlds.size());
+    for (const Mat4& world : worlds)
+    {
+        // Row vectors, with the Z mirror AppendInstance applies on both sides.
+        MeshInstance instance;
+        for (int column = 0; column < 4; ++column)
+            for (int row = 0; row < 4; ++row)
+                instance.transform.m[column][row] =
+                    ((column == 2) != (row == 2)) != (mirrored && column == 0) ? -world[column * 4 + row]
+                                                                               : world[column * 4 + row];
+        const XMMATRIX transform = XMLoadFloat4x4(&instance.transform);
+        for (uint32_t v = 0; v < record.vertexCount; ++v)
+        {
+            const MeshVertex& vertex = output.vertices[record.firstVertex + v];
+            XMFLOAT3 point;
+            XMStoreFloat3(&point, XMVector3Transform(XMVectorSet(vertex.x, vertex.y, vertex.z, 1.0f), transform));
+            instance.bounds.Expand(point);
+        }
+        for (const XMFLOAT3& corner : { instance.bounds.min, instance.bounds.max })
+        {
+            record.bounds.Expand(corner);
+            output.bounds.Expand(corner);
+        }
+        output.instances.push_back(instance);
+    }
+}
+
+// Where a mesh is drawn: `baked` transforms each get their own copy of the vertices,
+// `instanced` and `mirrored` (negative determinant) ones share one each.
+struct Placements
+{
+    std::vector<Mat4> baked, instanced, mirrored;
+};
+
+float Determinant(const Mat4& m)
+{
+    return m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) +
+           m[8] * (m[1] * m[6] - m[5] * m[2]);
+}
+
+// EXT_mesh_gpu_instancing: `world` times each instance's translation, rotation and scale.
+bool ReadGpuInstances(const cgltf_mesh_gpu_instancing& instancing, const Mat4& world, Placements& out)
+{
+    const cgltf_accessor* translation = nullptr;
+    const cgltf_accessor* rotation = nullptr;
+    const cgltf_accessor* scale = nullptr;
+    cgltf_size count = 0;
+    for (cgltf_size i = 0; i < instancing.attributes_count; ++i)
+    {
+        const cgltf_attribute& attribute = instancing.attributes[i];
+        if (i == 0)
+            count = attribute.data->count;
+        else if (attribute.data->count != count)
+            return false;
+        if (std::strcmp(attribute.name, "TRANSLATION") == 0) translation = attribute.data;
+        else if (std::strcmp(attribute.name, "ROTATION") == 0) rotation = attribute.data;
+        else if (std::strcmp(attribute.name, "SCALE") == 0) scale = attribute.data;
+    }
+    for (cgltf_size i = 0; i < count; ++i)
+    {
+        cgltf_node node {};
+        node.has_translation = node.has_rotation = node.has_scale = 1;
+        node.rotation[3] = node.scale[0] = node.scale[1] = node.scale[2] = 1.0f;
+        if ((translation && !cgltf_accessor_read_float(translation, i, node.translation, 3)) ||
+            (rotation && !cgltf_accessor_read_float(rotation, i, node.rotation, 4)) ||
+            (scale && !cgltf_accessor_read_float(scale, i, node.scale, 3)))
+            return false;
+        Mat4 local, placed;
+        cgltf_node_transform_local(&node, local.data());
+        for (int column = 0; column < 4; ++column)
+            for (int row = 0; row < 4; ++row)
+            {
+                float& value = placed[column * 4 + row] = 0.0f;
+                for (int k = 0; k < 4; ++k)
+                    value += world[k * 4 + row] * local[column * 4 + k];
+            }
+        (Determinant(placed) < 0.0f ? out.mirrored : out.instanced).push_back(placed);
+    }
+    return true;
+}
+
 // World transforms per mesh, depth-first in node order; a mesh referenced by several
-// nodes gets one entry per instance.
-void CollectInstances(const cgltf_data* data, const cgltf_node* node, std::vector<std::vector<Mat4>>& out)
+// nodes gets one entry per node. False on unreadable instancing attributes.
+bool CollectPlacements(const cgltf_data* data, const cgltf_node* node, std::vector<Placements>& out)
 {
     if (node->mesh)
     {
         Mat4 world;
         cgltf_node_transform_world(node, world.data());
-        out[size_t(node->mesh - data->meshes)].push_back(world);
+        Placements& placements = out[size_t(node->mesh - data->meshes)];
+        if (!node->has_mesh_gpu_instancing)
+            placements.baked.push_back(world);
+        else if (!ReadGpuInstances(node->mesh_gpu_instancing, world, placements))
+            return false;
     }
     for (cgltf_size i = 0; i < node->children_count; ++i)
-        CollectInstances(data, node->children[i], out);
+        if (!CollectPlacements(data, node->children[i], out))
+            return false;
+    return true;
 }
 
 } // namespace
@@ -1117,11 +1222,12 @@ bool ImportGltf(const char* path, MeshSourceData& output,
     output.directory = Mesh::SourceDirectory(path);
     output.bounds = AABB {};
 
-    std::vector<std::vector<Mat4>> instances(data->meshes_count);
+    std::vector<Placements> placements(data->meshes_count);
     const cgltf_scene* scene = data->scene ? data->scene : (data->scenes_count > 0 ? data->scenes : nullptr);
     if (scene)
         for (cgltf_size i = 0; i < scene->nodes_count; ++i)
-            CollectInstances(data.get(), scene->nodes[i], instances);
+            if (!CollectPlacements(data.get(), scene->nodes[i], placements))
+                return Fail(path, "glTF: unreadable EXT_mesh_gpu_instancing attributes", error);
 
     const SubMeshInfo defaultMaterial;
 
@@ -1132,9 +1238,11 @@ bool ImportGltf(const char* path, MeshSourceData& output,
     for (cgltf_size m = 0; m < data->meshes_count; ++m)
     {
         // Meshes no node references keep identity placement.
-        if (instances[m].empty())
-            instances[m].push_back(k_identity);
+        if (placements[m].baked.empty() && placements[m].instanced.empty() && placements[m].mirrored.empty())
+            placements[m].baked.push_back(k_identity);
         const cgltf_mesh& mesh = data->meshes[m];
+        const size_t copies = placements[m].baked.size() + (placements[m].instanced.empty() ? 0 : 1) +
+                              (placements[m].mirrored.empty() ? 0 : 1);
         for (cgltf_size p = 0; p < mesh.primitives_count; ++p)
         {
             const cgltf_primitive& primitive = mesh.primitives[p];
@@ -1144,9 +1252,9 @@ bool ImportGltf(const char* path, MeshSourceData& output,
             const uint64_t count = primitive.indices ? primitive.indices->count : position->count;
             const uint64_t indexCount = primitive.type == cgltf_primitive_type_triangles
                 ? count : (count >= 3 ? (count - 2) * 3 : 0);
-            totalVertices += uint64_t(position->count) * instances[m].size();
-            totalIndices += indexCount * instances[m].size();
-            totalSubMeshes += instances[m].size();
+            totalVertices += uint64_t(position->count) * copies;
+            totalIndices += indexCount * copies;
+            totalSubMeshes += copies;
         }
     }
     if (totalVertices > UINT32_MAX || totalIndices > UINT32_MAX)
@@ -1190,12 +1298,31 @@ bool ImportGltf(const char* path, MeshSourceData& output,
                 degenerate.billboard = false;
                 material = &degenerate;
             }
-            for (const Mat4& world : instances[m])
+            if (cancelled(0.5f + 0.5f * static_cast<float>(emitted) / total))
+                return false;
+            const auto bake = [&](const std::vector<Mat4>& worlds) {
+                for (const Mat4& world : worlds)
+                {
+                    if (cancelled(0.5f + 0.5f * static_cast<float>((std::min)(emitted, totalSubMeshes)) / total))
+                        return false;
+                    AppendInstance(geometry, world, *material, output);
+                    ++emitted;
+                }
+                return true;
+            };
+            const Placements& placed = placements[m];
+            if (!bake(placed.baked))
+                return false;
+            if (material->billboard)
             {
-                if (cancelled(0.5f + 0.5f * static_cast<float>(emitted) / total))
+                // Billboards need bounds for every facing, which only baked copies have.
+                if (!bake(placed.instanced) || !bake(placed.mirrored))
                     return false;
-                AppendInstance(geometry, world, *material, output);
-                ++emitted;
+            }
+            else
+            {
+                AppendInstanced(geometry, placed.instanced, false, *material, output);
+                AppendInstanced(geometry, placed.mirrored, true, *material, output);
             }
         }
     }

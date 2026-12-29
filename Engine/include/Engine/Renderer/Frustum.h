@@ -48,6 +48,20 @@ struct Frustum
         return TestAABBImpl(aabb, false);
     }
 
+    // True if the whole AABB is inside the frustum.
+    bool ContainsAABB(const AABB& aabb) const
+    {
+        for (const DirectX::XMFLOAT4& p : planes)
+        {
+            const float nearest = p.x * (p.x >= 0.0f ? aabb.min.x : aabb.max.x) +
+                                  p.y * (p.y >= 0.0f ? aabb.min.y : aabb.max.y) +
+                                  p.z * (p.z >= 0.0f ? aabb.min.z : aabb.max.z) + p.w;
+            if (nearest < 0.0f)
+                return false;
+        }
+        return true;
+    }
+
     // Same as TestAABB but skips the near plane (plane 4), for pancaked
     // directional shadow cascades where sunward casters clamp to z = 0.
     bool TestAABBNoNear(const AABB& aabb) const

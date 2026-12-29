@@ -27,6 +27,7 @@
 #include "Engine/Renderer/RacingLineAssist.h"
 #include "Engine/Renderer/EnvironmentLighting.h"
 #include "Engine/Renderer/FarSunShadow.h"
+#include "Engine/Renderer/OcclusionCuller.h"
 #include "Engine/Renderer/FSRUpscaler.h"
 #include "Engine/Renderer/FXAA.h"
 #include "Engine/Renderer/ForwardPipeline.h"
@@ -567,6 +568,8 @@ public:
     LocalShadowAtlas       localShadowAtlas;
     // Cached sun shadow of the level's meshes past the cascades (settings.farSunShadow).
     FarSunShadow           farSunShadow;
+    // Skips main-view submeshes hidden behind others.
+    OcclusionCuller        occlusionCuller;
     SpotLight              spotLightBinder;
     ContactShadows         contactShadows;
     ToneMap                toneMap;

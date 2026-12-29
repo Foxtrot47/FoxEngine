@@ -899,6 +899,7 @@ function fox.physics.remove_balls() end
 ---@field bloom boolean Bloom (reset by scene loads).
 ---@field motion_blur boolean Camera and per-object motion blur (reset by scene loads).
 ---@field ambient_occlusion boolean Ambient occlusion (GTAO or SSAO, chosen in the editor).
+---@field occlusion_culling boolean Skip drawing what is hidden behind other geometry (on by default).
 ---@field contact_shadows boolean Screen-space contact shadows (reset by scene loads).
 ---@field volumetric_fog boolean Volumetric fog and light shafts (reset by scene loads).
 ---@field fog_density number Volumetric fog density (reset by scene loads).

@@ -271,7 +271,8 @@ PSIn VS_Main(VSIn input)
     {
         o.T = normalize(mul(input.Tangent,   m3));
         o.B = normalize(mul(input.Bitangent, m3));
-        o.N = normalize(mul(input.Normal,    m3));
+        // Normals go by the cofactor matrix, which keeps them square to unevenly scaled surfaces.
+        o.N = normalize(mul(input.Normal, float3x3(cross(m3[1], m3[2]), cross(m3[2], m3[0]), cross(m3[0], m3[1]))));
     }
     o.WorldPos   = world.xyz;
     float4 viewPos = mul(world, View);

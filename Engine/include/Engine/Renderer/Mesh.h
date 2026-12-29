@@ -154,14 +154,30 @@ void ForEachTexturePath(const SubMeshInfo& info, Fn&& fn)
                 fn(slot->path);
 }
 
+// One placement of an instanced submesh.
+struct MeshInstance
+{
+    DirectX::XMFLOAT4X4 transform; // submesh vertices -> mesh space; never mirrors
+    AABB                bounds;    // mesh space
+};
+
+// Placements of one submesh that lie in the same cluster (Mesh::GetInstanceClusters).
+struct MeshInstanceRun
+{
+    uint32_t cluster, first, count;
+};
+
 struct MeshSubMeshSource
 {
     uint32_t firstVertex = 0;   // into MeshSourceData::vertices
     uint32_t vertexCount = 0;
     uint32_t firstIndex  = 0;   // into MeshSourceData::indices; index values are submesh-local
     uint32_t indexCount  = 0;
+    // Into MeshSourceData::instances. Zero: drawn once, vertices in mesh space.
+    uint32_t firstInstance = 0;
+    uint32_t instanceCount = 0;
     SubMeshInfo material;
-    AABB bounds; // mesh space, this submesh's vertices only
+    AABB bounds; // mesh space, this submesh only (every instance)
 };
 
 struct MeshSourceData
@@ -169,6 +185,7 @@ struct MeshSourceData
     std::vector<MeshVertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<MeshSubMeshSource> subMeshes;
+    std::vector<MeshInstance> instances;
     std::vector<std::string> sourceFiles; // every file the importer read (normalized, sorted, unique); cache invalidation inputs
     std::string directory;
     AABB bounds;
@@ -216,6 +233,13 @@ public:
     const SubMeshInfo& GetSubMeshInfo(uint32_t index) const { return m_subMeshes[index].info; }
     AlphaMode        GetSubMeshAlphaMode(uint32_t index) const { return m_subMeshes[index].info.alphaMode; }
     const AABB&      GetSubMeshBounds(uint32_t index) const { return m_subMeshes[index].bounds; }
+    // Placements of the submesh; empty when it is drawn once, in mesh space.
+    const std::vector<MeshInstance>& GetSubMeshInstances(uint32_t index) const { return m_subMeshes[index].instances; }
+    // Bounds of small groups of nearby placements, whatever their submesh: tested once per
+    // view, they reject most placements without looking at them.
+    const std::vector<AABB>& GetInstanceClusters() const { return m_instanceClusters; }
+    // Every placement of the submesh, by cluster.
+    const std::vector<MeshInstanceRun>& GetSubMeshInstanceRuns(uint32_t index) const { return m_subMeshes[index].runs; }
     const std::string& GetDirectory() const { return m_directory; }
     const AABB&      GetBounds() const { return m_bounds; }
 
@@ -227,8 +251,14 @@ private:
         uint32_t    drawIndexCount = 0; // <= ib.GetCount(); allows partial draw of dynamic buffers
         SubMeshInfo info;
         AABB        bounds;
+        std::vector<MeshInstance> instances; // in cluster order
+        std::vector<MeshInstanceRun> runs;
     };
+
+    void UploadInstances(const MeshSourceData& source);
+
     std::vector<SubMesh> m_subMeshes;
+    std::vector<AABB>    m_instanceClusters;
     std::string          m_directory;
     AABB                 m_bounds;
 };

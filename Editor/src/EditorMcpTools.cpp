@@ -1267,6 +1267,7 @@ McpTools::Outcome McpTools::EditorStatus()
                      { "local_shadow_tiles_cached", scene.localShadowAtlas.GetLastCachedTiles() },
                      { "planar_draw_calls", scene.GetPlanarDrawCalls() },
                      { "culled", scene.pipeline.GetLastCulledCount() },
+                     { "occluded", scene.pipeline.GetLastOccludedCount() },
                      { "instanced_draws", scene.pipeline.GetLastInstancedDraws() },
                      { "instanced_items", scene.pipeline.GetLastInstancedItems() },
                      { "gpu_ms", gpuMs },

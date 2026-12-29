@@ -11,6 +11,7 @@
 #include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Renderer/RenderQueue.h"
 #include "Engine/Renderer/Frustum.h"
+#include "Engine/Renderer/OcclusionCuller.h"
 #include "Engine/Renderer/Mesh.h"
 #include "Engine/Renderer/ToneMap.h"
 
@@ -158,7 +159,8 @@ public:
     // Submit a mesh for sorted draw. Call Flush() after all submits to actually draw.
     // prevModel: last frame's model matrix for per-object motion vectors;
     // nullptr means the object did not move (velocity from camera only).
-    // Culls the whole mesh, then each submesh, against the view frustum; each
+    // Culls the whole mesh, then each submesh, then each placement of an instanced
+    // submesh against the view frustum and the occlusion culler, if set; each
     // submesh sorts by the view depth of its own bounds centre. receiveDecals:
     // opaque and cutout submeshes take the projected decals (SetDecals) that touch
     // their bounds; off for moving objects (vehicles), which would slide under them.
@@ -167,8 +169,12 @@ public:
                     const DirectX::XMMATRIX* prevModel = nullptr, bool receiveDecals = true);
     // Opaque and cutout submeshes submitted at least k_minInstanceGroup times with
     // identical GPU bindings are drawn first as one DrawIndexedInstanced each;
-    // the rest follow in sorted order.
+    // the rest follow in sorted order. Leaves the queue empty.
     void Flush(ID3D11DeviceContext* ctx);
+
+    // Also skip what `culler` reports hidden, until the next Begin(). Main view only:
+    // its depth is the main camera's.
+    void SetOcclusionCuller(const OcclusionCuller* culler) { m_occlusion = culler; }
 
     // --- Immediate rendering ---
     void DrawSphere(ID3D11DeviceContext* ctx,
@@ -216,11 +222,13 @@ public:
     // Draws issued since the last Begin() (one per instanced group).
     uint32_t GetLastDrawCalls() const { return m_lastDrawCalls; }
     uint32_t GetLastCulledCount() const { return m_lastCulled; }
+    // Submeshes inside the frustum but hidden behind others (not in the culled count).
+    uint32_t GetLastOccludedCount() const { return m_lastOccluded; }
     // Instanced draws issued since the last Begin() and the submeshes they covered.
     uint32_t GetLastInstancedDraws() const { return m_lastInstancedDraws; }
     uint32_t GetLastInstancedItems() const { return m_lastInstancedItems; }
 
-    static constexpr uint32_t k_minInstanceGroup = 4;
+    static constexpr uint32_t k_minInstanceGroup = 2;
 
 private:
     struct ForwardShadowCBData
@@ -358,6 +366,9 @@ private:
     // Groups the sorted queue's repeated opaque/cutout submeshes and draws each
     // group instanced; marks their items in m_instanced.
     void DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& boundState, MaterialKind& boundKind);
+    // Sets b0 for `count` placements from `firstInstance` on and draws them.
+    void DrawInstances(ID3D11DeviceContext* ctx, const Mesh& mesh, uint32_t subMesh,
+                       uint32_t firstInstance, uint32_t count, uint64_t decalMask);
     void ApplyMaterialState(ID3D11DeviceContext* ctx, DrawState state, MaterialKind kind,
                             DrawState& boundState, MaterialKind& boundKind);
     bool UploadInstances(ID3D11DeviceContext* ctx);
@@ -407,6 +418,8 @@ private:
     std::vector<QueuedDraw>  m_queuedDraws;
     uint32_t                 m_lastDrawCalls = 0;
     uint32_t                 m_lastCulled    = 0;
+    uint32_t                 m_lastOccluded  = 0;
+    const OcclusionCuller*   m_occlusion     = nullptr;
     uint32_t                 m_lastInstancedDraws = 0;
     uint32_t                 m_lastInstancedItems = 0;
 
@@ -414,8 +427,9 @@ private:
     std::vector<InstanceCandidate>  m_candidates;
     std::vector<MaterialBinding>    m_bindings;
     std::vector<InstanceGroup>      m_groups;
-    std::vector<InstanceData>       m_instanceData;
-    std::vector<uint8_t>            m_instanced; // per sorted queue item
+    std::vector<InstanceData>       m_instanceData; // SubmitMesh's placements, then Flush's groups
+    std::vector<uint8_t>            m_clusterView;  // SubmitMesh scratch, per instance cluster
+    std::vector<uint8_t>            m_instanced;    // per sorted queue item
     Microsoft::WRL::ComPtr<ID3D11Buffer>             m_instanceBuffer;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_instanceSRV;
     uint32_t                                         m_instanceCapacity = 0;

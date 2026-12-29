@@ -963,10 +963,24 @@ struct ViewportRenderer::Impl
         maskCB.BindPS(ctx, 1);
         for (const OutlineDraw& draw : outlines)
         {
-            maskCB.Update(ctx, { draw.world, { draw.id, draw.primary, 0.0f, 0.0f } });
+            const auto drawSubMesh = [&](uint32_t s, const XMFLOAT4X4& world) {
+                maskCB.Update(ctx, { world, { draw.id, draw.primary, 0.0f, 0.0f } });
+                draw.mesh->DrawSubMeshPositionOnlyInstanced(ctx, s, 1);
+            };
             for (uint32_t s = 0; s < draw.mesh->GetSubMeshCount(); ++s)
-                if (!draw.mesh->GetSubMeshInfo(s).billboard) // card vertices sit at their base point
-                    draw.mesh->DrawSubMeshPositionOnlyInstanced(ctx, s, 1);
+            {
+                if (draw.mesh->GetSubMeshInfo(s).billboard) // card vertices sit at their base point
+                    continue;
+                const std::vector<SE::MeshInstance>& instances = draw.mesh->GetSubMeshInstances(s);
+                if (instances.empty())
+                    drawSubMesh(s, draw.world);
+                for (const SE::MeshInstance& instance : instances)
+                {
+                    XMFLOAT4X4 world;
+                    XMStoreFloat4x4(&world, XMLoadFloat4x4(&instance.transform) * XMLoadFloat4x4(&draw.world));
+                    drawSubMesh(s, world);
+                }
+            }
         }
     }
 };

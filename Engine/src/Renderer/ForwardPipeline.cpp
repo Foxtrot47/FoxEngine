@@ -246,8 +246,11 @@ void ForwardPipeline::Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Di
     m_frustum.ExtractFromVP(DirectX::XMMatrixMultiply(view, proj));
     m_queue.Clear();
     m_queuedDraws.clear();
+    m_instanceData.clear();
     m_lastDrawCalls = 0;
     m_lastCulled = 0;
+    m_lastOccluded = 0;
+    m_occlusion = nullptr;
     m_lastInstancedDraws = 0;
     m_lastInstancedItems = 0;
     ApplyDrawState(ctx, DrawState::Opaque);
@@ -416,6 +419,12 @@ void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
         m_lastCulled += mesh.GetSubMeshCount();
         return;
     }
+    const uint32_t count = mesh.GetSubMeshCount();
+    if (m_occlusion && m_occlusion->IsOccluded(Frustum::TransformAABB(mesh.GetBounds(), model)))
+    {
+        m_lastOccluded += count;
+        return;
+    }
 
     // Fallback sort depth for submeshes without bounds: the mesh origin.
     const XMMATRIX modelView = XMMatrixMultiply(model, m_view);
@@ -425,31 +434,34 @@ void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
     m_queuedDraws.push_back({ &mesh, &mats });
     receiveDecals = receiveDecals && m_decals && m_decals->GetCount() > 0;
 
-    const uint32_t count = mesh.GetSubMeshCount();
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        float depth = originDepth;
-        const AABB& bounds = mesh.GetSubMeshBounds(i);
-        AABB worldBounds;
-        if (bounds.IsValid())
+    const auto visible = [&](const AABB& worldBounds, uint32_t placements) {
+        if (!m_frustum.TestAABB(worldBounds))
         {
-            worldBounds = Frustum::TransformAABB(bounds, model);
-            // A single submesh shares the mesh bounds tested above.
-            if (count > 1 && !m_frustum.TestAABB(worldBounds))
-            {
-                ++m_lastCulled;
-                continue;
-            }
-            const XMFLOAT3 center = bounds.Center();
-            depth = XMVectorGetZ(XMVector3Transform(XMLoadFloat3(&center), modelView));
+            m_lastCulled += placements;
+            return false;
         }
-
+        if (m_occlusion && m_occlusion->IsOccluded(worldBounds))
+        {
+            m_lastOccluded += placements;
+            return false;
+        }
+        return true;
+    };
+    const auto depthOf = [&](const AABB& bounds) {
+        const XMFLOAT3 center = bounds.Center();
+        return XMVectorGetZ(XMVector3Transform(XMLoadFloat3(&center), modelView));
+    };
+    // `bounds` are the item's in mesh space, `worldBounds` the same placed by `model`.
+    const auto makeItem = [&](uint32_t i, const AABB& bounds, const AABB& worldBounds,
+                              const XMMATRIX& itemModel, const XMMATRIX& itemPrevModel) {
         RenderItem item;
-        item.model        = model;
-        item.prevModel    = prevModel ? *prevModel : model;
+        item.model        = itemModel;
+        item.prevModel    = itemPrevModel;
         item.meshIndex    = drawIdx;
         item.subMeshIndex = i;
-        item.sortDepth    = depth;
+        item.sortDepth    = bounds.IsValid() ? depthOf(bounds) : originDepth;
+        item.firstInstance = 0;
+        item.instanceCount = 0;
         item.decal        = mats[i].decal && !transparent;
         item.decalOrder   = mats[i].decalOrder;
         item.transparent  = !item.decal && (transparent || mats[i].alphaMode == AlphaMode::Transparent);
@@ -457,7 +469,90 @@ void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
         if (receiveDecals && !item.decal && !item.transparent)
             item.decalMask = DecalMaskFor(bounds.IsValid() ? worldBounds
                                                            : Frustum::TransformAABB(mesh.GetBounds(), model));
-        m_queue.Push(item);
+        return item;
+    };
+
+    enum ClusterView : uint8_t { OutOfView, Occluded, Partial, Inside };
+    m_clusterView.clear();
+    for (const AABB& bounds : mesh.GetInstanceClusters())
+    {
+        const AABB worldBounds = Frustum::TransformAABB(bounds, model);
+        ClusterView view = Partial;
+        if (!m_frustum.TestAABB(worldBounds))
+            view = OutOfView;
+        else if (m_occlusion && m_occlusion->IsOccluded(worldBounds))
+            view = Occluded;
+        else if (m_frustum.ContainsAABB(worldBounds))
+            view = Inside;
+        m_clusterView.push_back(view);
+    }
+
+    const XMMATRIX& previous = prevModel ? *prevModel : model;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const AABB& bounds = mesh.GetSubMeshBounds(i);
+        const std::vector<MeshInstance>& instances = mesh.GetSubMeshInstances(i);
+        AABB worldBounds;
+        if (bounds.IsValid())
+        {
+            worldBounds = Frustum::TransformAABB(bounds, model);
+            // A single submesh shares the mesh bounds tested above.
+            if (count > 1 && !visible(worldBounds, (std::max)(1u, static_cast<uint32_t>(instances.size()))))
+                continue;
+        }
+        if (instances.empty())
+        {
+            m_queue.Push(makeItem(i, bounds, worldBounds, model, previous));
+            continue;
+        }
+
+        RenderItem group = makeItem(i, bounds, worldBounds, model, previous);
+        const bool sorted = group.transparent || group.decal; // blended: one by one, in depth order
+        group.firstInstance = static_cast<uint32_t>(m_instanceData.size());
+        group.sortDepth     = FLT_MAX;
+        group.decalMask     = 0;
+        for (const MeshInstanceRun& run : mesh.GetSubMeshInstanceRuns(i))
+        {
+            const uint8_t view = m_clusterView[run.cluster];
+            if (view == OutOfView || view == Occluded)
+            {
+                (view == Occluded ? m_lastOccluded : m_lastCulled) += run.count;
+                continue;
+            }
+            for (uint32_t k = run.first; k < run.first + run.count; ++k)
+            {
+                const MeshInstance& instance = instances[k];
+                const AABB instanceBounds = Frustum::TransformAABB(instance.bounds, model);
+                if (view == Partial && !m_frustum.TestAABB(instanceBounds))
+                {
+                    ++m_lastCulled;
+                    continue;
+                }
+                if (m_occlusion && m_occlusion->IsOccluded(instanceBounds))
+                {
+                    ++m_lastOccluded;
+                    continue;
+                }
+                const XMMATRIX local = XMLoadFloat4x4(&instance.transform);
+                if (sorted)
+                {
+                    m_queue.Push(makeItem(i, instance.bounds, instanceBounds, local * model, local * previous));
+                    continue;
+                }
+                InstanceData& data = m_instanceData.emplace_back();
+                XMStoreFloat4x4(&data.model, local * model);
+                if (prevModel)
+                    XMStoreFloat4x4(&data.prevModel, local * previous);
+                else
+                    data.prevModel = data.model;
+                group.sortDepth = (std::min)(group.sortDepth, depthOf(instance.bounds));
+                if (receiveDecals)
+                    group.decalMask |= DecalMaskFor(instanceBounds);
+            }
+        }
+        group.instanceCount = static_cast<uint32_t>(m_instanceData.size()) - group.firstInstance;
+        if (group.instanceCount > 0)
+            m_queue.Push(group);
     }
 }
 
@@ -689,14 +784,12 @@ void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& b
     m_candidates.clear();
     for (uint32_t i = 0; i < items.size(); ++i)
     {
-        if (items[i].transparent || items[i].decal)
+        if (items[i].transparent || items[i].decal || items[i].instanceCount > 0)
             continue;
         const QueuedDraw& draw = m_queuedDraws[items[i].meshIndex];
         m_candidates.push_back({ draw.mesh, &(*draw.mats)[items[i].subMeshIndex],
                                  items[i].subMeshIndex, i, 0 });
     }
-    if (m_candidates.size() < k_minInstanceGroup)
-        return;
     const auto sameSubMesh = [](const InstanceCandidate& a, const InstanceCandidate& b) {
         return a.mesh == b.mesh && a.subMesh == b.subMesh;
     };
@@ -710,7 +803,6 @@ void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& b
 
     m_bindings.clear();
     m_groups.clear();
-    m_instanceData.clear();
     for (size_t runBegin = 0; runBegin < m_candidates.size();)
     {
         size_t runEnd = runBegin + 1;
@@ -780,11 +872,13 @@ void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& b
         }
         runBegin = runEnd;
     }
-    if (m_groups.empty())
+    if (m_instanceData.empty())
         return;
     if (!UploadInstances(ctx))
     {
-        std::fill(m_instanced.begin(), m_instanced.end(), uint8_t(0)); // draw them individually
+        // Draw repeated submeshes one by one; placements exist in that buffer only.
+        for (uint32_t i = 0; i < items.size(); ++i)
+            m_instanced[i] = items[i].instanceCount > 0;
         return;
     }
 
@@ -797,13 +891,20 @@ void ForwardPipeline::DrawInstancedGroups(ID3D11DeviceContext* ctx, DrawState& b
         ApplyMaterialState(ctx, StateOf(binding.alphaMode, binding.decal), binding.kind,
                            boundState, boundKind);
         BindMaterial(ctx, binding);
-        UploadInstancedTransformCB(ctx, group.firstInstance, group.decalMask);
         const RenderItem& item = items[group.item];
-        m_queuedDraws[item.meshIndex].mesh->DrawSubMeshInstanced(ctx, item.subMeshIndex, group.count);
-        ++m_lastDrawCalls;
-        ++m_lastInstancedDraws;
-        m_lastInstancedItems += group.count;
+        DrawInstances(ctx, *m_queuedDraws[item.meshIndex].mesh, item.subMeshIndex,
+                      group.firstInstance, group.count, group.decalMask);
     }
+}
+
+void ForwardPipeline::DrawInstances(ID3D11DeviceContext* ctx, const Mesh& mesh, uint32_t subMesh,
+                                    uint32_t firstInstance, uint32_t count, uint64_t decalMask)
+{
+    UploadInstancedTransformCB(ctx, firstInstance, decalMask);
+    mesh.DrawSubMeshInstanced(ctx, subMesh, count);
+    ++m_lastDrawCalls;
+    ++m_lastInstancedDraws;
+    m_lastInstancedItems += count;
 }
 
 void ForwardPipeline::Flush(ID3D11DeviceContext* ctx)
@@ -824,13 +925,21 @@ void ForwardPipeline::Flush(ID3D11DeviceContext* ctx)
         const QueuedDraw& draw = m_queuedDraws[item.meshIndex];
         const SubMat& mat = (*draw.mats)[item.subMeshIndex];
 
-        UploadTransformCB(ctx, item.model, item.prevModel, item.decalMask);
         ApplyMaterialState(ctx, item.decal ? DrawState::Decal : static_cast<DrawState>(mat.alphaMode),
                            mat.kind, boundState, boundKind);
         BindSubMaterial(ctx, mat);
+        if (item.instanceCount > 0)
+        {
+            DrawInstances(ctx, *draw.mesh, item.subMeshIndex, item.firstInstance, item.instanceCount, item.decalMask);
+            continue;
+        }
+        UploadTransformCB(ctx, item.model, item.prevModel, item.decalMask);
         draw.mesh->DrawSubMesh(ctx, item.subMeshIndex);
         ++m_lastDrawCalls;
     }
+    m_queue.Clear();
+    m_queuedDraws.clear();
+    m_instanceData.clear();
 
     if (boundState != DrawState::Opaque)
         ApplyDrawState(ctx, DrawState::Opaque);
@@ -978,14 +1087,25 @@ void ForwardPipeline::DrawWireMesh(ID3D11DeviceContext* ctx, const Mesh& mesh,
     m_defaultWhite->BindPS(ctx, 1);
     m_defaultNormal->BindPS(ctx, 2);
 
-    UploadTransformCB(ctx, world);
-
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> previous;
     ctx->RSGetState(previous.GetAddressOf());
     ctx->RSSetState(m_wireOverlayRS.Get());
     for (uint32_t i = 0; i < mesh.GetSubMeshCount(); ++i)
-        if (mesh.GetSubMeshAlphaMode(i) == AlphaMode::Opaque)
+    {
+        if (mesh.GetSubMeshAlphaMode(i) != AlphaMode::Opaque)
+            continue;
+        const std::vector<MeshInstance>& instances = mesh.GetSubMeshInstances(i);
+        if (instances.empty())
+        {
+            UploadTransformCB(ctx, world);
             mesh.DrawSubMesh(ctx, i);
+        }
+        for (const MeshInstance& instance : instances)
+        {
+            UploadTransformCB(ctx, DirectX::XMLoadFloat4x4(&instance.transform) * world);
+            mesh.DrawSubMesh(ctx, i);
+        }
+    }
     ctx->RSSetState(previous.Get());
 }
 

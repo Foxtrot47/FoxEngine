@@ -228,7 +228,8 @@ the swap-chain size as its display size when the client area is 0x0.
 `editor_status.stats` reports the last frame: `fps`, `frame_ms`, `draw_calls`
 (main forward pass; an instanced draw counts once), `shadow_draw_calls` (sun
 cascades, point faces and spot pass), `planar_draw_calls`, `culled` (mesh and
-submesh frustum rejects), `instanced_draws`/`instanced_items` (forward-pass
+submesh frustum rejects), `occluded` (submeshes in view but hidden behind
+others, not drawn), `instanced_draws`/`instanced_items` (forward-pass
 instanced draws and the submeshes they cover), `gpu_ms` (object of smoothed GPU
 milliseconds per scope: `shadows`, `planar`, `probes`, `forward`, `ao`, `fog`,
 `temporal`, `motion_blur`, `bloom`, `tonemap`, plus `frame` for Render through

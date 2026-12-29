@@ -75,6 +75,7 @@ void DrawStatsOverlay(const SE::SceneRuntime& scene, const SE::AssetManager& ass
     const SE::ForwardPipeline& pipeline = scene.pipeline;
     rows.Add("Draw calls", k_labelColor, k_valueColor, "%u", pipeline.GetLastDrawCalls());
     rows.Add("Culled", k_labelColor, k_valueColor, "%u", pipeline.GetLastCulledCount());
+    rows.Add("Occluded", k_labelColor, k_valueColor, "%u", pipeline.GetLastOccludedCount());
     rows.Add("Instanced", k_labelColor, k_valueColor, "%u draws / %u submeshes",
              pipeline.GetLastInstancedDraws(), pipeline.GetLastInstancedItems());
     rows.Add("Shadow draws", k_labelColor, k_valueColor, "%u", scene.GetShadowDrawCalls());
