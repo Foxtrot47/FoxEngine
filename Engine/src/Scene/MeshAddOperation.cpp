@@ -63,20 +63,8 @@ void MeshAddOperation::Prepare()
     {
         ok = m_meshCache.Load(m_path, m_meshSource,
                               [this](float) { return !m_cancelled.load(); }, &error);
-    }
-    catch (const std::exception& exception) { error = exception.what(); }
-    if (!ok || m_cancelled.load())
-    {
-        std::lock_guard lock(m_mutex);
-        m_state = MeshAddState::Failed;
-        m_error = "Mesh import failed: " + m_path + " (" + error + ")";
-        return;
-    }
-    m_needsMeshUpload = true;
-
-    std::unordered_set<std::string> seen;
-    for (const auto& subMesh : m_meshSource.subMeshes)
-        ForEachTexturePath(subMesh.material, [&](const std::string& raw) {
+        std::unordered_set<std::string> seen;
+        const auto decode = [&](const std::string& raw) {
             if (m_cancelled.load()) return;
             const std::string path = MaterialTexturePath(m_meshSource.directory, raw);
             if (!seen.insert(path).second) return;
@@ -87,8 +75,24 @@ void MeshAddOperation::Prepare()
             if (!texture.decoded)
                 SE_LOG_WARN("MeshAdd: texture decode failed: %s", path.c_str());
             m_cpuTextures.push_back(std::move(texture));
-        });
-    if (m_cancelled.load()) return;
+        };
+        if (ok)
+            for (const auto& subMesh : m_meshSource.subMeshes)
+                ForEachTexturePath(subMesh.material, decode);
+    }
+    catch (const std::exception& exception)
+    {
+        ok = false;
+        error = exception.what();
+    }
+    if (!ok || m_cancelled.load())
+    {
+        std::lock_guard lock(m_mutex);
+        m_state = MeshAddState::Failed;
+        m_error = "Mesh import failed: " + m_path + " (" + error + ")";
+        return;
+    }
+    m_needsMeshUpload = true;
 
     std::lock_guard lock(m_mutex);
     m_state = MeshAddState::Uploading;

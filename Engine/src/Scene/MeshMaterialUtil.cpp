@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <SDL3/SDL_stdinc.h>
 #include "Engine/Core/Logger.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Renderer/Mesh.h"
@@ -10,6 +11,32 @@
 
 namespace SE {
 namespace {
+
+bool IsUtf8(const std::string& text)
+{
+    const char* next = text.c_str();
+    while (const Uint32 codepoint = SDL_StepUTF8(&next, nullptr))
+        if (codepoint == SDL_INVALID_UNICODE_CODEPOINT)
+            return false;
+    return true;
+}
+
+// OBJ and older FBX files name textures in the author's code page, and Windows throws on paths
+// that are not UTF-8. Latin-1 is right for most of them.
+std::string ToUtf8(const std::string& name)
+{
+    if (IsUtf8(name))
+        return name;
+    std::string utf8;
+    for (const char c : name)
+    {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte >= 0x80)
+            utf8 += static_cast<char>(0xC0 | byte >> 6);
+        utf8 += static_cast<char>(byte < 0x80 ? byte : 0x80 | (byte & 0x3F));
+    }
+    return utf8;
+}
 
 std::string Slashed(const std::string& raw)
 {
@@ -51,8 +78,9 @@ AssetHandle<Texture2D> FindCachedTexture(AssetManager& assets, const std::string
 
 } // namespace
 
-std::string MaterialTexturePath(const std::string& directory, const std::string& raw)
+std::string MaterialTexturePath(const std::string& directory, const std::string& authored)
 {
+    const std::string raw = ToUtf8(authored);
     // Authored relative paths come first after the Textures/ convention: glTF
     // URIs are relative to the mesh file. The fallback names the expected DDS.
     const std::string fallback = LevelDependencyPlan::NormalizePath(directory + StemDDS(raw));

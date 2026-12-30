@@ -9,6 +9,7 @@
 #include "Engine/Scene/TransformComponent.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
 #include "Engine/Scene/LevelLoadOperation.h"
+#include "Engine/Scene/MeshAddOperation.h"
 #include "Engine/Renderer/Mesh.h"
 #include "Engine/Renderer/Texture2D.h"
 #include "Engine/Scene/MeshMaterialUtil.h"
@@ -1926,6 +1927,10 @@ static void TestMaterialTexturePath()
             "relative source image was not used when no DDS exists");
     Require(SE::MaterialTexturePath(dir, "textures_png/missing.png") == dir + "missing.dds",
             "missing texture did not fall back to <dir>/<stem>.dds");
+    std::ofstream(root / fs::u8path("f\xC3\xBCr.png")).put('x');
+    Require(SE::MaterialTexturePath(dir, "f\xFCr.png") == dir + "f\xC3\xBCr.png" &&
+            SE::MaterialTexturePath(dir, "f\xC3\xBCr.png") == dir + "f\xC3\xBCr.png",
+            "a Latin-1 texture name did not find its file");
 
     fs::create_directories(root / "lower" / "textures");
     std::ofstream(root / "lower" / "textures" / "a.dds").put('x');
@@ -1937,6 +1942,24 @@ static void TestMaterialTexturePath()
     Require(SE::MaterialTexturePath(dir, "textures_png/a.png") == dir + "Textures/a.dds",
             "Textures/<stem>.dds no longer takes precedence");
 
+    fs::remove_all(root);
+}
+
+// The worker thread must survive a texture name that is not UTF-8.
+static void TestMeshAddWithLatin1TextureName()
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "FoxEngineLatin1Test";
+    fs::create_directories(root);
+    std::ofstream(root / "latin1.mtl") << "newmtl m\nmap_Kd f\xFCr.png\n";
+    std::ofstream(root / "latin1.obj") << "mtllib latin1.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\n"
+                                          "usemtl m\nf 1/1/1 2/1/1 3/1/1\n";
+    SE::MeshAddOperation operation;
+    Require(operation.Start((root / "latin1.obj").generic_string(), {}), "mesh add did not start");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (operation.GetState() == SE::MeshAddState::Preparing && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    Require(operation.GetState() == SE::MeshAddState::Uploading, "a Latin-1 texture name failed the mesh");
     fs::remove_all(root);
 }
 
@@ -2529,6 +2552,7 @@ static void RunTests()
     TestDependencyPlan();
     TestDecalComponent();
     TestMaterialTexturePath();
+    TestMeshAddWithLatin1TextureName();
     TestCpuTextureDecode();
     TestGltfImporterParity({ "Assets/TestAssets/SpecGlossVsMetalRough/SpecGlossVsMetalRough.gltf",
                              "Assets/Vehicles/Porsche911GT3R/body.gltf" });
