@@ -464,7 +464,16 @@ bool ReadFoxMat(const fs::path& directory, const std::string& relative, TerrainM
         const auto normal = layer.find("normal");
         if (normal != layer.end() && !texturePath(*normal, terrain.layerNormal[i].path))
             return fail(at + ".normal must be a texture path");
+        // Tiled over the world, or once over a UV set (an aerial picture).
         const auto scale = layer.find("worldScale");
+        if (layer.contains("uvSet"))
+        {
+            if (scale != layer.end())
+                return fail(at + " has both worldScale and uvSet");
+            if (!uvSet(layer, terrain.layerUVSet[i]))
+                return fail(at + ".uvSet must be 0, 1 or 2");
+            continue;
+        }
         if (scale == layer.end() || !scale->is_number() || !(scale->get<float>() > 0.0f))
             return fail(at + ".worldScale must be a number greater than 0");
         terrain.layerScale[i] = scale->get<float>();

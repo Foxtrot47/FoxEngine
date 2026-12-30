@@ -952,7 +952,7 @@ static bool SameMaterial(const SE::SubMeshInfo& a, const SE::SubMeshInfo& b, boo
             !SameSlot(ta.overlay, tb.overlay, true))
             return false;
         for (uint32_t i = 0; i < SE::k_maxTerrainLayers; ++i)
-            if (ta.layerScale[i] != tb.layerScale[i] || !SameSlot(ta.layerAlbedo[i], tb.layerAlbedo[i], true) ||
+            if (ta.layerScale[i] != tb.layerScale[i] || ta.layerUVSet[i] != tb.layerUVSet[i] || !SameSlot(ta.layerAlbedo[i], tb.layerAlbedo[i], true) ||
                 !SameSlot(ta.layerNormal[i], tb.layerNormal[i], true))
                 return false;
     }
@@ -1406,11 +1406,13 @@ static void TestTerrainMaterial()
         const char* normal[] = { "terrain/layers/grass_na_nm.dds", "terrain/layers/grass_na_nm.dds",
                                  "terrain/layers/dirt_nb_nm.dds", "" };
         const float scale[] = { 0.195f, 0.25f, 0.5f, 1.0f };
+        const uint8_t uvSet[] = { SE::k_worldUVSet, SE::k_worldUVSet, SE::k_worldUVSet, 1 };
         for (uint32_t i = 0; i < SE::k_maxTerrainLayers; ++i)
         {
             Require(terrain.layerAlbedo[i].path == albedo[i], "terrain layer albedo path mismatch");
             Require(terrain.layerNormal[i].path == normal[i], "terrain layer normal path mismatch");
             Require(terrain.layerScale[i] == scale[i], "terrain layer world scale mismatch");
+            Require(terrain.layerUVSet[i] == uvSet[i], "terrain layer uv set mismatch");
         }
         Require(terrain.albedoAlphaIsRoughness, "terrain albedoAlphaIsRoughness mismatch");
         Require(terrain.splat.path == "ra_splat.dds" && terrain.splat.uvSet == 1 &&
@@ -1476,6 +1478,9 @@ static void TestTerrainMaterial()
             " \"layers\": [ { \"albedo\": \"a.dds\", \"worldScale\": 1 } ],"
             " \"overlay\": { \"texture\": \"o.dds\", \"uvScale\": [2, 0] } }");
     loadStandard("invalid uvScale");
+    rewrite("{ \"format\": \"FoxMaterial\", \"version\": 1, \"type\": \"terrain\","
+            " \"layers\": [ { \"albedo\": \"a.dds\", \"worldScale\": 1, \"uvSet\": 1 } ] }");
+    loadStandard("worldScale and uvSet");
     fs::remove_all(root);
 }
 

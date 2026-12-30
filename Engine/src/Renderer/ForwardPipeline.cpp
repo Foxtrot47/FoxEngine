@@ -641,7 +641,10 @@ void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& o
                              terrain.albedoAlphaIsRoughness ? 1.0f : 0.0f,
                              terrain.overlay ? terrain.overlayStrength : 0.0f,
                              static_cast<float>(terrain.overlayUVSet) };
-        mc.terrainParams2 = { static_cast<float>(terrain.splatUVSet), 0.0f, 0.0f, 0.0f };
+        uint32_t layerUVSets = 0;
+        for (uint32_t i = 0; i < k_maxTerrainLayers; ++i)
+            layerUVSets |= uint32_t(terrain.layerUVSet[i]) << (2 * i);
+        mc.terrainParams2 = { static_cast<float>(terrain.splatUVSet), static_cast<float>(layerUVSets), 0.0f, 0.0f };
         mc.terrainST = { terrain.splatUVScale[0], terrain.splatUVScale[1],
                          terrain.overlayUVScale[0], terrain.overlayUVScale[1] };
     }

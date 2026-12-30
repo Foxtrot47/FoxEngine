@@ -88,8 +88,10 @@ constexpr uint32_t k_maxTerrainLayers = 4;
 // Linear neutral value of an sRGB 0.5 mid-grey detail overlay texture (1 / 4.59479).
 constexpr float k_defaultDetailAlbedoNeutral = 0.2176376f;
 
+constexpr uint8_t k_worldUVSet = 3; // TextureSlot::uvSet value for world X/Z
+
 // Layered terrain from a .foxmat sidecar (glTF extras.fox.material). Layer i samples
-// world X/Z * layerScale[i]; layers B..D lerp over A by splat R, G, B; the overlay
+// layerUVSet[i] * layerScale[i]; layers B..D lerp over A by splat R, G, B; the overlay
 // multiplies the result (w = overlayStrength * overlay.a). Paths are relative to the
 // mesh directory like TextureSlot::path; only splat and overlay use uvSet and scale.
 struct TerrainMaterial
@@ -97,6 +99,7 @@ struct TerrainMaterial
     TextureSlot layerAlbedo[k_maxTerrainLayers];
     TextureSlot layerNormal[k_maxTerrainLayers]; // empty = flat
     float       layerScale[k_maxTerrainLayers] = { 1, 1, 1, 1 };
+    uint8_t     layerUVSet[k_maxTerrainLayers] = { k_worldUVSet, k_worldUVSet, k_worldUVSet, k_worldUVSet };
     uint8_t     layerCount = 0;
     bool        albedoAlphaIsRoughness = false;
     TextureSlot splat, overlay;

@@ -76,9 +76,9 @@ cbuffer MaterialCB : register(b3)
     float4 SlotUVB;     // UV set of slots 4-6, w = DetailNormalStrength
     float4 SlotFlags;   // x hasOcclusion, y hasDetailAlbedo, z hasDetailNormal, w occlusionChannel (0 R, 1 G)
     float4 TintParams;  // x = vertex tint mode (0 none, 1 multiply, 2 albedoAlphaMask), y = detail albedo mode (0 overlay, 1 multiply, 2 alphaBlend), z = detail albedo strength, w = overlay neutral scale (1 / neutral)
-    float4 TerrainScale;   // world X/Z scale of terrain layers A-D
+    float4 TerrainScale;   // uv scale of terrain layers A-D
     float4 TerrainParams;  // x layerCount, y albedoAlphaIsRoughness, z overlayStrength, w overlay uvSet
-    float4 TerrainParams2; // x splat uvSet
+    float4 TerrainParams2; // x splat uvSet, y uv sets of layers A-D (2 bits each, 3 = world X/Z)
     float4 TerrainST;      // xy splat uv scale, zw overlay uv scale
     float4 Clearcoat;      // x factor, y roughness, z maskFromAlbedoAlpha, w hasTextures bitmask (1 coat, 2 rough)
     float4 ClearcoatST[2]; // 0 coat, 1 coat roughness: xy scale, zw offset
@@ -595,31 +595,36 @@ float InterleavedGradientNoise(float2 p)
 }
 
 #if FOX_TERRAIN
-// Layered terrain: layer i tiles world X/Z * TerrainScale[i]; the result starts at
+// Texture coordinate of layer `index`: its UV set (TerrainParams2.y) * TerrainScale.
+float2 TerrainUV(uint index, PSIn i)
+{
+    return SetUV((float)(((uint)TerrainParams2.y >> (2u * index)) & 3u), i) * TerrainScale[index];
+}
+
+// Layered terrain: layer i tiles world X/Z or a UV set (TerrainUV); the result starts at
 // layer A and lerps toward B, C, D by the splat's R, G, B. Tangent-space layer normals
 // blend with the same weights and are UDN-applied onto the vertex TBN. The overlay
 // multiplies the colour: w = strength * overlay.a, rgb *= 1 - w + w * overlay.rgb.
 void SampleTerrain(PSIn i, out float4 albedo, out float3 normalTS)
 {
-    float2 xz = i.WorldPos.xz;
-    float2 uv = xz * TerrainScale.x;
+    float2 uv = TerrainUV(0, i);
     albedo    = g_terrainAlbedo0.Sample(g_sampler, uv);
     float3 n  = SampleTangentNormal(g_terrainNormal0, uv);
     if (TerrainParams.x > 1.5f)
     {
         float3 splat = g_terrainSplat.Sample(g_sampler, SetUV(TerrainParams2.x, i) * TerrainST.xy).rgb;
-        uv     = xz * TerrainScale.y;
+        uv     = TerrainUV(1, i);
         albedo = lerp(albedo, g_terrainAlbedo1.Sample(g_sampler, uv), splat.r);
         n      = lerp(n, SampleTangentNormal(g_terrainNormal1, uv), splat.r);
         if (TerrainParams.x > 2.5f)
         {
-            uv     = xz * TerrainScale.z;
+            uv     = TerrainUV(2, i);
             albedo = lerp(albedo, g_terrainAlbedo2.Sample(g_sampler, uv), splat.g);
             n      = lerp(n, SampleTangentNormal(g_terrainNormal2, uv), splat.g);
         }
         if (TerrainParams.x > 3.5f)
         {
-            uv     = xz * TerrainScale.w;
+            uv     = TerrainUV(3, i);
             albedo = lerp(albedo, g_terrainAlbedo3.Sample(g_sampler, uv), splat.b);
             n      = lerp(n, SampleTangentNormal(g_terrainNormal3, uv), splat.b);
         }

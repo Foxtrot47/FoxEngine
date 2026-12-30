@@ -23,7 +23,7 @@ namespace {
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
-constexpr uint32_t k_meshCacheVersion = 15;
+constexpr uint32_t k_meshCacheVersion = 16;
 constexpr uint32_t k_blockSize = 256 * 1024;
 constexpr int k_compressionLevel = 3;
 constexpr uint64_t k_ioChunk = 16ull * 1024 * 1024;
@@ -86,6 +86,7 @@ struct SubMeshRecord
     uint8_t alphaMode, workflow, occlusionChannel, vertexTint;
     uint8_t detailAlbedoBlend, kind, terrainLayerCount, terrainAlbedoAlphaIsRoughness;
     float terrainLayerScale[k_maxTerrainLayers];
+    uint8_t terrainLayerUVSet[k_maxTerrainLayers];
     float terrainOverlayStrength, terrainRoughnessScale;
     SlotRecord terrainSlots[k_terrainSlotCount];
     float clearcoat, clearcoatRoughness;
@@ -100,7 +101,7 @@ static_assert(sizeof(StringRef) == 8, ".fxmesh StringRef size");
 static_assert(sizeof(FileHeader) == 104, ".fxmesh FileHeader size");
 static_assert(sizeof(DependencyRecord) == 24, ".fxmesh DependencyRecord size");
 static_assert(sizeof(SlotRecord) == 28, ".fxmesh SlotRecord size");
-static_assert(sizeof(SubMeshRecord) == 660, ".fxmesh SubMeshRecord size");
+static_assert(sizeof(SubMeshRecord) == 664, ".fxmesh SubMeshRecord size");
 
 // SubMeshInfo slots in SubMeshRecord::slots order (const or mutable pointers).
 template <typename Info>
@@ -401,7 +402,10 @@ bool WriteEntry(const std::string& entry, const std::string& key, const MeshSour
         record.terrainLayerCount = terrain.layerCount;
         record.terrainAlbedoAlphaIsRoughness = terrain.albedoAlphaIsRoughness ? 1 : 0;
         for (uint32_t i = 0; i < k_maxTerrainLayers; ++i)
+        {
             record.terrainLayerScale[i] = terrain.layerScale[i];
+            record.terrainLayerUVSet[i] = terrain.layerUVSet[i];
+        }
         record.terrainOverlayStrength = terrain.overlayStrength;
         record.terrainRoughnessScale = terrain.roughnessScale;
         const auto terrainSlots = TerrainSlots(terrain);
@@ -611,6 +615,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
             sub.vertexTint > 2 || sub.detailAlbedoBlend > 2 || sub.kind > 1 ||
             sub.terrainLayerCount > k_maxTerrainLayers || sub.terrainAlbedoAlphaIsRoughness > 1 ||
             sub.clearcoatMaskFromAlbedoAlpha > 1 || sub.billboard > 1 || sub.decal > 1 ||
+            *std::max_element(sub.terrainLayerUVSet, sub.terrainLayerUVSet + k_maxTerrainLayers) > k_worldUVSet ||
             !(sub.detailAlbedoNeutral > 0.0f && sub.detailAlbedoNeutral <= 1.0f))
             return miss("corrupt submesh table");
     }
@@ -684,7 +689,10 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
         terrain.layerCount = record.terrainLayerCount;
         terrain.albedoAlphaIsRoughness = record.terrainAlbedoAlphaIsRoughness != 0;
         for (uint32_t i = 0; i < k_maxTerrainLayers; ++i)
+        {
             terrain.layerScale[i] = record.terrainLayerScale[i];
+            terrain.layerUVSet[i] = record.terrainLayerUVSet[i];
+        }
         terrain.overlayStrength = record.terrainOverlayStrength;
         terrain.roughnessScale = record.terrainRoughnessScale;
         const auto terrainSlots = TerrainSlots(terrain);
