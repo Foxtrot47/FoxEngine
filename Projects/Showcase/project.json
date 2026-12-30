@@ -11,7 +11,9 @@
     "Assets/Scenes/monza.json",
     "Assets/Scenes/roadatlanta.json",
     "Assets/Scenes/sebring.json",
-    "Assets/Scenes/daytona.json"
+    "Assets/Scenes/daytona.json",
+    "Assets/Scenes/nice_lidar.json",
+    "Assets/Scenes/nice.json"
   ],
   "autoload": [
     "Assets/Scripts/Game/PlayerController.lua",

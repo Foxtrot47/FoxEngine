@@ -1,0 +1,288 @@
+{
+  "cells": [
+    {
+      "tag": "e-1250_n-0600",
+      "bounds": [
+        -1250.0,
+        -750.0,
+        -600.0,
+        -100.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-1250_n-0600.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-1250_n-0600.gltf"
+    },
+    {
+      "tag": "e-1250_n-0100",
+      "bounds": [
+        -1250.0,
+        -750.0,
+        -100.0,
+        400.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-1250_n-0100.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-1250_n-0100.gltf"
+    },
+    {
+      "tag": "e-1250_n+0400",
+      "bounds": [
+        -1250.0,
+        -750.0,
+        400.0,
+        900.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-1250_n+0400.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-1250_n+0400.gltf"
+    },
+    {
+      "tag": "e-1250_n+0900",
+      "bounds": [
+        -1250.0,
+        -750.0,
+        900.0,
+        1150.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-1250_n+0900.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-1250_n+0900.gltf"
+    },
+    {
+      "tag": "e-0750_n-0600",
+      "bounds": [
+        -750.0,
+        -250.0,
+        -600.0,
+        -100.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-0750_n-0600.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-0750_n-0600.gltf"
+    },
+    {
+      "tag": "e-0750_n-0100",
+      "bounds": [
+        -750.0,
+        -250.0,
+        -100.0,
+        400.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-0750_n-0100.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-0750_n-0100.gltf"
+    },
+    {
+      "tag": "e-0750_n+0400",
+      "bounds": [
+        -750.0,
+        -250.0,
+        400.0,
+        900.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-0750_n+0400.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-0750_n+0400.gltf"
+    },
+    {
+      "tag": "e-0750_n+0900",
+      "bounds": [
+        -750.0,
+        -250.0,
+        900.0,
+        1150.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-0750_n+0900.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-0750_n+0900.gltf"
+    },
+    {
+      "tag": "e-0250_n-0600",
+      "bounds": [
+        -250.0,
+        250.0,
+        -600.0,
+        -100.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-0250_n-0600.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-0250_n-0600.gltf"
+    },
+    {
+      "tag": "e-0250_n-0100",
+      "bounds": [
+        -250.0,
+        250.0,
+        -100.0,
+        400.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-0250_n-0100.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-0250_n-0100.gltf"
+    },
+    {
+      "tag": "e-0250_n+0400",
+      "bounds": [
+        -250.0,
+        250.0,
+        400.0,
+        900.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-0250_n+0400.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-0250_n+0400.gltf"
+    },
+    {
+      "tag": "e-0250_n+0900",
+      "bounds": [
+        -250.0,
+        250.0,
+        900.0,
+        1150.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e-0250_n+0900.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e-0250_n+0900.gltf"
+    },
+    {
+      "tag": "e+0250_n-0600",
+      "bounds": [
+        250.0,
+        750.0,
+        -600.0,
+        -100.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e+0250_n-0600.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e+0250_n-0600.gltf"
+    },
+    {
+      "tag": "e+0250_n-0100",
+      "bounds": [
+        250.0,
+        750.0,
+        -100.0,
+        400.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e+0250_n-0100.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e+0250_n-0100.gltf"
+    },
+    {
+      "tag": "e+0250_n+0400",
+      "bounds": [
+        250.0,
+        750.0,
+        400.0,
+        900.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e+0250_n+0400.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e+0250_n+0400.gltf"
+    },
+    {
+      "tag": "e+0250_n+0900",
+      "bounds": [
+        250.0,
+        750.0,
+        900.0,
+        1150.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e+0250_n+0900.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e+0250_n+0900.gltf"
+    },
+    {
+      "tag": "e+0750_n-0600",
+      "bounds": [
+        750.0,
+        1250.0,
+        -600.0,
+        -100.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e+0750_n-0600.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e+0750_n-0600.gltf"
+    },
+    {
+      "tag": "e+0750_n-0100",
+      "bounds": [
+        750.0,
+        1250.0,
+        -100.0,
+        400.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e+0750_n-0100.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e+0750_n-0100.gltf"
+    },
+    {
+      "tag": "e+0750_n+0400",
+      "bounds": [
+        750.0,
+        1250.0,
+        400.0,
+        900.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e+0750_n+0400.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e+0750_n+0400.gltf"
+    },
+    {
+      "tag": "e+0750_n+0900",
+      "bounds": [
+        750.0,
+        1250.0,
+        900.0,
+        1150.0
+      ],
+      "has_land": true,
+      "collider": "Assets/Worlds/Nice/Colliders/ground_e+0750_n+0900.gltf",
+      "lidar_terrain": "Assets/Worlds/Nice/Lidar/terrain_e+0750_n+0900.gltf"
+    }
+  ],
+  "lidar_buildings": [
+    "Assets/Worlds/Nice/Lidar/buildings_e+0250_n+0400.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e+0250_n+0900.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e+0250_n-0100.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e+0250_n-0600.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e+0750_n+0400.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e+0750_n+0900.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e+0750_n-0100.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e+0750_n-0600.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-0250_n+0400.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-0250_n+0900.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-0250_n-0100.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-0250_n-0600.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-0750_n+0400.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-0750_n+0900.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-0750_n-0100.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-1250_n+0400.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-1250_n+0900.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-1250_n-0100.gltf",
+    "Assets/Worlds/Nice/Lidar/buildings_e-1250_n-0600.gltf"
+  ],
+  "building_colliders": [
+    "Assets/Worlds/Nice/Colliders/buildings_e+0250_n+0400.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e+0250_n+0900.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e+0250_n-0100.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e+0250_n-0600.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e+0750_n+0400.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e+0750_n+0900.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e+0750_n-0100.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e+0750_n-0600.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-0250_n+0400.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-0250_n+0900.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-0250_n-0100.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-0250_n-0600.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-0750_n+0400.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-0750_n+0900.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-0750_n-0100.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-1250_n+0400.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-1250_n+0900.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-1250_n-0100.gltf",
+    "Assets/Worlds/Nice/Colliders/buildings_e-1250_n-0600.gltf"
+  ],
+  "lidar_trees": "Assets/Worlds/Nice/Lidar/trees_lidar.gltf",
+  "water_normal": "Assets/Worlds/Nice/Water/mediterranean_normal.dds"
+}

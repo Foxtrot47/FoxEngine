@@ -1,0 +1,215 @@
+{
+  "delta_u_calibrated": 0.3358689954155576,
+  "total_verts": 11371097,
+  "total_tris": 8613893,
+  "districts": [
+    {
+      "name": "avenue_jean_medecin",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/avenue_jean_medecin.gltf",
+      "atlases": 2,
+      "verts": 419990,
+      "tris": 327477
+    },
+    {
+      "name": "backdrop_mont_boron",
+      "backdrop": true,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/backdrop_mont_boron.gltf",
+      "atlases": 2,
+      "verts": 542452,
+      "tris": 372644
+    },
+    {
+      "name": "backdrop_ne_mont_alban",
+      "backdrop": true,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/backdrop_ne_mont_alban.gltf",
+      "atlases": 3,
+      "verts": 1070420,
+      "tris": 750460
+    },
+    {
+      "name": "backdrop_north_cimiez",
+      "backdrop": true,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/backdrop_north_cimiez.gltf",
+      "atlases": 3,
+      "verts": 934764,
+      "tris": 654951
+    },
+    {
+      "name": "backdrop_nw_hills",
+      "backdrop": true,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/backdrop_nw_hills.gltf",
+      "atlases": 3,
+      "verts": 1125468,
+      "tris": 794297
+    },
+    {
+      "name": "backdrop_south_sea",
+      "backdrop": true,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/backdrop_south_sea.gltf",
+      "atlases": 1,
+      "verts": 1349,
+      "tris": 1096
+    },
+    {
+      "name": "backdrop_west_coast",
+      "backdrop": true,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/backdrop_west_coast.gltf",
+      "atlases": 2,
+      "verts": 490434,
+      "tris": 345329
+    },
+    {
+      "name": "district_e+0250_n+0650",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/district_e+0250_n+0650.gltf",
+      "atlases": 1,
+      "verts": 126887,
+      "tris": 95579
+    },
+    {
+      "name": "district_e+0750_n+0650",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/district_e+0750_n+0650.gltf",
+      "atlases": 1,
+      "verts": 119740,
+      "tris": 91733
+    },
+    {
+      "name": "district_e-0250_n+0650",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/district_e-0250_n+0650.gltf",
+      "atlases": 1,
+      "verts": 142668,
+      "tris": 107263
+    },
+    {
+      "name": "district_e-0250_n-0600",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/district_e-0250_n-0600.gltf",
+      "atlases": 1,
+      "verts": 48960,
+      "tris": 38946
+    },
+    {
+      "name": "district_e-0750_n+0400",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/district_e-0750_n+0400.gltf",
+      "atlases": 2,
+      "verts": 383704,
+      "tris": 299665
+    },
+    {
+      "name": "district_e-0750_n+0650",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/district_e-0750_n+0650.gltf",
+      "atlases": 1,
+      "verts": 149413,
+      "tris": 114517
+    },
+    {
+      "name": "district_e-0750_n-0600",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/district_e-0750_n-0600.gltf",
+      "atlases": 1,
+      "verts": 66165,
+      "tris": 52397
+    },
+    {
+      "name": "district_e-1250_n+0400",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/district_e-1250_n+0400.gltf",
+      "atlases": 2,
+      "verts": 232148,
+      "tris": 171884
+    },
+    {
+      "name": "district_e-1250_n+0650",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/district_e-1250_n+0650.gltf",
+      "atlases": 1,
+      "verts": 108523,
+      "tris": 82296
+    },
+    {
+      "name": "district_e-1250_n-0600",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/district_e-1250_n-0600.gltf",
+      "atlases": 1,
+      "verts": 39218,
+      "tris": 27229
+    },
+    {
+      "name": "mont_boron_west_slope",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/mont_boron_west_slope.gltf",
+      "atlases": 2,
+      "verts": 323697,
+      "tris": 245188
+    },
+    {
+      "name": "place_garibaldi_paillon",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/place_garibaldi_paillon.gltf",
+      "atlases": 2,
+      "verts": 346859,
+      "tris": 267327
+    },
+    {
+      "name": "place_massena_opera",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/place_massena_opera.gltf",
+      "atlases": 4,
+      "verts": 1112336,
+      "tris": 914415
+    },
+    {
+      "name": "port_lympia_breakwater",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/port_lympia_breakwater.gltf",
+      "atlases": 1,
+      "verts": 155188,
+      "tris": 113905
+    },
+    {
+      "name": "port_lympia_harbor",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/port_lympia_harbor.gltf",
+      "atlases": 2,
+      "verts": 419199,
+      "tris": 328777
+    },
+    {
+      "name": "promenade_jardin_albert",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/promenade_jardin_albert.gltf",
+      "atlases": 4,
+      "verts": 1120112,
+      "tris": 918923
+    },
+    {
+      "name": "promenade_negresco",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/promenade_negresco.gltf",
+      "atlases": 2,
+      "verts": 221091,
+      "tris": 163279
+    },
+    {
+      "name": "rauba_capeu_point",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/rauba_capeu_point.gltf",
+      "atlases": 2,
+      "verts": 395060,
+      "tris": 319416
+    },
+    {
+      "name": "vieux_nice_castle_hill",
+      "backdrop": false,
+      "mesh": "Assets/Worlds/Nice/Photogrammetry/vieux_nice_castle_hill.gltf",
+      "atlases": 5,
+      "verts": 1275252,
+      "tris": 1014900
+    }
+  ]
+}

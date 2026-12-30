@@ -1,0 +1,1909 @@
+{
+  "format": "FoxLevel",
+  "version": 2,
+  "name": "Nice, France (IGN LiDAR HD Open Data)",
+  "settings": {
+    "environment": {
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.15,
+      "skyMode": "procedural"
+    },
+    "farSunShadow": {
+      "texelSize": 0.75,
+      "maxResolution": 4096
+    },
+    "physics": {
+      "floor": {
+        "min": [
+          -4000.0,
+          -6.0,
+          -4000.0
+        ],
+        "max": [
+          4000.0,
+          -5.0,
+          4000.0
+        ],
+        "friction": 0.9,
+        "restitution": 0.05,
+        "surface": "water_bed"
+      },
+      "surfaces": "Assets/Worlds/Nice/surfaces.json",
+      "characterSpawn": [
+        -359.061,
+        7.223,
+        -106.79
+      ],
+      "gravity": true
+    },
+    "reflectionProbes": [
+      {
+        "position": [
+          -700.0,
+          8.28,
+          -150.0
+        ],
+        "extents": [
+          350.0,
+          25.0,
+          220.0
+        ],
+        "blendDistance": 20.0
+      },
+      {
+        "position": [
+          -250.0,
+          12.91,
+          -100.0
+        ],
+        "extents": [
+          280.0,
+          25.0,
+          200.0
+        ],
+        "blendDistance": 20.0
+      },
+      {
+        "position": [
+          -220.0,
+          14.54,
+          160.0
+        ],
+        "extents": [
+          240.0,
+          30.0,
+          220.0
+        ],
+        "blendDistance": 20.0
+      },
+      {
+        "position": [
+          160.0,
+          11.93,
+          50.0
+        ],
+        "extents": [
+          240.0,
+          35.0,
+          260.0
+        ],
+        "blendDistance": 20.0
+      },
+      {
+        "position": [
+          500.0,
+          84.61,
+          -40.0
+        ],
+        "extents": [
+          220.0,
+          60.0,
+          240.0
+        ],
+        "blendDistance": 20.0
+      },
+      {
+        "position": [
+          520.0,
+          7.0,
+          -320.0
+        ],
+        "extents": [
+          220.0,
+          25.0,
+          180.0
+        ],
+        "blendDistance": 20.0
+      },
+      {
+        "position": [
+          880.0,
+          7.0,
+          40.0
+        ],
+        "extents": [
+          280.0,
+          35.0,
+          300.0
+        ],
+        "blendDistance": 20.0
+      },
+      {
+        "position": [
+          -150.0,
+          12.36,
+          620.0
+        ],
+        "extents": [
+          350.0,
+          35.0,
+          320.0
+        ],
+        "blendDistance": 20.0
+      }
+    ],
+    "fog": {
+      "enabled": true,
+      "density": 0.00028,
+      "anisotropy": 0.52,
+      "scatterIntensity": 0.35,
+      "steps": 48,
+      "maxDistance": 2800.0,
+      "ambientColor": [
+        0.68,
+        0.78,
+        0.9
+      ],
+      "ambientIntensity": 0.45,
+      "heightFalloff": 0.006,
+      "heightBase": 0.0,
+      "noiseStrength": 0.05,
+      "noiseScale": 0.003,
+      "noiseSpeed": 0.12,
+      "nearClearDistance": 80.0,
+      "distanceDensity": 1.4
+    }
+  },
+  "entities": [
+    {
+      "id": "0000000000000001",
+      "name": "Main Camera",
+      "components": {
+        "camera": {
+          "eye": [
+            -620.0,
+            115.0,
+            -390.0
+          ],
+          "yaw": 62.0,
+          "pitch": -11.5,
+          "nearZ": 0.15,
+          "farZ": 6500.0,
+          "primary": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000002",
+      "name": "Riviera Sun",
+      "components": {
+        "directionalLight": {
+          "elevation": 34.0,
+          "azimuth": -130.0,
+          "intensity": 2.6,
+          "color": [
+            1.0,
+            0.94,
+            0.84
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000003",
+      "name": "Mediterranean Sea",
+      "components": {
+        "planeRenderer": {
+          "position": [
+            0.0,
+            0.0,
+            -1450.0
+          ],
+          "halfSizeX": 4500.0,
+          "halfSizeZ": 2650.0,
+          "material": {
+            "tint": [
+              0.025,
+              0.12,
+              0.205
+            ],
+            "reflectionMode": "planar",
+            "reflectionStrength": 0.72,
+            "reflectionResolutionScale": 0.5,
+            "roughnessScale": 0.1,
+            "metallicScale": 0.04
+          }
+        }
+      }
+    },
+    {
+      "id": "0000000000000004",
+      "name": "IGN LiDAR Terrain e-1250_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-1250_n-0600.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000005",
+      "name": "LiDAR Ground Collider e-1250_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-1250_n-0600.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000006",
+      "name": "IGN LiDAR Terrain e-1250_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-1250_n-0100.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000007",
+      "name": "LiDAR Ground Collider e-1250_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-1250_n-0100.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000008",
+      "name": "IGN LiDAR Terrain e-1250_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-1250_n+0400.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000009",
+      "name": "LiDAR Ground Collider e-1250_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-1250_n+0400.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "000000000000000a",
+      "name": "IGN LiDAR Terrain e-1250_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-1250_n+0900.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000b",
+      "name": "LiDAR Ground Collider e-1250_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-1250_n+0900.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "000000000000000c",
+      "name": "IGN LiDAR Terrain e-0750_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-0750_n-0600.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000d",
+      "name": "LiDAR Ground Collider e-0750_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-0750_n-0600.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "000000000000000e",
+      "name": "IGN LiDAR Terrain e-0750_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-0750_n-0100.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000f",
+      "name": "LiDAR Ground Collider e-0750_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-0750_n-0100.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000010",
+      "name": "IGN LiDAR Terrain e-0750_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-0750_n+0400.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000011",
+      "name": "LiDAR Ground Collider e-0750_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-0750_n+0400.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000012",
+      "name": "IGN LiDAR Terrain e-0750_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-0750_n+0900.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000013",
+      "name": "LiDAR Ground Collider e-0750_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-0750_n+0900.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000014",
+      "name": "IGN LiDAR Terrain e-0250_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-0250_n-0600.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000015",
+      "name": "LiDAR Ground Collider e-0250_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-0250_n-0600.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000016",
+      "name": "IGN LiDAR Terrain e-0250_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-0250_n-0100.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000017",
+      "name": "LiDAR Ground Collider e-0250_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-0250_n-0100.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000018",
+      "name": "IGN LiDAR Terrain e-0250_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-0250_n+0400.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000019",
+      "name": "LiDAR Ground Collider e-0250_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-0250_n+0400.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "000000000000001a",
+      "name": "IGN LiDAR Terrain e-0250_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e-0250_n+0900.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001b",
+      "name": "LiDAR Ground Collider e-0250_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e-0250_n+0900.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "000000000000001c",
+      "name": "IGN LiDAR Terrain e+0250_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e+0250_n-0600.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001d",
+      "name": "LiDAR Ground Collider e+0250_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e+0250_n-0600.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "000000000000001e",
+      "name": "IGN LiDAR Terrain e+0250_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e+0250_n-0100.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001f",
+      "name": "LiDAR Ground Collider e+0250_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e+0250_n-0100.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000020",
+      "name": "IGN LiDAR Terrain e+0250_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e+0250_n+0400.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000021",
+      "name": "LiDAR Ground Collider e+0250_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e+0250_n+0400.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000022",
+      "name": "IGN LiDAR Terrain e+0250_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e+0250_n+0900.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000023",
+      "name": "LiDAR Ground Collider e+0250_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e+0250_n+0900.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000024",
+      "name": "IGN LiDAR Terrain e+0750_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e+0750_n-0600.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000025",
+      "name": "LiDAR Ground Collider e+0750_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e+0750_n-0600.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000026",
+      "name": "IGN LiDAR Terrain e+0750_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e+0750_n-0100.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000027",
+      "name": "LiDAR Ground Collider e+0750_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e+0750_n-0100.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000028",
+      "name": "IGN LiDAR Terrain e+0750_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e+0750_n+0400.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000029",
+      "name": "LiDAR Ground Collider e+0750_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e+0750_n+0400.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "000000000000002a",
+      "name": "IGN LiDAR Terrain e+0750_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/terrain_e+0750_n+0900.gltf",
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002b",
+      "name": "LiDAR Ground Collider e+0750_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Colliders/ground_e+0750_n+0900.gltf",
+          "castShadows": false,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "000000000000002c",
+      "name": "IGN LiDAR Buildings buildings_e+0250_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e+0250_n+0400.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002d",
+      "name": "IGN LiDAR Buildings buildings_e+0250_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e+0250_n+0900.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002e",
+      "name": "IGN LiDAR Buildings buildings_e+0250_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e+0250_n-0100.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002f",
+      "name": "IGN LiDAR Buildings buildings_e+0250_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e+0250_n-0600.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000030",
+      "name": "IGN LiDAR Buildings buildings_e+0750_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e+0750_n+0400.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000031",
+      "name": "IGN LiDAR Buildings buildings_e+0750_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e+0750_n+0900.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000032",
+      "name": "IGN LiDAR Buildings buildings_e+0750_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e+0750_n-0100.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000033",
+      "name": "IGN LiDAR Buildings buildings_e+0750_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e+0750_n-0600.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000034",
+      "name": "IGN LiDAR Buildings buildings_e-0250_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-0250_n+0400.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000035",
+      "name": "IGN LiDAR Buildings buildings_e-0250_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-0250_n+0900.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000036",
+      "name": "IGN LiDAR Buildings buildings_e-0250_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-0250_n-0100.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000037",
+      "name": "IGN LiDAR Buildings buildings_e-0250_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-0250_n-0600.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000038",
+      "name": "IGN LiDAR Buildings buildings_e-0750_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-0750_n+0400.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000039",
+      "name": "IGN LiDAR Buildings buildings_e-0750_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-0750_n+0900.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003a",
+      "name": "IGN LiDAR Buildings buildings_e-0750_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-0750_n-0100.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003b",
+      "name": "IGN LiDAR Buildings buildings_e-1250_n+0400",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-1250_n+0400.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003c",
+      "name": "IGN LiDAR Buildings buildings_e-1250_n+0900",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-1250_n+0900.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003d",
+      "name": "IGN LiDAR Buildings buildings_e-1250_n-0100",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-1250_n-0100.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003e",
+      "name": "IGN LiDAR Buildings buildings_e-1250_n-0600",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/buildings_e-1250_n-0600.gltf",
+          "castShadows": true,
+          "collision": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003f",
+      "name": "IGN LiDAR HD Trees (COPC Class 5)",
+      "components": {
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationDegrees": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "meshRenderer": {
+          "mesh": "Assets/Worlds/Nice/Lidar/trees_lidar.gltf",
+          "castShadows": true
+        }
+      }
+    }
+  ]
+}

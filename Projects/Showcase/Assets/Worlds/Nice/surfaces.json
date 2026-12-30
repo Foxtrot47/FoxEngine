@@ -1,0 +1,68 @@
+{
+  "format": "FoxSurfaces",
+  "version": 1,
+  "_notes": [
+    "Nice, France ground surfaces mapped from IGN BD TOPO V3 roads/vegetation and LiDAR HD coastline."
+  ],
+  "surfaces": {
+    "road": {
+      "type": "road",
+      "grip": 0.98,
+      "bump": [
+        0.0005,
+        0.8
+      ]
+    },
+    "promenade": {
+      "type": "runoff",
+      "grip": 0.94,
+      "bump": [
+        0.002,
+        1.0
+      ],
+      "legal": false
+    },
+    "pebble_beach": {
+      "type": "gravel",
+      "grip": 0.58,
+      "rollingResistance": 0.24,
+      "bump": [
+        0.08,
+        1.8
+      ],
+      "sink": 0.04,
+      "legal": false
+    },
+    "grass": {
+      "type": "grass",
+      "grip": 0.5,
+      "rollingResistance": 0.08,
+      "bump": [
+        0.05,
+        2.0
+      ],
+      "sink": 0.025,
+      "legal": false
+    },
+    "rock": {
+      "type": "other",
+      "grip": 0.72,
+      "bump": [
+        0.04,
+        1.2
+      ],
+      "legal": false
+    },
+    "water_bed": {
+      "type": "gravel",
+      "grip": 0.35,
+      "rollingResistance": 0.35,
+      "bump": [
+        0.05,
+        2.0
+      ],
+      "sink": 0.1,
+      "legal": false
+    }
+  }
+}

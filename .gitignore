@@ -29,4 +29,9 @@ Projects/Showcase/Assets/Vehicles/*/*.gltf
 Projects/Showcase/Assets/Vehicles/*/*.dds
 Projects/Showcase/Assets/Vehicles/*/*.rig
 Projects/Showcase/Assets/Vehicles/*/textures/
+# Generated geospatial world meshes and textures; regenerate with Tools/External/Geo/
+Projects/Showcase/Assets/Worlds/**/*.bin
+Projects/Showcase/Assets/Worlds/**/*.gltf
+Projects/Showcase/Assets/Worlds/**/*.dds
+.env.local
 __pycache__/
