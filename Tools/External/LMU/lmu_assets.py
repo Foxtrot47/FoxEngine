@@ -501,6 +501,8 @@ class Material:
         # glTF extras fox.decal.order: set (an int) when the material is a mesh decal,
         # geometry lying on another surface that the engine blends over it.
         self.decal_order = None
+        # glTF extras fox.water: the engine moves the normal map as waves.
+        self.water = False
         # glTF extras fox.surface: the level surface table entry wheels feel on
         # this material's collision (track importer, from the .tdf).
         self.surface = None
@@ -1064,6 +1066,8 @@ def write_gltf(path, name, primitives, generator):
                 fox["worldUV"] = world_uv
             if mat.billboard:
                 fox["billboard"] = mat.billboard
+            if mat.water:
+                fox["water"] = True
             if mat.decal_order is not None:
                 fox["decal"] = {"order": max(-128, min(127, int(mat.decal_order)))}
             if mat.surface:

@@ -64,9 +64,12 @@ import shutil
 import sys
 import tempfile
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "LMU"))
 
@@ -126,6 +129,10 @@ PAINTED_ROAD = ("ts_sponsor", "lt_decal_albedo")      # ... with an opaque pictu
 RIBBONS = ("ts_ribbon", "ts_off_ribbon", "lt_ribbon")
 LT_RUBBER = 0.014                                     # albedo of rubbered-in road in the lt_ shaders
 WATER = (0.012, 0.02, 0.018)
+# Lakes a circuit only paints on its lakebeds: (metres of water over the bed, least share of
+# the bed the aerial picture paints, least area in m2) and the water's colour at the shore.
+LAKE_DEPTH, LAKE_PAINTED, LAKE_AREA = 0.8, 0.3, 150.0
+LAKE_SHORE = (0.05, 0.062, 0.038)
 # Clothes of the home crowd (share of the spectators, sRGB), which the game picks at run time.
 FANS = {"zandvoort": (0.62, [(0.98, 0.42, 0.04), (0.93, 0.36, 0.03), (0.96, 0.48, 0.10), (0.88, 0.33, 0.05)])}
 TWO_LAYERS = re.compile(r"terrain_(blended|grass)")   # diffuseMap and diffuse2Map mixed by the vertex colour
@@ -222,6 +229,14 @@ class MaterialLibrary:
         opaque = not BLEND_SHADERS.search(source.shader)
         return "texture" if opaque and not source.value("blendWSM", 0) else None
 
+    @classmethod
+    def aerial(cls, source, uv):
+        """True for two-layer ground whose first layer and macro map are pictures of the
+        whole area on the same UVs: they are combined per texel, see _aerial_ground."""
+        return (cls.second_layer(source) == "vertex" and "macroMap" in source.textures
+                and not source.value("diffuseWSM", 0) and not source.value("macroWSM", 0)
+                and bool(np.allclose(uv[:, :2], uv[:, 2:], atol=1e-3)))
+
     @staticmethod
     def _layer_share(red, green, macro_alpha, blend):
         """The game's weight of the second layer; `green` hardens its edge."""
@@ -252,12 +267,33 @@ class MaterialLibrary:
         color = (first + (second - first) * share) * (gains[0] + (gains[1] - gains[0]) * share)
         return np.clip(color / first / HEADROOM, 0.0, 1.0)
 
+    def _aerial_ground(self, mat, source, weights):
+        """The colour of _two_layer_gain at the pictures' own resolution."""
+        picture, macro = (load_rgba(self._texture(source, (key,))).astype(np.float32) for key in ("diffuseMap", "macroMap"))
+        height, width = picture.shape[:2]
+        tint = source.color("diffuseTint") ** 2
+        second = self._layer(source, "diffuse2Map", "diffuse2Tint").reshape(-1, 3).mean(axis=0)
+        blend_path = self._texture(source, ("blendMap",))
+        levels = [0.5] if blend_path is None else np.quantile(load_rgba(blend_path)[..., 0], np.arange(0.05, 1, 0.1))
+        scales = [source.value(key, 1.0) for key in ("macroScale", "macro2Scale")]
+        columns = np.arange(width) * macro.shape[1] // width
+        for row in range(0, height, 256):
+            rows_ = slice(row, min(row + 256, height))
+            over = macro[np.arange(rows_.start, rows_.stop) * macro.shape[0] // height][:, columns]
+            share = np.mean([self._layer_share(weights[0], weights[1], over[..., 3], b) for b in levels], axis=0)[..., None]
+            first = srgb_to_linear(picture[rows_][..., :3]) * tint
+            gains = [doubled(0.5 + scale * (over[..., :3] - 0.5)) for scale in scales]
+            color = (first + (second - first) * share) * (gains[0] + (gains[1] - gains[0]) * share)
+            picture[rows_, :, :3] = linear_to_srgb(np.clip(color, 0, 1))
+        picture[..., 3] = 1.0
+        mat.base_color = TextureSlot(self.textures.encode(f"{mat.name}_base.dds", picture, cap=4096))
+
     def vertex_gain(self, name, pos, uv, weights):
         """Per-vertex colour of a ground material (COLOR_0), or None: the macro map's, and the
         second layer's of two-layer ground."""
         source = self.source(name)
         if weights is not None and self.second_layer(source) == "vertex":
-            return self._two_layer_gain(source, pos, uv, weights)
+            return None if self.aerial(source, uv) else self._two_layer_gain(source, pos, uv, weights)
         uv = uv[:, 2:]
         gain = self.macro(source)
         if gain is None or gain.ndim == 1 or source.shader.startswith("terrain_4way"):
@@ -290,9 +326,10 @@ class MaterialLibrary:
             mat.decal_order = 0
         world = self._world_scale(source)
         if source.shader == "water":
-            mat.base_color = self.textures.solid(
-                "water_base.dds", [int(v * 255 + 0.5) for v in linear_to_srgb(np.array(WATER))] + [255])
-            mat.metal_rough = self._solid_mr(0.08, 0.0)
+            path = self._texture(source, ("diffuseMap",))  # the sea seen from above
+            mat.base_color = (TextureSlot(self.textures.copy(path, cap=4096)) if path is not None
+                              else self._solid_color("water_base.dds", WATER))
+            self._waves(mat, source)
             return mat
         if source.shader == "track_blend":
             self._masked(mat, source, ribbon["strength"] if ribbon else 1.0)
@@ -300,6 +337,8 @@ class MaterialLibrary:
             self._paint(mat, source)
         elif ribbon and self.second_layer(source) == "texture":
             self._painted_ground(mat, source, ribbon["weights"])
+        elif ribbon and ribbon.get("aerial"):
+            self._aerial_ground(mat, source, ribbon["weights"])
         else:
             layered = bool(ribbon) and self.second_layer(source) == "vertex"
             self._base_color(mat, source, world.get("base"), variant, layered)
@@ -315,6 +354,26 @@ class MaterialLibrary:
             return mat
         self._normal(mat, source, world.get("normal"))
         self._surface(mat, source, world.get("surface"))
+        return mat
+
+    def _solid_color(self, name, linear):
+        return self.textures.solid(name, [int(v * 255 + 0.5) for v in linear_to_srgb(np.array(linear))] + [255])
+
+    def _waves(self, mat, source):
+        self._normal(mat, source, None)
+        mat.metal_rough = self._solid_mr(0.06, 0.0)
+        mat.water = mat.normal is not None
+
+    def lake(self):
+        """Material of the lakes place_lakes makes, darkened by their depth per vertex; its
+        waves are those of the archive's own water."""
+        source = next((s for s in map(self.source, self.erp.names("GfxMaterialRes")) if s and s.shader == "water"), None)
+        mat = Material("lake_water")
+        mat.base_color = self._solid_color("lake_water_base.dds", LAKE_SHORE)
+        mat.metal_rough = self._solid_mr(0.06, 0.0)
+        mat.vertex_tint = "multiply"
+        if source is not None:
+            self._waves(mat, source)
         return mat
 
     @staticmethod
@@ -550,9 +609,12 @@ class MaterialLibrary:
             tint = source.color(f"layer{k}_tint")
             # The overlay can only darken: it holds half the macro gain, the layers twice their colour.
             image[..., :3] = linear_to_srgb(np.clip(2 * srgb_to_linear(image[..., :3]) * tint * tint, 0, 1))
-            layer = {"albedo": self.textures.encode(f"{mat.name}_layer{k}.dds", image),
-                     "worldScale": round(source.value(f"layer{k}_wsm_scale", 0.032)
-                                         * source.value(f"layer{k}_uscale", 1.0), 6)}
+            if source.value(f"layer{k}_wsm", 1):
+                layer = {"albedo": self.textures.encode(f"{mat.name}_layer{k}.dds", image),
+                         "worldScale": round(source.value(f"layer{k}_wsm_scale", 0.032)
+                                             * source.value(f"layer{k}_uscale", 1.0), 6)}
+            else:  # the aerial picture, laid out like the splat and macro maps
+                layer = {"albedo": self.textures.encode(f"{mat.name}_layer{k}.dds", image, cap=4096), "uvSet": 1}
             normal = self._texture(source, (f"layer{k}_normalMap",))
             if normal is not None and not normal.stem.startswith("blank_"):
                 layer["normal"] = self.textures.copy(normal)
@@ -754,7 +816,21 @@ def place_billboard(grid, mat, streams, tris, linear, origin, frames):
     grid.add("scenery", mat, pos, np.tile(UP, (count, 1)), uv, uv, flat, np.cross(UP, flat), tris, offsets)
 
 
-def place_terrain(grid, materials, erp, model, binding):
+@dataclass(eq=False)
+class GroundPart:
+    """The triangles of one terrain model drawn with one material, in EGO world space:
+    `maps` are its (n, 4) UV streams, `weights` its vertex weights or None."""
+    material: str
+    pos: np.ndarray
+    normal: np.ndarray
+    tangent: np.ndarray
+    maps: list
+    weights: np.ndarray
+    tris: np.ndarray
+
+
+def read_ground(materials, erp, model, binding):
+    """GroundParts of a terrain model."""
     terrain = TerrainModel(erp, model)
     for index, slot_name in enumerate(terrain.materials):
         tris = terrain.triangles(index)
@@ -766,34 +842,87 @@ def place_terrain(grid, materials, erp, model, binding):
             continue
         floats = [terrain.stream(s).copy() for s in slots[:3]]
         pos = floats[0][:, :12].copy().view("<f4").astype(np.float64)
-        normal, tangent = (f[:, :8].copy().view("<f2").astype(np.float64) for f in floats[1:])
+        normal, tangent = (f[:, :8].copy().view("<f2").astype(np.float64)[:, :4] for f in floats[1:])
         maps = [terrain.stream(s).copy().view("<f4" if terrain.strides[s] == 16 else "<f2").astype(np.float64)
                 for s in slots[3:] if terrain.strides[s] in (8, 16)]
-        uv, ribbon = maps[0], None
-        source = materials.source(name)
-        shader = source.shader
         weights = next((terrain.stream(s) / 255 for s in slots[3:] if terrain.strides[s] == 4), None)
-        if weights is not None and materials.second_layer(source):
-            ribbon = {"weights": weights[np.unique(tris)].mean(axis=0)}
-        elif weights is not None and (shader in RIBBONS or shader == "track_blend"):
-            if shader == "track_blend":
-                # The vertex weight fades the overlay out; the engine has none, so faint triangles go.
-                tris = tris[weights[tris, 2].max(axis=1) > 0.1]
-                if not len(tris):
-                    continue
-                ribbon = {"strength": float(weights[np.unique(tris), 2].mean())}
-                uv = np.column_stack([maps[-1][:, :2], uv[:, 2:]])
-            else:
-                used = np.unique(tris)
-                tint = weights[used].mean(axis=0)
-                ribbon = {"detail": tint[3], "skids": tint[1], "offset": (maps[-1] - uv)[used, :2].mean(axis=0)}
-        mat = materials.get(name, ground=True, ribbon=ribbon)
-        color = materials.vertex_gain(name, pos, uv, weights)
-        if color is not None:
-            mat.vertex_tint = "multiply"
-        bitangent = np.cross(normal[:, :3], tangent[:, :3]) * np.where(tangent[:, 3:] < 0, -1.0, 1.0)
-        grid.add("ground", mat, pos, normal[:, :3], uv[:, :2], uv[:, 2:],
-                 tangent[:, :3], bitangent, tris, color=color)
+        yield GroundPart(name, pos, normal, tangent, maps, weights, tris)
+
+
+def place_ground(grid, materials, part):
+    pos, normal, tangent, maps, weights, tris = (part.pos, part.normal, part.tangent, part.maps, part.weights,
+                                                 part.tris)
+    uv, ribbon = maps[0], None
+    source = materials.source(part.material)
+    shader = source.shader
+    if weights is not None and materials.second_layer(source):
+        ribbon = {"weights": weights[np.unique(tris)].mean(axis=0), "aerial": materials.aerial(source, uv)}
+    elif weights is not None and (shader in RIBBONS or shader == "track_blend"):
+        if shader == "track_blend":
+            # The vertex weight fades the overlay out; the engine has none, so faint triangles go.
+            tris = tris[weights[tris, 2].max(axis=1) > 0.1]
+            if not len(tris):
+                return
+            ribbon = {"strength": float(weights[np.unique(tris), 2].mean())}
+            uv = np.column_stack([maps[-1][:, :2], uv[:, 2:]])
+        else:
+            used = np.unique(tris)
+            tint = weights[used].mean(axis=0)
+            ribbon = {"detail": tint[3], "skids": tint[1], "offset": (maps[-1] - uv)[used, :2].mean(axis=0)}
+    mat = materials.get(part.material, ground=True, ribbon=ribbon)
+    color = materials.vertex_gain(part.material, pos, uv, weights)
+    if color is not None:
+        mat.vertex_tint = "multiply"
+    bitangent = np.cross(normal[:, :3], tangent[:, :3]) * np.where(tangent[:, 3:] < 0, -1.0, 1.0)
+    grid.add("ground", mat, pos, normal[:, :3], uv[:, :2], uv[:, 2:], tangent[:, :3], bitangent, tris, color=color)
+
+
+def place_lakes(grid, materials, terrain):
+    """Water over the lakebeds the ground has but the game only paints: flat floors at its
+    lowest level that lie under its aerial layer. Returns how many."""
+    painted = [part for part in terrain if materials.source(part.material).shader == "terrain_4way_blend_grass"]
+    bed_layer = next((k for part in painted for k in range(1, 5)
+                      if not materials.source(part.material).value(f"layer{k}_wsm", 1)), None)
+    if bed_layer is None:
+        return 0
+    corners = np.concatenate([part.pos[part.tris] for part in painted])
+    aerial = np.concatenate([np.full(len(part.tris), not materials.source(part.material).value(f"layer{bed_layer}_wsm", 1))
+                             for part in painted])
+    middle = np.concatenate([part.maps[0][part.tris, 2:].mean(axis=1) for part in painted])
+    source = next(materials.source(p.material) for p in painted
+                  if not materials.source(p.material).value(f"layer{bed_layer}_wsm", 1))
+    splat = load_rgba(materials._texture(source, ("blendMap",)))
+    under = (sample(splat, middle[:, 0], middle[:, 1])[:, bed_layer - 2] > 0.5) & aerial
+    area = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1) / 2
+    spots, corner = np.unique(np.round(corners[..., [0, 2]].reshape(-1, 2), 2), axis=0, return_inverse=True)
+    corner = corner.reshape(-1, 3)
+
+    def pools(chosen):
+        """Number of the connected group of `chosen` triangles each triangle is in, -1 if none."""
+        a, b = np.concatenate([corner[chosen][:, [0, 1]], corner[chosen][:, [1, 2]]]).T
+        _, group = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(len(spots),) * 2), directed=False)
+        return np.where(chosen, group[corner[:, 0]], -1)
+
+    low = corners[..., 1].min()
+    level = low + LAKE_DEPTH
+    beds, wet = pools(corners[..., 1].max(axis=1) < low + 0.02), pools(corners[..., 1].min(axis=1) < level)
+    lakes = set()
+    for bed in np.unique(beds[beds >= 0]):
+        here = beds == bed
+        if area[here].sum() >= LAKE_AREA and area[here & under].sum() >= LAKE_PAINTED * area[here].sum():
+            lakes.add(wet[here][0])
+    chosen = np.isin(wet, list(lakes))
+    if not chosen.any():
+        return 0
+    pos = corners[chosen].reshape(-1, 3).copy()
+    depth = np.clip((level - pos[:, 1]) / LAKE_DEPTH, 0, 1)[:, None]
+    pos[:, 1] = level
+    count = len(pos)
+    normal, tangent = np.tile(UP, (count, 1)), np.tile([1.0, 0.0, 0.0], (count, 1))
+    uv = pos[:, [0, 2]]
+    grid.add("ground", materials.lake(), pos, normal, uv, uv, tangent, np.cross(normal, tangent),
+             np.arange(count).reshape(-1, 3), color=1 + (np.array(WATER) / LAKE_SHORE - 1) * depth)
+    return len(lakes)
 
 
 # --------------------------------------------------------------------------- worlds
@@ -1098,30 +1227,39 @@ def main():
                                        if parts.get("Model", {}).get("model")))
     grid, crowd = CellGrid(args.cell_size), Crowd(erp, args.game, textures, FANS.get(code))
 
-    placed, pole, bindings = Counter(), None, {}
+    placed, pole, bindings, terrain = Counter(), None, {}, []
+
+    def binding_of(model):
+        binding = model.get("mat binding")
+        if binding not in bindings:
+            bindings[binding] = read_material_binding(erp, binding) if binding in erp else {}
+        return bindings[binding]
+
+    for _, parts, _ in world:
+        model = parts.get("TerrainModel", {})
+        if model.get("model") in erp:
+            terrain += read_ground(materials, erp, model["model"], binding_of(model))
+            placed["terrain"] += 1
+    world = [entry for entry in world if "TerrainModel" not in entry[1]]
+
+    for part in terrain:
+        place_ground(grid, materials, part)
+    placed["lakes"] = place_lakes(grid, materials, terrain)
     for instance, parts, matrix in world:
         slot = parts.get("VehPlacement", {})
         if slot and instance["name"].endswith("$GridSlot1"):
             pole = matrix[3, :3] * TO_ENGINE
         if "CrowdZone" in parts and matrix[3, 1] > PARKED_BELOW:
             placed["spectators"] += crowd.place(grid, parts["CrowdZone"].get("id", 0), matrix, centre * TO_ENGINE)
-        model = parts.get("Model") or parts.get("TerrainModel")
+        model = parts.get("Model")
         if not model or not model.get("model"):
-            continue
-        binding = model.get("mat binding")
-        if binding not in bindings:
-            bindings[binding] = read_material_binding(erp, binding) if binding in erp else {}
-        if "TerrainModel" in parts:
-            if model["model"] in erp:
-                place_terrain(grid, materials, erp, model["model"], bindings[binding])
-                placed["terrain"] += 1
             continue
         if "transform" not in parts.get("WorldObject", {}) or matrix[3, 1] < PARKED_BELOW:
             placed["hidden models"] += 1
             continue
         submeshes = models.get(model["model"])
         placed["models" if submeshes else "missing models"] += 1
-        place_model(grid, materials, submeshes, bindings[binding], matrix,
+        place_model(grid, materials, submeshes, binding_of(model), matrix,
                     parts.get("Render", {}).get("cast shadows", True))
     if pole is None:
         raise SystemExit(f"{erp.path.name} places no GridSlot1")
