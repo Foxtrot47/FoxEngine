@@ -117,6 +117,8 @@ BASE_MAPS = ("sponsorMap", "diffuseMap", "albedoMap", "smoothTarmacMap", "roughT
              "layer2AlbedoMap", "baseAlbedoMap")
 NORMAL_MAPS = ("normalMap", "smoothNormalMap", "roughNormalMap", "layer2_normalMap", "baseNormalMap")
 SURFACE_MAPS = ("surfaceMap", "layer2_surfaceMap")
+# Kerbs: the rough maps are the clean paint, the smooth ones the same kerb covered in rubber.
+KERB_SHADER = "track_local_blended_double"
 TINTS = ("diffuseTint", "baseMapTint", "smoothTintColour", "layer2_tint")
 SQUARED_TINTS = re.compile(r"terrain_|track_")
 ROAD_SHADERS = re.compile(r"ts_|lt_")                 # the road families: base map in world space
@@ -415,7 +417,9 @@ class MaterialLibrary:
             tint = source.color("layer2MapTint")
         elif source.shader == "ts_sponsor":
             tint = np.ones(3)
-        path = self._texture(source, BASE_MAPS)
+        elif source.shader == KERB_SHADER:
+            tint = source.color("roughTintColour")
+        path = self._texture(source, ("roughTarmacMap",) if source.shader == KERB_SHADER else BASE_MAPS)
         blended = self._two_tarmacs(source) if source.shader == "track_surface" else None
         if blended is not None:
             tint = np.ones(3)
@@ -575,7 +579,7 @@ class MaterialLibrary:
             (out / file_name).write_text(json.dumps(document, indent=2) + "\n", encoding="ascii", newline="\n")
 
     def _normal(self, mat, source, world):
-        path = self._texture(source, NORMAL_MAPS)
+        path = self._texture(source, ("roughNormalMap",) if source.shader == KERB_SHADER else NORMAL_MAPS)
         if path is not None and not path.stem.startswith("blank_"):
             mat.normal = self._slot(self.textures.copy(path), world)
 
