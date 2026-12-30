@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.30)
 
 # Force Release vcpkg packages across all build configurations (fast Debug builds
 # with unoptimized engine code + full PDBs while third-party deps run at Release speed).

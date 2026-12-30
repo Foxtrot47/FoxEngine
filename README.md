@@ -45,7 +45,7 @@ A from-scratch Vulkan rendering engine for Windows and Linux, written in C++17. 
 - Windows 10+ (x64) with the Visual Studio 2022 or newer C++ build tools, or Linux (x64)
 - Clang (`clang-cl` on Windows) and Ninja
 - A GPU and driver with Vulkan 1.3
-- CMake 3.25+
+- CMake 3.30+
 - [vcpkg](https://github.com/microsoft/vcpkg) (refer microsoft docs on how to setup)
 
 ## Building
