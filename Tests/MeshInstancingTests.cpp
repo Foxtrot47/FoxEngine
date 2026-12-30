@@ -47,7 +47,8 @@ std::string Floats(const float* values, int count)
     return text + "]";
 }
 
-// A lopsided tetrahedron under a rotated, translated parent node.
+// A lopsided tetrahedron under a rotated, translated parent node. The instanced file also has a
+// coarser level of detail (MSFT_lod): a node outside the scene that must not be drawn.
 void WriteGltf(const fs::path& path, bool instanced)
 {
     const float positions[] = { 0, 0, 0,  2, 0, 0,  0, 1, 0,  0, 0, 3 };
@@ -73,8 +74,10 @@ void WriteGltf(const fs::path& path, bool instanced)
     if (instanced)
     {
         children = "1";
-        nodes = ",{\"mesh\":0,\"extensions\":{\"EXT_mesh_gpu_instancing\":{\"attributes\":"
-                "{\"TRANSLATION\":3,\"ROTATION\":4,\"SCALE\":5}}}}";
+        const std::string placed = "\"EXT_mesh_gpu_instancing\":{\"attributes\":"
+                                   "{\"TRANSLATION\":3,\"ROTATION\":4,\"SCALE\":5}}";
+        nodes = ",{\"mesh\":0,\"extensions\":{" + placed + ",\"MSFT_lod\":{\"ids\":[2]}}},"
+                "{\"mesh\":1,\"extensions\":{" + placed + "}}";
     }
     else
         for (size_t i = 0; i < count; ++i)
@@ -84,11 +87,12 @@ void WriteGltf(const fs::path& path, bool instanced)
             nodes += ",{\"mesh\":0,\"translation\":" + Floats(p.t, 3) + ",\"rotation\":" + Floats(p.r, 4) +
                      ",\"scale\":" + Floats(p.s, 3) + "}";
         }
+    const std::string mesh = "{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2}]}";
     std::ofstream(path) <<
         "{\"asset\":{\"version\":\"2.0\"},\"extensionsUsed\":[\"EXT_mesh_gpu_instancing\"],"
         "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
         "\"nodes\":[{\"translation\":[100,5,-50],\"rotation\":[0,0.38268343,0,0.92387953],\"children\":[" << children << "]}" << nodes << "],"
-        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2}]}],"
+        "\"meshes\":[" << mesh << (instanced ? "," + mesh : "") << "],"
         "\"buffers\":[{\"uri\":\"" << fs::path(path).replace_extension(".bin").filename().string() <<
         "\",\"byteLength\":" << 144 + count * 40 << "}],"
         "\"bufferViews\":[" << view(0, 48) << "," << view(48, 48) << "," << view(96, 48) << ","

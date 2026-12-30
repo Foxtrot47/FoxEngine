@@ -1229,6 +1229,13 @@ bool ImportGltf(const char* path, MeshSourceData& output,
             if (!CollectPlacements(data.get(), scene->nodes[i], placements))
                 return Fail(path, "glTF: unreadable EXT_mesh_gpu_instancing attributes", error);
 
+    // Meshes no node uses at all are drawn once; one whose nodes are outside the scene (the
+    // coarser levels of MSFT_lod) is not.
+    for (cgltf_size m = 0; m < data->meshes_count; ++m)
+        if (std::none_of(data->nodes, data->nodes + data->nodes_count,
+                         [&](const cgltf_node& node) { return node.mesh == &data->meshes[m]; }))
+            placements[m].baked.push_back(k_identity);
+
     const SubMeshInfo defaultMaterial;
 
     // Mesh-major order (all instances of a primitive together), as the Assimp path emits.
@@ -1237,9 +1244,6 @@ bool ImportGltf(const char* path, MeshSourceData& output,
     size_t totalSubMeshes = 0;
     for (cgltf_size m = 0; m < data->meshes_count; ++m)
     {
-        // Meshes no node references keep identity placement.
-        if (placements[m].baked.empty() && placements[m].instanced.empty() && placements[m].mirrored.empty())
-            placements[m].baked.push_back(k_identity);
         const cgltf_mesh& mesh = data->meshes[m];
         const size_t copies = placements[m].baked.size() + (placements[m].instanced.empty() ? 0 : 1) +
                               (placements[m].mirrored.empty() ? 0 : 1);
@@ -1267,6 +1271,8 @@ bool ImportGltf(const char* path, MeshSourceData& output,
     const float total = static_cast<float>((std::max)(totalSubMeshes, size_t(1)));
     for (cgltf_size m = 0; m < data->meshes_count; ++m)
     {
+        if (placements[m].baked.empty() && placements[m].instanced.empty() && placements[m].mirrored.empty())
+            continue;
         const cgltf_mesh& mesh = data->meshes[m];
         for (cgltf_size p = 0; p < mesh.primitives_count; ++p)
         {
