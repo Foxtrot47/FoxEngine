@@ -539,7 +539,7 @@ function fox.input.action_set() end
 ---@return number
 function fox.input.mouse_delta() end
 
----Cursor position relative to the game view.
+---Cursor position relative to the game view; the view's centre while the cursor is captured.
 ---@return number
 ---@return number
 function fox.input.mouse_position() end

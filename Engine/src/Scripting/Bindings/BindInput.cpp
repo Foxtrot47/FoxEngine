@@ -183,10 +183,13 @@ void BindInput(ScriptApi& api, ScriptContext& ctx)
                       return std::make_tuple(static_cast<double>(input->GetMouseDeltaX()),
                                              static_cast<double>(input->GetMouseDeltaY()));
                   })
-        .Function("mouse_position", "() -> number, number", "Cursor position relative to the game view.",
+        .Function("mouse_position", "() -> number, number",
+                  "Cursor position relative to the game view; the view's centre while the cursor is captured.",
                   [&ctx] {
                       if (!ctx.host.input)
                           return std::make_tuple(0.0, 0.0);
+                      if (ctx.host.input->IsCursorCaptured())
+                          return std::make_tuple(ctx.view.width * 0.5, ctx.view.height * 0.5);
                       return std::make_tuple(ctx.host.input->GetMouseX() - static_cast<double>(ctx.view.x),
                                              ctx.host.input->GetMouseY() - static_cast<double>(ctx.view.y));
                   })

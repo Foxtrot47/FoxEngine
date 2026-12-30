@@ -239,6 +239,7 @@ void InputManager::PollGamepads()
         { SDL_GAMEPAD_BUTTON_WEST, GamepadButton::X },
         { SDL_GAMEPAD_BUTTON_NORTH, GamepadButton::Y },
     };
+    SDL_UpdateGamepads(); // else they are as the last frame's events left them
     std::array<GamepadRawInput, k_MaxGamepads> raw{};
     for (uint32_t i = 0; i < k_MaxGamepads; ++i)
     {

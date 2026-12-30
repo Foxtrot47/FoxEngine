@@ -498,6 +498,9 @@ void TestSdlGamepad()
     Require(Near(pad.leftY, 1.0f) && Near(pad.rightX, 1.0f) && Near(pad.leftX, 0.0f), "stick directions");
     Require(Near(pad.rightTrigger, 1.0f) && Near(pad.leftTrigger, 0.0f), "trigger range");
     Require(pad.buttonsHeld == (SE::GamepadButton::A | SE::GamepadButton::LeftShoulder), "button mapping");
+    SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTX, SDL_JOYSTICK_AXIS_MIN);
+    input.NewFrame(); // before the frame's events, as Engine::Run
+    Require(Near(pad.rightX, -1.0f), "pads are read as they are now, not a frame late");
 
     SDL_CloseJoystick(joystick);
     SDL_DetachVirtualJoystick(id);
