@@ -164,7 +164,8 @@ std::string BrowseFileDialog(const std::string& currentPath, const std::vector<s
         const fs::path assetsDir = "Assets";
         dir = fs::is_directory(assetsDir, ec) ? assetsDir : cwd;
     }
-    const std::string start = fs::absolute(fs::is_regular_file(current, ec) ? current : dir, ec).string();
+    // Without a separator at the end SDL takes the last folder for a file name. Windows only finds it with backslashes.
+    const std::string start = fs::absolute(fs::is_regular_file(current, ec) ? current : dir / "", ec).make_preferred().string();
 
     // "gltf;glb". Dialogs filter by extension only, so "vehicle.json" lists every .json.
     std::string pattern;
