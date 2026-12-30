@@ -110,6 +110,7 @@ if(BUILD_TESTING)
     add_executable(RacingLineTests Tests/RacingLineTests.cpp)
     target_link_libraries(RacingLineTests PRIVATE FoxEngine)
     target_compile_options(RacingLineTests PRIVATE /W4 /WX /MP)
+    target_compile_definitions(RacingLineTests PRIVATE FOX_TEST_FIXTURE_ROOT="${CMAKE_SOURCE_DIR}/Tests/Fixtures")
     add_test(NAME RacingLineTests COMMAND RacingLineTests)
     set_tests_properties(RacingLineTests PROPERTIES WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}")
 

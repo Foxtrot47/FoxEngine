@@ -1036,6 +1036,8 @@ SE::TrackNav LoadFlatTrack(const char* path)
 
 void TestRealTracks()
 {
+    constexpr const char* k_sebring = FOX_TEST_FIXTURE_ROOT "/Assets/Tracks/sebring.json";
+    constexpr const char* k_roadAtlanta = FOX_TEST_FIXTURE_ROOT "/Assets/Tracks/roadatlanta.json";
     const SE::VehicleEnvelope& e = Envelope();
     const SE::VehicleDesc porsche = LoadPorsche();
     const auto runTrack = [&](const char* label, const char* trackPath, const std::vector<TrafficCarSetup>& setups,
@@ -1146,7 +1148,7 @@ void TestRealTracks()
         s2[1].startS = 21.0f;
         s2[1].lateral = 1.3f;
         s2[1].profile.aggression = 0.8f;
-        runTrack("Sebring 2-wide battle (45 s)", "Assets/Tracks/Sebring/track.json", s2, 45.0f, true);
+        runTrack("Sebring 2-wide battle (45 s)", k_sebring, s2, 45.0f, true);
     }
 
     // Sebring: Sunset Bend (T17 under the bridge) 2-wide side-by-side battle.
@@ -1158,7 +1160,7 @@ void TestRealTracks()
         t17[1].startS = 5152.0f;
         t17[1].lateral = 2.5f;
         t17[1].profile.aggression = 0.8f;
-        runTrack("Sebring T17 Sunset Bend 2-wide (25 s)", "Assets/Tracks/Sebring/track.json", t17, 25.0f, true);
+        runTrack("Sebring T17 Sunset Bend 2-wide (25 s)", k_sebring, t17, 25.0f, true);
     }
 
     // Sebring: 4-car pack race with staggered pace and defence.
@@ -1173,7 +1175,7 @@ void TestRealTracks()
             s4[i].profile.aggression = 0.85f;
             s4[i].profile.defence = 0.7f;
         }
-        runTrack("Sebring 4-car pack (60 s)", "Assets/Tracks/Sebring/track.json", s4, 60.0f, false);
+        runTrack("Sebring 4-car pack (60 s)", k_sebring, s4, 60.0f, false);
     }
 
     // Road Atlanta: long back straight slipstream & braking into T10a chicane.
@@ -1184,7 +1186,7 @@ void TestRealTracks()
         ra[1].startS = 2375.0f;
         ra[1].profile.grip = ra[1].profile.braking = 0.90f;
         ra[1].profile.defence = 0.75f;
-        runTrack("Road Atlanta back straight + T10a (40 s)", "Assets/Tracks/RoadAtlanta/track.json", ra, 40.0f, false);
+        runTrack("Road Atlanta back straight + T10a (40 s)", k_roadAtlanta, ra, 40.0f, false);
     }
 }
 
