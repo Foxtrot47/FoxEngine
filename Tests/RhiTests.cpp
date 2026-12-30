@@ -1062,19 +1062,15 @@ int main()
     TestShaderReload(fixture);
     TestErrors(fixture);
     device->WaitIdle();
-    const int messages = device->ValidationMessages();
-    if (messages < 0)
-        std::puts("RhiTests: no validation layer");
-    Require(messages <= 0, "the validation layer has no complaints");
+    // Most mistakes with barriers show nowhere else.
+    Require(device->ValidationMessages() >= 0, "the validation layer from vcpkg is loaded");
+    Require(device->ValidationMessages() == 0, "the validation layer has no complaints");
 
     // A missing barrier must be noticed: by the layer.
-    if (messages == 0)
-    {
-        fixture.commands.ReadTexture(*device->CreateTexture(fixture.target->Desc()));
-        device->WaitIdle(); // the layer checks layouts when the submission finishes
-        Require(device->ValidationMessages() > 0, "a use in the wrong state is reported");
-        std::puts("(the message above is expected)");
-    }
+    fixture.commands.ReadTexture(*device->CreateTexture(fixture.target->Desc()));
+    device->WaitIdle(); // the layer checks layouts when the submission finishes
+    Require(device->ValidationMessages() > 0, "a use in the wrong state is reported");
+    std::puts("(the message above is expected)");
     TestErrors(fixture);
     device->WaitIdle();
     std::puts("RhiTests passed");

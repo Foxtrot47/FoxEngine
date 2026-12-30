@@ -614,7 +614,7 @@ private:
 
     bool CreateInstance(const DeviceDesc& desc);
     bool PickAdapter();
-    bool CreateLogicalDevice();
+    bool CreateLogicalDevice(bool allowRayTracing);
     bool CreateFrames();
     void LoadPipelineCache(const std::filesystem::path& directory);
     void SavePipelineCache();
@@ -825,7 +825,8 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
         return op == LoadOp::Clear ? VK_ATTACHMENT_LOAD_OP_CLEAR
              : op == LoadOp::Load  ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     };
-    VkRenderingAttachmentInfo colors[k_maxColorTargets], depth = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+    VkRenderingAttachmentInfo colors[k_maxColorTargets] = { { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO } };
+    VkRenderingAttachmentInfo depth = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
     const TextureView* sized = desc.depth.view.texture ? &desc.depth.view : nullptr;
     for (uint32_t i = 0; i < desc.colors.Count(); ++i)
     {
@@ -856,7 +857,7 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
     VkRenderingInfo info = { VK_STRUCTURE_TYPE_RENDERING_INFO };
     info.renderArea.extent = { width, height };
     info.layerCount = 1;
-    info.colorAttachmentCount = desc.colors.Count();
+    info.colorAttachmentCount = (std::max)(desc.colors.Count(), 1u); // as in the pipelines
     info.pColorAttachments = colors;
     info.pDepthAttachment = desc.depth.view.texture ? &depth : nullptr;
     vkCmdBeginRendering(m_device.Main(), &info);
@@ -1294,7 +1295,7 @@ bool VulkanDevice::Init(const DeviceDesc& desc)
         SE_LOG_ERROR("RHI Vulkan: no surface for the window: %s", SDL_GetError());
         return false;
     }
-    if (!PickAdapter() || !CreateLogicalDevice() || !CreateFrames())
+    if (!PickAdapter() || !CreateLogicalDevice(desc.rayTracing) || !CreateFrames())
         return false;
     m_compiler = std::make_unique<SpirvCompiler>(desc.cacheDirectory);
     LoadPipelineCache(desc.cacheDirectory);
@@ -1424,7 +1425,7 @@ bool VulkanDevice::PickAdapter()
     return m_physical != VK_NULL_HANDLE;
 }
 
-bool VulkanDevice::CreateLogicalDevice()
+bool VulkanDevice::CreateLogicalDevice(bool allowRayTracing)
 {
     uint32_t count = 0;
     vkEnumerateDeviceExtensionProperties(m_physical, nullptr, &count, nullptr);
@@ -1463,8 +1464,8 @@ bool VulkanDevice::CreateLogicalDevice()
     VkPhysicalDeviceAccelerationStructureFeaturesKHR structures = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
     VkPhysicalDeviceRayQueryFeaturesKHR rayQueries = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &structures };
-    bool rayTracing = supports(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && supports(VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
-                      supports(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+    bool rayTracing = allowRayTracing && supports(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+                      supports(VK_KHR_RAY_QUERY_EXTENSION_NAME) && supports(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     if (rayTracing)
     {
         structures.pNext = robustness.pNext;
@@ -2760,7 +2761,9 @@ bool VulkanDevice::Build(const GraphicsPipelineDesc& desc, VulkanPipeline& targe
 
     VkPipelineColorBlendAttachmentState blends[k_maxColorTargets] = {};
     VkFormat formats[k_maxColorTargets] = {};
-    uint32_t targets = 0;
+    // Depth-only pipelines declare one unused color target: without any, Mesa's CPU driver (25.0 to 25.3) applies
+    // the blend state and write mask of target 0 to all targets of the pipelines after it.
+    uint32_t targets = 1;
     for (uint32_t i = 0; i < k_maxColorTargets; ++i)
     {
         const BlendState& b = desc.blend[i];

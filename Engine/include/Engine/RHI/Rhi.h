@@ -647,6 +647,7 @@ struct DeviceDesc
     uint32_t    height = 0;
     bool        offscreen = false; // the back buffer is an image of this size, not the window's
     bool        debug  = false; // Vulkan's validation layer
+    bool        rayTracing = true; // false: as on a GPU without it
     // Where to keep compiled shaders and pipelines for the next run; empty = nowhere.
     std::filesystem::path cacheDirectory;
 };

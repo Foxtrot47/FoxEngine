@@ -229,6 +229,8 @@ if(BUILD_TESTING)
     else()
         # Scenes with few assets, on Mesa's CPU driver, with references in the repository.
         fox_add_render_test(RenderLavapipe "${FOX_DEFAULT_PROJECT}" lavapipe.json "${CMAKE_SOURCE_DIR}/Tests/Captures/lavapipe" "*lvp*")
+        fox_add_render_test(RenderNoRayTracing "${FOX_DEFAULT_PROJECT}" no_ray_tracing.json
+            "${CMAKE_SOURCE_DIR}/Tests/Captures/no_ray_tracing" "*lvp*")
     endif()
     foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests VehicleSoundTests InputManagerTests RhiTests ShaderSpirvTests)
         if(TARGET ${_test_tgt})

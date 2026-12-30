@@ -1,0 +1,46 @@
+{
+  "adapter": "llvmpipe (LLVM 19.1.7, 256 bits)",
+  "format": "FoxCaptureResult",
+  "height": 270,
+  "images": [
+    {
+      "eye": [
+        -7.400000095367432,
+        1.0,
+        8.300000190734863
+      ],
+      "fov": 75.0,
+      "gpuFrameMs": 35.28429412841797,
+      "gpuMs": {
+        "ao": 7.805861949920654,
+        "contact_shadows": 1.0292582511901855,
+        "forward": 16.710914611816406,
+        "lit": 3.6270503997802734,
+        "mirrors": 0.29023477435112,
+        "planar": 0.28977084159851074,
+        "prepass": 2.490601062774658,
+        "probes": 0.0029903424438089132,
+        "shadows": 4.212482452392578,
+        "temporal": 10.276555061340332,
+        "tonemap": 0.7475707530975342
+      },
+      "maxFlip": 0.019999999552965164,
+      "name": "range-gtao_steps",
+      "preExposure": 25.96124267578125,
+      "scene": "Assets/Scenes/shooting_range.json",
+      "target": [
+        -8.142403602600098,
+        0.5773817300796509,
+        8.819836616516113
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    }
+  ],
+  "settleFrames": 16,
+  "version": 1,
+  "width": 480
+}

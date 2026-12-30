@@ -14,9 +14,13 @@
     { "scene": "actors.json", "name": "actors-taa", "ambientOcclusion": "SSAO",
       "lua": "fox.graphics.aa_mode = 'taa'; fox.graphics.bloom = true; fox.lighting.sun_elevation = -20",
       "shots": [{ "name": "start" }] },
-    { "scene": "shooting_range.json", "name": "range-rtao", "ambientOcclusion": "RTAO", "shots": [{ "name": "start" }] },
-    { "scene": "actors.json", "name": "actors-reflections", "reflections": "rays",
-      "shots": [{ "name": "brazier", "eye": [-3.5, 1.6, -1.5], "yaw": 0, "pitch": -8 }] },
+    // Under a low sun these three go well over the limit without the effect they are for.
+    { "scene": "shooting_range.json", "name": "range-gtao", "ambientOcclusion": "GTAO", "lua": "fox.lighting.sun_elevation = 4",
+      "shots": [{ "name": "steps", "eye": [-7.4, 1.0, 8.3], "yaw": -55, "pitch": -25 }] },
+    { "scene": "shooting_range.json", "name": "range-rtao", "ambientOcclusion": "RTAO", "lua": "fox.lighting.sun_elevation = 4",
+      "shots": [{ "name": "steps", "eye": [-7.4, 1.0, 8.3], "yaw": -55, "pitch": -25 }] },
+    { "scene": "actors.json", "name": "actors-reflections", "reflections": "rays", "lua": "fox.lighting.sun_elevation = 4",
+      "shots": [{ "name": "across", "eye": [-6.0, 0.5, 1.8], "yaw": 80, "pitch": -8 }] },
     { "scene": "actors.json", "name": "actors-gi", "globalIllumination": true,
       "shots": [{ "name": "brazier", "eye": [-3.5, 1.6, -1.5], "yaw": 0, "pitch": -8 }] }
   ]

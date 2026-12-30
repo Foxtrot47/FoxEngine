@@ -398,6 +398,7 @@ int main(int argc, char** argv)
     desc.width  = capturing ? capture.Width() : project.window.width;
     desc.height = capturing ? capture.Height() : project.window.height;
     desc.offscreen = capturing;
+    desc.rayTracing = !capturing || capture.RayTracing();
 
     Player player;
     if (!player.Initialize(desc))

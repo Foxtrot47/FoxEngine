@@ -51,6 +51,7 @@ bool CaptureSession::Load(const std::filesystem::path& spec, const std::filesyst
         }
         m_width = root.value("width", m_width);
         m_height = root.value("height", m_height);
+        m_rayTracing = root.value("rayTracing", m_rayTracing);
         m_settleFrames = root.value("settleFrames", m_settleFrames);
         const int simulateFrames = root.value("simulateFrames", 60);
         const float maxFlip = root.value("maxFlip", 0.0f);

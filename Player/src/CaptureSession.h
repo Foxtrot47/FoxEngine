@@ -19,11 +19,12 @@ namespace SE { class Renderer; }
 // plus capture.json with the settings, pre-exposure and GPU timings.
 //
 // Spec: { "format": "FoxCapture", "version": 1, "width", "height", "simulateFrames",
-//   "settleFrames", "maxFlip", "scenes": [ { "scene": "file.json", "name", "lua",
+//   "settleFrames", "maxFlip", "rayTracing": bool, "scenes": [ { "scene": "file.json", "name", "lua",
 //   "ambientOcclusion": "SSAO"|"GTAO"|"RTAO"|"reference", "reflections": "rays"|"reference",
 //   "globalIllumination": bool, "rays": "scene"|"reference",
 //   "bounces", "maxFlip", "simulateFrames", "settleFrames",
 //   "freeze", "shots": [ { "name", "eye": [x, y, z], "yaw", "pitch", "fov" } ] } ] }
+// `"rayTracing": false` renders as on a GPU without it.
 // `name` (default: the scene file's) prefixes the images, so a scene can appear more than
 // once. The ambient occlusion "reference" is RTAO with many rays and no denoiser. `rays` shows a SceneRuntime::RayView; the reference
 // adds PathTracer::k_samplesPerFrame samples in each of the scene's settleFrames. `lua` runs one frame into the simulation, once actors have started. A shot without
@@ -41,6 +42,7 @@ public:
 
     uint32_t Width() const { return m_width; }
     uint32_t Height() const { return m_height; }
+    bool RayTracing() const { return m_rayTracing; }
     const std::string& FirstScene() const { return m_scenes.front().path; }
 
     // The requested scene is active: start its simulation.
@@ -101,6 +103,7 @@ private:
     std::filesystem::path m_output;
     uint32_t m_width = 1280;
     uint32_t m_height = 720;
+    bool m_rayTracing = true;
     int m_settleFrames = 64;
     std::vector<Scene> m_scenes;
 

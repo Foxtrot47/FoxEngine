@@ -16,6 +16,7 @@ struct WindowDesc
     // Draws into an image instead of the window, which stays hidden: for captures, which then
     // need no monitor.
     bool        offscreen = false;
+    bool        rayTracing = true; // false: as on a GPU without it, for captures
 };
 
 // The application window (SDL3). Also owns SDL's video and gamepad subsystems.

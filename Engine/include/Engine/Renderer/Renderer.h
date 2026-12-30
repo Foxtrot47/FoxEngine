@@ -15,7 +15,7 @@ public:
     // when DWM truncates it, while 8 bits dithered at 1/255 is band-free everywhere.
     static constexpr float k_displayMaxCode = 255.0f;
 
-    bool Initialize(SDL_Window* window, uint32_t width, uint32_t height, bool offscreen = false);
+    bool Initialize(SDL_Window* window, uint32_t width, uint32_t height, bool offscreen, bool rayTracing);
     void Shutdown();
 
     // Clears the back buffer and leaves it in State::RenderTarget until Present. Call at the start
