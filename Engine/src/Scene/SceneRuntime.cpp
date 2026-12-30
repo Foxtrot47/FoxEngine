@@ -2409,11 +2409,15 @@ void SceneRuntime::ComputeRayReflections()
         Rhi::Device& device = m_renderer->GetRhi();
         BuildRayScene();
         Rhi::GpuScope scope(device.Commands(), "reflections");
-        traced = rayReflections.Compute(device, RayFrame(), pipeline.PassBindings(device, LightingBindings(camera->eye, false, true)));
+        traced = rayReflections.Compute(device, RayFrame(), pipeline.PassBindings(device, LightingBindings(camera->eye, false, true)),
+                                        m_preExposure);
     }
     if (!traced)
+    {
         pipeline.SetRayReflectionLimit(0.0f);
-    pipeline.SetRayReflections(traced, rayReflections.ViewZ());
+        rayReflections.Release();
+    }
+    pipeline.SetRayReflections(traced, rayReflections.ViewZ(), rayReflections.Exposure());
 }
 
 void SceneRuntime::ComputeScreenOcclusion()
@@ -2430,9 +2434,13 @@ void SceneRuntime::ComputeScreenOcclusion()
         contact = contactShadows.Compute(device, m_forwardHDR_RT, m_normalRT, m_cachedView, m_cachedProj, activeDir,
                                          m_cutoutFrameIndex);
     }
-    if (aoEnabled && !camera->orthographic)
+    const bool ambientOcclusion = aoEnabled && !camera->orthographic;
+    const bool traced = ambientOcclusion && aoTechnique == AOTechnique::RTAO && rtao.IsSupported();
+    if (!traced)
+        rtao.Release();
+    if (ambientOcclusion)
     {
-        if (aoTechnique == AOTechnique::RTAO && rtao.IsSupported())
+        if (traced)
         {
             BuildRayScene();
             Rhi::GpuScope scope(commands, "ao");
@@ -3081,8 +3089,8 @@ void SceneRuntime::ResizeRenderTargets(uint32_t rw, uint32_t rh, uint32_t w, uin
     m_motionBlur.Resize(dev, w, h);
     ssao.Resize(dev, rw, rh);
     gtao.Resize(dev, rw, rh);
-    rtao.Resize(dev, rw, rh);
-    rayReflections.Resize(dev, rw, rh);
+    rtao.Resize(rw, rh);
+    rayReflections.Resize(rw, rh);
     volFog.Resize(dev, rw, rh);
     m_ldrRT.Shutdown();
     m_ldrRT.Init(dev, w, h, dev.BackBufferFormat());

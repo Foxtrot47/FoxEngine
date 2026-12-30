@@ -1,10 +1,12 @@
 // RayReflections.hlsl: what smooth surfaces reflect, by rays (Renderer/RayReflections.h). Writes what the
-// denoiser reads: pre-exposed radiance arriving along the reflection, not yet weighted by the material.
+// denoiser reads: radiance arriving along the reflection, not yet weighted by the material, times
+// RayReflectionExposure (RayReflections::Exposure).
 #include "HitShading.hlsli"
 #define DENOISER_GUIDES
 #include "DenoiserInput.hlsli"
 #include "Sampling.hlsli"
-#define MaxRoughness Params.x
+#define MaxRoughness  Params.x
+#define ExposureScale Params.y // RayReflectionExposure / PreExposure
 
 RWTexture2D<float4> g_outRadiance : register(u2);
 
@@ -41,7 +43,7 @@ void CS_Main(uint3 id : SV_DispatchThreadID)
     if (roughness >= MaxRoughness) // only there for the denoiser to look at from smoother neighbours
     {
         const float3 env = SampleSpecularEnv(reflect(-V, normal), world, roughness, SurfaceProbes(normal, V, world, roughness)) * IBLIntensity;
-        g_outRadiance[id.xy] = PackRadiance(min(env * PreExposure, 250.0f), 50.0f, p.z, roughness);
+        g_outRadiance[id.xy] = PackRadiance(min(env * PreExposure, 250.0f) * ExposureScale, 50.0f, p.z, roughness);
         return;
     }
     const float3x3 frame = Basis(normal);
@@ -67,5 +69,5 @@ void CS_Main(uint3 id : SV_DispatchThreadID)
         sum += exposed * min(1.0f, 50.0f / max(peak, 1e-6f));
         distance += hit.Distance < 0.0f ? 1000.0f : hit.Distance;
     }
-    g_outRadiance[id.xy] = PackRadiance(sum / Samples, distance / Samples, p.z, roughness);
+    g_outRadiance[id.xy] = PackRadiance(sum * (ExposureScale / Samples), distance / Samples, p.z, roughness);
 }

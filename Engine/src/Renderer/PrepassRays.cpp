@@ -10,18 +10,31 @@ bool PrepassRays::Init(Rhi::Device& device, const Rhi::ShaderDesc& shader, Denoi
     m_traceScope = name + "_trace";
     m_denoiseScope = name + "_denoise";
     m_signal = signal;
-    m_trace = device.RayTracing() ? device.CreatePipeline(Rhi::ComputePipelineDesc{ shader, name }) : nullptr;
+    m_trace = device.RayTracing() && Denoiser::IsAvailable() ? device.CreatePipeline(Rhi::ComputePipelineDesc{ shader, name }) : nullptr;
     return m_trace != nullptr;
 }
 
-bool PrepassRays::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
+void PrepassRays::Resize(uint32_t width, uint32_t height)
 {
-    if (!m_trace)
-        return false;
+    Release();
+    m_width  = width;
+    m_height = height;
+}
+
+void PrepassRays::Release()
+{
+    m_viewZ.reset();
+    m_normal.reset();
+    m_raw.reset();
+    m_denoiser.Release();
+}
+
+bool PrepassRays::CreateTextures(Rhi::Device& device)
+{
     const auto texture = [&](Rhi::Format format, const char* name) {
         Rhi::TextureDesc desc;
-        desc.width  = width;
-        desc.height = height;
+        desc.width  = m_width;
+        desc.height = m_height;
         desc.format = format;
         desc.usage  = Rhi::Usage::ShaderRead | Rhi::Usage::Storage;
         desc.name   = m_name + name;
@@ -30,7 +43,10 @@ bool PrepassRays::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
     m_viewZ  = texture(Rhi::Format::R32_Float, " view z");
     m_normal = texture(Rhi::Format::RGB10A2_UNorm, " normal");
     m_raw    = texture(m_signal == Denoiser::Signal::Occlusion ? Rhi::Format::R16_Float : Rhi::Format::RGBA16_Float, " rays");
-    return m_viewZ && m_normal && m_raw && m_denoiser.Init(device, m_signal, width, height);
+    if (m_viewZ && m_normal && m_raw && m_denoiser.Init(device, m_signal, m_width, m_height))
+        return true;
+    Release();
+    return false;
 }
 
 void PrepassRays::Dispatch(Rhi::CommandList& commands) const
@@ -41,6 +57,8 @@ void PrepassRays::Dispatch(Rhi::CommandList& commands) const
 
 Rhi::TexturePtr PrepassRays::Trace(Rhi::Device& device, const Frame& frame, const Settings& settings, Rhi::Bindings bindings)
 {
+    if (!m_raw && !CreateTextures(device))
+        return nullptr;
     XMFLOAT4X4 p, centred;
     XMStoreFloat4x4(&p, frame.proj);
     XMStoreFloat4x4(&centred, frame.projNoJitter);

@@ -137,6 +137,8 @@ struct Denoiser::Impl
 
 Denoiser::Denoiser() = default;
 Denoiser::~Denoiser() = default;
+bool Denoiser::IsAvailable() { return true; }
+void Denoiser::Release() { m_impl.reset(); }
 
 bool Denoiser::Init(Rhi::Device& device, Signal signal, uint32_t width, uint32_t height)
 {

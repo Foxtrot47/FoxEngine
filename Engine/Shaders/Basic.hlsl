@@ -39,7 +39,7 @@ cbuffer ViewCB : register(b0)
 #if FOX_PREPASSED
 Texture2D<float>               g_ambientVisibility  : register(t13); // GTAO or SSAO: ambient light only
 Texture2D<float>               g_contactShadow      : register(t14); // sunlight only
-Texture2D<float4>              g_rayReflections     : register(t15); // pre-exposed YCoCg (RayReflections.hlsl)
+Texture2D<float4>              g_rayReflections     : register(t15); // YCoCg x RayReflectionExposure (RayReflections.hlsl)
 Texture2D<float>               g_rayReflectionZ     : register(t16); // view depth of the surface they are for
 #endif
 
@@ -153,7 +153,7 @@ float3 ReflectedLight(float3 light, float ao, float roughness, float viewZ, floa
     if (abs(g_rayReflectionZ.Load(pixel) - viewZ) > 0.002f + 0.002f * viewZ)
         return light;
     const float3 c = g_rayReflections.Load(pixel).rgb;
-    const float3 traced = max(float3(c.x - c.z + c.y, c.x + c.z, c.x - c.z - c.y), 0.0f) / max(PreExposure, 1e-8f);
+    const float3 traced = max(float3(c.x - c.z + c.y, c.x + c.z, c.x - c.z - c.y), 0.0f) / max(RayReflectionExposure, 1e-8f);
     return lerp(traced, light, smoothstep(0.75f * RayReflectionLimit, RayReflectionLimit, roughness));
 }
 #endif

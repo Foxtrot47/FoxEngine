@@ -19,7 +19,8 @@ cbuffer ForwardShadowCB : register(b4)
     float EnvDecode;          // 1 / storage scale of the global IBL maps (t4, t10)
     float SelfLitRefExposure; // emissive exposure weighting starts above this exposure
     float RayReflectionLimit; // roughness from which surfaces keep the probes; 0 = no ray-traced reflections
-    float2 _forwardShadowPad;
+    float RayReflectionExposure; // what the ray-traced reflections are multiplied by, in place of PreExposure
+    float _forwardShadowPad;
 };
 
 // Interleaved gradient noise in [0, 1) (Jimenez 2014), for dithering

@@ -35,10 +35,13 @@ public:
 
     // False without ray tracing or a denoiser, or when something fails (logged).
     bool Init(Rhi::Device& device, const Rhi::ShaderDesc& shader, Denoiser::Signal signal, const std::string& name);
-    bool Resize(Rhi::Device& device, uint32_t width, uint32_t height);
+    void Resize(uint32_t width, uint32_t height);
+    // The textures take about 30 (occlusion) or 70 (reflections) bytes per pixel, so they are made by the first
+    // Trace and should go when the effect is off.
+    void Release();
     void ResetHistory() { m_denoiser.ResetHistory(); }
 
-    // The signal in State::ShaderRead; null when the denoiser failed. `bindings`: what the shader reads besides
+    // The signal in State::ShaderRead; null when something failed (logged). `bindings`: what the shader reads besides
     // t0, t1, b0 and the ray scene.
     Rhi::TexturePtr Trace(Rhi::Device& device, const Frame& frame, const Settings& settings, Rhi::Bindings bindings = {});
 
@@ -47,6 +50,8 @@ public:
     void Dispatch(Rhi::CommandList& commands) const; // a group for every 8x8 pixels
 
 private:
+    bool CreateTextures(Rhi::Device& device);
+
     struct alignas(16) ConstantData
     {
         DirectX::XMFLOAT4X4 invView;
@@ -60,6 +65,7 @@ private:
 
     std::string      m_name, m_traceScope, m_denoiseScope;
     Denoiser::Signal m_signal = Denoiser::Signal::Occlusion;
+    uint32_t         m_width = 0, m_height = 0;
     Rhi::PipelinePtr m_trace;
     Rhi::TexturePtr  m_viewZ, m_normal, m_raw;
     Rhi::BufferSlice m_constants; // this frame's

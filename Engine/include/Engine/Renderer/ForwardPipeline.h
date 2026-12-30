@@ -117,10 +117,11 @@ public:
     // Ray-traced reflections (RayReflections). The limit goes in before the prepass, 0 = off; the textures before
     // the lit pass.
     void SetRayReflectionLimit(float maxRoughness) { m_rayReflectionLimit = maxRoughness; }
-    void SetRayReflections(const Rhi::TexturePtr& radiance, const Rhi::TexturePtr& viewZ)
+    void SetRayReflections(const Rhi::TexturePtr& radiance, const Rhi::TexturePtr& viewZ, float exposure)
     {
         m_rayReflections = radiance;
         m_rayReflectionZ = viewZ;
+        m_rayReflectionExposure = exposure;
     }
 
     // Starts drawing into the current render pass; the draws below stay inside it. `lighting`
@@ -271,7 +272,8 @@ private:
         float envDecode;         // 1 / global IBL storage scale
         float selfLitRefExposure; // ToneMap::SelfLitRefExposure
         float rayReflectionLimit;
-        float pad[2];
+        float rayReflectionExposure; // RayReflections::Exposure
+        float pad;
     };
 
     struct ViewCBData
@@ -372,6 +374,7 @@ private:
     Rhi::TexturePtr  m_ambientVisibility;
     Rhi::TexturePtr  m_rayReflections, m_rayReflectionZ;
     float            m_rayReflectionLimit = 0.0f;
+    float            m_rayReflectionExposure = 1.0f;
     Rhi::TexturePtr  m_contactShadow;
     bool             m_twoSided = false; // reflected views turn the winding around
     Rhi::PipelinePtr m_boundPipeline;

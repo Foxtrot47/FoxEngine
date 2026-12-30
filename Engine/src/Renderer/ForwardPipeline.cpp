@@ -263,7 +263,7 @@ Rhi::Bindings ForwardPipeline::PassBindings(Rhi::Device& device, const Rhi::Bind
 {
     ForwardShadowCBData frame = {
         static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, m_preExposure, m_envDecode,
-        ToneMap::SelfLitRefExposure(), m_rayReflectionLimit, { 0.0f, 0.0f } };
+        ToneMap::SelfLitRefExposure(), m_rayReflectionLimit, m_rayReflectionExposure, 0.0f };
     PlanarReflectionCBData planar = {};
     DirectX::XMStoreFloat4x4(&planar.reflectionViewProj, DirectX::XMMatrixIdentity());
     if (clipPlaneY)

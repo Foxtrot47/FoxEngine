@@ -33,7 +33,9 @@ public:
     Denoiser(const Denoiser&) = delete;
     Denoiser& operator=(const Denoiser&) = delete;
 
+    static bool IsAvailable(); // whether this build has one
     bool Init(Rhi::Device& device, Signal signal, uint32_t width, uint32_t height);
+    void Release(); // back to before Init
     // Camera cut or scene change: the next frame starts without history.
     void ResetHistory();
 

@@ -30,12 +30,15 @@ float3 ViewPosition(int2 pixel)
     return float3(z * ((float2(pixel) + 0.5f) / Size * NDCToView.xy + NDCToView.zw), z);
 }
 
-// The surface's own normal in view space, from the neighbours that lie nearest in depth.
+// The surface's own normal in view space, from the neighbours that lie nearest in depth. At the border only
+// the inner one exists.
 float3 FlatNormal(int2 pixel, float3 p)
 {
     const float3 l = p - ViewPosition(pixel - int2(1, 0)), r = ViewPosition(pixel + int2(1, 0)) - p;
     const float3 u = p - ViewPosition(pixel - int2(0, 1)), d = ViewPosition(pixel + int2(0, 1)) - p;
-    const float3 x = abs(l.z) < abs(r.z) ? l : r, y = abs(u.z) < abs(d.z) ? u : d;
+    const bool2 first = pixel == 0, last = pixel == int2(Size) - 1;
+    const float3 x = last.x || (!first.x && abs(l.z) < abs(r.z)) ? l : r;
+    const float3 y = last.y || (!first.y && abs(u.z) < abs(d.z)) ? u : d;
     const float3 n = cross(x, y);
     return dot(n, p) > 0.0f ? -normalize(n) : normalize(n); // toward the camera
 }

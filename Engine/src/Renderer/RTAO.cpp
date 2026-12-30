@@ -11,21 +11,20 @@ void RTAO::Init(Rhi::Device& device, uint32_t width, uint32_t height)
     if (!m_rays.Init(device, shader("0"), Denoiser::Signal::Occlusion, "rtao"))
         return;
     m_finish = device.CreatePipeline(Rhi::ComputePipelineDesc{ shader("1"), "rtao finish" });
-    Resize(device, width, height);
+    Resize(width, height);
 }
 
-void RTAO::Resize(Rhi::Device& device, uint32_t width, uint32_t height)
+void RTAO::Resize(uint32_t width, uint32_t height)
 {
-    if (!m_finish)
-        return;
-    Rhi::TextureDesc desc;
-    desc.width   = width;
-    desc.height  = height;
-    desc.format  = Rhi::Format::R16_Float;
-    desc.usage   = Rhi::Usage::ShaderRead | Rhi::Usage::Storage;
-    desc.name    = "rtao";
-    m_visibility = device.CreateTexture(desc);
-    m_supported  = m_visibility && m_rays.Resize(device, width, height);
+    Release();
+    m_rays.Resize(width, height);
+    m_supported = m_finish != nullptr;
+}
+
+void RTAO::Release()
+{
+    m_visibility.reset();
+    m_rays.Release();
 }
 
 Rhi::TexturePtr RTAO::Compute(Rhi::Device& device, const PrepassRays::Frame& frame)
@@ -37,7 +36,14 @@ Rhi::TexturePtr RTAO::Compute(Rhi::Device& device, const PrepassRays::Frame& fra
     settings.denoise = denoise;
     settings.halfRate = halfRate;
     const Rhi::TexturePtr visibility = m_rays.Trace(device, frame, settings);
-    if (!visibility)
+    if (visibility && !m_visibility)
+    {
+        Rhi::TextureDesc desc = m_rays.ViewZ()->Desc();
+        desc.format  = Rhi::Format::R16_Float;
+        desc.name    = "rtao";
+        m_visibility = device.CreateTexture(desc);
+    }
+    if (!visibility || !m_visibility)
     {
         m_supported = false; // already logged; GTAO takes over
         return nullptr;

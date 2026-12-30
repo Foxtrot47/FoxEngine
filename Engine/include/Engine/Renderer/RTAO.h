@@ -10,8 +10,9 @@ class RTAO
 public:
     // Stays unsupported without ray tracing or a denoiser, or when something fails (logged).
     void Init(Rhi::Device& device, uint32_t width, uint32_t height);
-    void Resize(Rhi::Device& device, uint32_t width, uint32_t height);
+    void Resize(uint32_t width, uint32_t height);
     bool IsSupported() const { return m_supported; }
+    void Release(); // while off
 
     // The visibility (1 = open) of each pixel; null when it failed.
     Rhi::TexturePtr Compute(Rhi::Device& device, const PrepassRays::Frame& frame);
