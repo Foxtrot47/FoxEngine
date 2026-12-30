@@ -970,10 +970,15 @@ class Primitive:
         self.count += len(used)
 
 
-def write_gltf(path, name, primitives, generator):
+def write_gltf(path, name, primitives, generator, props=()):
+    """One mesh of `primitives` in track space, and per entry (name, levels, distances,
+    (translations, quaternions xyzw, scales)) of `props` one mesh drawn at each of its
+    placements (EXT_mesh_gpu_instancing). `levels` lists the Primitives of each level of
+    detail, finest first; the coarser ones are nodes outside the scene that MSFT_lod names,
+    and extras.fox.lodDistances says up to how many metres each level is meant to be seen."""
     bin_path = path.with_suffix(".bin")
     blob = bytearray()
-    views, accessors, gl_prims = [], [], []
+    views, accessors, meshes, nodes = [], [], [], []
     materials, textures, images = [], [], []
     extensions = ["MSFT_texture_dds"]
     image_index, material_index = {}, {}
@@ -981,7 +986,10 @@ def write_gltf(path, name, primitives, generator):
     def add_view(data, target):
         while len(blob) % 4:
             blob.append(0)
-        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data), "target": target})
+        view = {"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)}
+        if target is not None:
+            view["target"] = target
+        views.append(view)
         blob.extend(data)
         return len(views) - 1
 
@@ -1097,7 +1105,7 @@ def write_gltf(path, name, primitives, generator):
             material_index[mat.name] = len(materials) - 1
         return material_index[mat.name]
 
-    for prim in sorted(primitives, key=lambda p: (p.material.alpha_mode != "OPAQUE", p.material.name)):
+    def gl_primitive(prim):
         pos = np.concatenate(prim.pos).astype("<f4")
         nrm = np.concatenate(prim.nrm)
         lengths = np.linalg.norm(nrm, axis=1, keepdims=True)
@@ -1140,20 +1148,52 @@ def write_gltf(path, name, primitives, generator):
                                 if c is not None]).astype("<f4"), "VEC4", 5126, 34962)
             if any(c is not None for c in prim.color) else None,
         }
-        gl_prims.append({
+        return {
             "attributes": {name: index for name, index in attributes.items() if index is not None},
             "indices": add_accessor(idx, "SCALAR", 5125, 34963),
             "material": material(prim.material),
-        })
+        }
+
+    def draw_order(prim):
+        return prim.material.alpha_mode != "OPAQUE", prim.material.name
+
+    if primitives:
+        nodes.append({"name": name, "mesh": 0})
+        meshes.append({"name": name, "primitives": [gl_primitive(p) for p in sorted(primitives, key=draw_order)]})
+    coarser = []  # nodes after the drawn ones
+    for prop_name, levels, distances, placed in sorted(props, key=lambda p: p[0]):
+        attributes = {name: add_accessor(np.asarray(values, "<f4"), kind, 5126, None)
+                      for name, kind, values in zip(("TRANSLATION", "ROTATION", "SCALE"), ("VEC3", "VEC4", "VEC3"),
+                                                    placed)}
+        level_nodes = []
+        for level, prims in enumerate(levels):
+            level_name = prop_name + (f"_lod{level}" if level else "")
+            level_nodes.append({"name": level_name, "mesh": len(meshes), "extensions": {
+                "EXT_mesh_gpu_instancing": {"attributes": attributes}}})
+            meshes.append({"name": level_name, "primitives": [gl_primitive(p) for p in sorted(prims, key=draw_order)]})
+        nodes.append(level_nodes[0])
+        if len(levels) > 1:
+            level_nodes[0]["extras"] = {"fox": {"lodDistances": [float(d) for d in distances]}}
+            coarser.append((level_nodes[0], level_nodes[1:]))
+    roots = len(nodes)
+    for finest, others in coarser:
+        finest["extensions"]["MSFT_lod"] = {"ids": list(range(len(nodes), len(nodes) + len(others)))}
+        nodes += others
+    required = ["MSFT_texture_dds"]
+    if props:
+        extensions.append("EXT_mesh_gpu_instancing")
+        required.append("EXT_mesh_gpu_instancing")
+    if coarser:
+        extensions.append("MSFT_lod")
 
     doc = {
         "asset": {"version": "2.0", "generator": generator},
         "extensionsUsed": extensions,
-        "extensionsRequired": ["MSFT_texture_dds"],
+        "extensionsRequired": required,
         "scene": 0,
-        "scenes": [{"nodes": [0]}],
-        "nodes": [{"name": name, "mesh": 0}],
-        "meshes": [{"name": name, "primitives": gl_prims}],
+        "scenes": [{"nodes": list(range(roots))}],
+        "nodes": nodes,
+        "meshes": meshes,
         "materials": materials,
         "textures": textures,
         "images": images,

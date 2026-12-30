@@ -16,6 +16,9 @@ glTF and scene writers it uses; the EGO formats are read by ego_assets.py. Outpu
 (default Projects/Showcase/Assets/Tracks/<Name>/ and Assets/Scenes/<name>.json):
     scenery_<x>_<z>.gltf   placed models that cast shadows, and trees
     ground_<x>_<z>.gltf    the ground, and models that cast no shadow
+    <kind>_props.gltf      models placed at least --instance-from times or with several levels
+                           of detail: each once with its placements (EXT_mesh_gpu_instancing) and
+                           coarser levels (MSFT_lod), for the whole track
     <kind>_wide.gltf       geometry over 4 cells wide, kept whole
     collision.gltf         the game's physics terrain (road, kerbs, grass, gravel,
                            walls): collider only, every triangle names its surface
@@ -28,7 +31,9 @@ Pipeline:
     worlds      <code>_common.wep and <code>_<session>.wep list the .layer files;
                 every instance with a Model is placed by its row-vector matrix.
                 Models draw their first LOD, or a later one where the placements of one
-                model add up to too many triangles. Terrain meshes come from the instances
+                model add up to too many triangles. Models of a base-game track without a
+                transform stand where their model resource puts them (sponsor boards,
+                distant woods). Terrain meshes come from the instances
                 that carry a TerrainModel (TerrainRender, and PhysicsTerrain on most
                 tracks): archives also hold unplaced terrain of the track they were
                 built from. Its physics_*/sock_* materials are collision only, unless
@@ -75,7 +80,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "LMU"))
 
 from crowd import Crowd  # noqa: E402
 from ego_assets import (EgoMaterial, Erp, ErpSet, Package, SurfaceLibrary, TerrainModel, read_bxml,  # noqa: E402
-                        read_json, read_material_binding, read_mesh, read_physics_terrain)
+                        SubMesh, read_json, read_material_binding, read_mesh, read_model_levels, read_physics_terrain)
 from import_lmu_track import PROJECT_ASSETS, project_path, rows, write_scene, write_track  # noqa: E402
 from lmu_assets import (DXGI_TEXCONV, Material, Primitive, TextureSlot, TextureWriter, dds_info,  # noqa: E402
                         linear_to_srgb, load_rgba, material_slug, rounded, srgb_to_linear, write_gltf)
@@ -112,7 +117,7 @@ SURFACES = {
 
 # Shaders without a surface to draw: sky, rain volumes, shadow proxies, text and video targets.
 SKIP_SHADERS = re.compile(r"^(sky_dome|rainfall|object_shadowonly|object_driver_names|jumbotron|speedtree_billboard"
-                          r"_lod_shadow|bulb_)")
+                          r"_lod_shadow|bulb_|drs_gate)")
 COLLISION_MATERIALS = re.compile(r"(phys|physics|sock)_")
 MASK_SHADERS = re.compile(r"mask|flag|fence|speedtree|foliage(?!_trunk)")
 BLEND_SHADERS = re.compile(r"alpha|painted_line|track_blend|lt_decal$")
@@ -122,6 +127,8 @@ NORMAL_MAPS = ("normalMap", "smoothNormalMap", "roughNormalMap", "layer2_normalM
 SURFACE_MAPS = ("surfaceMap", "layer2_surfaceMap")
 # Kerbs: the rough maps are the clean paint, the smooth ones the same kerb covered in rubber.
 KERB_SHADER = "track_local_blended_double"
+# Straight-mode boards (2026 rules) share their spots with the DRS boards, which are kept.
+STRAIGHT_MODE_BOARD = "/sp_brake_x_mode_"
 TINTS = ("diffuseTint", "baseMapTint", "smoothTintColour", "layer2_tint")
 SQUARED_TINTS = re.compile(r"terrain_|track_")
 ROAD_SHADERS = re.compile(r"ts_|lt_")                 # the road families: base map in world space
@@ -133,6 +140,10 @@ WATER = (0.012, 0.02, 0.018)
 # the bed the aerial picture paints, least area in m2) and the water's colour at the shore.
 LAKE_DEPTH, LAKE_PAINTED, LAKE_AREA = 0.8, 0.3, 150.0
 LAKE_SHORE = (0.05, 0.062, 0.038)
+# Sponsor boards: the picture lies on the second UV set, the material's other maps and the back
+# of a sponsor_board (V over 1) on the first (sponsor_*.nefx2). It is not repeated: the spacers
+# between two pictures lie past its edge and show the edge's colour.
+SPONSORS = re.compile(r"sponsor_(board|detail|painted|screen)$")
 # Clothes of the home crowd (share of the spectators, sRGB), which the game picks at run time.
 FANS = {"zandvoort": (0.62, [(0.98, 0.42, 0.04), (0.93, 0.36, 0.03), (0.96, 0.48, 0.10), (0.88, 0.33, 0.05)])}
 TWO_LAYERS = re.compile(r"terrain_(blended|grass)")   # diffuseMap and diffuse2Map mixed by the vertex colour
@@ -190,18 +201,18 @@ class MaterialLibrary:
         path = self._texture(source, BASE_MAPS)
         return path is None or max(dds_info(path)[:2]) <= PLACEHOLDER_SIZE
 
-    def get(self, name, ground=False, billboard=False, variant=0, ribbon=None):
+    def get(self, name, ground=False, billboard=False, variant=0, ribbon=None, back=False):
         """glTF material; a blended material lying on the ground becomes a mesh decal.
         `variant` picks a tree's variation tint; `ribbon` describes a road mesh, see
         _ribbon_detail, a track_blend overlay's `strength`, or two-layer ground's mean
-        vertex `weights`."""
+        vertex `weights`; `back` is the reverse of a sponsor board."""
         source = self.source(name)
         if source is None:
             return None
         decal = ground and self._alpha_mode(source) == "BLEND"
-        key = (name, decal, billboard, variant if "variationTint1" in source.params else 0, ribbon is not None)
+        key = (name, decal, billboard, variant if "variationTint1" in source.params else 0, ribbon is not None, back)
         if key not in self.cache:
-            self.cache[key] = self._build(source, decal, billboard, variant, ribbon)
+            self.cache[key] = self._build(source, decal, billboard, variant, ribbon, back)
         return self.cache[key]
 
     def macro(self, source):
@@ -312,8 +323,8 @@ class MaterialLibrary:
             return "MASK"
         return "BLEND" if BLEND_SHADERS.search(source.shader) else "OPAQUE"
 
-    def _build(self, source, decal, billboard, variant=0, ribbon=None):
-        stem = material_slug(source.name) + ("_decal" if decal else "")
+    def _build(self, source, decal, billboard, variant=0, ribbon=None, back=False):
+        stem = material_slug(source.name) + ("_decal" if decal else "") + ("_back" if back else "")
         name, suffix = stem, 2
         while name in self.names:
             name, suffix = f"{stem}_{suffix}", suffix + 1
@@ -330,6 +341,9 @@ class MaterialLibrary:
             mat.base_color = (TextureSlot(self.textures.copy(path, cap=4096)) if path is not None
                               else self._solid_color("water_base.dds", WATER))
             self._waves(mat, source)
+            return mat
+        if SPONSORS.match(source.shader):
+            self._sponsor(mat, source, back)
             return mat
         if source.shader == "track_blend":
             self._masked(mat, source, ribbon["strength"] if ribbon else 1.0)
@@ -375,6 +389,22 @@ class MaterialLibrary:
         if source is not None:
             self._waves(mat, source)
         return mat
+
+    def _sponsor(self, mat, source, back):
+        path = self._texture(source, ("backsideAlbedoMap",) if back else ("albedoMap",))
+        if path is None:
+            mat.base_color = self._solid_color(f"{mat.name}_base.dds", (0.18, 0.18, 0.18))
+        elif back:
+            mat.base_color = TextureSlot(self.textures.copy(path), 0, tuple(source.params.get("backsideUVScale", (1.0, 1.0))))
+        else:
+            screens = source.value("numSponsors", 1)  # a screen cycles through pictures stacked in V
+            mat.base_color = TextureSlot(self.textures.copy(path, cap=4096), 1, (1.0, 1.0 / screens))
+        for role, assign in (("normal", self._normal), ("surface", self._surface)):
+            assign(mat, source, None)
+            scale = tuple(source.params.get(f"{role}UVScale", (1.0, 1.0)))
+            for slot in (mat.normal,) if role == "normal" else (mat.metal_rough, mat.occlusion):
+                if isinstance(slot, TextureSlot):
+                    slot.scale = scale
 
     @staticmethod
     def _world_scale(source):
@@ -676,26 +706,94 @@ class MaterialLibrary:
 
 # --------------------------------------------------------------------------- geometry
 
+def placement(matrix):
+    """(translation, quaternion xyzw, scale) of a row-vector matrix, a mirrored one with a
+    negative X scale; None when it shears, which the three cannot express."""
+    linear = matrix[:3, :3]
+    scale = np.linalg.norm(linear, axis=1)
+    if scale.min() < 1e-6:
+        return None
+    axes = linear / scale[:, None]
+    if np.abs(axes @ axes.T - np.eye(3)).max() > 1e-3:
+        return None
+    if np.linalg.det(axes) < 0:
+        axes[0], scale[0] = -axes[0], -scale[0]
+    # axes[i] is where the i-th axis goes: the transpose of the column-vector rotation.
+    trace = np.trace(axes)
+    if trace > 0:
+        quaternion = np.array([axes[1, 2] - axes[2, 1], axes[2, 0] - axes[0, 2], axes[0, 1] - axes[1, 0], trace + 1])
+    else:
+        i = int(np.argmax(np.diag(axes)))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        quaternion = np.zeros(4)
+        quaternion[i] = 1 + axes[i, i] - axes[j, j] - axes[k, k]
+        quaternion[j], quaternion[k] = axes[i, j] + axes[j, i], axes[i, k] + axes[k, i]
+        quaternion[3] = axes[j, k] - axes[k, j]
+    return matrix[3, :3].copy(), quaternion / np.linalg.norm(quaternion), scale
+
+
 class CellGrid:
-    """Output files {stem: (kind, {material name: Primitive})}, see import_lmu_track.CellGrid."""
+    """Output files {stem: (kind, {material name: Primitive})}, see import_lmu_track.CellGrid,
+    and `props` {kind: {key: (levels, distances, [placement])}}: the models the engine draws
+    instanced, `levels` holding the Primitives of each level of detail."""
 
     WIDE_CELLS = 4
     WORLD_LIMIT = 50000.0  # two Road America props ship garbage vertices up to 1e37 m away
 
     def __init__(self, cell_size):
-        self.cell_size, self.files, self.triangles = cell_size, {}, Counter()
+        self.cell_size, self.files, self.props, self.triangles = cell_size, {}, {}, Counter()
         self.low, self.high = np.full(3, np.inf), np.full(3, -np.inf)
 
-    def add(self, kind, mat, pos, nrm, uv, uv_b, tangent, bitangent, tris, offsets=None, color=None):
+    def _drawn(self, pos, tris, flat=False):
+        """The triangles worth drawing: no garbage, and only a billboard may be `flat`."""
         tris = tris[(np.abs(pos[tris]) < self.WORLD_LIMIT).all(axis=(1, 2))]
-        used = pos[tris]
-        if offsets is None:
-            area = np.linalg.norm(np.cross(used[:, 1] - used[:, 0], used[:, 2] - used[:, 0]), axis=1)
-            tris, used = tris[area > 1e-12], used[area > 1e-12]
+        if flat:
+            return tris
+        a, b, c = (pos[tris[:, k]] for k in range(3))
+        return tris[np.linalg.norm(np.cross(b - a, c - a), axis=1) > 1e-12]
+
+    def _grow(self, points):
+        low, high = points.min(axis=0), points.max(axis=0)
+        self.low, self.high = np.minimum(self.low, low), np.maximum(self.high, high)
+        return low, high
+
+    def add_prop(self, kind, key, where, matrix, levels, distances):
+        """One more placement `where` (see placement, of `matrix`) of the model `key`.
+        `levels()` gives its levels of detail, lists of (material, (pos, nrm, uv, uv_b, tangent,
+        bitangent, tris, color)) in its own space; it is called the first time only."""
+        props = self.props.setdefault(kind, {})
+        if key not in props:
+            built, corners = [], None
+            for level in levels():
+                prims = {}
+                for mat, (pos, nrm, uv, uv_b, tangent, bitangent, tris, color) in level:
+                    tris = self._drawn(pos, tris)
+                    if not len(tris):
+                        continue
+                    prims.setdefault(mat.name, Primitive(mat)).add(pos, nrm, uv, uv_b, uv_b, tangent, bitangent, tris,
+                                                                   color=color)
+                    if not built:
+                        used = pos[np.unique(tris)]
+                        corners = used if corners is None else np.vstack([corners, used])
+                if not prims:
+                    break  # nothing to draw from this distance on
+                built.append(list(prims.values()))
+            if built:
+                low, high = corners.min(axis=0), corners.max(axis=0)
+                corners = np.array([[(low, high)[i >> k & 1][k] for k in range(3)] for i in range(8)])
+            props[key] = built, distances[:len(built)], [], corners
+        built, _, placements, corners = props[key]
+        if not built:
+            return
+        self._grow(corners @ matrix[:3, :3] + matrix[3, :3])
+        placements.append(where)
+
+    def add(self, kind, mat, pos, nrm, uv, uv_b, tangent, bitangent, tris, offsets=None, color=None):
+        tris = self._drawn(pos, tris, offsets is not None)
         if not len(tris):
             return
-        low, high = used.min(axis=(0, 1)), used.max(axis=(0, 1))
-        self.low, self.high = np.minimum(self.low, low), np.maximum(self.high, high)
+        used = pos[tris]
+        low, high = self._grow(used.reshape(-1, 3))
         extent = max(high[0] - low[0], high[2] - low[2])
         if extent > self.WIDE_CELLS * self.cell_size:
             parts = [(f"{kind}_wide", tris)]
@@ -722,9 +820,9 @@ def lies_flat(pos, tris):
 
 
 class ModelLibrary:
-    """Drawn submeshes per model resource. `placements` ({idf: count}) decides the LOD:
-    everything is baked, so a model whose copies exceed MODEL_BUDGET triangles steps down,
-    but never to an LOD that keeps less than MIN_DETAIL of the first one's triangles."""
+    """Drawn submeshes per model resource. `placements` ({idf: count}) decides the LOD: a
+    model whose copies exceed MODEL_BUDGET triangles steps down, but never to an LOD that
+    keeps less than MIN_DETAIL of the first one's triangles."""
 
     MODEL_BUDGET, MIN_DETAIL = 400_000, 0.15
 
@@ -732,33 +830,67 @@ class ModelLibrary:
         self.erp, self.placements, self.cache = erp, placements, {}
 
     def get(self, model):
+        """The drawn submeshes."""
+        return self.levels(model)[0][0]
+
+    def levels(self, model):
+        """([submeshes of the drawn level, of the next coarser one, ...], [distance in metres
+        up to which the game draws each])."""
         idf = model.split("?")[0]
         if idf not in self.cache:
             self.cache[idf] = self._load(idf)
         return self.cache[idf]
 
     def _load(self, idf):
-        lod, levels = 0, []
-        while f"{idf}?lod={lod}&mesh" in self.erp:
-            levels.append(f"{idf}?lod={lod}&mesh")
-            lod += 1
-        if not levels:
-            return []
-        if "/spt_trees/" in idf and len(levels) > 1:
-            cards = [s for s in read_mesh(self.erp, levels[-1]) if s.slot.endswith("billboard")]
+        count = 0
+        while f"{idf}?lod={count}&mesh" in self.erp:
+            count += 1
+        if not count:
+            return [[]], [0.0]
+        nodes = read_model_levels(self.erp, idf)
+        nodes += [(nodes[-1][0] if nodes else 0.0, np.eye(4))] * (count - len(nodes))
+
+        def read(level):
+            """Its submeshes in the model's space: each level's node has its own transform."""
+            matrix, moved, out = nodes[level][1], {}, []
+            still = np.allclose(matrix, np.eye(4), atol=1e-5)
+            for sub in read_mesh(self.erp, f"{idf}?lod={level}&mesh"):
+                if not still:
+                    turn = {"position": lambda v: v[:, :3] @ matrix[:3, :3] + matrix[3, :3],
+                            "normal": lambda v: v[:, :3] @ np.linalg.inv(matrix[:3, :3]).T,
+                            "tangent": lambda v: np.column_stack([v[:, :3] @ matrix[:3, :3], v[:, 3:]])}
+                    streams = {}
+                    for key, values in sub.streams.items():
+                        if key[0] in turn:
+                            known = moved.get(id(values))
+                            if known is None:  # keeping `values` keeps its id taken
+                                known = moved[id(values)] = values, turn[key[0]](values)
+                            values = known[1]
+                        streams[key] = values
+                    sub = SubMesh(sub.slot, streams, sub.tris)
+                out.append(sub)
+            return out
+
+        if "/spt_trees/" in idf and count > 1:
+            cards = [s for s in read(count - 1) if s.slot.endswith("billboard")]
             if cards:
-                return cards
-        drawn = read_mesh(self.erp, levels[0])
-        full = count = sum(len(s.tris) for s in drawn)
-        for level in levels[1:]:
-            if count * self.placements[idf] <= self.MODEL_BUDGET:
-                break
-            simpler = read_mesh(self.erp, level)
-            count = sum(len(s.tris) for s in simpler)
-            if count < self.MIN_DETAIL * full:
-                break
-            drawn = simpler
-        return drawn
+                return [cards], [nodes[-1][0]]
+        drawn, first = read(0), 0
+        full = triangles = sum(len(s.tris) for s in drawn)
+        coarser = {}
+        for level in range(1, count):
+            coarser[level] = read(level)
+            if first < level - 1 or triangles * self.placements[idf] <= self.MODEL_BUDGET:
+                continue
+            triangles = sum(len(s.tris) for s in coarser[level])
+            if triangles >= self.MIN_DETAIL * full:
+                drawn, first = coarser[level], level
+        levels = [drawn]
+        for level in range(first + 1, count):
+            if any(("position", 0) not in s.streams for s in coarser[level]):
+                break  # camera-facing cards, which only the trees' own level draws
+            levels.append(coarser[level])
+        return levels, [nodes[k][0] for k in range(first, first + len(levels))]
 
 
 def uv_sets(streams, count):
@@ -768,37 +900,123 @@ def uv_sets(streams, count):
     return first[:, :2], second[:, :2]
 
 
-def place_model(grid, materials, submeshes, binding, matrix, casts_shadow):
+def cut_at_edges(streams, tris):
+    """(streams, tris) with the triangles that cross a side edge of the picture, U 0 or 1 of the
+    second UV set, cut along it."""
+    for edge in (0.0, 1.0):
+        u = streams["texcoord", 1][:, 0] - edge
+        crossing = (u[tris].min(axis=1) < -0.001) & (u[tris].max(axis=1) > 0.001)
+        if not crossing.any():
+            continue
+        count, sources, pieces = len(u), [], []  # sources: (vertex, vertex, share of the second)
+        for tri in tris[crossing]:
+            for side in (-1, 1):
+                corners = []
+                for a, b in zip(tri, np.roll(tri, -1)):
+                    if u[a] * side >= 0:
+                        corners.append((a, a, 0.0))
+                    if u[a] * u[b] < 0:
+                        corners.append((a, b, u[a] / (u[a] - u[b])))
+                first = count + len(sources)
+                sources += corners
+                pieces += [(first, first + k, first + k + 1) for k in range(1, len(corners) - 1)]
+        a, b = (np.array([s[k] for s in sources]) for k in (0, 1))
+        share = np.array([s[2] for s in sources])[:, None]
+        streams = {key: np.vstack([v, v[a] + (v[b] - v[a]) * share]) for key, v in streams.items()}
+        tris = np.vstack([tris[~crossing], np.array(pieces, dtype=tris.dtype)])
+    return streams, tris
+
+
+def clamped(uv, tris):
+    """`uv` with the triangles that lie past the picture's side edges drawn onto the edge."""
+    u = uv[tris, 0]
+    outside = (u.min(axis=1) > 0.999) | (u.max(axis=1) < 0.001)
+    kept = np.ones(len(uv), bool)
+    kept[tris[outside]] = False
+    kept[tris[~outside]] = True
+    out = uv.copy()
+    out[~kept, 0] = np.clip(uv[~kept, 0], 0.002, 0.998)
+    return out
+
+
+def place_model(grid, materials, levels, binding, matrix, casts_shadow, model=None, distances=()):
+    """Adds one placed model, given as its `levels` of detail (see ModelLibrary). `model`
+    names one to instance: its solid and cutout submeshes are kept once, with all levels and a
+    list of placements. Blended ones are baked all the same: the engine sorts them, one draw
+    per placement."""
     linear, origin = matrix[:3, :3], matrix[3, :3]
     mirrored = np.linalg.det(linear) < 0
     variant = int(abs(origin[0]) * 7.3 + abs(origin[2]) * 3.1) % TREE_VARIANTS
-    for sub in submeshes:
-        name = binding.get(sub.slot)
-        if name is None or materials.source(name) is None:
-            continue
+    where = placement(matrix) if model else None
+
+    def drawn(submeshes):
+        """(submesh, its triangles, material name, back of a board) of what has a surface."""
+        for sub in submeshes:
+            name = binding.get(sub.slot)
+            source = materials.source(name) if name else None
+            if source is None:
+                continue
+            if source.shader != "sponsor_board":
+                yield sub, sub.tris, name, False
+                continue
+            back = sub.streams["texcoord", 0][sub.tris, 1].max(axis=1) > 1.02
+            for side in (False, True):
+                if (back == side).any():
+                    yield sub, sub.tris[back == side], name, side
+
+    def shape(sub, tris, mat, placed=False):
+        """(pos, nrm, uv, uv_b, tangent, bitangent, tris, color) in the model's space, or as
+        `placed` by the matrix."""
+        s = sub.streams
+        sponsor = SPONSORS.match(materials.source(binding[sub.slot]).shader) and ("texcoord", 1) in s
+        if sponsor:
+            s, tris = cut_at_edges(s, tris)
+        count = len(s["position", 0])
+        pos = s["position", 0][:, :3]
+        normal = s.get(("normal", 0), np.tile(UP, (count, 1)))[:, :3]
+        stored = s.get(("tangent", 0), np.tile([1.0, 0.0, 0.0, 1.0], (count, 1)))
+        tangent, handedness = stored[:, :3], np.where(stored[:, 3:] < 0, -1.0, 1.0)
+        if placed:
+            pos, normal, tangent = pos @ linear + origin, normal @ np.linalg.inv(linear).T, tangent @ linear
+            if mirrored:  # winding and handedness both follow the matrix
+                tris, handedness = tris[:, ::-1], -handedness
+        color = srgb_to_linear(s.get(("color", 0), np.ones((count, 4)))[:, :3]) if mat.vertex_tint else None
+        uv, uv_b = uv_sets(s, count)
+        if sponsor:
+            uv_b = clamped(uv_b, tris)
+        return pos, normal, uv, uv_b, tangent, np.cross(normal, tangent) * handedness, tris, color
+
+    kinds, flats, instanced = {}, {}, {}
+    for sub, tris, name, back in drawn(levels[0]):
         s = sub.streams
         if ("position", 0) not in s:
             if ("texcoord", 0) in s and sub.slot.endswith("billboard"):
                 frames = materials.source(name).value("numFrames", 1)
-                place_billboard(grid, materials.get(name, billboard=True, variant=variant), s, sub.tris, linear,
+                place_billboard(grid, materials.get(name, billboard=True, variant=variant), s, tris, linear,
                                 origin, frames)
             continue
-        count = len(s["position", 0])
-        pos = s["position", 0][:, :3] @ linear + origin
-        normal = s.get(("normal", 0), np.tile(UP, (count, 1)))[:, :3] @ np.linalg.inv(linear).T
-        stored = s.get(("tangent", 0), np.tile([1.0, 0.0, 0.0, 1.0], (count, 1)))
-        tangent = stored[:, :3] @ linear
-        # Winding and handedness both follow the mirrored matrix.
-        bitangent = np.cross(normal, tangent) * np.where(stored[:, 3:] < 0, -1.0, 1.0) * (-1.0 if mirrored else 1.0)
-        tris = sub.tris[:, ::-1] if mirrored else sub.tris
-        flat = lies_flat(pos, tris)
-        kind = "ground" if flat or not casts_shadow else "scenery"
-        uv, uv_b = uv_sets(s, count)
-        mat = materials.get(name, ground=flat, variant=variant)
-        color = None
-        if mat.vertex_tint:
-            color = srgb_to_linear(s.get(("color", 0), np.ones((count, 4)))[:, :3])
-        grid.add(kind, mat, pos, normal, uv, uv_b, tangent, bitangent, tris, color=color)
+        flat = flats[sub.slot] = lies_flat(s["position", 0][:, :3] @ linear + origin, tris[:, ::-1] if mirrored else tris)
+        kind = kinds[sub.slot] = "ground" if flat or not casts_shadow else "scenery"
+        mat = materials.get(name, ground=flat, variant=variant, back=back)
+        if where and mat.alpha_mode != "BLEND":
+            instanced.setdefault(kind, []).append(mat.name)
+            continue
+        *streams, color = shape(sub, tris, mat, placed=True)
+        grid.add(kind, mat, *streams, color=color)
+
+    for kind, names in instanced.items():
+        def build(kind=kind):
+            other = "scenery" if casts_shadow else "ground"  # of a slot only a coarser level has
+            for level in levels:
+                out = []
+                for sub, tris, name, back in drawn(level):
+                    if kinds.get(sub.slot, other) != kind:
+                        continue
+                    mat = materials.get(name, ground=flats.get(sub.slot, False), variant=variant, back=back)
+                    if mat.alpha_mode != "BLEND":
+                        out.append((mat, shape(sub, tris, mat)))
+                yield out
+        grid.add_prop(kind, (model, tuple(names)), where, matrix, build, distances)
 
 
 def place_billboard(grid, mat, streams, tris, linear, origin, frames):
@@ -1127,6 +1345,16 @@ def build_track(erp, code, name, ground):
 
 # --------------------------------------------------------------------------- main
 
+@dataclass(eq=False)
+class FixedModel:
+    """A model modelled where it stands: `submeshes` in EGO world space, `binding` their
+    materials by slot."""
+    name: str
+    submeshes: list
+    binding: dict
+    casts_shadow: bool
+
+
 def addon_files(addon):
     """(track manifest, archive path, external mip directory) of a track addon."""
     for manifest_path in sorted(addon.rglob("manifest.json")):
@@ -1185,6 +1413,8 @@ def main():
     ap.add_argument("--session", default="f1", help="session world to place besides the common one (default f1)")
     ap.add_argument("--cell-size", type=float, default=250.0)
     ap.add_argument("--max-texture-size", type=int, default=2048)
+    ap.add_argument("--instance-from", type=int, default=2, metavar="N",
+                    help="instance the models placed at least N times (default 2)")
     ap.add_argument("--track-only", action="store_true", help="only rewrite track.json")
     args = ap.parse_args()
 
@@ -1240,11 +1470,29 @@ def main():
         if model.get("model") in erp:
             terrain += read_ground(materials, erp, model["model"], binding_of(model))
             placed["terrain"] += 1
-    world = [entry for entry in world if "TerrainModel" not in entry[1]]
+    world = [entry for entry in world if "TerrainModel" not in entry[1]
+             and not any(STRAIGHT_MODE_BOARD in name for name in binding_of(entry[1].get("Model", {})).values())]
+    fixed = []
+    if not args.track.is_dir():  # in an addon they are left-overs, see PARKED_BELOW
+        for _, parts, _ in world:
+            model, render = parts.get("Model", {}), parts.get("Render", {})
+            if (model.get("model") and "transform" not in parts.get("WorldObject", {})
+                    and render.get("render to main scene", True)):
+                fixed.append(FixedModel(model["model"].split("?")[0].rsplit("/", 1)[-1].removesuffix(".idf"),
+                                        models.get(model["model"]), binding_of(model), render.get("cast shadows", True)))
 
     for part in terrain:
         place_ground(grid, materials, part)
     placed["lakes"] = place_lakes(grid, materials, terrain)
+    for model in fixed:
+        place_model(grid, materials, [model.submeshes], model.binding, np.eye(4), model.casts_shadow)
+    placed["fixed models"] = len(fixed)
+
+    def drawn_model(parts, matrix):
+        model = parts.get("Model", {}).get("model")
+        return model if "transform" in parts.get("WorldObject", {}) and matrix[3, 1] >= PARKED_BELOW else None
+
+    copies = Counter(drawn_model(parts, matrix) for _, parts, matrix in world)
     for instance, parts, matrix in world:
         slot = parts.get("VehPlacement", {})
         if slot and instance["name"].endswith("$GridSlot1"):
@@ -1254,13 +1502,14 @@ def main():
         model = parts.get("Model")
         if not model or not model.get("model"):
             continue
-        if "transform" not in parts.get("WorldObject", {}) or matrix[3, 1] < PARKED_BELOW:
+        if not drawn_model(parts, matrix):
             placed["hidden models"] += 1
             continue
-        submeshes = models.get(model["model"])
-        placed["models" if submeshes else "missing models"] += 1
-        place_model(grid, materials, submeshes, binding_of(model), matrix,
-                    parts.get("Render", {}).get("cast shadows", True))
+        levels, distances = models.levels(model["model"])
+        placed["models" if levels[0] else "missing models"] += 1
+        instanced = copies[model["model"]] >= args.instance_from or len(levels) > 1
+        place_model(grid, materials, levels, binding_of(model), matrix, parts.get("Render", {}).get("cast shadows", True),
+                    model["model"] if instanced else None, distances)
     if pole is None:
         raise SystemExit(f"{erp.path.name} places no GridSlot1")
 
@@ -1270,6 +1519,28 @@ def main():
     for file_stem, (kind, prims) in sorted(grid.files.items()):
         write_gltf(out / f"{file_stem}.gltf", file_stem, list(prims.values()), GENERATOR)
         entries.append((project_path(out / f"{file_stem}.gltf"), kind))
+    # One file for the whole track: the engine culls placements, and a draw call per tile costs
+    # more than testing the far ones.
+    for kind, props in sorted(grid.props.items()):
+        used, names = [], Counter()
+        for (model, _), (levels, distances, placements, _) in props.items():
+            if placements:
+                prop = model.split("?")[0].rsplit("/", 1)[-1].removesuffix(".idf")
+                names[prop] += 1  # a tree has one entry per variation tint
+                used.append((prop + (f"_{names[prop]}" if names[prop] > 1 else ""), levels, distances,
+                             list(map(np.array, zip(*placements)))))
+        if not used:
+            continue
+        write_gltf(out / f"{kind}_props.gltf", f"{kind}_props", [], GENERATOR, used)
+        entries.append((project_path(out / f"{kind}_props.gltf"), kind))
+        for _, levels, _, (translations, _, _) in used:
+            counts = [sum(len(i) for prim in level for i in prim.idx) for level in levels]
+            grid.triangles[f"{kind} props"] += counts[0]
+            grid.triangles[f"{kind} props placed"] += counts[0] * len(translations)
+            grid.triangles[f"{kind} props coarser levels"] += sum(counts[1:])
+            placed["coarser levels"] += len(levels) - 1
+        placed["instanced models"] += len(used)
+        placed["instances"] += sum(len(u[3][0]) for u in used)
     materials.write_sidecars(out)
     textures.cleanup()
     shutil.rmtree(staging, ignore_errors=True)

@@ -12,6 +12,7 @@ only for the few external mip chains stored with it.
 """
 
 import json
+import re
 import struct
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -214,6 +215,53 @@ class SubMesh:
 
     def __init__(self, slot, streams, tris):
         self.slot, self.streams, self.tris = slot, streams, tris
+
+
+def read_model_levels(erp, idf):
+    """[(distance in metres up to which it is drawn, row-vector matrix)] per level of detail
+    of a GfxModelRes (`<idf>?model`), [] when the archive lacks it.
+
+    u32 levels, nodes, nodes, levels, bounding sphere and box (48 bytes), per level f32
+    distance and u32, per node (120 bytes) u32 name offset, i32 parent, translation,
+    quaternion xyzw, scale, a 4x4 matrix, u32 kind (1 = draws a mesh), u32; then the mesh names
+    and the node names. A level's node is named like the first level's with an `_x<level>`
+    suffix and has a transform of its own; animated models have several nodes per level
+    and keep the identity."""
+    if f"{idf}?model" not in erp:
+        return []
+    data = erp.read(f"{idf}?model")
+    levels, nodes = struct.unpack_from("<2I", data, 0)
+    first, names_at = 64 + 8 * levels, 64 + 8 * levels + 120 * nodes
+    if data[names_at:names_at + 7] != b"eaid://":
+        return []  # a skinned model: more tables before the names
+    names = [s.decode("latin-1") for s in data[names_at:].split(b"\0")][levels:levels + nodes]
+
+    def record(node):
+        parent, = struct.unpack_from("<i", data, first + 120 * node + 4)
+        values = np.frombuffer(data, "<f4", 10, first + 120 * node + 8).astype(np.float64)
+        x, y, z, w = values[3:7]
+        matrix = np.eye(4)
+        matrix[:3, :3] = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
+                                   [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
+                                   [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]]
+                                  ) * values[7:, None]
+        matrix[3, :3] = values[:3]
+        return parent, matrix
+
+    drawing = [k for k in range(nodes) if struct.unpack_from("<I", data, first + 120 * k + 112)[0] == 1]
+    out = []
+    for level in range(levels):
+        suffix = [re.search(r"_x(\d+)$", names[k]) for k in drawing]
+        found = drawing if len(drawing) == 1 else [k for k, s in zip(drawing, suffix)
+                                                   if (int(s[1]) if s else 0) == level]
+        matrix = np.eye(4)
+        if len(found) == 1:
+            node = found[0]
+            while node >= 0:
+                node, local = record(node)
+                matrix = matrix @ local
+        out.append((struct.unpack_from("<f", data, 64 + 8 * level)[0], matrix))
+    return out
 
 
 MESH_BASE = 0x4C  # string and table offsets of a GfxMeshRes count from here
