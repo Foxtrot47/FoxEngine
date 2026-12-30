@@ -526,12 +526,14 @@ void AddLicenses(PublishSet& set)
     if (libraries == 0)
         set.Report(Severity::Error, FOX_LIBRARY_LICENSES, {}, "the licences of the libraries in the player are missing");
     for (const auto& [destination, source] : set.files)
+    {
         if (ToLower(destination).find("fmod") != std::string::npos)
-        {
             set.generated.emplace("Licenses/FMOD.txt", "Made using FMOD Studio by Firelight Technologies Pty Ltd.\n"
                                                        "https://www.fmod.com/legal\n");
-            break;
-        }
+        if (StartsWith(destination, "libomp"))
+            set.generated.emplace("Licenses/libomp.txt", "The LLVM OpenMP runtime library, under the Apache License v2.0 with LLVM Exceptions.\n"
+                                                         "https://llvm.org/LICENSE.txt\n");
+    }
 }
 
 // What a shell would not pass on as it is, even in quotes.
@@ -555,7 +557,8 @@ std::string Archive(const fs::path& directory)
 #endif
     std::error_code ec;
     fs::remove(archive, ec);
-    const std::string command = outer + tar + quote + archive.string() + quote + " -C " + quote + directory.parent_path().string() + quote +
+    const std::string parent = (directory.parent_path() / ".").string(); // the backslash of "D:\" would escape the quote
+    const std::string command = outer + tar + quote + archive.string() + quote + " -C " + quote + parent + quote +
                                 " " + quote + directory.filename().string() + quote + outer;
     std::fflush(stdout);
     return std::system(command.c_str()) == 0 && fs::file_size(archive, ec) > 0 && !ec ? archive.generic_string() : std::string();
