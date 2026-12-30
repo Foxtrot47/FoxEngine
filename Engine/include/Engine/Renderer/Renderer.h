@@ -19,7 +19,7 @@ public:
     void Shutdown();
 
     // Clears the back buffer and leaves it in State::RenderTarget until Present. Call at the start
-    // of each frame; when it returns false there is nothing to draw to, so skip the frame.
+    // of each frame; false as Rhi::Device::BeginFrame.
     bool BeginFrame(float r, float g, float b, float a = 1.0f);
 
     // Just present the swap chain. Call after post-process + ImGui have drawn to back buffer.

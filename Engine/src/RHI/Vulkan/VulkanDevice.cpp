@@ -148,6 +148,7 @@ struct Context
     VkSemaphore  timeline = VK_NULL_HANDLE;
     uint64_t     submitted = 0; // the last value handed to the queue
     bool         alive = true;
+    mutable bool lost = false; // for good: every call would fail
     bool         imgui = false;
     std::vector<std::pair<uint64_t, std::function<void()>>> garbage;
     std::vector<uint32_t> freeTextureIndices;
@@ -163,6 +164,16 @@ struct Context
         PFN_vkCmdCopyAccelerationStructureKHR                copy = nullptr;
         VkDeviceSize                                         scratchAlignment = 1;
     } rays;
+
+    // Check for the calls that find out that the GPU is gone, which is logged once.
+    bool CheckDevice(VkResult result, const char* what) const
+    {
+        if (result != VK_ERROR_DEVICE_LOST)
+            return Check(result, what);
+        if (!std::exchange(lost, true))
+            SE_LOG_ERROR("RHI Vulkan: the GPU stopped responding or was removed (%s)", what);
+        return false;
+    }
 
     void Retire(std::function<void()> destroy)
     {
@@ -183,7 +194,7 @@ struct Context
         wait.semaphoreCount = 1;
         wait.pSemaphores = &timeline;
         wait.pValues = &value;
-        return Check(vkWaitSemaphores(device, &wait, UINT64_MAX), "waiting for the GPU");
+        return CheckDevice(vkWaitSemaphores(device, &wait, UINT64_MAX), "waiting for the GPU");
     }
 
     void Collect(bool all = false)
@@ -530,6 +541,7 @@ public:
     Texture*    BackBuffer() override { return m_inFrame ? m_backBuffer.get() : nullptr; }
     Format      BackBufferFormat() const override { return m_format; }
     void        Resize(uint32_t, uint32_t) override { m_recreate = true; }
+    bool        IsLost() const override { return m_context->lost; }
     bool        SetFrameGeneration(bool enabled) override;
     void        GenerateFrame(const GenerateFrameDesc& desc) override;
     void        WaitIdle() override;
@@ -616,6 +628,7 @@ private:
     void CollectTimings(Frame& frame);
     bool CreateSwapchain();
     void DestroySwapchain();
+    bool AcquireImage();
     VkCommandBuffer NextCommandBuffer();
     static VKAPI_ATTR VkBool32 VKAPI_CALL OnMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
                                                     const VkDebugUtilsMessengerCallbackDataEXT* data, void* user);
@@ -723,8 +736,10 @@ private:
     // Frames are drawn here and copied to m_images when done: under load the desktop still shows
     // an image after handing it back, so half-drawn frames would flicker on the screen.
     TexturePtr               m_backBuffer;
+    uint32_t                 m_width = 0, m_height = 0; // of a back buffer made before the first swap chain
     std::vector<VkSemaphore> m_rendered; // per image: presentation waits for it
     uint32_t                 m_image = 0;
+    bool                     m_presenting = false;   // this frame has an image to show
     bool                     m_waitForImage = false; // the next submission waits for the acquired image
     bool                     m_recreate = false;
     bool                     m_surfaceFailed = false;
@@ -1270,6 +1285,8 @@ bool VulkanDevice::Init(const DeviceDesc& desc)
 {
     m_window = desc.offscreen ? nullptr : desc.window;
     m_offscreen = desc.offscreen;
+    m_width = desc.width;
+    m_height = desc.height;
     if (!CreateInstance(desc))
         return false;
     if (m_window && !SDL_Vulkan_CreateSurface(m_window, m_instance, nullptr, &m_surface))
@@ -1805,7 +1822,7 @@ bool VulkanDevice::Flush(bool present)
     submit.pCommandBufferInfos = commands;
     submit.signalSemaphoreInfoCount = present ? 2 : 1;
     submit.pSignalSemaphoreInfos = signals;
-    const bool ok = Check(vkQueueSubmit2(m_queue, 1, &submit, VK_NULL_HANDLE), "submitting commands");
+    const bool ok = m_context->CheckDevice(vkQueueSubmit2(m_queue, 1, &submit, VK_NULL_HANDLE), "submitting commands");
     if (ok)
         m_frames[m_frame].submitted = ++m_context->submitted;
     m_waitForImage = false;
@@ -1842,8 +1859,18 @@ void VulkanDevice::NextFrame()
 
 bool VulkanDevice::BeginFrame()
 {
-    if (!m_window)
-        return m_inFrame = true;
+    if (m_window && !m_context->lost)
+    {
+        m_presenting = AcquireImage();
+        if (!m_backBuffer && !CreateBackBuffer(m_width, m_height))
+            return false;
+    }
+    return m_inFrame = !m_context->lost;
+}
+
+// False when this frame cannot be shown.
+bool VulkanDevice::AcquireImage()
+{
     if (m_recreate || !m_swapchain)
         if (!CreateSwapchain())
             return false;
@@ -1859,21 +1886,21 @@ bool VulkanDevice::BeginFrame()
         result = acquire();
     }
     // Neither of the last two signals the semaphore.
-    if (result == VK_ERROR_OUT_OF_DATE_KHR || !Check(result, "acquiring an image") || result == VK_NOT_READY || result == VK_TIMEOUT)
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || !m_context->CheckDevice(result, "acquiring an image") || result == VK_NOT_READY ||
+        result == VK_TIMEOUT)
     {
         m_recreate = true;
         return false;
     }
     m_recreate = result == VK_SUBOPTIMAL_KHR;
-    m_waitForImage = true;
-    return m_inFrame = true;
+    return m_waitForImage = true;
 }
 
 void VulkanDevice::EndFrame(bool vsync)
 {
     m_openScopes.clear();
     ShrinkRayMeshes(); // only here: until the frame ends, scenes built in it refer to the old ones
-    if (m_swapchain)
+    if (m_presenting)
     {
         const Access drawn = ToVk(State::Present, false), source = ToVk(State::CopySource, false);
         const Access dest = ToVk(State::CopyDest, false);
@@ -1884,7 +1911,7 @@ void VulkanDevice::EndFrame(bool vsync)
         // AMD's swap chain hands out images of its own, which it samples.
         RecordBarriers(Main(), { ImageBarrier(image, dest, m_generation ? ToVk(State::ShaderRead, false) : drawn, 0, 1, 0, 1) });
     }
-    if (Flush(m_swapchain != VK_NULL_HANDLE) && m_swapchain)
+    if (Flush(m_presenting) && m_presenting)
     {
         VkPresentInfoKHR present = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
         present.waitSemaphoreCount = 1;
@@ -1896,14 +1923,16 @@ void VulkanDevice::EndFrame(bool vsync)
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
             m_recreate = true;
         else
-            Check(result, "presenting");
+            m_context->CheckDevice(result, "presenting");
         if (vsync != m_vsync)
         {
             m_vsync = vsync;
             m_recreate = true;
         }
     }
-    m_inFrame = false;
+    else if (m_window)
+        SDL_Delay(10); // no display sets the pace
+    m_inFrame = m_presenting = false;
     NextFrame();
 }
 
@@ -1949,7 +1978,7 @@ bool VulkanDevice::SetFrameGeneration(bool enabled)
 
 void VulkanDevice::GenerateFrame(const GenerateFrameDesc& desc)
 {
-    if (!m_generation || !m_inFrame)
+    if (!m_generation || !m_presenting)
         return;
     const Access target = ToVk(State::RenderTarget, false), source = ToVk(State::CopySource, false);
     const Access dest = ToVk(State::CopyDest, false), read = ToVk(State::ShaderRead, false);
@@ -1992,17 +2021,19 @@ bool VulkanDevice::PickFormat()
     return false;
 }
 
-// False while the window has no area.
+// False while the window has no area; the old swap chain and back buffer then stay.
 bool VulkanDevice::CreateSwapchain()
 {
-    DestroySwapchain();
     VkSurfaceCapabilitiesKHR caps = {};
     // AMD's driver fails here while the monitor is off: try again each frame, but say so once.
     const VkResult known = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_physical, m_surface, &caps);
     if (known != VK_SUCCESS && !std::exchange(m_surfaceFailed, true))
         Check(known, "surface capabilities (is a monitor on?)");
     if (known != VK_SUCCESS)
+    {
+        m_recreate = true;
         return false;
+    }
     m_surfaceFailed = false;
     VkExtent2D extent = caps.currentExtent;
     if (extent.width == UINT32_MAX) // Wayland: the swap chain decides
@@ -2017,6 +2048,7 @@ bool VulkanDevice::CreateSwapchain()
         m_recreate = true;
         return false;
     }
+    DestroySwapchain();
     uint32_t count = 0;
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (!m_vsync)

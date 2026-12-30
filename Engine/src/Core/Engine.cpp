@@ -69,6 +69,11 @@ void Engine::Run()
 
         if (!m_renderer.BeginFrame(0.1f, 0.15f, 0.25f))
         {
+            if (m_renderer.GetRhi().IsLost())
+            {
+                SE_LOG_FATAL("The graphics device is lost");
+                break;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }

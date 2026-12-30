@@ -413,6 +413,9 @@ int main(int argc, char** argv)
         return 1;
     }
     player.Run();
+    const bool lost = player.GetRenderer().GetRhi().IsLost();
     player.Shutdown();
-    return capturing && !capture.Succeeded() ? 1 : 0;
+    if (lost && !capturing)
+        ShowFatalError("The graphics card stopped responding or was removed. Please start the game again.");
+    return lost || (capturing && !capture.Succeeded()) ? 1 : 0;
 }

@@ -111,6 +111,25 @@ public:
         return true;
     }
 
+    // The GPU is gone, so the editor has to close: the usual prompt cannot be drawn.
+    void OfferSaveAfterDeviceLoss()
+    {
+        const char* message = "The graphics card stopped responding or was removed, so FoxEditor has to close.";
+        if (!IsSceneDirtyNow())
+        {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FoxEditor", message, nullptr);
+            return;
+        }
+        const std::string text = std::string(message) + "\n\nSave the changes to " +
+                                 (IsPlaySession() ? m_playScenePath : m_scene.currentScenePath) + "?";
+        const SDL_MessageBoxButtonData buttons[] = { { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Don't Save" },
+                                                     { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Save" } };
+        const SDL_MessageBoxData box = { SDL_MESSAGEBOX_ERROR, nullptr, "FoxEditor", text.c_str(), 2, buttons, nullptr };
+        int button = 0;
+        if (SDL_ShowMessageBox(&box, &button) && button == 1 && !SaveScene())
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FoxEditor", "The scene could not be saved; see FoxEngine.log.", nullptr);
+    }
+
 protected:
     void OnUpdate() override
     {
@@ -1997,6 +2016,9 @@ int main(int argc, char** argv)
         return 1;
     }
     app.Run();
+    const bool lost = app.GetRenderer().GetRhi().IsLost();
+    if (lost)
+        app.OfferSaveAfterDeviceLoss();
     app.Shutdown();
-    return 0;
+    return lost ? 1 : 0;
 }

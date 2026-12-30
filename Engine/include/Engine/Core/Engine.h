@@ -20,7 +20,7 @@ public:
     virtual ~Engine();
 
     bool Initialize(const WindowDesc& windowDesc = {});
-    void Run();
+    void Run(); // until the window closes or the GPU is lost (Rhi::Device::IsLost)
     // Stops audio, input and ImGui; call it before destruction.
     void Shutdown();
 

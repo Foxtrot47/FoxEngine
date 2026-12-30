@@ -592,7 +592,8 @@ public:
     // Recording continues with no pipeline or bindings set.
     virtual void Submit() = 0;
 
-    // False when there is nothing to draw to (minimized window): skip the frame.
+    // A frame that cannot be shown (minimized window) is drawn all the same, at the last size. False when there is
+    // nothing to draw to: skip the frame, or stop when the device IsLost.
     virtual bool BeginFrame() = 0;
     virtual void EndFrame(bool vsync = true) = 0; // submits and presents
     // Valid from BeginFrame to EndFrame: State::Undefined at first, State::Present at the end.
@@ -601,6 +602,8 @@ public:
     // RGBA8_UNorm or BGRA8_UNorm, fixed for the life of the device.
     virtual Format BackBufferFormat() const = 0;
     virtual void Resize(uint32_t width, uint32_t height) = 0;
+    // The GPU hung, was removed or got a new driver: nothing can be drawn with this device any more.
+    virtual bool IsLost() const = 0;
     // Shows a generated frame between every two rendered ones, from the next frame on; needs a window. True while it runs.
     virtual bool SetFrameGeneration(bool enabled) = 0;
     // Each frame while it runs, outside render passes: the back buffer (State::RenderTarget) holds the scene, still
