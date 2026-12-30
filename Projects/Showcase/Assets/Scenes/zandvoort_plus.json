@@ -1,0 +1,1074 @@
+{
+  "format": "FoxLevel",
+  "version": 2,
+  "name": "Zandvoort+",
+  "settings": {
+    "environment": {
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.0,
+      "skyMode": "procedural"
+    },
+    "physics": {
+      "floor": {
+        "min": [
+          -17380.0,
+          -44.782,
+          -17380.0
+        ],
+        "max": [
+          17380.0,
+          -43.782,
+          17380.0
+        ],
+        "friction": 0.9,
+        "restitution": 0.05
+      },
+      "surfaces": "Assets/Tracks/ZandvoortPlus/surfaces.json",
+      "characterSpawn": [
+        -311.041,
+        5.667,
+        149.906
+      ],
+      "gravity": true
+    },
+    "ai": {
+      "track": "Assets/Tracks/ZandvoortPlus/track.json"
+    },
+    "farSunShadow": {}
+  },
+  "entities": [
+    {
+      "id": "0000000000000001",
+      "name": "Main Camera",
+      "components": {
+        "camera": {
+          "eye": [
+            -313.945,
+            7.167,
+            142.452
+          ],
+          "yaw": 21.281,
+          "pitch": -8,
+          "nearZ": 0.05,
+          "farZ": 4000
+        }
+      }
+    },
+    {
+      "id": "0000000000000002",
+      "name": "Sun",
+      "components": {
+        "directionalLight": {
+          "elevation": 52.0,
+          "azimuth": -35.0,
+          "intensity": 2.6,
+          "color": [
+            1.0,
+            0.96,
+            0.9
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000003",
+      "name": "Car Spawn",
+      "actor": "Assets/Scripts/Actors/CarSpawn.lua",
+      "components": {
+        "transform": {
+          "position": [
+            -311.041,
+            4.667,
+            149.906
+          ],
+          "rotationDegrees": [
+            0,
+            21.281,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000004",
+      "name": "Race Control",
+      "actor": "Assets/Scripts/Actors/RaceControl.lua",
+      "components": {
+        "transform": {
+          "position": [
+            -311.041,
+            4.667,
+            149.906
+          ],
+          "rotationDegrees": [
+            0,
+            21.281,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000005",
+      "name": "collision",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/collision.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000006",
+      "name": "crowd_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000007",
+      "name": "crowd_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000008",
+      "name": "crowd_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000009",
+      "name": "crowd_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000A",
+      "name": "crowd_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000B",
+      "name": "crowd_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000C",
+      "name": "crowd_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000D",
+      "name": "crowd_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000E",
+      "name": "crowd_-3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-3_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000F",
+      "name": "crowd_-3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-3_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000010",
+      "name": "crowd_-3_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_-3_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000011",
+      "name": "crowd_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_0_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000012",
+      "name": "crowd_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_0_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000013",
+      "name": "crowd_0_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_0_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000014",
+      "name": "crowd_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000015",
+      "name": "crowd_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000016",
+      "name": "crowd_1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000017",
+      "name": "crowd_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000018",
+      "name": "crowd_2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/crowd_2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000019",
+      "name": "ground_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_-1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001A",
+      "name": "ground_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_-1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001B",
+      "name": "ground_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_-1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001C",
+      "name": "ground_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_-1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001D",
+      "name": "ground_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_-2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001E",
+      "name": "ground_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_-2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001F",
+      "name": "ground_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_-2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000020",
+      "name": "ground_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_-2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000021",
+      "name": "ground_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_0_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000022",
+      "name": "ground_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_0_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000023",
+      "name": "ground_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_0_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000024",
+      "name": "ground_0_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_0_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000025",
+      "name": "ground_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000026",
+      "name": "ground_1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000027",
+      "name": "ground_1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_1_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000028",
+      "name": "ground_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000029",
+      "name": "ground_1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002A",
+      "name": "ground_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002B",
+      "name": "ground_2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002C",
+      "name": "ground_2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002D",
+      "name": "ground_2_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_2_4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002E",
+      "name": "ground_3_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_3_4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002F",
+      "name": "ground_wide",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_wide.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000030",
+      "name": "scenery_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-1_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000031",
+      "name": "scenery_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-1_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000032",
+      "name": "scenery_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-1_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000033",
+      "name": "scenery_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-1_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000034",
+      "name": "scenery_-1_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-1_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000035",
+      "name": "scenery_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-2_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000036",
+      "name": "scenery_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-2_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000037",
+      "name": "scenery_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-2_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000038",
+      "name": "scenery_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-2_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000039",
+      "name": "scenery_-2_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-2_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003A",
+      "name": "scenery_-2_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-2_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003B",
+      "name": "scenery_-3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-3_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003C",
+      "name": "scenery_-3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-3_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003D",
+      "name": "scenery_-3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-3_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003E",
+      "name": "scenery_-3_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-3_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003F",
+      "name": "scenery_-3_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-3_4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000040",
+      "name": "scenery_-3_5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-3_5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000041",
+      "name": "scenery_-4_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-4_4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000042",
+      "name": "scenery_-4_5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-4_5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000043",
+      "name": "scenery_-5_5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_-5_5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000044",
+      "name": "scenery_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_0_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000045",
+      "name": "scenery_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_0_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000046",
+      "name": "scenery_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_1_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000047",
+      "name": "scenery_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_1_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000048",
+      "name": "scenery_1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_1_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000049",
+      "name": "scenery_1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_1_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004A",
+      "name": "scenery_2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_2_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004B",
+      "name": "scenery_2_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_2_4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004C",
+      "name": "scenery_3_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_3_4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004D",
+      "name": "ground_props",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/ground_props.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004E",
+      "name": "scenery_props",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/ZandvoortPlus/scenery_props.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    }
+  ]
+}

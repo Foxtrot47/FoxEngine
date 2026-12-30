@@ -15,15 +15,6 @@
       ],
       "legal": false
     },
-    "concrete": {
-      "type": "runoff",
-      "grip": 0.93,
-      "bump": [
-        0.0002,
-        0.5
-      ],
-      "legal": false
-    },
     "tarmac_runoff": {
       "type": "runoff",
       "grip": 0.95,

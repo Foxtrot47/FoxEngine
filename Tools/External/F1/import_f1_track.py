@@ -3,7 +3,7 @@
 Usage:
     python Tools/External/F1/import_f1_track.py <track> [--out DIR] [--scene FILE]
         [--name NAME] [--game DIR] [--session f1] [--cell-size M] [--max-texture-size N]
-        [--track-only]
+        [--track-only] [--layout MODULE]
 
 <track> is the directory of one track addon, e.g. E:/Games/SwoftData/addons/pajko.delhi
 (a manifest.json with track code, name and archive next to the .erp, with optional
@@ -12,7 +12,9 @@ are read together from --game). --game is the F1 25 install directory: textures 
 with the base game keep only their small inline mips (64-256 px) without it.
 
 The counterpart of Tools/External/LMU/import_lmu_track.py, whose material, texture,
-glTF and scene writers it uses; the EGO formats are read by ego_assets.py. Outputs
+glTF and scene writers it uses; the EGO formats are read by ego_assets.py. --layout names
+a module of this directory that rebuilds part of the track before it is baked, e.g.
+zandvoort_plus (see rework.py); its result goes to its own directory and scene. Outputs
 (default Projects/Showcase/Assets/Tracks/<Name>/ and Assets/Scenes/<name>.json):
     scenery_<x>_<z>.gltf   placed models that cast shadows, and trees
     ground_<x>_<z>.gltf    the ground, and models that cast no shadow
@@ -62,6 +64,7 @@ stored; engine coordinates in track.json and the level are (x, y, -z).
 """
 
 import argparse
+import importlib
 import json
 import math
 import re
@@ -1355,6 +1358,26 @@ class FixedModel:
     casts_shadow: bool
 
 
+@dataclass(eq=False)
+class TrackSource:
+    """What a layout may change before the track is baked, in EGO world space except for the
+    engine-space `track`. `world` holds [instance, parts, matrix] of the models and crowd
+    zones, `fixed` the FixedModels (sponsor boards, distant woods), `ground` the GroundParts
+    and `keep_spectators` a function of positions, see Crowd.place."""
+    erp: object
+    materials: MaterialLibrary
+    surfaces: SurfaceLibrary
+    models: ModelLibrary
+    vertices: np.ndarray
+    triangles: np.ndarray
+    codes: np.ndarray
+    track: dict
+    world: list
+    ground: list
+    fixed: list
+    keep_spectators: object = None
+
+
 def addon_files(addon):
     """(track manifest, archive path, external mip directory) of a track addon."""
     for manifest_path in sorted(addon.rglob("manifest.json")):
@@ -1416,7 +1439,9 @@ def main():
     ap.add_argument("--instance-from", type=int, default=2, metavar="N",
                     help="instance the models placed at least N times (default 2)")
     ap.add_argument("--track-only", action="store_true", help="only rewrite track.json")
+    ap.add_argument("--layout", help="module here that rebuilds part of the track, e.g. zandvoort_plus")
     args = ap.parse_args()
+    layout = importlib.import_module(args.layout) if args.layout else None
 
     if args.track.is_dir():
         try:
@@ -1428,10 +1453,10 @@ def main():
         manifest, erp, mipmaps = game_files(args.game, args.track.name, args.session)
     else:
         raise SystemExit(f"{args.track} is not a directory; a base-game track needs --game")
-    code, name = manifest["track_code"], args.name or manifest["track_name"]
-    stem = re.sub(r"[^A-Za-z0-9]", "", name)
+    code, name = manifest["track_code"], args.name or (layout.NAME if layout else manifest["track_name"])
+    stem = layout.STEM if layout else re.sub(r"[^A-Za-z0-9]", "", name)
     out = args.out or PROJECT_ASSETS / "Tracks" / stem
-    scene = args.scene or PROJECT_ASSETS / "Scenes" / f"{stem.lower()}.json"
+    scene = args.scene or PROJECT_ASSETS / "Scenes" / f"{layout.SCENE if layout else stem.lower()}.json"
 
     vertices, triangles, codes = read_physics_terrain(erp.read(erp.names("TRN~")[0]))
     unknown = sorted(set(codes.tolist()) - set(SURFACES))
@@ -1441,10 +1466,11 @@ def main():
     ground = Ground(vertices * TO_ENGINE, triangles[drivable])
     out.mkdir(parents=True, exist_ok=True)
     track, centre, length, pit_count = build_track(erp, code, name, ground)
-    write_track(out / "track.json", track)
-    print(f"Track: {length:.0f} m, {len(centre)} main and {pit_count} pit lane points")
-    if args.track_only:
-        return
+    if not layout:
+        write_track(out / "track.json", track)
+        print(f"Track: {length:.0f} m, {len(centre)} main and {pit_count} pit lane points")
+        if args.track_only:
+            return
 
     for stale in [*out.glob("*.gltf"), *out.glob("*.bin"), *out.glob("*.foxmat"), *out.glob("textures/*.dds")]:
         stale.unlink()
@@ -1470,7 +1496,7 @@ def main():
         if model.get("model") in erp:
             terrain += read_ground(materials, erp, model["model"], binding_of(model))
             placed["terrain"] += 1
-    world = [entry for entry in world if "TerrainModel" not in entry[1]
+    world = [list(entry) for entry in world if "TerrainModel" not in entry[1]
              and not any(STRAIGHT_MODE_BOARD in name for name in binding_of(entry[1].get("Model", {})).values())]
     fixed = []
     if not args.track.is_dir():  # in an addon they are left-overs, see PARKED_BELOW
@@ -1480,6 +1506,20 @@ def main():
                     and render.get("render to main scene", True)):
                 fixed.append(FixedModel(model["model"].split("?")[0].rsplit("/", 1)[-1].removesuffix(".idf"),
                                         models.get(model["model"]), binding_of(model), render.get("cast shadows", True)))
+    keep_spectators = None
+    if layout:
+        source = TrackSource(erp, materials, surfaces, models, vertices, triangles, codes, track, world, terrain, fixed)
+        layout.rework(source)
+        vertices, triangles, codes, track, world, terrain, fixed, keep_spectators = (
+            source.vertices, source.triangles, source.codes, source.track, source.world, source.ground, source.fixed,
+            source.keep_spectators)
+        drivable = np.array([bool(SURFACES.get(c)) for c in codes])
+        ground = Ground(vertices * TO_ENGINE, triangles[drivable])
+        centre, _, length = polyline(np.array(track["main"]["points"]))
+        write_track(out / "track.json", track)
+        print(f"Track: {length:.0f} m, {len(centre)} main and {pit_count} pit lane points")
+        if args.track_only:
+            return
 
     for part in terrain:
         place_ground(grid, materials, part)
@@ -1498,7 +1538,8 @@ def main():
         if slot and instance["name"].endswith("$GridSlot1"):
             pole = matrix[3, :3] * TO_ENGINE
         if "CrowdZone" in parts and matrix[3, 1] > PARKED_BELOW:
-            placed["spectators"] += crowd.place(grid, parts["CrowdZone"].get("id", 0), matrix, centre * TO_ENGINE)
+            placed["spectators"] += crowd.place(grid, parts["CrowdZone"].get("id", 0), matrix, centre * TO_ENGINE,
+                                                keep_spectators)
         model = parts.get("Model")
         if not model or not model.get("model"):
             continue

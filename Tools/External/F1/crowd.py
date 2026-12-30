@@ -150,14 +150,21 @@ class Crowd:
 
     # ---- placement
 
-    def place(self, grid, zone, matrix, track):
-        """Adds a CrowdZone's spectators; `track` is the centreline in EGO space."""
+    def place(self, grid, zone, matrix, track, keep=None):
+        """Adds a CrowdZone's spectators; `track` is the centreline in EGO space;
+        `keep(positions)` returns the positions to use, how far each turned (radians) and a mask."""
         members = self.zones.get(zone, [])
         if self.material is None or not members:
             return 0
         position = np.array([m["position"][:3] for m in members]) @ matrix[:3, :3] + matrix[3, :3]
+        turned = 0.0
+        if keep is not None:
+            position, turned, kept = keep(position)
+            members, position, turned = [m for m, k in zip(members, kept) if k], position[kept], turned[kept]
+            if not members:
+                return 0
         turn = np.array([m["orientation"] for m in members])
-        yaw = 2 * np.arctan2(turn[:, 1], turn[:, 3]) + math.atan2(matrix[2, 0], matrix[2, 2])
+        yaw = 2 * np.arctan2(turn[:, 1], turn[:, 3]) + math.atan2(matrix[2, 0], matrix[2, 2]) + turned
         middle = position.mean(axis=0)
         near = track[np.linalg.norm(track[:, [0, 2]] - middle[[0, 2]], axis=1).argmin()]
         away = near - position

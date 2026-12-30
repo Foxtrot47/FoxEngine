@@ -17,7 +17,7 @@
     "Assets/Scenes/roadamerica.json",
     "Assets/Scenes/hockenheim.json",
     "Assets/Scenes/imola.json",
-    "Assets/Scenes/zandvoort.json"
+    "Assets/Scenes/zandvoort_plus.json"
   ],
   "autoload": [
     "Assets/Scripts/Game/PlayerController.lua",

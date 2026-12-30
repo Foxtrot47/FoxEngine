@@ -20,7 +20,7 @@
     },
     {
       "albedo": "textures/zan_bm_terrain_a_layer4.dds",
-      "worldScale": 0.12508,
+      "uvSet": 1,
       "normal": "textures/zan_macro_a_01_n.dds"
     }
   ],
