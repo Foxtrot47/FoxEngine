@@ -13,6 +13,7 @@ import math
 
 import numpy as np
 from PIL import Image
+from scipy.ndimage import distance_transform_edt
 
 from ego_assets import SURFACE_FORMATS, Erp, EgoMaterial, Package, dds_header, read_bxml, read_mesh
 from lmu_assets import Material, linear_to_srgb, srgb_to_linear
@@ -23,11 +24,30 @@ ATLAS = (1024, 1024)
 VIEWS = (-1, 0, 1)         # views kept per look; people face the track
 SPECTATOR_ZONES = 2_000_000  # zone ids from here on are marshals and podium guests
 GREY = 0.2159              # linear value of the sprites' neutral cloth
+SOLID = 0.9                # alpha from which a sprite's texel is free of its background
+
+
+def cut_out(picture):
+    """The sprite without its background, whose colour (often white) and faint alpha reach
+    into the outline: transparent there, and soft texels take the nearest solid one's colour."""
+    alpha = picture[..., 3]
+    background = np.median(alpha[alpha < 0.5]) if (alpha < 0.5).any() else 0.0
+    alpha = np.clip((alpha - background) / (1 - background), 0, 1)
+    rgb = picture[..., :3].copy()
+    size = CELL[1]
+    for top in range(0, len(alpha), size):  # the views are stacked: none may borrow from the next
+        view = slice(top, top + size)
+        solid = alpha[view] >= SOLID
+        if solid.any():
+            row, column = distance_transform_edt(~solid, return_distances=False, return_indices=True)
+            rgb[view] = rgb[view][row, column]
+    return np.dstack([rgb, alpha])
 
 
 class Crowd:
-    def __init__(self, erp, game, textures, seed=1):
-        self.random = np.random.default_rng(seed)
+    def __init__(self, erp, game, textures, fans=None, seed=1):
+        """`fans`: (share, sRGB colours) of the spectators who wear a team's colours."""
+        self.random, self.fans = np.random.default_rng(seed), fans
         self.zones = self._zones(erp)
         self.material, self.looks = None, {}
         config = game / CONFIG if game else None
@@ -81,8 +101,10 @@ class Crowd:
                 variants = list(models[pick].iter("variant"))
                 palette = variants[self.random.integers(len(variants))].find("palette")
                 colours = [self._colour(palettes.get(palette.get(c))) for c in ("red", "green", "blue")]
+                if self.fans and self.random.random() < self.fans[0]:
+                    colours[0] = self._colour(self.fans[1])
                 slice_ = int(self.random.integers(len(pictures)))
-                rgba = self._dress(pictures[slice_], masks[slice_ % len(masks)], colours)
+                rgba = cut_out(self._dress(pictures[slice_], masks[slice_ % len(masks)], colours))
                 views = len(rgba) // CELL[1]
                 origins = []
                 for view in VIEWS:

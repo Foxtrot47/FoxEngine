@@ -126,6 +126,8 @@ PAINTED_ROAD = ("ts_sponsor", "lt_decal_albedo")      # ... with an opaque pictu
 RIBBONS = ("ts_ribbon", "ts_off_ribbon", "lt_ribbon")
 LT_RUBBER = 0.014                                     # albedo of rubbered-in road in the lt_ shaders
 WATER = (0.012, 0.02, 0.018)
+# Clothes of the home crowd (share of the spectators, sRGB), which the game picks at run time.
+FANS = {"zandvoort": (0.62, [(0.98, 0.42, 0.04), (0.93, 0.36, 0.03), (0.96, 0.48, 0.10), (0.88, 0.33, 0.05)])}
 TWO_LAYERS = re.compile(r"terrain_(blended|grass)")   # diffuseMap and diffuse2Map mixed by the vertex colour
 HEADROOM = 2.5          # vertex colours only darken: two-layer ground stores its texture this much brighter
 TREE_VARIANTS = 3       # materials per tree, spread over its variation tints
@@ -1094,7 +1096,7 @@ def main():
     world = list(instances(erp, session_layers(erp, code, args.session)))
     models = ModelLibrary(erp, Counter(parts["Model"]["model"].split("?")[0] for _, parts, _ in world
                                        if parts.get("Model", {}).get("model")))
-    grid, crowd = CellGrid(args.cell_size), Crowd(erp, args.game, textures)
+    grid, crowd = CellGrid(args.cell_size), Crowd(erp, args.game, textures, FANS.get(code))
 
     placed, pole, bindings = Counter(), None, {}
     for instance, parts, matrix in world:
