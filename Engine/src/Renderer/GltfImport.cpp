@@ -177,7 +177,7 @@ TextureSlot ReadExtrasSlot(const cgltf_data* data, const nlohmann::json& ref, co
 }
 
 // materials[i].extras.fox: occlusionChannel, detailAlbedo (+ mode/strength/neutral), detailNormal (+ strength),
-// worldUV, vertexTint, clearcoatMask, billboard, decal, surface, material (.foxmat sidecar path relative to the
+// worldUV, vertexTint, clearcoatMask, billboard, decal, water, surface, material (.foxmat sidecar path relative to the
 // glTF file, returned in `foxmat`).
 void ReadFoxExtras(const cgltf_data* data, const cgltf_material* material, const char* path,
                    SubMeshInfo& out, std::string& foxmat)
@@ -369,6 +369,15 @@ void ReadFoxExtras(const cgltf_data* data, const cgltf_material* material, const
             SE_LOG_WARN("glTF material '%s': unknown decal '%s'",
                         material->name ? material->name : "", raw.c_str());
         }
+    }
+    const auto water = fox->find("water");
+    if (water != fox->end())
+    {
+        if (water->is_boolean())
+            out.water = water->get<bool>();
+        else
+            SE_LOG_WARN("glTF material '%s': water must be a boolean",
+                        material->name ? material->name : "");
     }
     const auto surface = fox->find("surface");
     if (surface != fox->end())

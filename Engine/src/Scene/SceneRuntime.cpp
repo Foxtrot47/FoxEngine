@@ -1522,6 +1522,7 @@ void SceneRuntime::Update(float dt, float totalTime)
 {
     ID3D11DeviceContext* ctx = m_renderer->GetContext();
     m_lastUpdateDt = dt;
+    pipeline.SetTime(totalTime);
 
     world.GetScene().Update(dt);
     PollRacingLines();

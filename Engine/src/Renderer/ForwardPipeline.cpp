@@ -280,7 +280,7 @@ void ForwardPipeline::Begin(ID3D11DeviceContext* ctx, DirectX::XMMATRIX view, Di
 
     ForwardShadowCBData defaultShadow = {
         static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, m_preExposure, m_envDecode,
-        ToneMap::SelfLitRefExposure(), { 0.0f, 0.0f, 0.0f } };
+        ToneMap::SelfLitRefExposure(), m_time, { 0.0f, 0.0f } };
     m_shadowCB.Update(ctx, defaultShadow);
     m_shadowCB.BindPS(ctx, 4);
 
@@ -658,7 +658,8 @@ void ForwardPipeline::BuildMaterialBinding(const SubMat& mat, MaterialBinding& o
                           mat.clearcoatRoughnessSlot.offset[0], mat.clearcoatRoughnessSlot.offset[1] };
     mc.clearcoatUV = { static_cast<float>(mat.clearcoatSlot.uvSet),
                        static_cast<float>(mat.clearcoatRoughnessSlot.uvSet), 0.0f, 0.0f };
-    mc.extraParams = { mat.billboard ? 1.0f : 0.0f, mat.emissiveExposureWeight, mat.cabin ? 1.0f : 0.0f, 0.0f };
+    mc.extraParams = { mat.billboard ? 1.0f : 0.0f, mat.emissiveExposureWeight, mat.cabin ? 1.0f : 0.0f,
+                       mat.water ? 1.0f : 0.0f };
 
     // In k_materialTextureSlots order; null leaves the register unbound.
     const Texture2D** t = out.textures;

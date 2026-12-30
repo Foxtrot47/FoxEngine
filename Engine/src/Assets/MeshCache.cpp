@@ -92,6 +92,7 @@ struct SubMeshRecord
     float clearcoat, clearcoatRoughness;
     uint8_t clearcoatMaskFromAlbedoAlpha, billboard, decal;
     int8_t decalOrder;
+    uint8_t water, padding[3];
     SlotRecord clearcoatSlots[2];
     float boundsMin[3], boundsMax[3]; // mesh space, this submesh only
     StringRef surface;
@@ -101,7 +102,7 @@ static_assert(sizeof(StringRef) == 8, ".fxmesh StringRef size");
 static_assert(sizeof(FileHeader) == 104, ".fxmesh FileHeader size");
 static_assert(sizeof(DependencyRecord) == 24, ".fxmesh DependencyRecord size");
 static_assert(sizeof(SlotRecord) == 28, ".fxmesh SlotRecord size");
-static_assert(sizeof(SubMeshRecord) == 664, ".fxmesh SubMeshRecord size");
+static_assert(sizeof(SubMeshRecord) == 668, ".fxmesh SubMeshRecord size");
 
 // SubMeshInfo slots in SubMeshRecord::slots order (const or mutable pointers).
 template <typename Info>
@@ -417,6 +418,7 @@ bool WriteEntry(const std::string& entry, const std::string& key, const MeshSour
         record.billboard = sub.material.billboard ? 1 : 0;
         record.decal = sub.material.decal ? 1 : 0;
         record.decalOrder = sub.material.decalOrder;
+        record.water = sub.material.water ? 1 : 0;
         WriteSlot(record.clearcoatSlots[0], sub.material.clearcoatTex, addString(sub.material.clearcoatTex.path));
         WriteSlot(record.clearcoatSlots[1], sub.material.clearcoatRoughnessTex,
                   addString(sub.material.clearcoatRoughnessTex.path));
@@ -614,7 +616,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
             sub.alphaMode > 2 || sub.workflow > 2 || sub.occlusionChannel > 1 ||
             sub.vertexTint > 2 || sub.detailAlbedoBlend > 2 || sub.kind > 1 ||
             sub.terrainLayerCount > k_maxTerrainLayers || sub.terrainAlbedoAlphaIsRoughness > 1 ||
-            sub.clearcoatMaskFromAlbedoAlpha > 1 || sub.billboard > 1 || sub.decal > 1 ||
+            sub.clearcoatMaskFromAlbedoAlpha > 1 || sub.billboard > 1 || sub.decal > 1 || sub.water > 1 ||
             *std::max_element(sub.terrainLayerUVSet, sub.terrainLayerUVSet + k_maxTerrainLayers) > k_worldUVSet ||
             !(sub.detailAlbedoNeutral > 0.0f && sub.detailAlbedoNeutral <= 1.0f))
             return miss("corrupt submesh table");
@@ -704,6 +706,7 @@ ReadResult ReadEntry(const std::string& entry, const std::string& key, bool veri
         sub.material.billboard = record.billboard != 0;
         sub.material.decal = record.decal != 0;
         sub.material.decalOrder = record.decalOrder;
+        sub.material.water = record.water != 0;
         ReadSlot(record.clearcoatSlots[0], sub.material.clearcoatTex, text(record.clearcoatSlots[0].path));
         ReadSlot(record.clearcoatSlots[1], sub.material.clearcoatRoughnessTex,
                  text(record.clearcoatSlots[1].path));

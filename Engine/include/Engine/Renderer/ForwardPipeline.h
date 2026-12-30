@@ -103,6 +103,7 @@ public:
         float     emissiveIntensity = 1.0f;
         float     emissiveExposureWeight = ToneMap::k_defaultEmissiveExposureWeight;
         bool      cabin = false; // reflects the sky only through the windows (CabinOcclusion)
+        bool      water = false; // drifting waves (SubMeshInfo::water)
     };
 
     bool Init(ID3D11Device* device, AssetManager& assets, ShaderLibrary& shaders);
@@ -137,6 +138,9 @@ public:
     // with interleaved gradient noise by up to width, animated by frameIndex.
     // Use a non-zero width only while a temporal resolve (TAA or FSR) is active.
     void SetCutoutDither(uint32_t frameIndex, float width);
+
+    // Seconds that move the waves of water materials (b4).
+    void SetTime(float seconds) { m_time = seconds; }
 
     // Per-frame radiance scales (b4): the lit output is multiplied by preExposure
     // (ToneMap::BeginFrame); envDecode undoes the storage scale of the global IBL
@@ -239,7 +243,8 @@ private:
         float preExposure;       // lit output multiplier (ToneMap pre-exposure)
         float envDecode;         // 1 / global IBL storage scale
         float selfLitRefExposure; // ToneMap::SelfLitRefExposure
-        float pad[3];
+        float time;               // s, moves water
+        float pad[2];
     };
 
     struct TransformCBData
@@ -282,7 +287,7 @@ private:
         DirectX::XMFLOAT4 clearcoat = { 0.0f, 0.0f, 0.0f, 0.0f }; // x factor, y roughness, z maskFromAlbedoAlpha, w hasTextures (1 coat, 2 rough)
         DirectX::XMFLOAT4 clearcoatST[2] = { { 1, 1, 0, 0 }, { 1, 1, 0, 0 } }; // 0 coat, 1 coat roughness: xy scale, zw offset
         DirectX::XMFLOAT4 clearcoatUV = { 0.0f, 0.0f, 0.0f, 0.0f }; // x coat uv set, y coat-roughness uv set
-        DirectX::XMFLOAT4 extraParams = { 0.0f, 0.0f, 0.0f, 0.0f }; // x = 1 cylindrical billboard (VS), y emissive exposure weight
+        DirectX::XMFLOAT4 extraParams = { 0.0f, 0.0f, 0.0f, 0.0f }; // x = 1 cylindrical billboard (VS), y emissive exposure weight, z = 1 cabin, w = 1 water
     };
     static_assert(sizeof(MaterialParamsCBData) == 384, "MaterialParamsCBData must match Basic.hlsl MaterialCB");
     struct PlanarReflectionCBData
@@ -382,6 +387,7 @@ private:
     ConstantBuffer<ForwardShadowCBData>       m_shadowCB;
     uint32_t                                  m_cutoutFrameIndex  = 0;
     float                                     m_cutoutDitherWidth = 0.0f;
+    float                                     m_time = 0.0f;
     float                                     m_preExposure = 1.0f;
     float                                     m_envDecode = 1.0f;
     ConstantBuffer<PlanarReflectionCBData>    m_planarCB;

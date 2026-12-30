@@ -940,7 +940,7 @@ static bool SameMaterial(const SE::SubMeshInfo& a, const SE::SubMeshInfo& b, boo
          a.detailNormalStrength != b.detailNormalStrength || a.vertexTint != b.vertexTint ||
          a.clearcoat != b.clearcoat || a.clearcoatRoughness != b.clearcoatRoughness ||
          a.clearcoatMaskFromAlbedoAlpha != b.clearcoatMaskFromAlbedoAlpha || a.billboard != b.billboard ||
-         a.decal != b.decal || a.decalOrder != b.decalOrder))
+         a.decal != b.decal || a.decalOrder != b.decalOrder || a.water != b.water))
         return false;
     if (gltfExtras)
     {

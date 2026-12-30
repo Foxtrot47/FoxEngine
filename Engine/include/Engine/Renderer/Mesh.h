@@ -136,6 +136,9 @@ struct SubMeshInfo
     // decalOrder sorts overlapping decals (higher draws later, on top).
     bool        decal = false;
     int8_t      decalOrder = 0;
+    // Open water (glTF extras.fox.water): the normal map drifts over world X/Z as waves
+    // (Basic.hlsl SampleWater); the slot's UVs are not used.
+    bool        water = false;
     // Ground surface name for wheel contact (glTF extras.fox.surface; level surface
     // table entry). Empty: the collider body's surface.
     std::string surface;

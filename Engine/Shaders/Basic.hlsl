@@ -83,7 +83,7 @@ cbuffer MaterialCB : register(b3)
     float4 Clearcoat;      // x factor, y roughness, z maskFromAlbedoAlpha, w hasTextures bitmask (1 coat, 2 rough)
     float4 ClearcoatST[2]; // 0 coat, 1 coat roughness: xy scale, zw offset
     float4 ClearcoatUV;    // x coat uv set, y coat-roughness uv set
-    float4 ExtraParams; // x = 1 cylindrical billboard (VS: TexCoord2 is the card offset), y emissive exposure weight, z = 1 inside a cabin (CabinCB)
+    float4 ExtraParams; // x = 1 cylindrical billboard (VS: TexCoord2 is the card offset), y emissive exposure weight, z = 1 inside a cabin (CabinCB), w = 1 water
 };
 
 // Per-frame forward parameters.
@@ -94,7 +94,8 @@ cbuffer ForwardShadowCB : register(b4)
     float PreExposure;        // lit output = radiance * PreExposure (ToneMap pre-exposure)
     float EnvDecode;          // 1 / storage scale of the global IBL maps (t4, t10)
     float SelfLitRefExposure; // emissive exposure weighting starts above this exposure
-    float3 _forwardShadowPad;
+    float Time;               // s, moves water
+    float2 _forwardShadowPad;
 };
 
 struct SpotLightEntry
@@ -594,6 +595,29 @@ float InterleavedGradientNoise(float2 p)
     return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
 }
 
+// Water: four sizes of the normal map's waves drift over world X/Z in different directions.
+// Waves smaller than a pixel become roughness, so far water keeps a broad sun glitter
+// instead of turning into a mirror.
+void SampleWater(float3 worldPos, out float3 N, inout float roughness)
+{
+    static const float3 LAYERS[4] = { // x tiles per metre, yz drift in m/s
+        float3(0.29f, 0.35f, 0.22f), float3(0.17f, -0.28f, 0.31f),
+        float3(0.043f, 0.8f, -0.35f), float3(0.011f, -0.6f, -1.1f) };
+    static const float SLOPE[4] = { 0.10f, 0.10f, 0.09f, 0.06f };
+
+    const float footprint = max(length(ddx(worldPos.xz)), length(ddy(worldPos.xz)));
+    float2 slope = 0.0f;
+    float  lost  = 0.0f;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        const float2 uv = (worldPos.xz + LAYERS[i].yz * Time) * LAYERS[i].x;
+        slope += (g_normal.Sample(g_sampler, uv).rg * 2.0f - 1.0f) * SLOPE[i];
+        lost  += SLOPE[i] * SLOPE[i] * saturate(footprint * LAYERS[i].x * 4.0f);
+    }
+    N = normalize(float3(slope.x, 1.0f, slope.y));
+    roughness = sqrt(saturate(roughness * roughness + 0.5f * sqrt(lost)));
+}
+
 #if FOX_TERRAIN
 // Texture coordinate of layer `index`: its UV set (TerrainParams2.y) * TerrainScale.
 float2 TerrainUV(uint index, PSIn i)
@@ -1047,6 +1071,13 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         F0        = lerp(float3(0.04f, 0.04f, 0.04f), albedo.rgb, metallic);
     }
 #endif
+    if (ExtraParams.w > 0.5f)
+    {
+        SampleWater(input.WorldPos, N, roughness);
+        // A wave facing away from the eye would mirror what is below the horizon.
+        N = normalize(N + V * max(0.02f - dot(N, V), 0.0f));
+        F0 = float3(0.02f, 0.02f, 0.02f);
+    }
     // Projected decals: before the specular AA kernel, which then sees their normals.
     if ((DecalMask.x | DecalMask.y) != 0u)
     {
