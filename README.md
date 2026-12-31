@@ -19,7 +19,7 @@ Ray tracing falls back to raster techniques on GPUs without it. FSR 4 and frame 
 ## Requirements
 
 - Windows 10+ x64 with the Visual Studio 2022 (or newer) C++ build tools, or Linux x64
-- Clang (`clang-cl` on Windows; `cl.exe` is rejected), Ninja and CMake 3.30+
+- Clang, Ninja and CMake 3.30+. Linux needs Clang 19 or newer; Windows uses `clang-cl`, 22 or newer with Visual Studio 2026 (`cl.exe` is rejected)
 - [vcpkg](https://github.com/microsoft/vcpkg), with `VCPKG_ROOT` set; it builds every library in `vcpkg.json`
 - Git LFS, for images and meshes
 - A GPU and driver with Vulkan 1.3
