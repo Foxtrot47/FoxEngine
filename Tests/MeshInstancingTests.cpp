@@ -105,7 +105,7 @@ void WriteGltf(const fs::path& path, bool instanced)
         "{\"bufferView\":5,\"componentType\":5126,\"count\":" << n << ",\"type\":\"VEC3\"}]}";
 }
 
-struct Corner { XMFLOAT3 position, normal; };
+struct Corner { XMFLOAT3 position, normal, tangent, bitangent; };
 using Triangle = std::array<Corner, 3>;
 
 // Every triangle in mesh space, instances expanded as the vertex shader does.
@@ -128,6 +128,8 @@ std::vector<Triangle> Triangles(const SE::MeshSourceData& data)
                     XMStoreFloat3(&triangle[c].position, XMVector3Transform(XMVectorSet(v.x, v.y, v.z, 1), m));
                     XMStoreFloat3(&triangle[c].normal,
                                   XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(v.nx, v.ny, v.nz, 0), normalMatrix)));
+                    XMStoreFloat3(&triangle[c].tangent, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(v.tx, v.ty, v.tz, 0), m)));
+                    XMStoreFloat3(&triangle[c].bitangent, XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(v.bx, v.by, v.bz, 0), m)));
                 }
             }
         }
@@ -143,7 +145,8 @@ bool Near(const XMFLOAT3& a, const XMFLOAT3& b)
 bool SameTriangle(const Triangle& a, const Triangle& b)
 {
     for (int c = 0; c < 3; ++c)
-        if (!Near(a[c].position, b[c].position) || !Near(a[c].normal, b[c].normal))
+        if (!Near(a[c].position, b[c].position) || !Near(a[c].normal, b[c].normal) ||
+            !Near(a[c].tangent, b[c].tangent) || !Near(a[c].bitangent, b[c].bitangent))
             return false;
     return true;
 }
@@ -154,7 +157,7 @@ void RequireSameSurface(const SE::MeshSourceData& a, const SE::MeshSourceData& b
     Require(x.size() == y.size() && !x.empty(), "triangle counts differ");
     for (const Triangle& triangle : x)
         Require(std::any_of(y.begin(), y.end(), [&](const Triangle& t) { return SameTriangle(triangle, t); }),
-                "a placed triangle (position, normal or winding) differs from the ordinary node's");
+                "a placed triangle (position, normal, tangents or winding) differs from the ordinary node's");
     Require(Near(a.bounds.min, b.bounds.min) && Near(a.bounds.max, b.bounds.max), "mesh bounds differ");
 }
 
@@ -182,6 +185,20 @@ void TestImport(const SE::MeshSourceData& instanced, const SE::MeshSourceData& n
         }
         Require(Near(all.min, sub.bounds.min) && Near(all.max, sub.bounds.max), "submesh bounds enclose its placements");
     }
+}
+
+// Without a scene every node is drawn, where it stands.
+void TestNoScene(const std::string& nodesPath, const SE::MeshSourceData& nodes)
+{
+    std::ifstream in(nodesPath);
+    std::string text((std::istreambuf_iterator<char>(in)), {});
+    const std::string scenes = "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],";
+    text.erase(text.find(scenes), scenes.size());
+    const std::string path = fs::path(nodesPath).replace_filename("no_scene.gltf").string();
+    std::ofstream(path) << text;
+    SE::MeshSourceData loose;
+    Require(SE::Mesh::Import(path.c_str(), loose), "glTF without a scene imports");
+    RequireSameSurface(loose, nodes);
 }
 
 void TestCache(const fs::path& directory, const std::string& path, const SE::MeshSourceData& imported)
@@ -231,6 +248,7 @@ int main()
     Require(SE::Mesh::Import(instancedPath.c_str(), instanced), "instanced glTF imports");
     Require(SE::Mesh::Import(nodesPath.c_str(), nodes), "plain glTF imports");
     TestImport(instanced, nodes);
+    TestNoScene(nodesPath, nodes);
     TestCache(directory, instancedPath, instanced);
     TestCollider(instanced, nodes);
     fs::remove_all(directory);

@@ -87,7 +87,9 @@ bool FarSunShadow::ResizeMaps(const AABB& levelBounds, float texelSize, uint32_t
     const XMFLOAT3& hi = levelBounds.max;
     const float dx = hi.x - lo.x, dy = hi.y - lo.y, dz = hi.z - lo.z;
     const float diagonal = std::sqrt(dx * dx + dy * dy + dz * dz);
-    const float wanted = (std::min)(std::ceil(diagonal / texelSize / 256.0f) * 256.0f, static_cast<float>(maxResolution));
+    // Multiples of 256, so that the tiles cover the whole map.
+    const float wanted = (std::min)(std::ceil(diagonal / texelSize / 256.0f) * 256.0f,
+                                    static_cast<float>(maxResolution / 256 * 256));
     const uint32_t wideResolution = (std::max)(static_cast<uint32_t>(wanted), 256u);
     // A wide map that already reaches the texel size needs no near one.
     const bool wantNear = diagonal > texelSize * static_cast<float>(wideResolution) * 1.01f;

@@ -30,7 +30,7 @@ A forward renderer in HDR, without a deferred pass. Settings live in `project.js
 | `ForwardPipeline` | Material shading, tables and render queue |
 | `CascadedShadowMap` | Four stabilised sun cascades. Level meshes are cached: moving the camera draws only the uncovered strips, moving casters go on top every frame |
 | `FarSunShadow` | Two cached maps of the level's meshes past the cascades, for levels with `settings.farSunShadow`; redrawn a tile per frame, so they lag a fast sun |
-| `OcclusionCuller` | Reads back a reduced depth buffer and tests boxes on the CPU, one to three frames late (`fox.graphics.occlusion_culling`) |
+| `OcclusionCuller` | Reads back a reduced depth buffer and tests boxes on the CPU, one to three frames late; what moves hides nothing (`fox.graphics.occlusion_culling`) |
 | `CabinOcclusion`, `VehicleDash`, `DriverRig` | A car's interior light, live display and driver's arms |
 | `LocalShadowAtlas` | 2048² atlas for 8 point and 8 spot lights, caching static tiles |
 | `ShadowBatcher` | Instanced shadow draws: opaque without a pixel shader, then cutouts and billboards |

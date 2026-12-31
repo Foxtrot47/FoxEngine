@@ -126,8 +126,9 @@ Access ToVk(State state, bool depth)
                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
     case State::DepthRead:
         return { k_depthTests | k_shaders, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | k_read, ReadLayout(true) };
-    case State::VertexIndex:
-        return { VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT,
+    case State::VertexIndex: // shaders read the geometry their rays hit through its address
+        return { VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | k_shaders,
+                 VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
                  VK_IMAGE_LAYOUT_UNDEFINED };
     case State::Indirect:
         return { VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT, VK_IMAGE_LAYOUT_UNDEFINED };

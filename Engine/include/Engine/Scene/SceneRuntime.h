@@ -907,6 +907,7 @@ private:
     float             m_frameDelta = k_initialFrameDelta; // seconds the last frame took; never 0
     float             m_referenceExposure = 0.0f; // log2, what the reference started with
     ShadowCasterList  m_shadowCasters;
+    std::vector<AABB> m_movingBounds; // per frame, for the occlusion culler
     uint32_t          m_planarDrawCalls       = 0;
 
     LevelLoadOperation m_levelLoad;
@@ -1002,6 +1003,7 @@ private:
         std::string error;
     };
     void PollRacingLines();
+    void StartRacingLineJobs();
     // Stops the work in flight; keepReady keeps the finished sets for RevalidateRacingLines.
     void CancelRacingLines(bool keepReady = false);
     // Drops the finished sets that were planned for another track than the current one.

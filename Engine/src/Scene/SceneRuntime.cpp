@@ -1560,7 +1560,8 @@ void SceneRuntime::Update(float dt, float totalTime)
 
     m_lastTotalTime = totalTime;
     UpdatePointLightFlicker(totalTime - m_flickerStart);
-    pipeline.SetTime(totalTime - m_flickerStart);
+    if (rayView != RayView::Reference) // which adds up its samples of one moment
+        pipeline.SetTime(totalTime - m_flickerStart);
 
     if (castRay)
     {
@@ -2529,7 +2530,7 @@ void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::
         pipeline.SetTemporalMatrices(m_prevViewProjNoJitter, m_viewProjNoJitter);
         if (UsesOcclusionCulling() && stage != Stage::Lit) // which draws what the prepass queued
         {
-            occlusionCuller.BeginFrame(view, camera->eye);
+            occlusionCuller.BeginFrame(view, m_cachedProjNoJitter, camera->eye);
             pipeline.SetOcclusionCuller(&occlusionCuller);
         }
     }
@@ -3101,8 +3102,17 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
         captured.eye    = camera->eye;
         captured.width  = hdrRT.GetWidth();
         captured.height = hdrRT.GetHeight();
+        m_movingBounds.clear();
+        const auto add = [this](const MeshInstance& instance) {
+            if (!instance.isStatic)
+                m_movingBounds.push_back(Frustum::TransformAABB(instance.mesh->GetBounds(), instance.model));
+        };
+        ForEachActorMeshInstance(add);
+        ForEachVehicleMeshInstance(add);
+        for (const PhysicsBall& ball : balls)
+            m_movingBounds.push_back(AABB::FromCenterExtents(ball.transform->position, { ball.radius, ball.radius, ball.radius }));
         hdrRT.DepthTo(commands, Rhi::State::ShaderRead);
-        occlusionCuller.Capture(device, hdrRT.GetDepthTexture(), captured);
+        occlusionCuller.Capture(device, hdrRT.GetDepthTexture(), captured, m_movingBounds);
     }
 
     const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit &&

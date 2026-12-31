@@ -28,11 +28,12 @@ public:
     static uint32_t BlockCount(uint32_t pixels) { return (pixels + k_blockSize - 1) / k_blockSize; }
 
     // `rows` holds BlockCount(height) rows of BlockCount(width) ranges, rowPitch bytes apart.
-    void Build(const View& view, const void* rows, uint32_t rowPitch);
+    // Blocks that show something in one of the `moving` boxes hide nothing: it may be gone.
+    void Build(const View& view, const void* rows, uint32_t rowPitch, const std::vector<AABB>& moving = {});
     void Clear() { m_mips.clear(); }
 
-    // The camera this frame's IsOccluded calls are for.
-    void SetCurrentCamera(DirectX::FXMMATRIX view, const DirectX::XMFLOAT3& eye);
+    // The camera this frame's IsOccluded calls are for; proj without jitter.
+    void SetCurrentCamera(DirectX::FXMMATRIX view, DirectX::CXMMATRIX proj, const DirectX::XMFLOAT3& eye);
 
     // True when the box was hidden in the captured frame and the camera's movement since
     // cannot have brought it out from behind the surfaces that covered it.
@@ -45,7 +46,16 @@ private:
         std::vector<Range> texels;
     };
 
-    Range RangeOver(float minX, float minY, float maxX, float maxY) const; // pixels
+    // A box as the captured camera sees it: view depths, and pixels unless it reaches the camera.
+    struct Footprint
+    {
+        float nearest, farthest;
+        float minX, minY, maxX, maxY;
+    };
+
+    Footprint Project(const AABB& world) const;
+    void      Uncover(const AABB& moving);
+    Range     RangeOver(float minX, float minY, float maxX, float maxY) const; // pixels
 
     std::vector<Mip> m_mips;
     View             m_view;
@@ -66,10 +76,12 @@ public:
     void Reset();
 
     // Takes the newest depth the GPU has finished. Call before the forward pass.
-    void BeginFrame(DirectX::FXMMATRIX view, const DirectX::XMFLOAT3& eye);
+    void BeginFrame(DirectX::FXMMATRIX view, DirectX::CXMMATRIX proj, const DirectX::XMFLOAT3& eye);
 
     // Queues this frame's depth, in State::ShaderRead, for later frames; outside render passes.
-    void Capture(Rhi::Device& device, const Rhi::TexturePtr& depth, const OcclusionGrid::View& view);
+    // `moving` bounds what was drawn and does not stand still.
+    void Capture(Rhi::Device& device, const Rhi::TexturePtr& depth, const OcclusionGrid::View& view,
+                 const std::vector<AABB>& moving);
 
     bool IsOccluded(const AABB& world) const { return m_grid.IsOccluded(world); }
 
@@ -82,6 +94,7 @@ private:
     {
         Rhi::ReadbackPtr    readback; // null = free
         OcclusionGrid::View view;
+        std::vector<AABB>   moving;
         uint64_t            frame = 0;
     };
 

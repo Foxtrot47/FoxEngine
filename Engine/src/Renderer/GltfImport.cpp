@@ -997,6 +997,12 @@ void AppendInstance(const PrimitiveGeometry& geometry, const Mat4& world, const 
                                normalMat[1][0] * d.x + normalMat[1][1] * d.y + normalMat[1][2] * d.z,
                                normalMat[2][0] * d.x + normalMat[2][1] * d.y + normalMat[2][2] * d.z });
     };
+    // Tangents lie in the surface: they move with it, as in Basic.hlsl.
+    const auto tangent = [&](const Vec3& d) {
+        return NormalizeSafe({ a[0][0] * d.x + a[0][1] * d.y + a[0][2] * d.z,
+                               a[1][0] * d.x + a[1][1] * d.y + a[1][2] * d.z,
+                               a[2][0] * d.x + a[2][1] * d.y + a[2][2] * d.z });
+    };
 
     MeshSubMeshSource record;
     record.firstVertex = static_cast<uint32_t>(output.vertices.size());
@@ -1016,8 +1022,8 @@ void AppendInstance(const PrimitiveGeometry& geometry, const Mat4& world, const 
         {
             p = point(p);
             n = direction(n);
-            t = direction(t);
-            b = direction(b);
+            t = tangent(t);
+            b = tangent(b);
         }
         vertex->x = p.x;   vertex->y = p.y;   vertex->z = -p.z;
         vertex->nx = n.x;  vertex->ny = n.y;  vertex->nz = -n.z;
@@ -1242,6 +1248,10 @@ bool ImportGltf(const char* path, MeshSourceData& output,
     if (scene)
         for (cgltf_size i = 0; i < scene->nodes_count; ++i)
             if (!CollectPlacements(data.get(), scene->nodes[i], placements))
+                return Fail(path, "glTF: unreadable EXT_mesh_gpu_instancing attributes", error);
+    if (!scene) // a file without scenes: everything
+        for (cgltf_size i = 0; i < data->nodes_count; ++i)
+            if (!data->nodes[i].parent && !CollectPlacements(data.get(), &data->nodes[i], placements))
                 return Fail(path, "glTF: unreadable EXT_mesh_gpu_instancing attributes", error);
 
     // Meshes no node uses at all are drawn once; one whose nodes are outside the scene (the
