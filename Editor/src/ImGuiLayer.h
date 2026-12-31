@@ -3,7 +3,7 @@
 #include <d3d11.h>
 #include <cstdint>
 
-namespace SE {
+namespace Editor {
 
 class ImGuiLayer
 {
@@ -15,8 +15,8 @@ public:
     void BeginFrame(uint32_t width, uint32_t height);
     void EndFrame();
 
-    // Passed to Window::SetMessageHook — keeps Window.cpp free of imgui headers.
+    // Passed to Window::SetMessageHook.
     static LRESULT WndProcHandler(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 };
 
-} // namespace SE
+} // namespace Editor

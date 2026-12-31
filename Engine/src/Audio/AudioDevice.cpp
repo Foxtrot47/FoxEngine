@@ -211,4 +211,12 @@ std::shared_ptr<FMOD::Sound> AudioDevice::LoadSample(const std::string& path, bo
     return shared;
 }
 
+void AudioDevice::SetMasterVolume(float volume)
+{
+    m_masterVolume = (std::max)(volume, 0.0f);
+    FMOD::ChannelGroup* master = nullptr;
+    if (m_impl && m_impl->core->getMasterChannelGroup(&master) == FMOD_OK)
+        master->setVolume(m_masterVolume);
+}
+
 } // namespace SE

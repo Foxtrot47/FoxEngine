@@ -287,6 +287,7 @@ void SceneRuntime::BeginAsyncSceneLoad(const std::string& scenePath)
 {
     m_levelLoad.Cancel();
     sceneLoadError.clear();
+    m_lastLoadFailure.clear();
     m_completeSceneLoadNextFrame = false;
     m_loadingScenePath = scenePath;
     m_levelLoad.Start(scenePath, m_assets->CaptureSnapshot(), lastRequestedSceneJson,
@@ -324,6 +325,7 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
         {
             sceneLoadError = operationStatus.failureReason.empty()
                 ? "LEVEL LOAD FAILED" : operationStatus.failureReason;
+            m_lastLoadFailure = sceneLoadError;
             m_loadingScenePath.clear();
         }
         else if (operationStatus.state == LevelLoadState::Complete)
@@ -334,7 +336,7 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
                 const bool loaded = ApplyScene(m_loadingScenePath, std::move(*prepared),
                                                pumpMessages);
                 if (!loaded)
-                    sceneLoadError = "LEVEL LOAD FAILED";
+                    m_lastLoadFailure = sceneLoadError = "LEVEL LOAD FAILED";
                 else
                     m_completeSceneLoadNextFrame = true;
             }

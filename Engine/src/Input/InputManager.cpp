@@ -15,7 +15,7 @@ bool InputManager::Init(HWND hwnd)
     s_instance = this;
     m_hwnd = hwnd;
 
-    // Raw input for keyboard only — avoids conflict with ImGui's mouse raw input registration.
+    // Raw input for keyboard only — mouse messages stay available to every window hook.
     RAWINPUTDEVICE rid;
     rid.usUsagePage = 0x01; // HID_USAGE_PAGE_GENERIC
     rid.usUsage     = 0x06; // HID_USAGE_GENERIC_KEYBOARD
@@ -184,6 +184,8 @@ void InputManager::NewFrame()
 {
     memset(m_keyPressed,  0, sizeof(m_keyPressed));
     memset(m_keyReleased, 0, sizeof(m_keyReleased));
+    memset(m_keyTyped,    0, sizeof(m_keyTyped));
+    m_text.clear();
     m_mouseDX    = 0;
     m_mouseDY    = 0;
     m_mouseWheel = 0;
@@ -255,7 +257,7 @@ void InputManager::InjectKey(int vk, bool down)
 {
     if (vk < 1 || vk > 255)
         return;
-    if (down  && !m_keyDown[vk]) m_keyPressed[vk]  = true;
+    if (down  && !m_keyDown[vk]) m_keyPressed[vk] = m_keyTyped[vk] = true;
     if (!down &&  m_keyDown[vk]) m_keyReleased[vk] = true;
     m_keyDown[vk] = down;
 }
@@ -264,6 +266,13 @@ void InputManager::InjectMouseDelta(int32_t dx, int32_t dy)
 {
     m_mouseDX += dx;
     m_mouseDY += dy;
+}
+
+void InputManager::InjectMousePosition(int32_t x, int32_t y)
+{
+    m_mouseAbsX = x;
+    m_mouseAbsY = y;
+    m_mouseHasPos = true;
 }
 
 void InputManager::SetVirtualCapture(bool enabled)
@@ -330,7 +339,7 @@ void InputManager::IgnoreMouseMoveAt(int32_t clientX, int32_t clientY)
     m_ignorePending = true;
 }
 
-LRESULT InputManager::WndProcHandler(HWND /*hwnd*/, UINT msg, WPARAM wp, LPARAM lp)
+LRESULT InputManager::WndProcHandler(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (!s_instance) return 0;
     InputManager& im = *s_instance;
@@ -344,12 +353,36 @@ LRESULT InputManager::WndProcHandler(HWND /*hwnd*/, UINT msg, WPARAM wp, LPARAM 
 
     switch (msg)
     {
-    case WM_LBUTTONDOWN: setButton(VK_LBUTTON, true);  break;
-    case WM_LBUTTONUP:   setButton(VK_LBUTTON, false); break;
+    // Captured while held, so a UI drag that leaves the window still ends.
+    case WM_LBUTTONDOWN: setButton(VK_LBUTTON, true);  SetCapture(hwnd); break;
+    case WM_LBUTTONUP:   setButton(VK_LBUTTON, false); if (GetCapture() == hwnd) ReleaseCapture(); break;
     case WM_RBUTTONDOWN: setButton(VK_RBUTTON, true);  break;
     case WM_RBUTTONUP:   setButton(VK_RBUTTON, false); break;
     case WM_MBUTTONDOWN: setButton(VK_MBUTTON, true);  break;
     case WM_MBUTTONUP:   setButton(VK_MBUTTON, false); break;
+
+    case WM_KEYDOWN:
+        if (wp < 256) im.m_keyTyped[wp] = true;
+        break;
+
+    case WM_CHAR:
+    {
+        const wchar_t c = static_cast<wchar_t>(wp);
+        if (c >= 0xD800 && c < 0xDC00)
+        {
+            im.m_highSurrogate = c;
+            break;
+        }
+        const bool pair = c >= 0xDC00 && c < 0xE000;
+        if (c < 32 || c == 127 || (pair && im.m_highSurrogate == 0))
+            break;
+        const wchar_t wide[2] = { pair ? im.m_highSurrogate : c, c };
+        im.m_highSurrogate = 0;
+        char utf8[8];
+        const int length = WideCharToMultiByte(CP_UTF8, 0, wide, pair ? 2 : 1, utf8, sizeof(utf8), nullptr, nullptr);
+        im.m_text.append(utf8, static_cast<size_t>(length));
+        break;
+    }
 
     case WM_INPUT:
     {
@@ -377,8 +410,9 @@ LRESULT InputManager::WndProcHandler(HWND /*hwnd*/, UINT msg, WPARAM wp, LPARAM 
 
     case WM_MOUSEMOVE:
     {
-        int32_t x = static_cast<int32_t>(LOWORD(lp));
-        int32_t y = static_cast<int32_t>(HIWORD(lp));
+        // Signed: positions outside the window are negative while captured.
+        const int32_t x = static_cast<int16_t>(LOWORD(lp));
+        const int32_t y = static_cast<int16_t>(HIWORD(lp));
         // Captured deltas are sampled in NewFrame, and the synthetic move
         // produced by SetCursorPos re-centering is discarded: only track the position.
         const bool synthetic = im.m_ignorePending && x == im.m_ignoreX && y == im.m_ignoreY;

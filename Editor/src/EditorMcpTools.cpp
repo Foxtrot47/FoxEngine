@@ -71,6 +71,7 @@ struct McpTools::PlayInput
     int32_t                  dy = 0;
     int                      frames = 1;
     int                      frame = 1;
+    std::optional<std::array<int32_t, 2>> position; // client pixels
 };
 
 namespace {
@@ -594,11 +595,14 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
         Spec("play_input", false,
              "Feed keyboard/mouse input to the game for a number of frames: keys held (fox.Key "
              "names such as W, Space, MouseLeft), actions (project.json input names, first "
-             "keyboard/mouse binding) and a per-frame mouse delta. The real cursor is not moved. "
-             "fox.ui (ImGui) does not see injected input.",
+             "keyboard/mouse binding), a per-frame mouse delta, a cursor position in viewport "
+             "pixels (as in a \"viewport\" screenshot at full size) and typed text. The real cursor "
+             "is not moved. Click a game UI element with mouse_position plus keys [\"MouseLeft\"].",
              R"({"keys":{"type":"array","items":{"type":"string"}},
                  "actions":{"type":"array","items":{"type":"string"}},
                  "mouse_delta":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},
+                 "mouse_position":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},
+                 "text":{"type":"string"},
                  "frames":{"type":"integer","minimum":1,"maximum":600,"default":1}})"),
         Spec("wait_frames", true, "Wait until the editor has run this many more frames.",
              R"({"frames":{"type":"integer","minimum":1,"maximum":600}})", { "frames" }),
@@ -1275,7 +1279,12 @@ McpTools::Outcome McpTools::EditorStatus()
                      { "cached_meshes", m_access.assets->CachedMeshCount() },
                      { "cached_textures", m_access.assets->CachedTextureCount() } } },
         { "scripts", { { "running", scripts.IsRunning() },
-                       { "error_count", scripts.IsRunning() ? scripts.ErrorCount() : 0u } } },
+                       { "error_count", scripts.IsRunning() ? scripts.ErrorCount() : 0u },
+                       { "ui", { { "update_ms", scripts.UiStats().updateMs },
+                                 { "paint_ms", scripts.UiStats().paintMs },
+                                 { "elements", scripts.UiStats().nodes },
+                                 { "primitives", scripts.UiStats().primitives },
+                                 { "draw_calls", scripts.UiStats().drawCalls } } } } },
         { "counts", { { "mesh", scene.loadedMeshes.size() }, { "point_light", scene.lights.numLights },
                       { "spot_light", scene.spotLights.size() },
                       { "object", scene.sceneObjects.size() }, { "emitter", scene.particleSystems.size() },
@@ -2137,9 +2146,34 @@ McpTools::Outcome McpTools::PlayInputTool(const CallPtr& call, const json& args)
         input->dy = (*delta)[1].get<int32_t>();
     }
 
+    if (const json* position = Arg(args, "mouse_position"))
+    {
+        const bool ok = position->is_array() && position->size() == 2 &&
+            std::all_of(position->begin(), position->end(), [](const json& n) {
+                return n.is_number_integer() && std::llabs(n.get<int64_t>()) <= 32000;
+            });
+        if (!ok)
+            return Fail("'mouse_position' must be [x, y] integers in viewport pixels");
+        const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+        input->position = std::array<int32_t, 2>{
+            (*position)[0].get<int32_t>() + static_cast<int32_t>(std::lround(m_access.imageMin->x - origin.x)),
+            (*position)[1].get<int32_t>() + static_cast<int32_t>(std::lround(m_access.imageMin->y - origin.y)) };
+    }
+    std::optional<std::string> text;
+    if (const json* typed = Arg(args, "text"))
+    {
+        if (!typed->is_string())
+            return Fail("'text' must be a string");
+        text = typed->get<std::string>();
+    }
+
     // Frame 1: press and first delta, seen by this frame's Simulate.
     SE::InputManager& im = *m_access.input;
     im.SetVirtualCapture(true);
+    if (input->position)
+        im.InjectMousePosition((*input->position)[0], (*input->position)[1]);
+    if (text)
+        im.InjectText(*text);
     for (int vk : input->vks)
         im.InjectKey(vk, true);
     im.InjectMouseDelta(input->dx, input->dy);
@@ -2160,6 +2194,8 @@ void McpTools::StepPlayInput()
     }
     ++in.frame;
     m_agentFocusFrame = m_access.clock->GetFrameCount();
+    if (in.position)
+        m_access.input->InjectMousePosition((*in.position)[0], (*in.position)[1]);
     if (in.frame <= in.frames)
     {
         m_access.input->InjectMouseDelta(in.dx, in.dy);

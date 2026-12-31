@@ -1,4 +1,4 @@
-#include "Engine/Core/ImGuiLayer.h"
+#include "ImGuiLayer.h"
 #include "Engine/Core/Logger.h"
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -6,7 +6,7 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
-namespace SE {
+namespace Editor {
 
 bool ImGuiLayer::Init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* ctx)
 {
@@ -60,4 +60,4 @@ LRESULT ImGuiLayer::WndProcHandler(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp);
 }
 
-} // namespace SE
+} // namespace Editor

@@ -24,12 +24,9 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
     m_assets.Init(m_renderer.GetDevice(), m_renderer.GetContext());
     m_shaders.Init(m_renderer.GetDevice());
 
-    m_window.SetMessageHook(ImGuiLayer::WndProcHandler);
-    if (!m_imgui.Init(m_window.GetHandle(),
-                      m_renderer.GetDevice(),
-                      m_renderer.GetContext()))
+    if (!m_ui.Init(m_renderer.GetDevice(), m_renderer.GetStateCache(), m_shaders))
     {
-        SE_LOG_FATAL("Failed to initialise ImGui");
+        SE_LOG_FATAL("Failed to initialise the UI renderer");
         return false;
     }
 
@@ -68,11 +65,9 @@ void Engine::Run()
         m_shaders.PollHotReload(m_clock.GetDeltaTime());
 
         m_renderer.BeginFrame(0.1f, 0.15f, 0.25f);
-        m_imgui.BeginFrame(m_window.GetWidth(), m_window.GetHeight());
         OnUpdate();
         if (m_window.IsQuitRequested()) break;
         OnPostProcess();
-        m_imgui.EndFrame();
         OnPrePresent();
         m_renderer.Present();
 
@@ -114,7 +109,7 @@ void Engine::SetTitleStats(bool enabled)
 void Engine::Shutdown()
 {
     m_audio.Shutdown();
-    m_imgui.Shutdown();
+    m_ui.Shutdown();
     m_renderer.Shutdown();
     m_window.Close();
     Logger::Get().Shutdown();

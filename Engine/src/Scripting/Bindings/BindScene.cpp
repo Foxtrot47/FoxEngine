@@ -688,6 +688,25 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
             })
         .Function("is_loading", "() -> boolean", "True while a scene load is in progress.",
             [&ctx] { return RequireRuntime(ctx, "fox.scene.is_loading").IsLoading(); })
+        .Function("load_progress", "() -> number, string",
+            "Progress of the load under way (0..1) and what it is doing: \"reading\", \"preparing\",\n"
+            "\"uploading\" or \"done\". For trees marked during_loading.",
+            [&ctx]() -> std::tuple<double, std::string> {
+                const SceneRuntime& scene = RequireRuntime(ctx, "fox.scene.load_progress");
+                if (!scene.IsLoading())
+                    return { 1.0, "done" };
+                const LevelLoadStatus status = scene.GetLoadStatus();
+                const char* phase = status.state == LevelLoadState::Preparing ? "preparing"
+                    : status.state == LevelLoadState::Uploading ? "uploading"
+                    : status.state == LevelLoadState::Complete ? "done" : "reading";
+                return { static_cast<double>(status.progress), phase };
+            })
+        .Function("load_error", "() -> string?",
+            "Why the last load failed (the previous scene keeps running); nil once another load starts.",
+            [&ctx]() -> sol::optional<std::string> {
+                const std::string& error = RequireRuntime(ctx, "fox.scene.load_error").GetLastLoadFailure();
+                return error.empty() ? sol::optional<std::string>() : sol::optional<std::string>(error);
+            })
         .Function("find", "(name: string) -> fox.Entity?", "First entity with this name, in scene order.",
             [&ctx](const std::string& name, sol::this_state s) {
                 return EntityOrNil(s, ctx, RequireScene(ctx, "fox.scene.find").world.GetScene().FindEntity(name));

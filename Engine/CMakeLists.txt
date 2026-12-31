@@ -11,7 +11,7 @@ target_include_directories(FoxEngine
 )
 
 find_package(assimp CONFIG REQUIRED)
-find_package(imgui CONFIG REQUIRED)
+find_package(Freetype REQUIRED)
 find_package(directxtex CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(zstd CONFIG REQUIRED)
@@ -27,7 +27,6 @@ target_link_libraries(FoxEngine PUBLIC
     d3dcompiler.lib
     dxguid.lib
     assimp::assimp
-    imgui::imgui
     Microsoft::DirectXTex
     nlohmann_json::nlohmann_json
     ${CMAKE_SOURCE_DIR}/ThirdParty/fsr3/lib/ffx_fsr3upscaler_x64.lib
@@ -38,6 +37,8 @@ target_link_libraries(FoxEngine PUBLIC
 target_link_libraries(FoxEngine PRIVATE fmod)
 
 target_link_libraries(FoxEngine PRIVATE zstd::libzstd)
+# FreeType stays private to UI/UiFont.cpp.
+target_link_libraries(FoxEngine PRIVATE Freetype::Freetype)
 # glTF import (cgltf, header-only) and MikkTSpace tangents stay private to Renderer/GltfImport.cpp.
 target_include_directories(FoxEngine PRIVATE ${CGLTF_INCLUDE_DIR})
 target_link_libraries(FoxEngine PRIVATE mikktspace::mikktspace)

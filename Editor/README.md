@@ -220,7 +220,8 @@ decals, actors and probes (half extents). `set_view_options` sets each show flag
 besides `show_colliders`, `show_track` (the AI track corridor and planned racing lines, also drawn in play), `show_axes`, `show_stats`, `game_view`, `realtime`,
 `immersive`, `shading` and `gizmo`. Edits are refused
 while playing or loading. `play_input` holds keys (`fox.Key` names) or project
-input actions and adds mouse deltas for N frames; while it runs the game has
+input actions, adds mouse deltas, points at `mouse_position` (viewport pixels) and types `text`
+for N frames, which also works the game's own UI (`fox.ui.dump()` through `eval_lua` lists its elements); while it runs the game has
 input focus and cursor capture is virtual (the OS cursor is never hidden or
 clipped). Screenshots work while the window is minimized or covered: ImGui keeps
 the swap-chain size as its display size when the client area is 0x0.
@@ -236,7 +237,8 @@ milliseconds per scope: `shadows`, `planar`, `probes`, `forward`, `ao`, `fog`,
 PostProcess; timestamps read a few frames late), `exposure` (auto-exposure
 `metered_ev100`, `adapted_ev100`, `compensation_ev` and the applied `exposure`
 multiplier, read a few frames late; null while auto-exposure is off) and the asset
-cache counts. The viewport statistics panel shows the same figures, per-scope
+cache counts. `editor_status.scripts.ui` has the cost of the game UI while playing
+(`update_ms`, `paint_ms`, `elements`, `primitives`, `draw_calls`). The viewport statistics panel shows the same figures, per-scope
 GPU times included.
 
 ## Rendering limits

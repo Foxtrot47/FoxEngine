@@ -5,6 +5,7 @@
 #include <vector>
 #include <tuple>
 #include <DirectXMath.h>
+#include "Engine/Physics/Vehicle/VehicleDesc.h"
 #include "Engine/Scene/SceneRuntime.h"
 #include "Scripting/ScriptApi.h"
 #include "Scripting/ScriptContext.h"
@@ -191,6 +192,15 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         { "fast", "number?", "130 m and over." },
         { "chicane", "number?", "Corners in a chicane, on top of their type." },
     };
+    ApiDocs::Block& vehicleInfo = api.DocClass("fox.VehicleInfo", "Facts of a vehicle definition.");
+    vehicleInfo.fields = {
+        { "name", "string", "The definition's name." },
+        { "mass", "number", "kg." },
+        { "power", "number", "Peak engine power in W." },
+        { "limiter_rpm", "number", "Rev limiter." },
+        { "gear_count", "integer", "Forward gears." },
+        { "drive", "\"front\"|\"rear\"|\"all\"", "Driven axles." },
+    };
     ApiDocs::Block& driverState = api.DocClass("fox.AIDriverState", "What an AI driver is doing.");
     driverState.fields = {
         { "status", "string", "\"waiting\" (for the car's racing lines, on the brakes), \"driving\", \"recovering\" (spun or facing the wrong way: stopping, then turning back toward its line) or \"stuck\" (stopped or on its side for too long: out, no recovery)." },
@@ -218,6 +228,46 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         { "side_by_side", "integer", "Cars running side by side with it, itself included (2 or 3), 0 when none." },
         { "lane_index", "integer?", "Its lane among them (0 = leftmost), nil when not side by side." },
         { "pass_lead", "number", "Metres it is predicted to lead the car it attacks by at the corner's exit (+ ahead), 0 when not attacking." },
+    };
+
+    ApiDocs::Block& telemetry = api.DocClass("fox.VehicleTelemetry", "Physics state of a car (fox.Vehicle:telemetry).");
+    telemetry.fields = {
+        { "speed", "number", "m/s, signed." },
+        { "rpm", "number", "" },
+        { "gear", "integer", "-1 reverse, 0 neutral, 1.. forward." },
+        { "throttle_input", "number", "Pedal as driven, 0..1 (the player's or the AI driver's)." },
+        { "brake_input", "number", "0..1" },
+        { "steer_input", "number", "-1..1, right positive." },
+        { "handbrake_input", "number", "0..1" },
+        { "throttle", "number", "Effective throttle after limiter and traction control." },
+        { "clutch", "number", "Engagement 0..1." },
+        { "tc_active", "boolean", "" },
+        { "abs_active", "boolean", "" },
+        { "accel_lateral", "number", "m/s^2, right positive." },
+        { "accel_vertical", "number", "m/s^2" },
+        { "accel_longitudinal", "number", "m/s^2, forward positive." },
+        { "downforce_front", "number", "N" },
+        { "downforce_rear", "number", "N" },
+        { "drag", "number", "N" },
+        { "ride_height_front", "number", "m" },
+        { "ride_height_rear", "number", "m" },
+        { "wake", "number", "Slipstream strength 0..1." },
+        { "wheels", "fox.WheelTelemetry[]", "Front left, front right, rear left, rear right." },
+    };
+    ApiDocs::Block& wheelTelemetry = api.DocClass("fox.WheelTelemetry", "One wheel of fox.VehicleTelemetry.");
+    wheelTelemetry.fields = {
+        { "contact", "boolean", "Touching the ground." },
+        { "load", "number", "N" },
+        { "compression", "number", "Suspension travel from full droop, m." },
+        { "slip_ratio", "number", "Negative under braking, positive under power." },
+        { "slip_angle", "number", "Degrees." },
+        { "longitudinal_force", "number", "N" },
+        { "lateral_force", "number", "N" },
+        { "available_force", "number", "Peak lateral force at the present load, N." },
+        { "angular_velocity", "number", "rad/s" },
+        { "steer_angle", "number", "Degrees." },
+        { "slide_speed", "number", "Speed of the tread over the road, m/s." },
+        { "grip", "number", "Surface grip under the tread (1 = dry asphalt)." },
     };
 
     api.Class<ScriptVehicle>("Vehicle",
@@ -256,6 +306,87 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             [&ctx](const ScriptVehicle& self) {
                 return static_cast<double>(RequireVehicle(ctx, self, "fox.Vehicle.speed")
                                                .vehicle->GetTelemetry().speed);
+            })
+        .ReadOnly("name", "string", "The definition's name (\"Porsche 911 GT3 R\").",
+            [&ctx](const ScriptVehicle& self) {
+                return RequireVehicle(ctx, self, "fox.Vehicle.name").vehicle->GetDesc().name;
+            })
+        .Method("telemetry", "(into?: fox.VehicleTelemetry) -> fox.VehicleTelemetry",
+            "The car's physics state of the last step. Pass the table of an earlier call to\n"
+            "refill it instead of allocating a new one every frame.",
+            [&ctx](const ScriptVehicle& self, sol::optional<sol::table> into, sol::this_state s) {
+                const Vehicle& vehicle = *RequireVehicle(ctx, self, "fox.Vehicle.telemetry").vehicle;
+                const VehicleTelemetry& t = vehicle.GetTelemetry();
+                const VehicleInput& input = vehicle.GetInput();
+                // Called every frame: the plain C API writes the ~70 fields without a
+                // registry reference per access.
+                lua_State* L = s;
+                luaL_checkstack(L, 8, nullptr);
+                const auto number = [L](const char* key, double value) {
+                    lua_pushnumber(L, value);
+                    lua_setfield(L, -2, key);
+                };
+                const auto boolean = [L](const char* key, bool value) {
+                    lua_pushboolean(L, value);
+                    lua_setfield(L, -2, key);
+                };
+                // Pushes the subtable at the key on top of the stack, creating it when missing.
+                const auto subtable = [L](lua_Integer index) {
+                    if (lua_rawgeti(L, -1, index) == LUA_TTABLE)
+                        return;
+                    lua_pop(L, 1);
+                    lua_createtable(L, 0, 12);
+                    lua_pushvalue(L, -1);
+                    lua_rawseti(L, -3, index);
+                };
+                if (into)
+                    into->push(L);
+                else
+                    lua_createtable(L, 0, 24);
+                number("speed", t.speed);
+                number("rpm", t.engineRpm);
+                lua_pushinteger(L, t.gear);
+                lua_setfield(L, -2, "gear");
+                number("throttle_input", input.throttle);
+                number("brake_input", input.brake);
+                number("steer_input", input.steer);
+                number("handbrake_input", input.handbrake);
+                number("throttle", t.throttle);
+                number("clutch", t.clutch);
+                boolean("tc_active", t.tractionControlActive);
+                boolean("abs_active", t.absActive);
+                number("accel_lateral", t.acceleration.x);
+                number("accel_vertical", t.acceleration.y);
+                number("accel_longitudinal", t.acceleration.z);
+                number("downforce_front", t.downforceFront);
+                number("downforce_rear", t.downforceRear);
+                number("drag", t.drag);
+                number("ride_height_front", t.rideHeightFront);
+                number("ride_height_rear", t.rideHeightRear);
+                number("wake", t.wake);
+                luaL_getsubtable(L, -1, "wheels");
+                for (int i = 0; i < VehicleDesc::WheelCount; ++i)
+                {
+                    const WheelTelemetry& w = t.wheels[static_cast<size_t>(i)];
+                    subtable(i + 1);
+                    boolean("contact", w.contact);
+                    number("load", w.load);
+                    number("compression", w.compression);
+                    number("slip_ratio", w.slipRatio);
+                    number("slip_angle", w.slipAngle * k_radToDeg);
+                    number("longitudinal_force", w.longitudinalForce);
+                    number("lateral_force", w.lateralForce);
+                    number("available_force", w.availableForce);
+                    number("angular_velocity", w.angularVelocity);
+                    number("steer_angle", w.steerAngle * k_radToDeg);
+                    number("slide_speed", w.slideSpeed);
+                    number("grip", w.grip);
+                    lua_pop(L, 1);
+                }
+                lua_pop(L, 1); // wheels
+                sol::table out(L, -1);
+                lua_pop(L, 1);
+                return out;
             })
         .ReadOnly("wake", "number", "Slipstream strength, 0 clean air to 1 maximum drag and downforce reduction.",
             [&ctx](const ScriptVehicle& self) {
@@ -550,6 +681,13 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 const float heading = static_cast<float>(yaw.value_or(instance.transform->eulerDeg.y));
                 instance.vehicle->Reset(ground, heading);
             })
+        .Method("remove", "() -> nil",
+            "Removes the car from the scene (or cancels its spawn). The handle is of no use\n"
+            "afterwards. Does nothing when it is already gone.",
+            [&ctx](const ScriptVehicle& self) {
+                if (self.generation == ctx.sceneGeneration)
+                    RequireRuntime(ctx, "fox.Vehicle.remove").RemoveVehicle(self.id);
+            })
         .Method("camera_mount", "(name: string) -> fox.Vec3, fox.Vec3, fox.Vec3, number?",
             "World-space eye position, forward and up of the definition's camera mount\n"
             "(\"driver\" or \"bumper\") and its vertical field of view in degrees, nil when\n"
@@ -606,6 +744,27 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             [&ctx] { RequireRuntime(ctx, "fox.vehicle.remove_all").RemoveVehicles(); })
         .Function("count", "() -> integer", "Vehicles that finished loading.",
             [&ctx] { return static_cast<int>(RequireRuntime(ctx, "fox.vehicle.count").vehicles.size()); })
+        .Function("info", "(path: string) -> fox.VehicleInfo",
+            "Reads a definition without spawning it (car selection screens).",
+            [](const std::string& path, sol::this_state s) {
+                VehicleDesc desc;
+                std::string error;
+                if (!LoadVehicleDesc(path, desc, &error))
+                    Raise("fox.vehicle.info: %s", error.c_str());
+                double power = 0.0;
+                for (const auto& [rpm, torque] : desc.engine.torqueCurve)
+                    if (rpm <= desc.engine.limiterRpm)
+                        power = (std::max)(power, static_cast<double>(rpm) * torque * 3.14159265358979323846 / 30.0);
+                sol::state_view lua(s);
+                sol::table info = lua.create_table(0, 6);
+                info["name"] = desc.name;
+                info["mass"] = desc.chassis.mass;
+                info["power"] = power;
+                info["limiter_rpm"] = desc.engine.limiterRpm;
+                info["gear_count"] = static_cast<int>(desc.gearbox.ratios.size());
+                info["drive"] = desc.front.driven && desc.rear.driven ? "all" : desc.front.driven ? "front" : "rear";
+                return info;
+            })
         .Function("definitions", "(directory?: string) -> string[]",
             "Vehicle definitions installed in the project: every <directory>/<Car>/vehicle.json\n"
             "(default directory \"Assets/Vehicles\"), sorted by path. Publish ships every\n"

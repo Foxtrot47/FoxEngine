@@ -42,6 +42,7 @@
 #include "EditorShowMenu.h"
 #include "EditorStatsOverlay.h"
 #include "EditorStatusBar.h"
+#include "ImGuiLayer.h"
 #include <ImGuizmo.h>
 
 class EditorApp : public SE::Engine
@@ -63,6 +64,12 @@ public:
         // The load worker may still be creating D3D resources. Join it before
         // the renderer and device are released by the base engine shutdown.
         m_scene.Shutdown();
+        if (m_imguiReady)
+        {
+            GetWindow().SetMessageHook(nullptr);
+            m_imgui.Shutdown();
+            m_imguiReady = false;
+        }
         SE::Engine::Shutdown();
         m_console.Detach();
     }
@@ -71,7 +78,10 @@ public:
     bool Setup(const std::string& scenePath, uint16_t mcpPort, const SE::GraphicsSettings& graphics)
     {
         m_console.Attach();
-        // Keep editor dock layout separate from the player's imgui.ini.
+        if (!m_imgui.Init(GetWindow().GetHandle(), GetRenderer().GetDevice(), GetRenderer().GetContext()))
+            return false;
+        m_imguiReady = true;
+        GetWindow().SetMessageHook(Editor::ImGuiLayer::WndProcHandler);
         ImGui::GetIO().IniFilename = "editor.ini";
         SetTitleBase(L"FoxEditor");
         Editor::ApplyTheme();
@@ -115,6 +125,7 @@ public:
 protected:
     void OnUpdate() override
     {
+        m_imgui.BeginFrame(GetWindow().GetWidth(), GetWindow().GetHeight());
         // A ready signal while another load is already in flight belongs to a
         // superseded request (e.g. Stop pressed while the play scene loaded).
         if (m_scene.TickSceneLoad([this]() { return GetWindow().PumpMessages(); }) &&
@@ -138,6 +149,11 @@ protected:
             TogglePlay();
         if (m_scene.HasScene() && !m_scene.IsLoading() && m_viewportRT.GetRTV())
             UpdateSceneViewport();
+        else if (m_playState == PlayState::Playing && m_scene.IsLoading() && m_viewportRT.GetRTV())
+        {
+            SetPlayView();
+            m_scripts.UpdateUi(GetClock().GetDeltaTime());
+        }
 
         const std::string openRequest = m_contentBrowser.TakeSceneOpenRequest();
         if (!openRequest.empty())
@@ -160,10 +176,31 @@ protected:
                 m_viewportRenderer.Render(GetRenderer().GetContext(), m_scene, m_selection,
                                           m_viewOptions.show, m_viewportRT.GetRTV(),
                                           m_viewportRT.GetWidth(), m_viewportRT.GetHeight());
+            // The game's own UI is part of its image (viewport screenshots show it).
+            if (m_playState == PlayState::Playing && m_playSimulated)
+            {
+                ID3D11RenderTargetView* rtv = m_viewportRT.GetRTV();
+                GetRenderer().GetContext()->OMSetRenderTargets(1, &rtv, nullptr);
+                m_scripts.DrawUi(GetRenderer().GetContext());
+            }
         }
+        // The game's loading screen, when it has one, replaces the editor's overlay.
+        else if (m_playState == PlayState::Playing && m_scene.IsLoading() && m_viewportRT.GetRTV())
+        {
+            constexpr float k_black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+            ID3D11DeviceContext* context = GetRenderer().GetContext();
+            ID3D11RenderTargetView* rtv = m_viewportRT.GetRTV();
+            context->ClearRenderTargetView(rtv, k_black);
+            context->OMSetRenderTargets(1, &rtv, nullptr);
+            m_playLoadingScreen = m_scripts.DrawUi(context);
+        }
+        if (!m_scene.IsLoading())
+            m_playLoadingScreen = true;
         // Bind the swap chain so ImGui draws over a known background.
         GetRenderer().BindBackBuffer(GetRenderer().GetContext());
-        if (rendered && m_mcp) m_mcp->OnViewportRendered();
+        if (m_mcp && (rendered || (m_playState == PlayState::Playing && m_playLoadingScreen)))
+            m_mcp->OnViewportRendered();
+        m_imgui.EndFrame();
     }
 
     void OnPrePresent() override
@@ -277,19 +314,25 @@ private:
     // the scene update.
     void UpdatePlayViewport(float dt)
     {
-        const float width  = m_imageMax.x - m_imageMin.x;
-        const float height = m_imageMax.y - m_imageMin.y;
-        m_scripts.SetViewRect({ m_imageMin.x, m_imageMin.y, width, height });
-        m_scripts.SetInputFocus(m_gameFocused || (m_mcp && m_mcp->AgentHasInputFocus()));
+        SetPlayView();
+        m_scripts.Simulate(dt);
+        m_scripts.UpdateUi(dt);
+        m_playSimulated = true;
+    }
+
+    void SetPlayView()
+    {
         const ImVec2 origin = ImGui::GetMainViewport()->Pos; // ImGui -> client coords
+        m_scripts.SetViewRect({ m_imageMin.x - origin.x, m_imageMin.y - origin.y,
+                                static_cast<float>(m_viewportRT.GetWidth()),
+                                static_cast<float>(m_viewportRT.GetHeight()) });
+        m_scripts.SetInputFocus(m_gameFocused || (m_mcp && m_mcp->AgentHasInputFocus()));
         RECT capture;
         capture.left   = static_cast<LONG>(m_imageMin.x - origin.x);
         capture.top    = static_cast<LONG>(m_imageMin.y - origin.y);
         capture.right  = static_cast<LONG>(m_imageMax.x - origin.x);
         capture.bottom = static_cast<LONG>(m_imageMax.y - origin.y);
         GetInput().SetCaptureRect(capture);
-        m_scripts.Simulate(dt);
-        m_playSimulated = true;
     }
 
     void CheckViewportCameraCut()
@@ -312,6 +355,10 @@ private:
             m_gameFocused = true;
             m_scripts.OnSceneReady();
             SE_LOG_INFO("Play mode: running %s", m_playScenePath.c_str());
+            break;
+        case PlayState::Playing: // the game loaded another level
+            m_selection.Clear();
+            m_scripts.OnSceneReady();
             break;
         case PlayState::Stopping:
             FinishStop();
@@ -406,6 +453,9 @@ private:
         host.hotReload    = true;
         host.inputActions = project.inputActions;
         host.scenes       = SE::Project::SceneList(project);
+        host.ui           = &GetUi();
+        host.audio        = &GetAudio();
+        host.storagePath  = SE::ScriptSystem::DefaultStoragePath(project.name);
         // Never stop inside a script callback: the request is handled next frame.
         host.requestQuit  = [this]() { m_quitRequested = true; };
         host.setTitle     = [this](const std::string& title) { m_playTitle = title; };
@@ -465,6 +515,13 @@ private:
     {
         if (std::exchange(m_quitRequested, false))
             StopPlay();
+        // A failed fox.scene.load leaves the current scene running.
+        if (m_playState == PlayState::Playing && !m_scene.IsLoading() && !m_scene.sceneLoadError.empty())
+        {
+            SE_LOG_ERROR("Could not load scene %s: %s", m_scene.lastRequestedScenePath.c_str(),
+                         m_scene.sceneLoadError.c_str());
+            m_scene.sceneLoadError.clear();
+        }
         // A failed play load leaves the edit scene in place: go straight back.
         if (m_playState == PlayState::Starting && !m_scene.IsLoading() &&
             !m_scene.sceneLoadError.empty())
@@ -488,7 +545,7 @@ private:
     }
 
     // Clicking the viewport image focuses the game; clicking any other editor
-    // window (script windows excepted) or leaving the app releases it.
+    // window or leaving the app releases it.
     void UpdateGameFocus(bool imageHovered)
     {
         if (m_playState != PlayState::Playing)
@@ -506,7 +563,7 @@ private:
             return;
         if (imageHovered)
             m_gameFocused = true;
-        else if (m_gameFocused && !m_scripts.WantsMouse())
+        else if (m_gameFocused)
             ReleaseGameFocus();
     }
 
@@ -757,9 +814,6 @@ private:
         }
 
         DrawViewportPanel(sceneActive);
-        // Script windows are submitted after the viewport image so they draw over it.
-        if (sceneActive && m_playState == PlayState::Playing && m_playSimulated)
-            m_scripts.DrawGui();
         HandleHotkeys();
         m_preferences.DrawWindow(m_showPreferences);
         m_projectSettings.DrawWindow(m_showProjectSettings, m_scene, m_viewportRT.GetWidth(),
@@ -1344,6 +1398,7 @@ private:
         else
             ImGui::TextDisabled("MCP server: off");
         ImGui::Text("Dear ImGui %s", ImGui::GetVersion());
+        ImGui::TextUnformatted("Fonts: Roboto, Material Icons (Google, Apache 2.0)");
         ImGui::Spacing();
         if (ImGui::Button("Close", ImVec2(110.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
             ImGui::CloseCurrentPopup();
@@ -1567,7 +1622,7 @@ private:
             ImGui::End();
             return;
         }
-        if (sceneActive)
+        if (sceneActive || m_playState == PlayState::Playing) // stays, so the view keeps its size
         {
             Editor::PlayControls play;
             play.playing    = IsPlaySession();
@@ -1588,7 +1643,8 @@ private:
         // show the error and Retry instead of that image.
         const bool restoreFailed = m_playState == PlayState::Stopping &&
             !m_scene.sceneLoadError.empty();
-        if (sceneActive && m_viewportRT.GetSRV() && !restoreFailed) DrawViewportImage(avail);
+        const bool imageShown = sceneActive || (m_playState == PlayState::Playing && m_playLoadingScreen);
+        if (imageShown && m_viewportRT.GetSRV() && !restoreFailed) DrawViewportImage(avail);
         else DrawViewportLoadingOverlay();
 
         ImGui::End();
@@ -1610,8 +1666,8 @@ private:
             UpdateGameFocus(imageHovered);
             DrawPlayOverlay(imageMin, imageMax);
             if (m_viewOptions.showStats)
-                Editor::DrawStatsOverlay(m_scene, GetAssets(), frameMs, m_viewportRT.GetWidth(),
-                                         m_viewportRT.GetHeight(), imageMin, imageMax);
+                Editor::DrawStatsOverlay(m_scene, GetAssets(), &m_scripts.UiStats(), frameMs,
+                                         m_viewportRT.GetWidth(), m_viewportRT.GetHeight(), imageMin, imageMax);
             return;
         }
         AcceptAssetDrop(imageMin, imageMax);
@@ -1625,7 +1681,7 @@ private:
         if (!m_viewOptions.realtime)
             Editor::DrawRealtimeOffBadge(imageMin, imageMax);
         if (m_viewOptions.showStats)
-            Editor::DrawStatsOverlay(m_scene, GetAssets(), frameMs, m_viewportRT.GetWidth(),
+            Editor::DrawStatsOverlay(m_scene, GetAssets(), nullptr, frameMs, m_viewportRT.GetWidth(),
                                      m_viewportRT.GetHeight(), imageMin, imageMax);
     }
 
@@ -1650,21 +1706,11 @@ private:
         ImGui::EndDragDropTarget();
     }
 
-    // Focus frame and hint over the game view.
+    // Focus frame around the game view.
     void DrawPlayOverlay(ImVec2 imageMin, ImVec2 imageMax)
     {
-        if (m_playState != PlayState::Playing)
-            return;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        if (m_gameFocused)
-        {
-            dl->AddRect(imageMin, imageMax, IM_COL32(90, 170, 255, 200), 0.0f, 0, 2.0f);
-            return;
-        }
-        const char* hint = "Click to focus the game  |  Shift+F1 releases focus  |  F5 stops";
-        const ImVec2 pos = { imageMin.x + 8.0f, imageMin.y + 6.0f };
-        dl->AddText({ pos.x + 1.0f, pos.y + 1.0f }, IM_COL32(0, 0, 0, 200), hint);
-        dl->AddText(pos, IM_COL32(220, 220, 220, 230), hint);
+        if (m_playState == PlayState::Playing && m_gameFocused)
+            ImGui::GetWindowDrawList()->AddRect(imageMin, imageMax, IM_COL32(90, 170, 255, 200), 0.0f, 0, 2.0f);
     }
 
     // Icons, gizmo, click picking and marquee selection on the viewport image.
@@ -1843,6 +1889,7 @@ private:
     Editor::Preferences   m_preferences;   // binds the five members above
     Editor::ProjectSettingsWindow m_projectSettings;
     Editor::StatusBar     m_statusBar;
+    bool  m_playLoadingScreen = true; // the play session draws its own loading screen (false once it drew none)
     float m_previewTime = 0.0f;
     bool m_pendingPick = false;
     bool m_marqueeArmed = false;           // LMB went down with the marquee chord
@@ -1889,7 +1936,9 @@ private:
     bool                 m_togglePlayRequested = false;
     bool                 m_quitRequested = false; // fox.app.quit, handled next frame
     bool                 m_gameFocused = false;
-    bool                 m_playSimulated = false; // on_gui waits for the first Simulate
+    bool                 m_playSimulated = false; // the game UI waits for the first Simulate
+    Editor::ImGuiLayer   m_imgui;
+    bool                 m_imguiReady = false;
 
     std::string          m_editedSceneJson;   // apply_scene_json text being loaded
     uint64_t             m_sceneReadyCount = 0; // scene loads handled by OnSceneLoadReady
@@ -2034,7 +2083,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     for (const std::string& warning : options.warnings)
         SE_LOG_WARN("%s", warning.c_str());
     if (!app.Setup(scenePath, options.mcp ? options.mcpPort : uint16_t(0), loaded.project.graphics))
+    {
+        app.Shutdown();
         return 1;
+    }
     app.Run();
     app.Shutdown();
     return 0;

@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <array>
 #include <cstdint>
+#include <string>
 #include "Engine/Input/GamepadState.h"
 
 namespace SE {
@@ -18,6 +19,10 @@ public:
     bool IsKeyDown    (int vk) const;
     bool IsKeyPressed (int vk) const;
     bool IsKeyReleased(int vk) const;
+    // Key-down messages this frame, auto-repeat included (text editing).
+    bool IsKeyTyped   (int vk) const { return vk >= 0 && vk < 256 && m_keyTyped[vk]; }
+    // Characters typed this frame, UTF-8, without control characters.
+    const std::string& GetTextInput() const { return m_text; }
 
     // Mouse — deltas accumulated since last NewFrame (WM_MOUSEMOVE based)
     int32_t GetMouseDeltaX()    const { return m_mouseDX; }
@@ -49,6 +54,9 @@ public:
     // mouse buttons) and produces the same pressed/released edges as messages.
     void InjectKey(int vk, bool down);
     void InjectMouseDelta(int32_t dx, int32_t dy);
+    // Client position reported by GetMouseX/Y until the real mouse moves.
+    void InjectMousePosition(int32_t x, int32_t y);
+    void InjectText(const std::string& utf8) { m_text += utf8; }
     // While enabled, cursor capture is tracked (IsCursorCaptured) but never
     // hides, clips or warps the OS cursor, and NewFrame takes no delta from it.
     void SetVirtualCapture(bool enabled);
@@ -70,6 +78,9 @@ private:
     bool    m_keyDown    [256] = {};
     bool    m_keyPressed [256] = {};
     bool    m_keyReleased[256] = {};
+    bool    m_keyTyped   [256] = {};
+    std::string m_text;
+    wchar_t m_highSurrogate = 0;
 
     int32_t m_mouseDX     = 0;
     int32_t m_mouseDY     = 0;

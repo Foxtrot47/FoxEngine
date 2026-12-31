@@ -109,8 +109,8 @@ ImFont* s_largeIcons = nullptr;
 void LoadFonts()
 {
     ImGuiIO& io = ImGui::GetIO();
-    const char* font = "C:/Windows/Fonts/segoeui.ttf";
-    if (std::filesystem::exists(font)) io.Fonts->AddFontFromFileTTF(font, 16.0f);
+    const std::string font = SE::EnginePath("ThirdParty/fonts/Roboto-Regular.ttf").string();
+    if (std::filesystem::exists(font)) io.Fonts->AddFontFromFileTTF(font.c_str(), 16.0f);
     else io.Fonts->AddFontDefault();
     const std::string icons = SE::EnginePath("ThirdParty/fonts/MaterialIcons-Regular.ttf").string();
     if (!std::filesystem::exists(icons)) return;

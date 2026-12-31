@@ -58,12 +58,17 @@ public:
     // holds it.
     std::shared_ptr<FMOD::Sound> LoadSample(const std::string& path, bool stereo, std::string* error = nullptr);
 
+    // Loudness of the whole mix, 0..1.
+    void SetMasterVolume(float volume);
+    float GetMasterVolume() const { return m_masterVolume; }
+
     FMOD::System* GetCore() const;
 
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;
     AudioListener         m_listener;
+    float                 m_masterVolume = 1.0f;
 };
 
 } // namespace SE

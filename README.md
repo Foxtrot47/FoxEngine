@@ -1,6 +1,6 @@
 # FoxEngine
 
-A from-scratch DirectX 11 rendering engine built on Windows with C++17. Features a physically-based forward renderer, real-time shadows, GPU particle system, post-processing pipeline, custom physics, Lua scripting, a level editor, and ImGui debug tooling. Games are scenes plus Lua scripts, run by a generic player executable and published as a standalone folder.
+A from-scratch DirectX 11 rendering engine built on Windows with C++17. Features a physically-based forward renderer, real-time shadows, GPU particle system, post-processing pipeline, custom physics, Lua scripting, a retained game UI, and a level editor. Games are scenes plus Lua scripts, run by a generic player executable and published as a standalone folder.
 
 ## Features
 
@@ -37,6 +37,7 @@ A from-scratch DirectX 11 rendering engine built on Windows with C++17. Features
 - **Input** — Win32 raw input, XInput gamepad
 - **Asset Pipeline** — Concurrent CPU preparation, main-thread D3D11 uploads, in-memory caching, DDS/WIC texture loading, and Assimp mesh import
 - **Lighting** — Directional + point + spot lights, all with shadow support
+- **Game UI**: HUDs and menus written in Lua (`fox.ui`) as declarative trees with bindings, themes, transitions, flex layout and mouse, keyboard and gamepad navigation, drawn in one instanced pass. The sample game has a session menu, a sim-style HUD, telemetry and race control
 - **Scripting**: Lua 5.4 script components and autoloads with lifecycle callbacks, coroutines, hot reload, editor Play mode, headless unit tests, and a generated LuaLS API reference
 
 ## Requirements
@@ -110,7 +111,8 @@ The API reference, `Engine/Scripts/types/fox.lua`, is engine-owned and generated
 | Library | Purpose |
 |---------|---------|
 | assimp | Mesh import (FBX, glTF, OBJ) |
-| imgui | Debug UI (DX11 + Win32 backend) |
+| imgui | Editor UI (DX11 + Win32 backend) |
+| freetype | Fonts of the game UI |
 | directxtex | DDS/HDR texture loading, BC compression |
 | nlohmann-json | Scene descriptor serialization |
 | lua | Scripting runtime (Lua 5.4) |

@@ -81,7 +81,7 @@ function fox.log.error(...) end
 ---@field real_time number Real seconds since the session started.
 ---@field frame integer Frames simulated since the session started.
 ---@field fps number Frames per second from the last frame time.
----@field scale number Time scale (read/write). 0 pauses physics, particles, scaled time and fox.wait timers; on_update still runs with dt = 0 and on_gui is unaffected.
+---@field scale number Time scale (read/write). 0 pauses physics, particles, scaled time and fox.wait timers; on_update still runs with dt = 0 and the UI is unaffected.
 fox.time = {}
 
 ---Application state.
@@ -122,8 +122,9 @@ function fox.window.set_title(title) end
 ---Base of every script class. Instances are tables: store state on self
 ---(module-level locals reset on hot reload). Callbacks are optional methods.
 ---Order: on_enable, on_start, then every frame coroutines, on_update, physics
----steps (on_fixed_update), on_hit, on_late_update, on_gui. A callback that raises an
----error stops the instance until its file is saved again (hot reload).
+---steps (on_fixed_update), on_hit, on_late_update, then the UI's event callbacks and
+---bindings. A callback that raises an error stops the instance (and hides its UI)
+---until its file is saved again (hot reload).
 ---@class fox.Script
 ---@field entity fox.Entity? Owning entity (nil for autoloads).
 ---@field transform fox.Transform? Shortcut for self.entity.transform.
@@ -133,7 +134,7 @@ function fox.window.set_title(title) end
 ---@field on_fixed_update fun(self, dt: number)? Before every physics step (dt = fox.physics.fixed_dt).
 ---@field on_late_update fun(self, dt: number)? After physics and every on_update.
 ---@field on_hit fun(self, hit: fox.Hit)? When a body of the entity starts touching another body, after the physics steps (before on_late_update). Once per pair until they separate; a resting pair reports again when it wakes, so filter on hit.speed. Needs a dynamic body on either side: kinematic actor colliders touching level geometry, and the fox.character, report nothing.
----@field on_gui fun(self)? Inside the UI frame; the only place fox.ui works.
+---@field on_ui fun(self): fox.UiDescription|fox.UiDescription[]|nil? Returns the script's UI (see fox.ui), or a list of trees. Called after on_start and again after any script reloads; the trees live, hide and go with the script.
 ---@field on_enable fun(self)? When the script becomes active: on its first frame and after re-enabling.
 ---@field on_disable fun(self)? When the script or its entity becomes inactive, and before on_destroy.
 ---@field on_destroy fun(self)? When the entity is destroyed, the scene unloads or the session ends (after on_start ran).
@@ -151,6 +152,16 @@ function fox.Script:start_coroutine(fn, ...) end
 ---Stops every coroutine started by this script.
 ---@return nil
 function fox.Script:stop_coroutines() end
+
+---Shows another tree owned by this script (on_ui covers the usual case). It stays until
+---removed or the script goes; rebuild_ui and hot reloads leave it alone.
+---@param description fox.UiDescription
+---@return fox.UiElement
+function fox.Script:mount_ui(description) end
+
+---Removes the trees of on_ui and calls it again.
+---@return nil
+function fox.Script:rebuild_ui() end
 
 ---Another script instance on the same entity (autoloads: another autoload).
 ---@param path string
@@ -234,6 +245,18 @@ function fox.Actor:is_a(class) end
 ---| "scene" # scene path string
 ---| "file" # project-relative file path string
 
+---Input of fox.test.ui_step.
+---@class fox.UiTestInput
+---@field x number? Pointer in points.
+---@field y number?
+---@field press boolean? The left button goes down.
+---@field release boolean? It goes up.
+---@field down boolean? It is held.
+---@field wheel number?
+---@field key "up"|"down"|"left"|"right"|"enter"|"escape"|"tab"|"backspace"?
+---@field text string? Typed characters.
+---@field dt number? Seconds (default 1/60).
+
 ---Unit tests for *_test.lua files, run headless by `FoxProject test`.
 ---```lua
 ---fox.test.case("clamps pitch", function()
@@ -260,6 +283,12 @@ function fox.test.expect(condition, message) end
 ---@param expected any
 ---@return nil
 function fox.test.expect_eq(actual, expected) end
+
+---Runs one UI frame (events, bindings, layout) in a 1920 x 1080 point view, so tests can
+---mount a tree with fox.ui.mount, click it and read it back.
+---@param input? fox.UiTestInput
+---@return nil
+function fox.test.ui_step(input) end
 
 ---Fails unless the values differ by at most epsilon (default 1e-6).
 ---@param actual number|fox.Vec3
@@ -674,6 +703,16 @@ function fox.scene.reload() end
 ---@return boolean
 function fox.scene.is_loading() end
 
+---Progress of the load under way (0..1) and what it is doing: "reading", "preparing",
+---"uploading" or "done". For trees marked during_loading.
+---@return number
+---@return string
+function fox.scene.load_progress() end
+
+---Why the last load failed (the previous scene keeps running); nil once another load starts.
+---@return string?
+function fox.scene.load_error() end
+
 ---First entity with this name, in scene order.
 ---@param name string
 ---@return fox.Entity?
@@ -951,6 +990,15 @@ fox.lighting = {}
 ---@field fast number? 130 m and over.
 ---@field chicane number? Corners in a chicane, on top of their type.
 
+---Facts of a vehicle definition.
+---@class fox.VehicleInfo
+---@field name string The definition's name.
+---@field mass number kg.
+---@field power number Peak engine power in W.
+---@field limiter_rpm number Rev limiter.
+---@field gear_count integer Forward gears.
+---@field drive "front"|"rear"|"all" Driven axles.
+
 ---What an AI driver is doing.
 ---@class fox.AIDriverState
 ---@field status string "waiting" (for the car's racing lines, on the brakes), "driving", "recovering" (spun or facing the wrong way: stopping, then turning back toward its line) or "stuck" (stopped or on its side for too long: out, no recovery).
@@ -979,6 +1027,45 @@ fox.lighting = {}
 ---@field lane_index integer? Its lane among them (0 = leftmost), nil when not side by side.
 ---@field pass_lead number Metres it is predicted to lead the car it attacks by at the corner's exit (+ ahead), 0 when not attacking.
 
+---Physics state of a car (fox.Vehicle:telemetry).
+---@class fox.VehicleTelemetry
+---@field speed number m/s, signed.
+---@field rpm number
+---@field gear integer -1 reverse, 0 neutral, 1.. forward.
+---@field throttle_input number Pedal as driven, 0..1 (the player's or the AI driver's).
+---@field brake_input number 0..1
+---@field steer_input number -1..1, right positive.
+---@field handbrake_input number 0..1
+---@field throttle number Effective throttle after limiter and traction control.
+---@field clutch number Engagement 0..1.
+---@field tc_active boolean
+---@field abs_active boolean
+---@field accel_lateral number m/s^2, right positive.
+---@field accel_vertical number m/s^2
+---@field accel_longitudinal number m/s^2, forward positive.
+---@field downforce_front number N
+---@field downforce_rear number N
+---@field drag number N
+---@field ride_height_front number m
+---@field ride_height_rear number m
+---@field wake number Slipstream strength 0..1.
+---@field wheels fox.WheelTelemetry[] Front left, front right, rear left, rear right.
+
+---One wheel of fox.VehicleTelemetry.
+---@class fox.WheelTelemetry
+---@field contact boolean Touching the ground.
+---@field load number N
+---@field compression number Suspension travel from full droop, m.
+---@field slip_ratio number Negative under braking, positive under power.
+---@field slip_angle number Degrees.
+---@field longitudinal_force number N
+---@field lateral_force number N
+---@field available_force number Peak lateral force at the present load, N.
+---@field angular_velocity number rad/s
+---@field steer_angle number Degrees.
+---@field slide_speed number Speed of the tread over the road, m/s.
+---@field grip number Surface grip under the tread (1 = dry asphalt).
+
 ---A wheeled vehicle spawned at runtime (meshes load asynchronously; `ready`
 ---turns true once it can be driven). Vehicles are not saved with the level
 ---and are removed by the next scene load.
@@ -989,6 +1076,7 @@ fox.lighting = {}
 ---@field yaw number Heading in degrees (yaw turns +Z toward +X).
 ---@field pitch number Chassis pitch in degrees, positive nose up (the slope under the car, plus suspension dive and squat).
 ---@field speed number Signed speed along the chassis forward axis, m/s.
+---@field name string The definition's name ("Porsche 911 GT3 R").
 ---@field wake number Slipstream strength, 0 clean air to 1 maximum drag and downforce reduction.
 ---@field rpm number Engine speed.
 ---@field limiter_rpm number Rev limiter engine speed from the definition.
@@ -1010,6 +1098,12 @@ fox.lighting = {}
 ---@field steering_wheel number Visual steering wheel turn in -1..1 (+ = right/clockwise). Updated by set_input, or set directly by the car script.
 ---@field ai_driving boolean True while an AI driver drives the car (set_ai_driver).
 fox.Vehicle = {}
+
+---The car's physics state of the last step. Pass the table of an earlier call to
+---refill it instead of allocating a new one every frame.
+---@param into? fox.VehicleTelemetry
+---@return fox.VehicleTelemetry
+function fox.Vehicle:telemetry(into) end
 
 ---Driver controls for the next physics step: pedals 0..1, steer -1..1
 ---(+ = right). Held until changed. With gamepad_steering, steer is a raw
@@ -1083,6 +1177,11 @@ function fox.Vehicle:select_gear(gear) end
 ---@return nil
 function fox.Vehicle:reset(position, yaw) end
 
+---Removes the car from the scene (or cancels its spawn). The handle is of no use
+---afterwards. Does nothing when it is already gone.
+---@return nil
+function fox.Vehicle:remove() end
+
 ---World-space eye position, forward and up of the definition's camera mount
 ---("driver" or "bumper") and its vertical field of view in degrees, nil when
 ---the definition leaves it open. Forward and up follow the chassis pitch and
@@ -1118,6 +1217,11 @@ function fox.vehicle.remove_all() end
 ---Vehicles that finished loading.
 ---@return integer
 function fox.vehicle.count() end
+
+---Reads a definition without spawning it (car selection screens).
+---@param path string
+---@return fox.VehicleInfo
+function fox.vehicle.info(path) end
 
 ---Vehicle definitions installed in the project: every <directory>/<Car>/vehicle.json
 ---(default directory "Assets/Vehicles"), sorted by path. Publish ships every
@@ -1266,177 +1370,353 @@ function fox.track.racing_line_lap_time(vehicle, name) end
 ---@return fox.TrackReference?
 function fox.track.reference(name, s) end
 
----Options for fox.ui.begin_window.
----@class fox.WindowOptions
----@field x number? Left edge relative to the game view (fixed every frame).
----@field y number? Top edge relative to the game view.
----@field width number? Fixed width (0 or nil: automatic).
----@field height number? Fixed height (0 or nil: automatic).
----@field center boolean? Centre the window in the game view.
----@field no_decoration boolean? No title bar, resize grip or scrollbars; not movable.
----@field no_background boolean? Transparent window background.
----@field auto_resize boolean? Resize to fit the contents every frame.
----@field no_inputs boolean? Click-through window (overlays).
+---Options of fox.Canvas:text.
+---@class fox.CanvasTextOptions
+---@field font string? Font name (default "default").
+---@field size number? Default 20.
+---@field align "left"|"center"|"right"? Which side of the text sits on x (default left).
+---@field valign "top"|"center"|"bottom"? Which side sits on y (default top).
+---@field tabular boolean? Digits share one width.
 
----Immediate-mode UI (Dear ImGui), valid only inside on_gui. Positions are
----pixels relative to the game view. Widgets return their new value first:
----`self.volume = fox.ui.slider_float("Volume", self.volume, 0, 1)`.
----Colours are integers from fox.ui.rgba. Windows are never docked or saved;
----a script error or missing end_window is recovered and logged.
----@class fox.ui
-fox.ui = {}
+---A fixed-size history of numbers (telemetry traces): the oldest sample drops out
+---when it is full. Create it with fox.ui.series, draw it with fox.Canvas:series.
+---@class fox.Series
+---@field count integer Samples held.
+---@field capacity integer Samples it can hold.
+---@field last number? The newest sample; nil when empty.
+fox.Series = {}
 
----Begins a top-level window; always pair with end_window, even when this
----returns false (collapsed). The id is also the title of decorated windows.
----@param id string
----@param options? fox.WindowOptions
----@return boolean
-function fox.ui.begin_window(id, options) end
-
----Ends the window started by begin_window.
----@return nil
-function fox.ui.end_window() end
-
----A line of text.
----@param text string
----@return nil
-function fox.ui.text(text) end
-
----Text in a colour from fox.ui.rgba.
----@param color integer
----@param text string
----@return nil
-function fox.ui.text_colored(color, text) end
-
----A button; true on the frame it is clicked. width -1 fills the line.
----@param label string
----@param width? number
----@param height? number
----@return boolean
-function fox.ui.button(label, width, height) end
-
----Returns the new value and whether it changed this frame.
----@param label string
----@param value boolean
----@return boolean
----@return boolean
-function fox.ui.checkbox(label, value) end
-
----Returns the new value and whether it changed. format is printf-style ("%.2f").
----@param label string
+---Adds the newest sample.
 ---@param value number
----@param min number
----@param max number
----@param format? string
----@return number
----@return boolean
-function fox.ui.slider_float(label, value, min, max, format) end
+---@return nil
+function fox.Series:push(value) end
 
----Returns the new value and whether it changed.
----@param label string
----@param value integer
----@param min integer
----@param max integer
----@return integer
----@return boolean
-function fox.ui.slider_int(label, value, min, max) end
-
----Drop-down over items; index is 1-based. Returns the new index and whether it changed.
----@param label string
+---Sample by age: 1 is the oldest held.
 ---@param index integer
----@param items string[]
----@return integer
----@return boolean
-function fox.ui.combo(label, index, items) end
+---@return number?
+function fox.Series:get(index) end
 
----A selectable row; true on the frame it is clicked.
----@param label string
----@param selected? boolean
----@return boolean
-function fox.ui.selectable(label, selected) end
-
----Single-line text field (up to 1023 bytes). Returns the text and whether it changed.
----@param label string
----@param text string
----@return string
----@return boolean
-function fox.ui.input_text(label, text) end
-
----A horizontal line.
----@return nil
-function fox.ui.separator() end
-
----A horizontal line with a caption.
----@param text string
----@return nil
-function fox.ui.separator_text(text) end
-
----Vertical spacing.
----@return nil
-function fox.ui.spacing() end
-
----Places the next widget on the same line.
----@param offset? number
----@param spacing? number
----@return nil
-function fox.ui.same_line(offset, spacing) end
-
----Remaining content width of the current window.
+---Smallest and largest sample (0, 0 when empty).
 ---@return number
-function fox.ui.content_width() end
-
----Width of text in the current font.
----@param text string
 ---@return number
-function fox.ui.calc_text_width(text) end
+function fox.Series:range() end
 
----Moves the layout cursor within the current window.
----@param x number
+---Drops every sample.
 ---@return nil
-function fox.ui.set_cursor_x(x) end
+function fox.Series:clear() end
 
----Draws text on the overlay behind script windows (default white).
----@param x number
----@param y number
----@param text string
----@param color? integer
----@return nil
-function fox.ui.draw_text(x, y, text, color) end
+---Drawing surface of a fox.ui.canvas element, passed to its draw callback and valid
+---only inside it. Coordinates are points from the element's top-left corner;
+---drawing is clipped to the element. Angles are degrees clockwise from 12 o'clock.
+---Colours are anything a style colour accepts.
+---@class fox.Canvas
+fox.Canvas = {}
 
----Draws a rectangle on the overlay.
+---A filled rectangle.
 ---@param x number
 ---@param y number
 ---@param width number
 ---@param height number
----@param color integer
----@param filled? boolean
----@param rounding? number
+---@param color fox.UiColor
+---@param radius? number
 ---@return nil
-function fox.ui.draw_rect(x, y, width, height, color, filled, rounding) end
+function fox.Canvas:rect(x, y, width, height, color, radius) end
 
----Draws a line on the overlay.
+---A rectangle outline, drawn inside the edges.
+---@param x number
+---@param y number
+---@param width number
+---@param height number
+---@param color fox.UiColor
+---@param thickness? number
+---@param radius? number
+---@return nil
+function fox.Canvas:border(x, y, width, height, color, thickness, radius) end
+
+---A rectangle filled with a linear gradient (angle 0 left to right, 90 top to bottom; default 90).
+---@param x number
+---@param y number
+---@param width number
+---@param height number
+---@param from fox.UiColor
+---@param to fox.UiColor
+---@param angle? number
+---@param radius? number
+---@return nil
+function fox.Canvas:gradient(x, y, width, height, from, to, angle, radius) end
+
+---A line with round ends.
 ---@param x1 number
 ---@param y1 number
 ---@param x2 number
 ---@param y2 number
----@param color integer
+---@param color fox.UiColor
 ---@param thickness? number
 ---@return nil
-function fox.ui.draw_line(x1, y1, x2, y2, color, thickness) end
+function fox.Canvas:line(x1, y1, x2, y2, color, thickness) end
 
----Draws a circle on the overlay.
+---Connected lines through { x1, y1, x2, y2, ... }.
+---@param points number[]
+---@param color fox.UiColor
+---@param thickness? number
+---@param closed? boolean
+---@return nil
+function fox.Canvas:polyline(points, color, thickness, closed) end
+
+---A filled circle.
 ---@param x number
 ---@param y number
 ---@param radius number
----@param color integer
----@param filled? boolean
+---@param color fox.UiColor
 ---@return nil
-function fox.ui.draw_circle(x, y, radius, color, filled) end
+function fox.Canvas:circle(x, y, radius, color) end
 
----Darkens the whole game view (0..1), e.g. behind a pause menu.
----@param alpha number
+---A ring segment inside radius (gauges); 0 to 360 is a full ring, thickness = radius a pie.
+---@param x number
+---@param y number
+---@param radius number
+---@param thickness number
+---@param from number
+---@param to number
+---@param color fox.UiColor
 ---@return nil
-function fox.ui.dim(alpha) end
+function fox.Canvas:arc(x, y, radius, thickness, from, to, color) end
+
+---A filled triangle.
+---@param x1 number
+---@param y1 number
+---@param x2 number
+---@param y2 number
+---@param x3 number
+---@param y3 number
+---@param color fox.UiColor
+---@return nil
+function fox.Canvas:triangle(x1, y1, x2, y2, x3, y3, color) end
+
+---One line of text.
+---@param x number
+---@param y number
+---@param text string
+---@param color? fox.UiColor
+---@param options? fox.CanvasTextOptions
+---@return nil
+function fox.Canvas:text(x, y, text, color, options) end
+
+---An image stretched over the rectangle.
+---@param path string
+---@param x number
+---@param y number
+---@param width number
+---@param height number
+---@param tint? fox.UiColor
+---@param radius? number
+---@return nil
+function fox.Canvas:image(path, x, y, width, height, tint, radius) end
+
+---A line graph of a history, newest at the right edge. width spans the full
+---capacity; min maps to the bottom and max to the top (samples are clamped).
+---@param series fox.Series
+---@param x number
+---@param y number
+---@param width number
+---@param height number
+---@param min number
+---@param max number
+---@param color fox.UiColor
+---@param thickness? number
+---@return nil
+function fox.Canvas:series(series, x, y, width, height, min, max, color, thickness) end
+
+---A colour: "#rgb", "#rrggbb", "#rrggbbaa", "$token" from fox.ui.theme, "white",
+---"black", "transparent", an integer from fox.ui.rgba or a fox.Vec3 (rgb 0..1). A
+---"/0.5" suffix on a string scales its alpha.
+---@alias fox.UiColor
+---| string
+---| integer
+---| fox.Vec3
+
+---Points, a percentage of the parent ("50%") or "auto".
+---@alias fox.UiLength
+---| number
+---| string
+
+---One number for all sides, { vertical, horizontal } or { top, right, bottom, left }.
+---@alias fox.UiSides
+---| number
+---| number[]
+
+---Reference point inside the parent.
+---@alias fox.UiAnchor
+---| "top_left"
+---| "top"
+---| "top_right"
+---| "left"
+---| "center"
+---| "right"
+---| "bottom_left"
+---| "bottom"
+---| "bottom_right"
+
+---Style properties, usable on elements, in fox.ui.styles classes and in state tables.
+---Any value may be a "$token" from fox.ui.theme. On an element a function is a
+---binding: it is called every frame and its result applied when it changes.
+---@class fox.UiStyle
+---@field direction "column"|"row"|"stack"? Children below, beside or on top of each other (default column).
+---@field wrap boolean? Rows continue on the next line.
+---@field width fox.UiLength? Default "auto": the content, or the space the parent stretches it to.
+---@field height fox.UiLength?
+---@field min_width fox.UiLength?
+---@field max_width fox.UiLength?
+---@field min_height fox.UiLength?
+---@field max_height fox.UiLength?
+---@field grow number? Share of the parent's free space along its direction.
+---@field shrink number? Share of an overflow taken (default 1 with grow, else 0).
+---@field padding fox.UiSides?
+---@field margin fox.UiSides?
+---@field gap number? Space between children.
+---@field align "stretch"|"start"|"center"|"end"? Children across the direction (default stretch).
+---@field align_self "stretch"|"start"|"center"|"end"? Overrides the parent's align.
+---@field justify "start"|"center"|"end"|"between"|"around"? Children along the direction.
+---@field absolute boolean? Out of the flow: placed by anchor, x and y in the parent.
+---@field anchor fox.UiAnchor? For roots, absolute elements and children of a stack (default top_left).
+---@field x fox.UiLength? Offset from the anchor, right positive.
+---@field y fox.UiLength? Offset from the anchor, down positive.
+---@field overflow "visible"|"hidden"|"scroll"? hidden clips children; scroll also scrolls them vertically.
+---@field text_wrap boolean? Break lines at the element's width.
+---@field ellipsis boolean? Shorten text that does not fit with an ellipsis.
+---@field font string? Inherited. default (medium), regular, semibold, bold, black, italic, condensed, condensed_semibold, condensed_bold, icons, or a fox.ui.font name.
+---@field font_size number? Inherited; default 20.
+---@field line_height number? Inherited; multiple of the font's line.
+---@field letter_spacing number? Inherited; points.
+---@field tabular boolean? Inherited; digits share one width, so changing numbers do not jitter.
+---@field text_align "left"|"center"|"right"? Inherited.
+---@field color fox.UiColor? Inherited text colour.
+---@field text_shadow fox.UiColor? Inherited; a drop shadow that keeps HUD text legible.
+---@field transition number? Inherited; seconds colours, opacity, translate and scale take to change.
+---@field background fox.UiColor? On elements and in classes also { from, to, angle = degrees } for a gradient.
+---@field background_end fox.UiColor? Gradient end.
+---@field gradient_angle number? 0 left to right, 90 top to bottom (default).
+---@field border { [1]: number, [2]: fox.UiColor }? Shorthand for border_width and border_color.
+---@field border_color fox.UiColor?
+---@field border_width number?
+---@field radius fox.UiSides? Corner radius, or { top_left, top_right, bottom_right, bottom_left }.
+---@field shadow { [1]: fox.UiColor, [2]: number, [3]: number?, [4]: number? }? Shorthand: colour, blur, x and y offset.
+---@field shadow_color fox.UiColor?
+---@field shadow_blur number?
+---@field shadow_x number?
+---@field shadow_y number?
+---@field opacity number? 0..1, for the element and its children.
+---@field translate_x number? Moves the drawing without affecting layout.
+---@field translate_y number?
+---@field scale number? Scales the drawing around its centre.
+---@field skew number? Slants the box: horizontal shift per unit of height (0.2 leans right).
+---@field image string? Image path drawn over the background.
+---@field image_tint fox.UiColor?
+---@field image_fit "stretch"|"contain"|"cover"?
+
+---What an element constructor takes: style properties, the keys below and its children
+---as array items. visible, text, class, checked, disabled and style properties may be
+---functions (bindings).
+---@class fox.UiProps : fox.UiStyle
+---@field id string? Name for fox.UiElement:find and fox.ui.find.
+---@field ref fun(element: fox.UiElement)? Receives the element once it exists.
+---@field class string? fox.ui.styles names, space-separated; later ones win.
+---@field visible boolean|fun(): boolean? Hidden elements take no space and their bindings do not run.
+---@field checked boolean|fun(): boolean? The checked state; a table is that state's style.
+---@field disabled boolean|fun(): boolean? Ignores input; a table is that state's style.
+---@field hover fox.UiStyle? Style while the pointer is over it.
+---@field focus fox.UiStyle? Style while selected by keyboard or gamepad.
+---@field pressed fox.UiStyle? Style while pressed.
+---@field update_rate number? Runs the bindings below it at most this many times a second.
+---@field focusable boolean? Reachable by keyboard and gamepad (default: when it has on_click or on_adjust).
+---@field layer integer? Roots: higher layers draw above and take input first (default 0).
+---@field during_loading boolean? Roots of autoloads: stays up, updates and draws while a scene loads (a loading screen).
+---@field modal boolean? Roots: while visible, takes all input and keyboard/gamepad navigation.
+---@field on_click fun(element: fox.UiElement)? Clicked, or activated with Enter, Space or gamepad A.
+---@field on_drag fun(element: fox.UiElement, x: number, y: number)? Pressed or dragged; the pointer in the element, 0..1 (beyond outside).
+---@field on_release fun(element: fox.UiElement)? A drag ended.
+---@field on_enter fun(element: fox.UiElement)? The pointer entered.
+---@field on_leave fun(element: fox.UiElement)?
+---@field on_focus fun(element: fox.UiElement)?
+---@field on_blur fun(element: fox.UiElement)?
+---@field on_adjust fun(element: fox.UiElement, direction: integer)? Left (-1) or right (1) while focused.
+---@field on_cancel fun(element: fox.UiElement)? Modal roots: Escape or gamepad B.
+---@field on_update fun(element: fox.UiElement, dt: number)? Every frame while visible (real seconds).
+
+---A live element of a mounted tree.
+---@class fox.UiElement
+
+---Changes a style property, text, class, visible, checked or disabled. nil unsets a style property.
+---@param key string
+---@param value any
+---@return nil
+function fox.UiElement:set(key, value) end
+
+---Removes the element and its children.
+---@return nil
+function fox.UiElement:remove() end
+
+---The first descendant with that id.
+---@param id string
+---@return fox.UiElement?
+function fox.UiElement:find(id) end
+
+---Builds a tree as the last child.
+---@param description fox.UiDescription
+---@return fox.UiElement
+function fox.UiElement:add(description) end
+
+---x, y, width and height in points, relative to the view.
+---@return number
+---@return number
+---@return number
+---@return number
+function fox.UiElement:rect() end
+
+---Gives it keyboard and gamepad focus.
+---@return nil
+function fox.UiElement:focus() end
+
+---Runs its on_click.
+---@return nil
+function fox.UiElement:click() end
+
+---Scrolls an overflow = "scroll" element, in points from the top.
+---@param offset number
+---@return nil
+function fox.UiElement:scroll_to(offset) end
+
+---Redraws a canvas with redraw = "manual".
+---@return nil
+function fox.UiElement:invalidate() end
+
+---Visible, with all its parents.
+---@return boolean
+function fox.UiElement:is_visible() end
+
+---What element constructors return: a description of a tree, not live yet. Return one from
+---on_ui, nest it as a child or pass it to mount_ui.
+---@class fox.UiDescription
+
+---The game UI. A script's on_ui returns a tree of elements; bindings (functions as
+---values) keep it current, event callbacks react to it, and styles come from classes
+---and theme tokens that any script can replace:
+---```lua
+---local ui = fox.ui
+---function Hud:on_ui()
+---    return ui.row { anchor = "bottom", y = -24, gap = 8, class = "panel",
+---        ui.text { class = "title", text = function() return string.format("%d", self.score) end },
+---        ui.button { text = "Reset", on_click = function() self.score = 0 end },
+---    }
+---end
+---```
+---Lengths are points: 1080 of them span the view's height (times fox.ui.scale), so
+---layouts keep their proportions at any resolution. Mouse, keyboard and gamepad all
+---work: arrows/D-pad move the focus in a modal root, Enter/A activates, Escape/B
+---cancels.
+---@class fox.ui
+---@field scale number User scale of the whole interface, 0.5..2 (default 1).
+fox.ui = {}
 
 ---Packs a colour from 0..1 components (alpha defaults to 1).
 ---@param r number
@@ -1446,16 +1726,207 @@ function fox.ui.dim(alpha) end
 ---@return integer
 function fox.ui.rgba(r, g, b, a) end
 
----Width and height of the game view.
+---Width and height of the game view in points.
 ---@return number
 ---@return number
 function fox.ui.screen_size() end
 
----True while a script window is hovered or in use (skip mouse-look clicks).
+---True while the pointer is over an interactive element, dragging one, or a modal
+---root is open (skip mouse-look clicks).
 ---@return boolean
 function fox.ui.wants_mouse() end
 
----True while a script text field has keyboard focus.
+---True while a text field has the focus or a modal root is open.
 ---@return boolean
 function fox.ui.wants_keyboard() end
+
+---Registers a TrueType/OpenType font ("Assets/Fonts/Race.ttf") for the font property.
+---An existing name is replaced, so a game can swap "default" everywhere.
+---@param name string
+---@param path string
+---@return nil
+function fox.ui.font(name, path) end
+
+---Width of a line of text in points.
+---@param text string
+---@param size? number
+---@param font? string
+---@return number
+function fox.ui.text_width(text, size, font) end
+
+---A history of that many samples (2..100000).
+---@param capacity integer
+---@return fox.Series
+function fox.ui.series(capacity) end
+
+---Sets theme tokens (colours, numbers, font names) used as "$name"; every element follows.
+---The built-in styles use: text, text_dim, accent, on_accent, panel, panel_strong, line, control,
+---control_hover, danger, warning, success, backdrop, radius, font_body, font_heading, font_numbers.
+---@param tokens table<string, any>
+---@return nil
+function fox.ui.theme(tokens) end
+
+---Defines or replaces style classes. A class may hold hover, focus, checked, pressed and
+---disabled tables, applied in that order.
+---@param classes table<string, fox.UiStyle>
+---@return nil
+function fox.ui.styles(classes) end
+
+---A container (direction from the props, default column).
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.box(props) end
+
+---Children from top to bottom.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.col(props) end
+
+---Children from left to right, centred vertically.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.row(props) end
+
+---Children on top of each other, each placed by its anchor.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.stack(props) end
+
+---A stack covering the view: the usual root.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.screen(props) end
+
+---A column that scrolls when its content is taller.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.scroll(props) end
+
+---Text: a string, { "string", ... } or { text = ... }.
+---@param props string|fox.UiProps
+---@return fox.UiDescription
+function fox.ui.text(props) end
+
+---A Material icon by name ({ "play", font_size = 24 }); fox.ui.icons maps names to characters.
+---@param props string|fox.UiProps
+---@return fox.UiDescription
+function fox.ui.icon(props) end
+
+---An image: a path or { "path", width = ..., ... }.
+---@param props string|fox.UiProps
+---@return fox.UiDescription
+function fox.ui.image(props) end
+
+---Custom drawing: draw = function(canvas, width, height, element). redraw is "always"
+---(default), a number of times per second, or "manual" (on resize and invalidate()).
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.canvas(props) end
+
+---Fixed space, or all the free space without a size.
+---@param size? number
+---@return fox.UiDescription
+function fox.ui.spacer(size) end
+
+---A thin line (class "divider").
+---@param props? fox.UiProps
+---@return fox.UiDescription
+function fox.ui.divider(props) end
+
+---A container with one child per item: items (a list or function), render =
+---function(row) returning the child, and key = function(item, index) identifying an item
+---across frames (default: its index). Bindings read row.item and row.index, which
+---follow the list; children move with their key.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.each(props) end
+
+---A container rebuilt whenever key() returns something else: render = function(key)
+---returns its child, or nil for none.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.dynamic(props) end
+
+---text, icon and on_click; class "button" (add "primary", "danger", "ghost" or your own). Children replace the label.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.button(props) end
+
+---A labelled switch: label, hint, on_change = function(value), and its value from
+---bind = { table, key } or value (a boolean or function).
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.toggle(props) end
+
+---A labelled slider: label, hint, min, max, step, format ("%.2f" or function), on_change,
+---and bind or value like toggle.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.slider(props) end
+
+---A labelled choice stepped with its arrows: label, hint, options (strings or { value =, label = }),
+---on_change, and bind or value.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.select(props) end
+
+---A row of tab buttons: tabs = { { id =, label =, icon = }, ... }, on_change, and bind or value (the id).
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.tabs(props) end
+
+---A bar filled to value (0..1, number or function); fill sets its colour.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.progress(props) end
+
+---A single-line text field: placeholder, on_change = function(text), on_submit, and bind or value.
+---@param props fox.UiProps
+---@return fox.UiDescription
+function fox.ui.input(props) end
+
+---Shows a tree that belongs to no script (it stays until removed). Scripts use on_ui or
+---self:mount_ui, whose trees follow the script.
+---@param description fox.UiDescription
+---@return fox.UiElement
+function fox.ui.mount(description) end
+
+---The first element with that id in any mounted tree.
+---@param id string
+---@return fox.UiElement?
+function fox.ui.find(id) end
+
+---Every visible element with its id, class, text and rectangle (debugging, agents).
+---@return string
+function fox.ui.dump() end
+
+---Material icon characters by name, for text and fox.Canvas:text (font = "icons").
+---@class fox.ui.icons
+fox.ui.icons = {}
+
+---The player's saved data: settings, records, progress. Values are numbers,
+---booleans, strings and plain tables (lists, or string keys; no NaN or infinity),
+---kept per project in the user's profile
+---(%LOCALAPPDATA%/FoxEngine/<project>/storage.json) and written shortly after a
+---change and when the session ends. Headless sessions (tests) start empty and
+---write nothing.
+---@class fox.storage
+fox.storage = {}
+
+---A copy of the stored value, or default.
+---@param key string
+---@param default? any
+---@return any
+function fox.storage.get(key, default) end
+
+---Stores a value; nil removes the key.
+---@param key string
+---@param value any
+---@return nil
+function fox.storage.set(key, value) end
+
+---Sound output.
+---@class fox.audio
+---@field master_volume number Volume of everything, 0..1 (default 1; reset when the session ends).
+fox.audio = {}
 

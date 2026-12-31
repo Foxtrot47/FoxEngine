@@ -156,6 +156,9 @@ public:
     bool HasScene() const { return camera != nullptr; }
     LevelLoadStatus GetLoadStatus() const { return m_levelLoad.GetStatus(); }
     const std::string& GetLoadingScenePath() const { return m_loadingScenePath; }
+    // Why the last load failed; empty once another load starts. Unlike
+    // sceneLoadError, which the host clears when it has reported it.
+    const std::string& GetLastLoadFailure() const { return m_lastLoadFailure; }
     // Called on the main thread when a newly loaded scene is about to replace
     // the current one: every fallible load step has passed and the outgoing
     // scene is still intact (the ScriptSystem runs on_destroy here).
@@ -434,6 +437,9 @@ public:
     VehicleInstance* FindVehicle(uint32_t id);
     const VehicleInstance* FindVehicle(uint32_t id) const;
     void RemoveVehicles();
+    // Removes one vehicle, or cancels its spawn. Unknown ids are ignored. Not
+    // from inside a physics step.
+    void RemoveVehicle(uint32_t id);
 
     // --- Physics balls (spawned on demand, e.g. by scripts; not saved) ---
     struct PhysicsBall
@@ -868,6 +874,7 @@ private:
     LevelLoadOperation m_levelLoad;
     std::string        m_pendingSceneLoad;
     std::string        m_loadingScenePath;
+    std::string        m_lastLoadFailure;
     bool               m_completeSceneLoadNextFrame = false;
 
     // Script-spawned decals, oldest first.

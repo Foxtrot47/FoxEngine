@@ -1,20 +1,36 @@
--- Race control: forms a starting grid of AI cars behind its placement, holds
--- every car on the brakes until the field has loaded and planned its racing
--- lines, starts the race on the lights and keeps the running order.
+-- Race control: runs the races of a level with an AI track.
 --
--- Place it on pole position (its position and yaw are grid slot 0) on a level
--- with an AI track. CarSpawns placed in the level (the player's car) are held
--- and started with the field; the AI cars are CarSpawns spawned behind it,
--- staggered two-wide, so Tab, the HUD and the pause menu work on them too.
+-- Place it on pole position (its position and yaw are grid slot 0). It runs the
+-- session chosen in the menu (Session.launch; laps, field and level of the AI
+-- drivers are the race_* settings), or practice in a level opened without one.
+-- A race forms the grid with the
+-- level's own CarSpawns (the player's car) and AI cars, holds every car on the
+-- brakes until all have loaded and planned their racing lines, starts on the
+-- lights, and hands every car's position to Game/RaceDirector.lua, which keeps
+-- the order, gaps, flags and the classification.
+--
+-- Game/CarHud.lua shows the race while driving, Game/LoadingScreen.lua covers the
+-- grid forming, UI/RaceScreens.lua has the results and UI/DebugPages.lua the race
+-- control page of the pause menu.
+--
+-- Phases: "track" (level loading), "practice", "loading" (grid forming), "lights",
+-- "racing", "results".
 --
 -- Extending: subclass it (fox.actor { base = RaceControl, ... }) and override
 -- entries() for the field, driver_profile() for personalities, grid_slot() for
 -- another grid layout, or on_race_start() to react to the green light.
 
-local k_carSpawn = "Assets/Scripts/Actors/CarSpawn.lua"
+local Format = require("UI.Format")
+local RaceDirector = require("Game.RaceDirector")
+local RaceScreens = require("UI.RaceScreens")
+local Session = require("Game.Session")
+local Settings = require("Game.Settings")
+
 local k_lights = 5
-local k_loadTimeout = 240   -- s: start anyway when a car never gets ready
-local k_goShown = 2         -- s the "GO" banner stays up
+local k_loadTimeout = 240    -- s: start anyway when a car never gets ready
+local k_stuckPeriod = 0.5    -- s between asking an AI driver whether it gave up
+local k_recoverDelay = 8     -- s a retired car stays on the track
+local k_cautionPace = 0.7    -- grip share of the AI drivers under caution
 
 local RaceControl = fox.actor {
     components = {
@@ -22,20 +38,20 @@ local RaceControl = fox.actor {
           collision = false, cast_shadows = false },
     },
     properties = {
+        { name = "auto_start", type = "boolean", default = false,
+          tooltip = "Start a race when the level was not opened from the menu (default: practice)." },
+        { name = "laps", type = "integer", default = 0, min = 0, max = 200,
+          tooltip = "Race distance (0 = the player's setting)." },
         { name = "vehicles", type = "string", default = "",
-          tooltip = "Comma-separated vehicle.json paths of the AI field in grid order; empty = every definition in Assets/Vehicles." },
+          tooltip = "Comma-separated vehicle.json paths of the AI field in grid order; empty = the definitions in Assets/Vehicles, repeated to fill the field." },
         { name = "max_cars", type = "integer", default = 0, min = 0, max = 40,
-          tooltip = "AI cars at most (0 = every entry)." },
-        { name = "first_slot", type = "integer", default = 1, min = 0, max = 40,
-          tooltip = "Grid slot of the first AI car (slot 0 is this placement: pole, usually the player's CarSpawn)." },
+          tooltip = "AI cars (0 = the player's setting)." },
         { name = "slot_spacing", type = "number", default = 8, min = 5, max = 20,
           tooltip = "Metres along the track from one grid slot to the next." },
         { name = "column_gap", type = "number", default = 3.5, min = 2.5, max = 6,
           tooltip = "Metres between the two grid columns (the second column goes to the side with more room)." },
-        { name = "start_delay", type = "number", default = 3, min = 0, max = 10,
-          tooltip = "Seconds the start lights take once every car is ready (0 = start at once)." },
-        { name = "pace_spread", type = "number", default = 0.04, min = 0, max = 0.2,
-          tooltip = "AI grip and braking shares fall between 1 - spread and 1." },
+        { name = "start_delay", type = "number", default = 4, min = 0, max = 10,
+          tooltip = "Seconds the five start lights take once every car is ready (0 = start at once)." },
         { name = "seed", type = "integer", default = 1,
           tooltip = "Seed of the AI personalities (same field every run for a given seed)." },
     },
@@ -51,11 +67,6 @@ function RaceControl.parse_list(text)
         if item ~= "" then list[#list + 1] = item end
     end
     return list
-end
-
--- "Assets/Vehicles/BMWM4GT3/vehicle.json" -> "BMWM4GT3"
-function RaceControl.vehicle_name(path)
-    return path:match("([^/\\]+)[/\\][^/\\]*$") or path
 end
 
 -- Grid slot -> metres behind pole and lateral offset from pole's column.
@@ -78,20 +89,11 @@ function RaceControl.random(seed, index, channel)
     return h / 0x7fffffff
 end
 
--- Race progress in metres: completed laps plus s, so the leader is the largest.
--- laps is -1 until a car has crossed the line for the first time from the grid.
-function RaceControl.progress(laps, s, length)
-    return laps * length + s
-end
-
--- New lap count when s moved from previous_s to s (crossing the line either way).
-function RaceControl.count_laps(laps, previous_s, s, length)
-    if previous_s > 0.75 * length and s < 0.25 * length then
-        return laps + 1
-    elseif previous_s < 0.25 * length and s > 0.75 * length then
-        return laps - 1
-    end
-    return laps
+-- Grid slot of the player's car for a race_start setting among `count` cars.
+function RaceControl.start_slot(start, count)
+    if start == "middle" then return count // 2 end
+    if start == "back" then return math.max(count - 1, 0) end
+    return 0
 end
 
 -- Overridable hooks ---------------------------------------------------------
@@ -100,12 +102,14 @@ end
 function RaceControl:entries()
     local paths = RaceControl.parse_list(self.vehicles)
     if #paths == 0 then
-        paths = fox.vehicle.definitions()
+        local player = self:placed_cars()[1]
+        paths = Settings.values.race_field == "same" and player and { player.vehicle } or fox.vehicle.definitions()
     end
+    local count = self.max_cars > 0 and self.max_cars or Settings.values.race_opponents
     local list = {}
-    for _, path in ipairs(paths) do
-        if self.max_cars > 0 and #list >= self.max_cars then break end
-        list[#list + 1] = { vehicle = path, name = RaceControl.vehicle_name(path) }
+    for index = 1, #paths > 0 and count or 0 do
+        local path = paths[(index - 1) % #paths + 1]
+        list[index] = { vehicle = path, name = Format.vehicle_folder(path) }
     end
     return list
 end
@@ -114,12 +118,14 @@ end
 -- racecraft properties.
 function RaceControl:driver_profile(index, _entry)
     local function r(channel) return RaceControl.random(self.seed, index, channel) end
+    local level, spread = Settings.values.race_level, Settings.values.race_spread
+    local aggression = Settings.values.race_aggression
     return {
-        grip = 1 - self.pace_spread * r(1),
-        braking = math.max(0.5, 1 - self.pace_spread * 1.25 * r(2)),
+        grip = math.max(0.5, level - spread * r(1)),
+        braking = math.max(0.5, level - spread * 1.25 * r(2)),
         smoothness = 0.3 + 0.45 * r(3),
         consistency = 0.85 + 0.15 * r(4),
-        aggression = 0.4 + 0.35 * r(5),
+        aggression = math.min(1, aggression * (0.75 + 0.5 * r(5))),
         defence = 0.35 + 0.4 * r(6),
         seed = 1 + math.floor(r(7) * 1000000),
     }
@@ -138,14 +144,12 @@ end
 
 function RaceControl:spawn_entry(index, entry, slot)
     local position, yaw = self:grid_slot(slot)
-    local actor = fox.world.spawn(k_carSpawn, {
+    return fox.world.spawn(Session.CAR_SPAWN, {
         position = position,
         rotation = vec3(0, yaw, 0),
-        name = string.format("P%d %s", slot + 1, entry.name),
+        name = string.format("AI %d %s", index, entry.name),
         properties = { vehicle = entry.vehicle, ai_driver = true, own_camera = false, line_assist = false },
     })
-    actor.ai_profile = self:driver_profile(index, entry)
-    return actor
 end
 
 function RaceControl:on_race_start() end
@@ -155,151 +159,298 @@ function RaceControl:on_race_start() end
 function RaceControl:on_start()
     self.phase = "track"
     self.timer = 0
-    self.entrants = {}
+    self.field = {}        -- the AI CarSpawns by entry (actor.race_entry); holes where one retired
+    self.samples = {}      -- entrant -> sample for the director
+    self.director = nil
 end
 
--- Every CarSpawn in the scene (placed and spawned) takes part.
-function RaceControl:form_grid()
-    local pole = self.transform.world_position
-    local projected = fox.track.project(pole)
-    self.pole_s = projected.s
-    self.pole_lateral = projected.lateral
-    local edges = fox.track.edges(projected.s)
-    local room_right = edges.legal_right - projected.lateral
-    local room_left = edges.legal_left + projected.lateral
-    self.grid_side = room_right >= room_left and 1 or -1
+function RaceControl:on_ui()
+    return RaceScreens.results(self)
+end
 
-    for _, actor in ipairs(fox.world.actors(k_carSpawn)) do
-        actor.held = true
-        self.entrants[#self.entrants + 1] = { actor = actor }
+function RaceControl:on_destroy()
+    self.director = nil
+end
+
+-- The level's own cars: every CarSpawn that is not part of the AI field.
+function RaceControl:placed_cars()
+    local list = {}
+    for _, actor in ipairs(fox.world.actors(Session.CAR_SPAWN)) do
+        if not actor.race_entry then list[#list + 1] = actor end
     end
-    for index, entry in ipairs(self:entries()) do
-        local actor = self:spawn_entry(index, entry, self.first_slot + index - 1)
-        actor.held = true
-        self.entrants[#self.entrants + 1] = { actor = actor }
+    return list
+end
+
+-- The player's car: the placed one that had the camera when the level started. Asked
+-- once, as Session.view moves the camera to other cars later.
+function RaceControl:player_car()
+    if not self.player then
+        local placed = self:placed_cars()
+        self.player = placed[1]
+        for _, actor in ipairs(placed) do
+            if actor.own_camera then self.player = actor end
+        end
     end
-    fox.log.info(string.format("Race control: %d cars on the grid", #self.entrants))
+    return self.player
+end
+
+local function view_player(self)
+    local player = self:player_car()
+    if player then Session.view(player) end
+end
+
+-- Sessions ------------------------------------------------------------------
+
+function RaceControl:find_pole()
+    local projected = fox.track.project(self.transform.world_position)
+    self.pole_s, self.pole_lateral = projected.s, projected.lateral
+    local edges = fox.track.edges(projected.s)
+    self.grid_side = edges.legal_right - projected.lateral >= edges.legal_left + projected.lateral and 1 or -1
+end
+
+-- Removes the AI cars from entry `first` on.
+local function drop_field(self, first)
+    for index, actor in pairs(self.field) do
+        if index >= first then
+            actor:destroy()
+            self.field[index] = nil
+        end
+    end
+end
+
+function RaceControl:start_practice()
+    view_player(self)
+    drop_field(self, 1)
+    self.director, self.samples = nil, {}
+    self.phase = "practice"
+    for _, actor in ipairs(self:placed_cars()) do actor.held = false end
+end
+
+-- Forms the grid of a new race from the current settings. Cars that are already
+-- there are put back on the grid, so a restart loads nothing. The camera returns to
+-- the player's car.
+function RaceControl:begin_race()
+    view_player(self)
+    self.restarts = (self.restarts or -1) + 1
+    local placed, entries = self:placed_cars(), self:entries()
+    drop_field(self, #entries + 1)
+
+    local count = #placed + #entries
+    local first = math.min(RaceControl.start_slot(Settings.values.race_start, count), #entries)
+    local grid = {}
+    for i, actor in ipairs(placed) do grid[first + i] = { actor = actor, player = actor == self:player_car() } end
+    local slot = 1
+    for index, entry in ipairs(entries) do
+        while grid[slot] do slot = slot + 1 end
+        local actor = self.field[index]
+        if actor and actor.vehicle ~= entry.vehicle then
+            actor:destroy()
+            actor = nil
+        end
+        if actor then
+            actor:place(self:grid_slot(slot - 1))
+        else
+            actor = self:spawn_entry(index, entry, slot - 1)
+            actor.race_entry = index
+            self.field[index] = actor
+        end
+        actor.ai_profile = self:driver_profile(index, entry)
+        grid[slot] = { actor = actor, name = entry.name }
+    end
+
+    local values = Settings.values
+    self.director = RaceDirector.new {
+        length = fox.track.length,
+        laps = self.laps > 0 and self.laps or values.race_laps,
+    }
+    self.samples = {}
+    for position, car in ipairs(grid) do
+        local actor = car.actor
+        actor.held = true
+        if not car.name then actor:place(self:grid_slot(position - 1)) end
+        local entrant = self.director:add {
+            actor = actor, player = car.player, name = car.name or Format.vehicle_folder(actor.vehicle),
+        }
+        entrant.resets = actor.resets
+        entrant.stuck_at = k_stuckPeriod * position / #grid -- spread the checks over the frames
+        self.samples[entrant] = {}
+    end
+    self.phase, self.timer, self.results_closed = "loading", 0, false
+    fox.log.info(string.format("Race control: %d cars, %d laps", #grid, self.director.laps))
 end
 
 -- Cars ready, and the AI ones with their lines planned (or failed).
 function RaceControl:ready_count()
     local ready = 0
-    for _, entrant in ipairs(self.entrants) do
+    for _, entrant in ipairs(self.director and self.director.entrants or {}) do
         local actor = entrant.actor
         local car = actor.car
-        if car and car.ready and (not actor.ai_driver or fox.track.racing_lines(actor.vehicle) ~= "computing") then
+        if car and car.ready and not actor.placement_due and
+            (not actor.ai_driver or fox.track.racing_lines(actor.vehicle) ~= "computing") then
             ready = ready + 1
         end
     end
     return ready
 end
 
-function RaceControl:release()
-    for _, entrant in ipairs(self.entrants) do
-        entrant.actor.held = false
+-- Model names and start numbers from the loaded cars. Repeated cars get free numbers.
+function RaceControl:name_entrants()
+    local taken, spare = {}, 2
+    for _, entrant in ipairs(self.director.entrants) do
+        local car = entrant.actor.car
+        if car and car.ready then entrant.name, entrant.number = Format.car(car.name) end
+        if not entrant.number or taken[entrant.number] then
+            while taken[tostring(spare)] do spare = spare + 1 end
+            entrant.number = tostring(spare)
+        end
+        taken[entrant.number] = true
     end
-    self.phase = "racing"
-    self.timer = 0
+end
+
+-- Start lights burning, 0..5.
+function RaceControl:lights_on()
+    if self.phase ~= "lights" then return 0 end
+    return math.min(k_lights, math.floor(self.timer / math.max(self.start_delay, 1e-3) * k_lights) + 1)
+end
+
+function RaceControl:release()
+    for _, entrant in ipairs(self.director.entrants) do entrant.actor.held = false end
+    self.phase, self.timer = "racing", 0
+    self.director:start(fox.time.time)
     self:on_race_start()
+end
+
+-- Race control actions (Game/PauseMenu.lua, UI/DebugPages.lua) -------------------
+
+-- "green", "yellow" (full course: the AI drivers slow down and stop racing)
+-- or "red" (every car stops).
+function RaceControl:set_flag(flag)
+    if self.phase ~= "racing" then return end
+    self.director:set_control(flag)
+    for _, entrant in ipairs(self.director.entrants) do
+        if entrant.actor then entrant.actor.held = flag == "red" end
+    end
+end
+
+-- The player's entry, or nil outside a race.
+function RaceControl:player_entrant()
+    for _, entrant in ipairs(self.director and self.director.entrants or {}) do
+        if entrant.player then return entrant end
+    end
+    return nil
+end
+
+function RaceControl:retire(entrant)
+    self.director:retire(entrant, "withdrawn")
+end
+
+-- Closes the results and gives the player the car back, also after retiring.
+function RaceControl:close_results()
+    self.results_closed = true
+    local player = self:player_car()
+    if player then player.held = false end
+end
+
+-- Frame -----------------------------------------------------------------------
+
+local function sample_car(self, entrant, now)
+    local sample = self.samples[entrant]
+    local actor = entrant.actor
+    local car = actor and actor.car
+    if not car or not car.ready then return nil end
+    if entrant.resets ~= actor.resets then
+        -- Its new position is there from the next frame on.
+        entrant.resets = actor.resets
+        entrant.timer:teleport()
+        return nil
+    end
+    local place = fox.track.project(car.position)
+    sample.s, sample.speed = place.s, car.speed
+    if car.ai_driving and now >= entrant.stuck_at then
+        entrant.stuck_at = now + k_stuckPeriod
+        sample.stuck = car:ai_state().status == "stuck"
+    end
+    return sample
+end
+
+-- Slows the AI drivers and stops them racing while race control has the field under
+-- caution, and after they have finished. Sector flags only show on the HUD.
+function RaceControl:apply_caution()
+    local director = self.director
+    for _, entrant in ipairs(director.entrants) do
+        local slow = director.control ~= "green" or entrant.status == "finished"
+        local actor = entrant.actor
+        local car = actor and actor.car
+        if car and car.ready and car.ai_driving and (entrant.slowed or false) ~= slow then
+            entrant.slowed = slow
+            local options = actor:ai_options()
+            if slow then
+                options.aggression, options.defence = 0, 0
+                options.grip = math.max(0.5, options.grip * k_cautionPace)
+                options.braking = math.max(0.5, options.braking * k_cautionPace)
+            end
+            car:set_ai_driver(options)
+        end
+    end
+end
+
+-- Takes retired AI cars off the track once they have stood for a while.
+local function recover_retired(self, now)
+    for _, entrant in ipairs(self.director.entrants) do
+        if entrant.status == "out" and entrant.actor then
+            entrant.out_at = entrant.out_at or now
+            entrant.actor.held = true
+            if not entrant.player and not entrant.actor.own_camera and now - entrant.out_at > k_recoverDelay then
+                self.field[entrant.actor.race_entry] = nil
+                entrant.actor:destroy()
+                entrant.actor = nil
+            end
+        end
+    end
 end
 
 function RaceControl:on_update(dt)
     if self.phase == "track" then
         if fox.track.available then
-            self:form_grid()
-            self.phase = "loading"
+            self:find_pole()
+            local launch = Session.launch
+            if launch and launch.kind == "race" or not launch and self.auto_start then
+                self:begin_race()
+            else
+                self:start_practice()
+            end
         end
         return
     end
-    if dt <= 0 then return end
+    if dt <= 0 or not self.director then return end
     self.timer = self.timer + dt
+    -- Before the start: it times the first lap from where the cars stand.
+    local now, current = fox.time.time, {}
+    for _, entrant in ipairs(self.director.entrants) do current[entrant] = sample_car(self, entrant, now) end
+    self.director:update(now, current)
     if self.phase == "loading" then
-        if self:ready_count() == #self.entrants or self.timer > k_loadTimeout then
-            self.phase = "lights"
-            self.timer = 0
+        if self:ready_count() == #self.director.entrants or self.timer > k_loadTimeout then
+            self:name_entrants()
+            self.phase, self.timer = "lights", 0
+            -- The lights go out after a hold nobody can anticipate.
+            self.lights_hold = self.start_delay > 0
+                and 0.4 + 1.6 * RaceControl.random(self.seed + self.restarts, 1, 11) or 0
         end
-    elseif self.phase == "lights" then
-        if self.timer >= self.start_delay then
-            self:release()
-        end
-    end
-    self:update_order()
-end
-
--- Running order -------------------------------------------------------------
-
-function RaceControl:update_order()
-    local length = fox.track.length
-    for _, entrant in ipairs(self.entrants) do
-        local car = entrant.actor.car
-        if car and car.ready then
-            local s = fox.track.project(car.position).s
-            if entrant.s == nil then
-                entrant.laps = s > 0.5 * length and -1 or 0
-            else
-                entrant.laps = RaceControl.count_laps(entrant.laps, entrant.s, s, length)
-            end
-            entrant.s = s
-        end
+    elseif self.phase == "lights" and self.timer >= self.start_delay + self.lights_hold then
+        self:release()
+    elseif self.phase == "racing" then
+        self:apply_caution()
+        recover_retired(self, now)
+        if self.director.phase == "finished" then self.phase = "results" end
     end
 end
 
--- Entrants leader first: { name, laps (completed), progress, actor }.
-function RaceControl:standings()
-    local length = fox.track.available and fox.track.length or 1
-    local order = {}
-    for _, entrant in ipairs(self.entrants or {}) do
-        if entrant.s then
-            order[#order + 1] = {
-                name = entrant.actor.entity and entrant.actor.entity.name or "?",
-                laps = math.max(entrant.laps, 0),
-                progress = RaceControl.progress(entrant.laps, entrant.s, length),
-                actor = entrant.actor,
-            }
-        end
+-- The director's entry of a CarSpawn, or nil outside a race.
+function RaceControl:entrant_of(actor)
+    for _, entrant in ipairs(self.director and self.director.entrants or {}) do
+        if entrant.actor == actor then return entrant end
     end
-    table.sort(order, function(a, b) return a.progress > b.progress end)
-    return order
-end
-
--- HUD -----------------------------------------------------------------------
-
-function RaceControl:draw_lights(width)
-    local lit = math.min(k_lights, math.floor(self.timer / math.max(self.start_delay, 1e-3) * k_lights) + 1)
-    local spacing = 44
-    local x0 = width * 0.5 - (k_lights - 1) * spacing * 0.5
-    for i = 1, k_lights do
-        local on = i <= lit
-        fox.ui.draw_circle(x0 + (i - 1) * spacing, 70, 16,
-                           on and fox.ui.rgba(1, 0.08, 0.05, 1) or fox.ui.rgba(0.15, 0.15, 0.15, 0.85), true)
-    end
-end
-
-function RaceControl:on_gui()
-    if not self.entrants or #self.entrants == 0 then return end
-    local width = fox.ui.screen_size()
-    if self.phase == "loading" then
-        fox.ui.draw_text(width * 0.5 - 140, 60,
-                         string.format("Forming grid: %d / %d cars ready", self:ready_count(), #self.entrants),
-                         fox.ui.rgba(1, 1, 1, 0.9))
-    elseif self.phase == "lights" then
-        self:draw_lights(width)
-    elseif self.phase == "racing" and self.timer < k_goShown then
-        fox.ui.draw_text(width * 0.5 - 14, 60, "GO", fox.ui.rgba(0.3, 1, 0.3, 1))
-    end
-
-    local order = self:standings()
-    if #order == 0 then return end
-    local x = width - 260
-    local lap = order[1].laps + 1
-    fox.ui.draw_rect(x - 10, 14, 250, 32 + 20 * #order, fox.ui.rgba(0, 0, 0, 0.45), true, 4)
-    fox.ui.draw_text(x, 20, self.phase == "racing" and string.format("Lap %d", lap) or "Grid",
-                     fox.ui.rgba(1, 1, 1, 0.95))
-    for i, row in ipairs(order) do
-        local own = row.actor.own_camera
-        fox.ui.draw_text(x, 22 + 20 * i, string.format("%2d  %s", i, row.name),
-                         own and fox.ui.rgba(1, 0.85, 0.3, 1) or fox.ui.rgba(1, 1, 1, 0.85))
-    end
+    return nil
 end
 
 return RaceControl

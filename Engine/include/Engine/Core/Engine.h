@@ -3,12 +3,12 @@
 #include "Engine/Core/Window.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/Clock.h"
-#include "Engine/Core/ImGuiLayer.h"
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Renderer/ShaderLibrary.h"
 #include "Engine/Input/InputManager.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Audio/AudioDevice.h"
+#include "Engine/UI/UiRenderer.h"
 
 namespace SE {
 
@@ -25,7 +25,7 @@ public:
     Window&              GetWindow()   { return m_window; }
     const Clock&         GetClock()    const { return m_clock; }
     Renderer&            GetRenderer() { return m_renderer; }
-    ImGuiLayer&          GetImGui()    { return m_imgui; }
+    UiRenderer&          GetUi()       { return m_ui; }
     InputManager&        GetInput()          { return m_input; }
     const InputManager&  GetInput()    const { return m_input; }
     AssetManager&        GetAssets()         { return m_assets; }
@@ -40,11 +40,11 @@ public:
 protected:
     virtual void OnUpdate() {}
 
-    // Called after scene rendering, before ImGui. Default binds the swap-chain back buffer.
-    // Override to insert post-process passes; must leave the back buffer bound when done.
+    // Called after scene rendering. Default binds the swap-chain back buffer.
+    // Override to insert post-process passes and UI; must leave the back buffer bound when done.
     virtual void OnPostProcess() { m_renderer.BindBackBuffer(m_renderer.GetContext()); }
 
-    // After ImGui has drawn into the back buffer, before Present (frame capture).
+    // After everything has drawn into the back buffer, before Present (frame capture).
     virtual void OnPrePresent() {}
 
 private:
@@ -53,10 +53,10 @@ private:
     Window        m_window;
     Clock         m_clock;
     Renderer      m_renderer;
-    ImGuiLayer    m_imgui;
     InputManager  m_input;
     AssetManager  m_assets;
     ShaderLibrary m_shaders;
+    UiRenderer    m_ui;
     AudioDevice   m_audio;
 };
 

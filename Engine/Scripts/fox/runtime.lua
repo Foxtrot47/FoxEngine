@@ -2,6 +2,7 @@
 -- Implements the Lua side of the API documented in Engine/Scripts/types/fox.lua
 -- (fox.script, fox.Script, fox.inspect, fox.wait, fox.test) and returns the
 -- internal table the C++ ScriptSystem drives. Game scripts never require it.
+-- fox.ui's elements and widgets are in ui.lua, loaded right after this file.
 local host = ...
 
 local rt = {}
@@ -415,13 +416,23 @@ local CLASS_INTERNAL = { __index = true, __name = true, __path = true }
 function rt.patch(old, new)
     local class = rawget(old, "__fox_class") and rawget(new, "__fox_class")
     for key in pairs(old) do
-        if rawget(new, key) == nil and not (class and CLASS_INTERNAL[key]) then rawset(old, key, nil) end
+        -- Values a module assigned to its own table at run time are state, which its
+        -- source does not show; only its functions can be told to be gone.
+        if rawget(new, key) == nil and not (class and CLASS_INTERNAL[key])
+            and (class or type(rawget(old, key)) == "function") then rawset(old, key, nil) end
     end
     for key, value in pairs(new) do
         if not (class and CLASS_INTERNAL[key]) then rawset(old, key, value) end
     end
     local mt = getmetatable(new)
     if getmetatable(old) ~= mt then setmetatable(old, mt) end
+    if not class and mt == nil then
+        -- The reloaded functions name their module by the new table, every other
+        -- script by the old one: make both the same to read and write.
+        for key in pairs(new) do rawset(new, key, nil) end
+        setmetatable(new, { __index = old, __newindex = old, __len = function() return #old end,
+                            __pairs = function() return pairs(old) end })
+    end
 end
 
 -- C++: gives a reloaded instance defaults for newly declared properties.
@@ -504,6 +515,14 @@ function Script:get_script(path)
     return host.find_script(rawget(self, "_owner") or 0, path)
 end
 
+function Script:mount_ui(description)
+    return rt.ui_mount(self, description)
+end
+
+function Script:rebuild_ui()
+    rt.ui_build(self)
+end
+
 -- C++: resumes this instance's due coroutines once per frame.
 function rt.resume_coroutines(self)
     local list = rawget(self, "_coroutines")
@@ -569,6 +588,10 @@ function fox.test.expect_near(actual, expected, epsilon)
     if not ok then
         error(string.format("expected %s (within %g), got %s", fox.inspect(expected), epsilon, fox.inspect(actual)), 2)
     end
+end
+
+function fox.test.ui_step(input)
+    rt.ui_step(input or {})
 end
 
 -- C++: cases registered by the test file that just ran.

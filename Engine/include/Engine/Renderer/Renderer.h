@@ -29,7 +29,7 @@ public:
     // Bind the swap chain back-buffer RTV (no depth). Used for the final composite.
     void BindBackBuffer(ID3D11DeviceContext* ctx);
 
-    // Just present the swap chain. Call after post-process + ImGui have drawn to back buffer.
+    // Just present the swap chain. Call after everything has drawn to the back buffer.
     void Present();
 
     // Rebuild swap chain buffers and MSAA surfaces after a window resize.

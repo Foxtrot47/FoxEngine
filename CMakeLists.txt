@@ -80,9 +80,10 @@ if(BUILD_TESTING)
 
     add_executable(EditorUndoTests Tests/EditorUndoTests.cpp
         Editor/src/EditorEntityOps.cpp Editor/src/EditorGizmo.cpp Editor/src/EditorUndo.cpp)
+    find_package(imgui CONFIG REQUIRED)
     find_package(imguizmo CONFIG REQUIRED)
     target_include_directories(EditorUndoTests PRIVATE Editor/src)
-    target_link_libraries(EditorUndoTests PRIVATE FoxEngine imguizmo::imguizmo)
+    target_link_libraries(EditorUndoTests PRIVATE FoxEngine imgui::imgui imguizmo::imguizmo)
     target_compile_options(EditorUndoTests PRIVATE /W4 /WX /MP)
     add_test(NAME EditorUndoTests COMMAND EditorUndoTests)
     set_tests_properties(EditorUndoTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
@@ -150,6 +151,12 @@ if(BUILD_TESTING)
     target_compile_options(InputManagerTests PRIVATE /W4 /WX /MP)
     add_test(NAME InputManagerTests COMMAND InputManagerTests)
 
+    add_executable(UiTests Tests/UiTests.cpp)
+    target_link_libraries(UiTests PRIVATE FoxEngine)
+    target_compile_options(UiTests PRIVATE /W4 /WX /MP)
+    add_test(NAME UiTests COMMAND UiTests)
+    add_test(NAME UiScriptTests COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/UiProject" test)
+
     # The LuaLS reference is generated from the bindings; fail when it drifts.
     add_test(NAME LuaApiStubs COMMAND FoxProject api --check)
     add_test(NAME ShowcaseProject COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" check)
@@ -158,7 +165,7 @@ if(BUILD_TESTING)
     add_test(NAME ActorPlacementCheck
         COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ActorCheckProject" check)
     set_tests_properties(ActorPlacementCheck PROPERTIES PASS_REGULAR_EXPRESSION "check: 7 error\\(s\\), 0 warning\\(s\\)")
-    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests PhysicsWorldTests VehicleTests VehicleSoundTests MirrorTests OcclusionCullerTests MeshInstancingTests VehicleDashTests InputManagerTests TrackNavTests RacingLineTests)
+    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests EditorMcpTests PhysicsWorldTests VehicleTests VehicleSoundTests MirrorTests OcclusionCullerTests MeshInstancingTests VehicleDashTests InputManagerTests TrackNavTests RacingLineTests UiTests)
         fox_deploy_runtime_deps(${_test_tgt})
     endforeach()
 endif()

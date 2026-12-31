@@ -576,6 +576,24 @@ void SceneRuntime::RemoveVehicles()
     m_vehicleSpawnError.clear();
 }
 
+void SceneRuntime::RemoveVehicle(uint32_t id)
+{
+    const auto matches = [id](const auto& entry) { return entry->id == id; };
+    const auto pending = std::find_if(m_pendingVehicles.begin(), m_pendingVehicles.end(), matches);
+    if (pending != m_pendingVehicles.end())
+        m_pendingVehicles.erase(pending);
+    const auto found = std::find_if(vehicles.begin(), vehicles.end(), matches);
+    if (found == vehicles.end())
+        return;
+    const std::unique_ptr<VehicleInstance> removed = std::move(*found);
+    vehicles.erase(found);
+    if (focusedVehicle == id)
+        focusedVehicle = 0;
+    SyncTraffic();
+    removed->vehicle->Shutdown();
+    world.GetScene().DestroyEntity(removed->entity);
+}
+
 void SceneRuntime::TakeVehiclePart(MeshAddOperation& operation, VehiclePart& part)
 {
     if (operation.GetState() != MeshAddState::Complete)

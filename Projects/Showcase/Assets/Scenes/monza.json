@@ -107,6 +107,25 @@
       }
     },
     {
+      "id": "0000000000000307",
+      "name": "Race Control",
+      "actor": "Assets/Scripts/Actors/RaceControl.lua",
+      "components": {
+        "transform": {
+          "position": [
+            782.706,
+            0.0,
+            -564.733
+          ],
+          "rotationDegrees": [
+            0,
+            -93.743,
+            0
+          ]
+        }
+      }
+    },
+    {
       "id": "0000000000000005",
       "name": "Start Line",
       "actor": "Assets/Scripts/Actors/Block.lua",
