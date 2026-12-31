@@ -70,6 +70,7 @@ public:
         float             fixedTimeStep = 1.0f / 120.0f;
         int               maxStepsPerFrame = 8; // excess frame time is dropped
         DirectX::XMFLOAT3 gravity = { 0.0f, -9.81f, 0.0f };
+        int               workerThreads = -1; // that help the one calling Step; -1: one per further core
     };
 
     struct RaycastHit
@@ -124,6 +125,7 @@ public:
     };
 
     PhysicsWorld();
+    explicit PhysicsWorld(const Settings& settings);
     ~PhysicsWorld();
     PhysicsWorld(PhysicsWorld&&) noexcept;
     PhysicsWorld& operator=(PhysicsWorld&&) noexcept;

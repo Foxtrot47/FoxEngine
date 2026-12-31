@@ -308,7 +308,8 @@ struct PhysicsWorld::Impl
     explicit Impl(const Settings& settings)
         : tempAllocator(16 * 1024 * 1024)
         , jobs(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers,
-               static_cast<int>((std::max)(1u, std::thread::hardware_concurrency()) - 1))
+               settings.workerThreads >= 0 ? settings.workerThreads
+                                           : static_cast<int>((std::max)(1u, std::thread::hardware_concurrency()) - 1))
     {
         system.Init(65536, 0, 65536, 16384, broadPhaseLayers, objectVsBroadPhase, objectPairs);
         system.SetGravity(ToJolt(settings.gravity));
@@ -511,6 +512,7 @@ struct PhysicsWorld::Impl
 };
 
 PhysicsWorld::PhysicsWorld() = default;
+PhysicsWorld::PhysicsWorld(const Settings& settings) : m_settings(settings) {}
 PhysicsWorld::~PhysicsWorld() = default;
 PhysicsWorld::PhysicsWorld(PhysicsWorld&&) noexcept = default;
 PhysicsWorld& PhysicsWorld::operator=(PhysicsWorld&&) noexcept = default;

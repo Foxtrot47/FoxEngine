@@ -4,16 +4,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
-#include <fstream>
 #include <map>
-#include <sstream>
 #include <nlohmann/json.hpp>
+#include "Core/CacheFile.h"
 #include "Engine/AI/TrackNav.h"
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
 
 using json = nlohmann::json;
-namespace fs = std::filesystem;
 
 namespace SE {
 
@@ -1381,20 +1378,16 @@ std::string RacingLineKey(const TrackPath& main, const SurfaceTable& surfaces, c
     return text;
 }
 
-bool SaveRacingLines(const std::string& path, const RacingLineSet& set)
+// Lossless: the drivers derive curvature from the positions, so a rounded line would drive
+// differently from the one just solved.
+void SaveRacingLines(const std::string& path, const RacingLineSet& set)
 {
-    const auto rounded = [](const std::vector<float>& values, float unit) {
-        json a = json::array();
-        for (float v : values)
-            a.push_back(std::round(v / unit) * unit);
-        return a;
-    };
     json j;
     j["format"] = "FoxRacingLines";
     j["key"] = set.key;
     j["computeSeconds"] = set.computeSeconds;
-    j["lower"] = rounded(set.lower, 0.001f);
-    j["upper"] = rounded(set.upper, 0.001f);
+    j["lower"] = set.lower;
+    j["upper"] = set.upper;
     json kerbs = json::array();
     for (const KerbClass& k : set.kerbs)
         kerbs.push_back({ { "surface", SurfaceName(k.surface) }, { "height", k.height }, { "width", k.width },
@@ -1410,27 +1403,19 @@ bool SaveRacingLines(const std::string& path, const RacingLineSet& set)
         std::string phase(line.phase.size(), '0');
         for (size_t i = 0; i < line.phase.size(); ++i)
             phase[i] = static_cast<char>('0' + static_cast<int>(line.phase[i]));
-        lines.push_back({ { "name", line.name }, { "lapTime", line.lapTime }, { "lateral", rounded(line.lateral, 0.001f) },
-                          { "speed", rounded(line.speed, 0.01f) }, { "phase", phase } });
+        lines.push_back({ { "name", line.name }, { "lapTime", line.lapTime }, { "lateral", line.lateral },
+                          { "speed", line.speed }, { "phase", phase } });
     }
     j["lines"] = lines;
-    std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    if (!file)
-        return false;
-    file << j.dump();
-    return static_cast<bool>(file);
+    WriteCacheFile(path, j.dump());
 }
 
 bool LoadRacingLines(const std::string& path, const std::string& key, size_t stations, RacingLineSet& out)
 {
-    std::ifstream file(path, std::ios::binary);
-    if (!file)
+    std::string text;
+    if (!ReadCacheFile(path, text))
         return false;
-    std::ostringstream text;
-    text << file.rdbuf();
-    const json j = json::parse(text.str(), nullptr, false);
+    const json j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object() || j.value("format", std::string()) != "FoxRacingLines" ||
         j.value("key", std::string()) != key)
         return false;

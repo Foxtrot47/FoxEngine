@@ -4,11 +4,10 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <memory>
-#include <sstream>
 #include <nlohmann/json.hpp>
+#include "Core/CacheFile.h"
 #include "Engine/Physics/PhysicsWorld.h"
 #include "Engine/Physics/Vehicle/Vehicle.h"
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
@@ -24,15 +23,26 @@ namespace {
 constexpr float k_dt = 1.0f / 120.0f;
 constexpr float k_g = 9.81f;
 
+// One car needs no help, and several cars are measured at once.
+PhysicsWorld::Settings SingleThreaded()
+{
+    PhysicsWorld::Settings settings;
+    settings.workerThreads = 0;
+    return settings;
+}
+
+bool IsCancelled(const std::atomic<bool>* cancel) { return cancel && cancel->load(std::memory_order_relaxed); }
+
 // A car on its own flat floor.
 struct Rig
 {
-    PhysicsWorld       world;
+    PhysicsWorld       world{ SingleThreaded() };
     TransformComponent transform;
     RigidBodyComponent body;
     Vehicle            car;
     float              mass = 0.0f;
     float              loadFactor = 1.0f; // normal load in g: > 1 presses the car down as a dip would
+    const std::atomic<bool>* cancel = nullptr; // time stands still once set: every loop here ends by its own clock
 
     bool Init(const VehicleDesc& desc, const std::function<void(PhysicsWorld&)>& ground, float x, float yawDeg,
               std::shared_ptr<const SurfaceTable> surfaces, std::string* error)
@@ -48,6 +58,8 @@ struct Rig
     }
     void Step(const VehicleInput& input)
     {
+        if (IsCancelled(cancel))
+            return;
         car.SetInput(input);
         if (loadFactor != 1.0f)
         {
@@ -84,9 +96,10 @@ float HoldSpeedThrottle(float speed, float target) { return std::clamp((target -
 
 // Full throttle from rest: time at each grid speed, then full brakes from the
 // top speed down: deceleration at each grid speed.
-bool MeasureStraight(const VehicleDesc& desc, VehicleEnvelope& out, std::string* error)
+bool MeasureStraight(const VehicleDesc& desc, VehicleEnvelope& out, std::string* error, const std::atomic<bool>* cancel)
 {
     Rig rig;
+    rig.cancel = cancel;
     if (!rig.Init(desc, StraightStrip, 0.0f, 0.0f, nullptr, error))
         return false;
     for (int i = 0; i < 60; ++i)
@@ -219,10 +232,11 @@ float InducedCorneringDrag(const Vehicle& car, const PhysicsWorld::BodyState& st
 // the car can no longer follow. Cornering drag can outrun the engine, so the
 // peak is reported with the speed it was reached at (atSpeed), along with the
 // tire-induced cornering drag measured at that peak.
-float MeasureLateral(const VehicleDesc& desc, float speed, float& atSpeed, std::string* error, float loadFactor = 1.0f,
-                     float* cornerDragOut = nullptr)
+float MeasureLateral(const VehicleDesc& desc, float speed, float& atSpeed, std::string* error,
+                     const std::atomic<bool>* cancel, float loadFactor = 1.0f, float* cornerDragOut = nullptr)
 {
     Rig rig;
+    rig.cancel = cancel;
     if (!rig.Init(desc, FlatFloor, 0.0f, 0.0f, nullptr, error))
         return -1.0f;
     for (int i = 0; i < 60; ++i)
@@ -301,17 +315,6 @@ uint64_t Fnv1a(const std::string& bytes, uint64_t hash = 1469598103934665603ull)
     return hash;
 }
 
-bool ReadFile(const fs::path& path, std::string& out)
-{
-    std::ifstream file(path, std::ios::binary);
-    if (!file)
-        return false;
-    std::ostringstream text;
-    text << file.rdbuf();
-    out = text.str();
-    return true;
-}
-
 } // namespace
 
 float VehicleEnvelope::TractionShare() const
@@ -346,7 +349,8 @@ const char* KerbUseName(KerbUse use)
     return "ride";
 }
 
-bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::string* error)
+bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::string* error,
+                            const std::atomic<bool>* cancel)
 {
     out = {};
     float halfTrack = 0.0f;
@@ -364,7 +368,7 @@ bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::
     out.halfWidth = halfWidth;
     out.length = maxZ > minZ ? maxZ - minZ : 4.5f;
 
-    if (!MeasureStraight(desc, out, error))
+    if (!MeasureStraight(desc, out, error, cancel))
         return false;
 
     // Lateral limit at a set of speeds, then on the grid. Skip speeds where
@@ -384,7 +388,7 @@ bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::
         if (v > out.topSpeed - 3.0f)
             break;
         float at = v, dragRatio = 0.0f;
-        const float a = MeasureLateral(desc, v, at, error, 1.0f, &dragRatio);
+        const float a = MeasureLateral(desc, v, at, error, cancel, 1.0f, &dragRatio);
         if (a < 0.0f)
             return false;
         samples.push_back({ at, a });
@@ -410,7 +414,7 @@ bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::
             return fabsf(a.first - k_probeSpeed) < fabsf(b.first - k_probeSpeed);
         });
         float at = probe->first;
-        const float pressed = MeasureLateral(desc, probe->first, at, error, k_loadProbe);
+        const float pressed = MeasureLateral(desc, probe->first, at, error, cancel, k_loadProbe);
         if (pressed < 0.0f)
             return false;
         out.loadExponent = std::clamp(logf((std::max)(pressed, 0.1f) / probe->second) / logf(k_loadProbe), 0.3f, 1.2f);
@@ -439,6 +443,8 @@ bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::
             out.lateral[k] = a.second + (b.second - a.second) * (v - a.first) / (b.first - a.first);
         }
     }
+    if (IsCancelled(cancel)) // part of it was not driven
+        return error ? (*error = "cancelled", false) : false;
     return true;
 }
 
@@ -557,7 +563,7 @@ KerbUse ClassifyKerb(const KerbResponse& r)
     return KerbUse::Ride;
 }
 
-bool SaveVehicleEnvelope(const std::string& path, const VehicleEnvelope& e, const std::string& key)
+void SaveVehicleEnvelope(const std::string& path, const VehicleEnvelope& e, const std::string& key)
 {
     json j;
     j["format"] = "FoxVehicleEnvelope";
@@ -572,19 +578,13 @@ bool SaveVehicleEnvelope(const std::string& path, const VehicleEnvelope& e, cons
     j["cornerDrag"] = e.cornerDrag;
     j["footprint"] = { { "halfTrack", e.halfTrack }, { "tireHalfWidth", e.tireHalfWidth },
                        { "halfWidth", e.halfWidth }, { "length", e.length } };
-    std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    if (!file)
-        return false;
-    file << j.dump(1);
-    return static_cast<bool>(file);
+    WriteCacheFile(path, j.dump());
 }
 
 bool LoadVehicleEnvelope(const std::string& path, const std::string& key, VehicleEnvelope& out)
 {
     std::string text;
-    if (!ReadFile(path, text))
+    if (!ReadCacheFile(path, text))
         return false;
     const json j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object() || j.value("format", std::string()) != "FoxVehicleEnvelope" ||
@@ -621,7 +621,7 @@ bool LoadVehicleEnvelope(const std::string& path, const std::string& key, Vehicl
 std::string VehicleDefinitionKey(const std::string& vehiclePath)
 {
     std::string text;
-    if (!ReadFile(vehiclePath, text))
+    if (!ReadWholeFile(vehiclePath, text))
         return {};
     uint64_t hash = Fnv1a(text);
     const json j = json::parse(text, nullptr, false, /*ignore_comments=*/true);
@@ -629,7 +629,7 @@ std::string VehicleDefinitionKey(const std::string& vehiclePath)
     for (const char* key : { "layout", "tires", "aero" })
     {
         std::string file;
-        if (j.is_object() && j.contains(key) && j[key].is_string() && ReadFile(dir / j[key].get<std::string>(), file))
+        if (j.is_object() && j.contains(key) && j[key].is_string() && ReadWholeFile(dir / j[key].get<std::string>(), file))
             hash = Fnv1a(file, Fnv1a(key, hash));
     }
     char out[40];

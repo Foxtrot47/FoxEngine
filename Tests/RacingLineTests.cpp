@@ -158,6 +158,11 @@ const SE::VehicleEnvelope& Envelope()
 // R 40, 1.86 g at 219 km/h on R 200, top speed ~285 km/h.
 void TestEnvelope()
 {
+    const std::atomic<bool> cancel{ true };
+    SE::VehicleEnvelope none;
+    const auto cancelled = std::chrono::steady_clock::now();
+    Require(!SE::MeasureVehicleEnvelope(LoadPorsche(), none, nullptr, &cancel) && Seconds(cancelled) < 1.0f,
+            "a cancelled measurement ends at once");
     const SE::VehicleEnvelope& e = Envelope();
     for (float kmh : { 30.0f, 60.0f, 100.0f, 150.0f, 200.0f, 250.0f })
         std::printf("  %3.0f km/h: lateral %.2f g, accel %.2f g, brake %.2f g\n", kmh, e.Lateral(kmh / 3.6f) / 9.81f,
@@ -224,7 +229,7 @@ void TestKerbClassification()
     const Case cases[] = { { "painted", flat, 0.01f, SE::KerbUse::Ride },
                            { "ridged", ridge, 0.04f, SE::KerbUse::Ride },
                            { "tall", ridge, 0.08f, SE::KerbUse::Touch },
-                           { "sausage", flat, 0.18f, SE::KerbUse::Avoid } };
+                           { "sausage", flat, 0.12f, SE::KerbUse::Avoid } };
     for (const Case& c : cases)
     {
         const SE::KerbResponse r = SE::AssessKerb(desc, c.surface, c.height, 0.8f);
@@ -362,12 +367,15 @@ void TestStadiumLines()
 
     const std::string path = (std::filesystem::temp_directory_path() / "FoxRacingLineTests" / "lines.json").string();
     set.key = "test-key";
-    Require(SE::SaveRacingLines(path, set), "lines save");
+    SE::SaveRacingLines(path, set);
     SE::RacingLineSet loaded;
     Require(SE::LoadRacingLines(path, "test-key", main.Stations().size(), loaded), "lines load");
     Require(loaded.lines.size() == set.lines.size() && fabsf(loaded.Find("optimal")->lapTime - optimal->lapTime) < 1e-4f &&
                 loaded.Find("optimal")->phase == optimal->phase,
             "lines round-trip");
+    for (size_t i = 0; i < set.lines.size(); ++i)
+        Require(loaded.lines[i].lateral == set.lines[i].lateral && loaded.lines[i].speed == set.lines[i].speed,
+                "a cached line drives like the one just solved");
     Require(!SE::LoadRacingLines(path, "other-key", main.Stations().size(), loaded), "a stale key is rejected");
 }
 
@@ -577,7 +585,8 @@ void TestMistakes()
         Require(result.mistakes == 1, "mistake made once");
         Require(armed == (c.corner > 0 ? c.corner : 1), "arms on expected corner");
         Require(result.lineErrors[0] > c.minOffLine && result.lineErrors[0] < c.maxOffLine, "mistake error in bounds");
-        Require(result.laps[0] > result.laps[2] - 0.05f, "a mistake gains no lap time");
+        std::printf("    lap time lost: %.3f s\n", result.laps[0] - result.laps[2]);
+        Require(result.laps[0] > result.laps[2] - 0.02f, "a mistake gains no more than clean laps differ by");
         Require(result.lineErrors[2] < 1.0f, "clean again afterwards");
         Require(result.maxBetaDeg >= c.minBetaDeg, "slip angle reaches expected floor");
         Require(!c.expectRecover || result.recovered, "high-severity spin needs recovering");
@@ -959,12 +968,12 @@ void TestRacecraft()
     std::printf("    %d moves, %d overtakes\n", commits, overtakes);
     Require(contacts == 0 && pack[0].laps.size() == 2, "a pack races without hitting each other");
     // Defenders cover the inside wherever it is open, so an attack into a covered
-    // inside fails: a failed commit or two in a pack is the cost of fighting for it.
+    // inside fails: two failed commits in a pack are the cost of fighting for it.
     Require(commits <= 2 * overtakes + 2, "committed moves in a pack mostly complete");
 
     // Three equal cars abreast on their three-wide lanes 300 m before a
     // hairpin: they brake and turn in side by side, each in its lane at its
-    // lane's speed (nobody lifts for the others), and stay on the track.
+    // lane's speed (nobody lifts much for the others), and stay on the track.
     std::printf("  three wide:\n");
     const SE::TrackNav wide = Stadium(600.0f, 40.0f, 6.0f);
     auto lines = std::make_shared<SE::RacingLineSet>();
@@ -982,7 +991,7 @@ void TestRacecraft()
     for (const auto& car : three)
     {
         Require(car.firstCornerSides == 3, "three wide from turn-in to the apex");
-        Require(car.laneShare > 0.75f, "side by side, nobody lifts below its lane's speed");
+        Require(car.laneShare > 0.8f, "side by side, nobody lifts far below its lane's speed");
         Require(car.offTrack < 0.5f && !car.recovered, "nobody is pushed off the track");
     }
 

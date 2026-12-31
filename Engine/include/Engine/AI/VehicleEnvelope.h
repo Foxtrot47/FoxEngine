@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <string>
 #include <vector>
 #include "Engine/Physics/Surface.h"
@@ -79,8 +80,9 @@ struct KerbResponse
 };
 
 // Measures the car's envelope (a few minutes of simulated driving; seconds of
-// CPU). Thread-safe: it builds its own physics world.
-bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::string* error = nullptr);
+// CPU). Thread-safe: it builds its own physics world. False when cancelled.
+bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::string* error = nullptr,
+                            const std::atomic<bool>* cancel = nullptr);
 
 // The car crosses a kerb band at a shallow angle with its left wheels: height
 // above the road (sloped 0.1 m edges), width, and the surface's properties
@@ -88,7 +90,7 @@ bool MeasureVehicleEnvelope(const VehicleDesc& desc, VehicleEnvelope& out, std::
 KerbResponse AssessKerb(const VehicleDesc& desc, const SurfaceProperties& kerb, float height, float width);
 KerbUse ClassifyKerb(const KerbResponse& response);
 
-bool SaveVehicleEnvelope(const std::string& path, const VehicleEnvelope& envelope, const std::string& key);
+void SaveVehicleEnvelope(const std::string& path, const VehicleEnvelope& envelope, const std::string& key);
 // False when the file is missing, unreadable or was written for another key.
 bool LoadVehicleEnvelope(const std::string& path, const std::string& key, VehicleEnvelope& out);
 

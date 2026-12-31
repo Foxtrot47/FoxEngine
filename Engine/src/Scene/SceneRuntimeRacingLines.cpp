@@ -1,8 +1,10 @@
 #include "Engine/Scene/SceneRuntime.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <filesystem>
+#include <functional>
 #include <thread>
 #include "Engine/AI/VehicleEnvelope.h"
 #include "Engine/Core/Logger.h"
@@ -14,13 +16,22 @@ namespace SE {
 
 struct RacingLineJob
 {
-    std::thread thread;
+    std::function<void()> work;
+    std::thread thread; // not joinable while the job waits for its turn
     std::atomic<bool> cancel { false };
     std::atomic<bool> done { false };
     std::shared_ptr<const RacingLineSet> result;
     std::string error;
     bool envelopeCached = false;
     bool linesCached = false;
+
+    void Start()
+    {
+        thread = std::thread([this] {
+            work();
+            done = true;
+        });
+    }
 
     ~RacingLineJob()
     {
@@ -32,12 +43,12 @@ struct RacingLineJob
 
 namespace {
 
+// A name for cache files.
 std::string Slug(const std::string& text, const char* fallback)
 {
     std::string out;
     for (char c : text)
-        if (std::isalnum(static_cast<unsigned char>(c)))
-            out += c;
+        out += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
     return out.empty() ? fallback : out;
 }
 
@@ -52,12 +63,12 @@ void ComputeJob(RacingLineJob& job, const TrackNav& track, const SurfaceTable& s
         return;
     const std::string vehicleSlug = Slug(fs::path(vehiclePath).parent_path().filename().string(), "Vehicle");
     const std::string vehicleKey = VehicleDefinitionKey(vehiclePath);
-    const std::string envelopePath = (fs::path("Cache/AI/Vehicles") / (vehicleSlug + ".json")).string();
+    const std::string envelopePath = (fs::path("Cache/AI/Vehicles") / (vehicleSlug + ".cache")).string();
     VehicleEnvelope envelope;
     job.envelopeCached = LoadVehicleEnvelope(envelopePath, vehicleKey, envelope);
     if (!job.envelopeCached)
     {
-        if (!MeasureVehicleEnvelope(desc, envelope, &job.error))
+        if (!MeasureVehicleEnvelope(desc, envelope, &job.error, &job.cancel))
             return;
         SaveVehicleEnvelope(envelopePath, envelope, vehicleKey);
     }
@@ -66,7 +77,7 @@ void ComputeJob(RacingLineJob& job, const TrackNav& track, const SurfaceTable& s
 
     const RacingLineOptions options;
     const std::string key = RacingLineKey(main, surfaces, vehicleKey, options);
-    const std::string linesPath = (fs::path("Cache/AI") / trackSlug / (vehicleSlug + ".json")).string();
+    const std::string linesPath = (fs::path("Cache/AI") / trackSlug / (vehicleSlug + ".cache")).string();
     auto set = std::make_shared<RacingLineSet>();
     job.linesCached = LoadRacingLines(linesPath, key, main.Stations().size(), *set);
     if (!job.linesCached)
@@ -96,12 +107,27 @@ SceneRuntime::RacingLineState SceneRuntime::RequestRacingLines(const std::string
     auto job = std::make_shared<RacingLineJob>();
     RacingLineJob* raw = job.get();
     const std::string trackSlug = Slug(track->Name(), "Track");
-    job->thread = std::thread([raw, track = track, surfaces = surfaces, vehiclePath, trackSlug] {
+    job->work = [raw, track = track, surfaces = surfaces, vehiclePath, trackSlug] {
         ComputeJob(*raw, *track, *surfaces, vehiclePath, trackSlug);
-        raw->done = true;
-    });
+    };
     entry.job = std::move(job);
+    StartRacingLineJobs();
     return RacingLineState::Computing;
+}
+
+// Each job keeps a core busy for seconds, and a grid of different cars asks for dozens.
+void SceneRuntime::StartRacingLineJobs()
+{
+    const unsigned limit = (std::max)(1u, std::thread::hardware_concurrency() / 2);
+    unsigned running = 0;
+    for (const auto& [path, entry] : m_racingLines)
+        running += entry.job && entry.job->thread.joinable();
+    for (auto& [path, entry] : m_racingLines)
+        if (running < limit && entry.job && !entry.job->thread.joinable())
+        {
+            entry.job->Start();
+            ++running;
+        }
 }
 
 SceneRuntime::RacingLineState SceneRuntime::GetRacingLineState(const std::string& vehiclePath) const
@@ -144,6 +170,8 @@ void SceneRuntime::PollRacingLines()
         if (!entry.job || (!entry.job->done && !m_deterministic)) // which waits for the thread below
             continue;
         RacingLineJob& job = *entry.job;
+        if (!job.thread.joinable())
+            job.Start();
         job.thread.join();
         if (job.result)
         {
@@ -165,6 +193,7 @@ void SceneRuntime::PollRacingLines()
         }
         entry.job.reset();
     }
+    StartRacingLineJobs();
 }
 
 void SceneRuntime::CancelRacingLines(bool keepReady)

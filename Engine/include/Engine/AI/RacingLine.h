@@ -64,7 +64,7 @@ struct KerbClass
 // edge of the ones it only touches, minus `margin`.
 struct RacingLineSet
 {
-    static constexpr int k_version = 21;
+    static constexpr int k_version = 22;
     std::string key;
     std::vector<float> lower, upper; // m, per main station
     std::vector<KerbClass> kerbs;
@@ -129,7 +129,7 @@ bool ComputeRacingLines(const TrackNav& track, const SurfaceTable& surfaces, con
 std::string RacingLineKey(const TrackPath& main, const SurfaceTable& surfaces, const std::string& vehicleKey,
                           const RacingLineOptions& options);
 
-bool SaveRacingLines(const std::string& path, const RacingLineSet& set);
+void SaveRacingLines(const std::string& path, const RacingLineSet& set);
 // False when the file is missing, unreadable, for another key or another station count.
 bool LoadRacingLines(const std::string& path, const std::string& key, size_t stations, RacingLineSet& out);
 
