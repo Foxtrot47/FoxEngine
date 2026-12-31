@@ -140,6 +140,7 @@ local CREDITS = {
     "AMD FidelityFX Super Resolution",
     "NVIDIA Real-Time Denoisers",
     "Jolt Physics, SDL, FreeType, Lua, Slang",
+    "HarmonyOS Sans Fonts are used in this software.",
     "Full notices: the Licenses folder of the game",
 }
 

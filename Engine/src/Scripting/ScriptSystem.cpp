@@ -813,6 +813,17 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         ui.text = input->GetTextInput();
         ui.backspace = input->IsKeyTyped(Key::Backspace);
         ui.erase = input->IsKeyTyped(Key::Delete);
+        // Steam Input hides the pad and feeds the project's actions instead.
+        const auto action = [this](const char* name) {
+            const ActionMap::State* state = m_ctx.actions.GetState(name);
+            return state ? *state : ActionMap::State{};
+        };
+        ui.up |= action("ui_up").held;
+        ui.down |= action("ui_down").held;
+        ui.left |= action("ui_left").held;
+        ui.right |= action("ui_right").held;
+        ui.accept |= action("ui_accept").pressed;
+        ui.cancel |= action("ui_cancel").pressed;
         ui.home = input->IsKeyTyped(Key::Home);
         ui.end = input->IsKeyTyped(Key::End);
         ui.caretLeft = input->IsKeyTyped(Key::Left);
@@ -960,9 +971,11 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
             m_ctx.storageDirty = false;
             return;
         }
-        // Written beside and renamed, so a crash cannot leave half a file.
+        // Written beside and renamed, so a crash cannot leave half a file. The editor and the
+        // player share it: each writes its own.
         const fs::path path(m_ctx.host.storagePath);
-        const fs::path temporary = path.string() + ".tmp";
+        fs::path temporary = path;
+        temporary += "." + std::to_string(std::random_device()()) + ".tmp";
         std::error_code ec;
         fs::create_directories(path.parent_path(), ec);
         {
@@ -973,6 +986,11 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         }
         if (!ec)
             fs::rename(temporary, path, ec);
+        if (ec)
+        {
+            std::error_code ignored;
+            fs::remove(temporary, ignored);
+        }
         m_ctx.storageDirty = static_cast<bool>(ec);
         if (ec && !m_storageFailed)
             SE_LOG_WARN("fox.storage: could not write %s: %s (will retry)", path.string().c_str(), ec.message().c_str());

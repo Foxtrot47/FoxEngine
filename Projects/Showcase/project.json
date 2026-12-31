@@ -55,7 +55,13 @@
     "mfd_up": ["Up", "Gamepad.DpadUp"],
     "mfd_down": ["Down", "Gamepad.DpadDown"],
     "mfd_left": ["Left", "Gamepad.DpadLeft"],
-    "mfd_right": ["Right", "Gamepad.DpadRight"]
+    "mfd_right": ["Right", "Gamepad.DpadRight"],
+    "ui_up": ["Gamepad.DpadUp"],
+    "ui_down": ["Gamepad.DpadDown"],
+    "ui_left": ["Gamepad.DpadLeft"],
+    "ui_right": ["Gamepad.DpadRight"],
+    "ui_accept": ["Gamepad.A"],
+    "ui_cancel": ["Gamepad.B"]
   },
   "inputSets": {
     "on_foot": ["move", "move_vertical", "look_stick", "sprint", "jump", "look", "toggle_walk", "fire"],

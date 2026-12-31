@@ -140,7 +140,8 @@ public:
         host.scenes       = SE::Project::SceneList(project);
         host.ui           = &GetUi();
         host.audio        = &GetAudio();
-        host.storagePath  = SE::ScriptSystem::DefaultStoragePath(project.name);
+        if (!capture) // the player's saved graphics settings would change the images
+            host.storagePath = SE::ScriptSystem::DefaultStoragePath(project.name);
         // Posted, so it is safe inside a script callback.
         host.requestQuit  = [this]() { GetWindow().RequestClose(); };
         host.setTitle     = [this](const std::string& title) {

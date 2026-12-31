@@ -26,6 +26,7 @@ end
 - **Style.** Classes (`ui.styles`) and theme tokens (`ui.theme`, written `"$accent"` or `"$accent/0.5"`), with `hover`, `focus`, `checked`, `pressed` and `disabled` tables and `transition` seconds. The built-in look ends `Engine/Scripts/fox/ui.lua`; a game overrides it, as `UI/Theme.lua` does.
 - **Lengths** are points: 1080 span the view's height, times the player's `fox.ui.scale`.
 - **Modal roots** (`modal = true`) block the UI below and get `on_cancel` (Escape, gamepad B). Arrows, D-pad or stick move the focus; Enter, Space or A activate.
+- **Steam Input** hides the gamepad from the UI. Declare the actions `ui_up`, `ui_down`, `ui_left`, `ui_right`, `ui_accept` and `ui_cancel` in no set, and they move the focus in every set.
 - **Gameplay** asks `fox.ui.wants_mouse()` and `fox.ui.wants_keyboard()` before reading input.
 - **Canvas.** `ui.canvas { draw = function(c, w, h) end }` draws rectangles, lines, arcs, text and `fox.Series` graphs; `redraw = "manual"` or a rate in Hz saves work.
 - **Loading screens.** `during_loading = true` on an autoload's root keeps it up while a scene loads. `fox.scene.load_progress()` and `load_error()` feed it. The player draws its own for the startup scene and for games without one.
@@ -49,4 +50,4 @@ The player draws the UI after `SceneRuntime::GenerateFrame`, straight into the b
 - `Game/CarHud.lua` places the widgets of `UI/Hud/`; `Game/Settings.lua` holds every toggle, saved with `fox.storage`; `UI/SettingsPages.lua` is shared by both menus.
 - `project.json` publishes circuits only. The other scenes test the engine: open them in the editor or with `--scene`.
 - A new level needs an entry in `Game/Levels.lua` and its pictures: `python Tools/track_pictures.py [scene ...]`.
-- The HarmonyOS Sans licence asks for a notice in the game: the credits page is the place.
+- The HarmonyOS Sans licence asks for a notice in the game: keep the line on the credits page.

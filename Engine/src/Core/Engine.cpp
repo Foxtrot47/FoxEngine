@@ -129,6 +129,7 @@ void Engine::Shutdown()
 
 Engine::~Engine()
 {
+    m_ui.Shutdown(); // again: a failed Initialize never gets to Engine::Shutdown
     m_assets = AssetManager{};
     m_renderer.Shutdown();
     m_window.Close();

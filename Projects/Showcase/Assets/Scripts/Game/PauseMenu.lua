@@ -56,7 +56,7 @@ function PauseMenu:on_update()
     if not self.paused then
         -- With the results open, Escape closes those.
         if not Session.input_blocked() and fox.input.action_pressed("pause") then self:set_paused(true) end
-    elseif fox.input.gamepad_pressed("Start") then
+    elseif fox.input.action_pressed("pause") and not fox.input.key_pressed("Escape") then -- which on_cancel gets
         self:set_paused(false)
     end
 end

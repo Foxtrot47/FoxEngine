@@ -38,7 +38,7 @@ Each frame: coroutines → `on_update(dt)` → physics steps with `on_fixed_upda
 - `on_hit` runs once per pair until the bodies separate, and only when one is dynamic. Resting bodies report again when they wake, so filter on `hit.speed`. `fox.character` never reports.
 - `self:start_coroutine(fn)` with `fox.wait(seconds)` or `fox.wait_frames(n)` spreads work over frames.
 - `fox.time.scale = 0` pauses physics and particles; `on_update` (with `dt` 0) and the UI keep running.
-- `fox.storage.get` and `set` keep the player's data between runs, per project; headless sessions keep it in memory.
+- `fox.storage.get` and `set` keep the player's data between runs, per project; headless sessions and captures keep it in memory.
 - Keep state on `self`: locals of a module reset on hot reload.
 
 **Errors and safety.** A failing instance logs its traceback and stops until its file is saved again. A callback is aborted after 5 seconds. Unknown `fox.*` fields are errors. `io`, `load` and most of `os` and `debug` are not available.

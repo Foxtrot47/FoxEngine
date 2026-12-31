@@ -652,6 +652,7 @@ void ValidatePhysicsSurfaces(LevelAssetLoadResult& result)
     if (!floorSurface.empty() && !table.Contains(InternSurface(floorSurface)))
         AddDiagnostic(result, Severity::Error, "/settings/physics/floor/surface",
                       "'" + floorSurface + "' is not in " + path);
+    result.asset.settings["physics"]["surfaces"] = path; // what the runtime opens
 }
 
 // settings.ai.track names a FoxTrack corridor.
@@ -680,6 +681,7 @@ void ValidateAiTrack(LevelAssetLoadResult& result)
     std::string error;
     if (!track.Load(path, &error))
         AddDiagnostic(result, Severity::Error, "/settings/ai/track", error);
+    result.asset.settings["ai"]["track"] = path;
 }
 
 bool IsNumberIn(const json& value, double lo, double hi)
