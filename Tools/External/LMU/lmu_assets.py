@@ -42,6 +42,16 @@ TILE_FALLBACK = {
     "_DEFTEX_ALB_BC7": (0.80, 0.80, 0.80),
 }
 
+# Linear colours of shared textures that are not at hand, by what their name says.
+NAMED_FALLBACK = [(re.compile(pattern, re.I), color) for pattern, color in (
+    (r"YELLOW", (0.60, 0.42, 0.03)),
+    (r"CARBON|RUBBER|PLASTIC|BLACK|PIPE|FAN|DASH", (0.035, 0.035, 0.036)),
+    (r"_ALC\d*_|_ALC\b|ALCANTARA|SUEDE|FABRIC|SEAT|HARNESS|BELT|NET_|GLOVE|BOOTS|_ALBR$", (0.022, 0.022, 0.023)),
+    (r"HEADREST", (0.10, 0.09, 0.08)),
+    (r"WHITE", (0.80, 0.80, 0.80)),
+    (r"METAL", (0.45, 0.45, 0.46)),
+)]
+
 DEFAULT_MR = (0.0, 0.5)  # _DEFTEX_MR_BC5: metallic, roughness
 
 COOK_FORMATS = {"BC7": "BC7_UNORM", "BC7_SRGB": "BC7_UNORM_SRGB", "BC5U": "BC5_UNORM",
@@ -73,9 +83,9 @@ class RawDir:
         return None
 
     def texture(self, stem):
-        stem = stem.lstrip(":")
+        stem = re.split(r"[\\/]", stem.lstrip(":"))[-1]  # some materials keep a developer's full path
         stem = re.sub(r"\.(dds|tga|bmp)$", "", stem, flags=re.I)
-        return self.find(stem, (".dds",))
+        return self.find(stem, (".dds",)) or self.find(stem + "00", (".dds",))  # first frame of an animation
 
     def json(self, name):
         path = self.find(name, (".json",))
@@ -92,6 +102,7 @@ FACE_DTYPE = np.dtype([("i", "<u2", 3), ("mesh", "<u2"), ("mat", "<u4"), ("pad",
                        ("cen", "<f4", 3), ("pad2", "<u4")])
 MATERIAL_HEADER = 0x104
 TEXTURE_RECORD = 0xB4
+ANIMATED_TEXTURE_RECORD = 0xC0
 
 
 def cstr(b):
@@ -140,13 +151,9 @@ class Gmt:
         # glTF TANGENT stream, so treat it as the absent-value zero.
         for attr in ("nrm", "uv", "tangent", "bitangent", "uv_b", "uv_c", "uv_d"):
             np.nan_to_num(getattr(self, attr), copy=False, nan=0.0, posinf=0.0, neginf=0.0)
-        # Identifiers in the file's tail (its material block). The material reader can
-        # lose a record when a texture record is longer than usual; this lets a caller
-        # still tell which materials the file declares.
-        self.material_block_names = {m.decode() for m in re.findall(rb"[A-Za-z][A-Za-z0-9_]{5,}", d[-0x1000:])}
         if with_materials:
             self.materials = self._materials(d)
-            self.face_mat = self._face_materials(faces["mat"])
+            self.face_mat = self._face_materials(faces["mat"], d, 0x378 + skip, mcount)
         else:
             self.materials = [("", [])]
             self.face_mat = np.zeros(fcount, dtype=np.int64)
@@ -187,44 +194,63 @@ class Gmt:
         """(centroid error, stride, raw vertex bytes, positions) of the candidate
         stride whose positions best reproduce the stored face centroids."""
         best = None
+        # The RSR-19's meshes store no centroids: unit normals validate the stride instead.
+        no_centroids = len(tris) > 0 and not centroids.any()
         for stride in (96, 128, 112, 104, 120, 136, 144):
             if vert_start + vcount * stride > len(d):
                 continue
             raw = np.frombuffer(d, np.uint8, vcount * stride, vert_start).reshape(vcount, stride)
             with np.errstate(invalid="ignore", over="ignore"):  # wrong strides read garbage floats
                 pos = raw[:, 0:12].copy().view("<f4").astype(np.float64)
-            err = centroid_error(pos, tris, centroids)
+                nrm = raw[:, 12:24].copy().view("<f4").astype(np.float64)
+                off_unit = float((np.abs(np.linalg.norm(nrm, axis=1) - 1.0) > 0.01).mean()) if vcount else 0.0
+            if no_centroids:
+                err = off_unit * 5e-3 if off_unit < 0.1 and np.isfinite(pos).all() else np.inf
+            else:
+                err = centroid_error(pos, tris, centroids)
             if best is None or err < best[0]:
                 best = (err, stride, raw, pos)
         return best
 
-    def _face_materials(self, face_mat):
+    def _face_materials(self, face_mat, d, records_start, mesh_records):
         # Some single-material meshes (e.g. 488 GTE belt, rims) keep per-group
         # material ids on their faces that all resolve to the one material.
         if len(self.materials) == 1:
             return np.zeros_like(face_mat, dtype=np.int64)
         face_mat = face_mat.astype(np.int64)
         if len(face_mat) and face_mat.max() >= len(self.materials):
-            raise ValueError(f"{self.name}: face material {face_mat.max()} "
-                             f"outside the {len(self.materials)}-entry material block")
+            # Meshes with more mesh records than materials (marshals, corner
+            # signs): the face id is the record's index and the record's u32
+            # at +36 names its material (identity when records and materials
+            # correspond one to one).
+            if face_mat.max() < mesh_records:
+                record_material = np.array([struct.unpack_from("<I", d, records_start + k * 156 + 36)[0]
+                                            for k in range(mesh_records)], dtype=np.int64)
+                face_mat = record_material[face_mat]
+            if face_mat.max() >= len(self.materials):
+                raise ValueError(f"{self.name}: face material {face_mat.max()} "
+                                 f"outside the {len(self.materials)}-entry material block")
         return face_mat
 
     @staticmethod
     def _materials(d):
         """[(name, [texture names])] from the material block: u32 count, then per
-        material a 0x104-byte header (texture count at +0x100) and 0xB4 per texture.
+        material a 0x104-byte header (texture count at +0x100) and its texture records.
         Some files carry a short trailer after the block."""
         n = len(d)
         base = max(0, n - 400000)
         fallback = None
+        fallback_tail = 0x1001
         for m in re.finditer(rb"[\x01-\x40]\x00\x00\x00[A-Za-z0-9_?]", d[base:]):
             records, end = read_material_records(d, base + m.start())
             if records is None:
                 continue
             if end == n:
                 return records
-            if 0 <= n - end <= 0x200 and fallback is None:
+            tail = n - end
+            if 0 <= tail <= 0x1000 and tail < fallback_tail and all(r[0].isascii() for r in records):
                 fallback = records
+                fallback_tail = tail
         if fallback is None:
             raise ValueError("material block not found")
         return fallback
@@ -251,9 +277,18 @@ def read_material_records(d, offset):
         ntex = struct.unpack_from("<I", d, p + 0x100)[0]
         if ntex > 32:
             return None, None
-        texs = [cstr(d[p + MATERIAL_HEADER + k * TEXTURE_RECORD:][:64]) for k in range(ntex)]
-        records.append((cstr(d[p:p + 64]), texs))
-        p += MATERIAL_HEADER + ntex * TEXTURE_RECORD
+        name, texs = cstr(d[p:p + 64]), []
+        p += MATERIAL_HEADER
+        for _ in range(ntex):
+            if p + TEXTURE_RECORD > len(d):
+                return None, None
+            texs.append(cstr(d[p:p + 64]))
+            # Animated textures (more than one frame) carry a u32 per step of their sequence.
+            frames, steps = struct.unpack_from("<II", d, p + 0x48)
+            p += ANIMATED_TEXTURE_RECORD + 4 * steps if frames > 1 else TEXTURE_RECORD
+        records.append((name, texs))
+        if p > len(d):
+            return None, None
     return records, p
 
 
@@ -359,12 +394,12 @@ class TextureWriter:
         self.written.add(name)
         return "textures/" + name
 
-    def encode(self, name, rgba, fmt="BC7_UNORM", cutoff=None):
-        """Float RGBA image -> compressed DDS with mips (see `copy` for `cutoff`)."""
+    def encode(self, name, rgba, fmt="BC7_UNORM", cutoff=None, cap=None):
+        """Float RGBA image -> compressed DDS with mips (see `copy` for `cutoff` and `cap`)."""
         name = name.lower()
         png = self.tmp / (Path(name).stem + ".png")
         Image.fromarray((np.clip(rgba, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA").save(png)
-        w, h = self._fit(rgba.shape[1], rgba.shape[0])
+        w, h = self._fit(rgba.shape[1], rgba.shape[0], cap)
         self._compress(png, fmt, w, h, cutoff)
         self.written.add(name)
         return "textures/" + name
@@ -477,6 +512,11 @@ class Material:
         # glTF extras fox.decal.order: set (an int) when the material is a mesh decal,
         # geometry lying on another surface that the engine blends over it.
         self.decal_order = None
+        # glTF extras fox.water: the engine moves the normal map as waves.
+        self.water = False
+        # glTF extras fox.surface: the level surface table entry wheels feel on
+        # this material's collision (track importer, from the .tdf).
+        self.surface = None
         # KHR_materials_clearcoat: coat strength and roughness (0 = no coat) and
         # whether the albedo alpha is the coat mask (fox.clearcoatMask) rather
         # than opacity.
@@ -800,11 +840,19 @@ class MaterialBuilder:
         if override:
             mat.base_color = TextureSlot(self.textures.copy(override, cutoff))
             return override
+        tint = np.clip(lmu.adjust_values.get("AlbedoTint", (1.0, 1.0, 1.0))[:3], 0.0, 1.0)
+        if slot and tint.min() < 0.995:
+            rgba = load_rgba(slot.path)
+            rgba[..., :3] = linear_to_srgb(srgb_to_linear(rgba[..., :3]) * tint)
+            mat.base_color = TextureSlot(
+                self.textures.encode(f"{mat.name}_tinted.dds", rgba, "BC7_UNORM_SRGB", cutoff, self._albedo_cap(lmu)),
+                slot.uv_set, slot.scale)
+            return slot.path
         if slot:
             self._copy_slot(mat, "base_color", slot, cutoff, self._albedo_cap(lmu))
             return slot.path
         found = lmu.stage("albedo")
-        self._solid_color(mat, self._mean_color(found[0] if found else None))
+        self._solid_color(mat, self._mean_color(found[0] if found else None) * tint)
         return None
 
     def _json_normal(self, mat, lmu):
@@ -892,6 +940,9 @@ class MaterialBuilder:
                 return srgb_to_linear(load_rgba(path)[..., :3].reshape(-1, 3).mean(axis=0))
             if stem.upper() in TILE_FALLBACK:
                 return TILE_FALLBACK[stem.upper()]
+            for pattern, color in NAMED_FALLBACK:
+                if pattern.search(stem):
+                    return color
         return TILE_FALLBACK["_DEFTEX_ALB_BC7"]
 
 
@@ -930,10 +981,15 @@ class Primitive:
         self.count += len(used)
 
 
-def write_gltf(path, name, primitives, generator):
+def write_gltf(path, name, primitives, generator, props=()):
+    """One mesh of `primitives` in track space, and per entry (name, levels, distances,
+    (translations, quaternions xyzw, scales)) of `props` one mesh drawn at each of its
+    placements (EXT_mesh_gpu_instancing). `levels` lists the Primitives of each level of
+    detail, finest first; the coarser ones are nodes outside the scene that MSFT_lod names,
+    and extras.fox.lodDistances says up to how many metres each level is meant to be seen."""
     bin_path = path.with_suffix(".bin")
     blob = bytearray()
-    views, accessors, gl_prims = [], [], []
+    views, accessors, meshes, nodes = [], [], [], []
     materials, textures, images = [], [], []
     extensions = ["MSFT_texture_dds"]
     image_index, material_index = {}, {}
@@ -941,7 +997,10 @@ def write_gltf(path, name, primitives, generator):
     def add_view(data, target):
         while len(blob) % 4:
             blob.append(0)
-        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data), "target": target})
+        view = {"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)}
+        if target is not None:
+            view["target"] = target
+        views.append(view)
         blob.extend(data)
         return len(views) - 1
 
@@ -1026,8 +1085,12 @@ def write_gltf(path, name, primitives, generator):
                 fox["worldUV"] = world_uv
             if mat.billboard:
                 fox["billboard"] = mat.billboard
+            if mat.water:
+                fox["water"] = True
             if mat.decal_order is not None:
                 fox["decal"] = {"order": max(-128, min(127, int(mat.decal_order)))}
+            if mat.surface:
+                fox["surface"] = mat.surface
             if mat.occlusion or mat.detail_albedo or mat.detail_normal or mat.vertex_tint \
                     or "clearcoatMask" in fox:
                 # LMU AOS maps pack ambient occlusion in R (occlusionChannel 0).
@@ -1053,7 +1116,7 @@ def write_gltf(path, name, primitives, generator):
             material_index[mat.name] = len(materials) - 1
         return material_index[mat.name]
 
-    for prim in sorted(primitives, key=lambda p: (p.material.alpha_mode != "OPAQUE", p.material.name)):
+    def gl_primitive(prim):
         pos = np.concatenate(prim.pos).astype("<f4")
         nrm = np.concatenate(prim.nrm)
         lengths = np.linalg.norm(nrm, axis=1, keepdims=True)
@@ -1096,20 +1159,52 @@ def write_gltf(path, name, primitives, generator):
                                 if c is not None]).astype("<f4"), "VEC4", 5126, 34962)
             if any(c is not None for c in prim.color) else None,
         }
-        gl_prims.append({
+        return {
             "attributes": {name: index for name, index in attributes.items() if index is not None},
             "indices": add_accessor(idx, "SCALAR", 5125, 34963),
             "material": material(prim.material),
-        })
+        }
+
+    def draw_order(prim):
+        return prim.material.alpha_mode != "OPAQUE", prim.material.name
+
+    if primitives:
+        nodes.append({"name": name, "mesh": 0})
+        meshes.append({"name": name, "primitives": [gl_primitive(p) for p in sorted(primitives, key=draw_order)]})
+    coarser = []  # nodes after the drawn ones
+    for prop_name, levels, distances, placed in sorted(props, key=lambda p: p[0]):
+        attributes = {name: add_accessor(np.asarray(values, "<f4"), kind, 5126, None)
+                      for name, kind, values in zip(("TRANSLATION", "ROTATION", "SCALE"), ("VEC3", "VEC4", "VEC3"),
+                                                    placed)}
+        level_nodes = []
+        for level, prims in enumerate(levels):
+            level_name = prop_name + (f"_lod{level}" if level else "")
+            level_nodes.append({"name": level_name, "mesh": len(meshes), "extensions": {
+                "EXT_mesh_gpu_instancing": {"attributes": attributes}}})
+            meshes.append({"name": level_name, "primitives": [gl_primitive(p) for p in sorted(prims, key=draw_order)]})
+        nodes.append(level_nodes[0])
+        if len(levels) > 1:
+            level_nodes[0]["extras"] = {"fox": {"lodDistances": [float(d) for d in distances]}}
+            coarser.append((level_nodes[0], level_nodes[1:]))
+    roots = len(nodes)
+    for finest, others in coarser:
+        finest["extensions"]["MSFT_lod"] = {"ids": list(range(len(nodes), len(nodes) + len(others)))}
+        nodes += others
+    required = ["MSFT_texture_dds"]
+    if props:
+        extensions.append("EXT_mesh_gpu_instancing")
+        required.append("EXT_mesh_gpu_instancing")
+    if coarser:
+        extensions.append("MSFT_lod")
 
     doc = {
         "asset": {"version": "2.0", "generator": generator},
         "extensionsUsed": extensions,
-        "extensionsRequired": ["MSFT_texture_dds"],
+        "extensionsRequired": required,
         "scene": 0,
-        "scenes": [{"nodes": [0]}],
-        "nodes": [{"name": name, "mesh": 0}],
-        "meshes": [{"name": name, "primitives": gl_prims}],
+        "scenes": [{"nodes": list(range(roots))}],
+        "nodes": nodes,
+        "meshes": meshes,
         "materials": materials,
         "textures": textures,
         "images": images,

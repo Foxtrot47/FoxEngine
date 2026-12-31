@@ -16,10 +16,14 @@ editor.ini
 FoxEngine.log
 Cache/
 # Content extracted from other games (proprietary): never in Git. Tools/content.py keeps it on Google Drive.
-Projects/Showcase/Assets/Tracks/
+Projects/Showcase/Assets/Tracks/*/*.bin
+Projects/Showcase/Assets/Tracks/*/*.gltf
+Projects/Showcase/Assets/Tracks/*/textures/*.dds
 Projects/Showcase/Assets/Vehicles/*/Audio/
+Projects/Showcase/Assets/Audio/Environment/base/
 Projects/Showcase/Assets/Vehicles/*/*.bin
 Projects/Showcase/Assets/Vehicles/*/*.gltf
 Projects/Showcase/Assets/Vehicles/*/*.dds
+Projects/Showcase/Assets/Vehicles/*/*.rig
 Projects/Showcase/Assets/Vehicles/*/textures/
 __pycache__/

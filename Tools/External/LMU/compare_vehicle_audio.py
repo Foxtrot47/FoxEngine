@@ -13,7 +13,7 @@ Free revving instead of a scripted sweep: `--track-rpm trace.csv` recovers the
 recording's rpm from its engine orders (half orders 0.5..6 of a four-stroke,
 continuity-constrained) and infers throttle (on while rpm rises or sits within
 300 rpm of `--limiter-rpm`), then writes `time,rpm,throttle`.
-`render_vehicle_audio.py --trace trace.csv` renders ours along it, and
+`FoxProject audio-render <vehicle.json> --trace trace.csv` renders ours along it, and
 `--trace trace.csv` here compares per 1000 rpm and throttle state instead of per
 time slice. The inferred throttle is only a guess at the pedal.
 
@@ -150,7 +150,7 @@ def compare_by_rpm(reference, ours, rate, offset, trace_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("reference", help="recording of the game")
-    parser.add_argument("ours", nargs="?", help="render of our sound (render_vehicle_audio.py)")
+    parser.add_argument("ours", nargs="?", help="render of our sound (FoxProject audio-render)")
     parser.add_argument("--segments", type=int, default=8, help="equal time slices to compare (default 8)")
     parser.add_argument("--trace", metavar="CSV", help="compare per rpm band along this time,rpm,throttle trace")
     parser.add_argument("--track-rpm", metavar="CSV", help="recover the reference's rpm and throttle into this CSV")

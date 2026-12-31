@@ -11,7 +11,8 @@ directories searched after it: the game's shared Core/Locations/Commonmaps.mas
 decrypt, dumped from the running game by lmu-gamerip tools/dump_mas_entries.py.
 
 Outputs (default Projects/Showcase/Assets/Tracks/RoadAtlanta/ and
-Projects/Showcase/Assets/Scenes/roadatlanta.json):
+Projects/Showcase/Assets/Scenes/roadatlanta.json; --out/--scene/--name select
+another track, e.g. Sebring):
     <kind>_<x>_<z>.gltf/.bin   rendered geometry, binned by triangle centroid
                                into --cell-size grid cells so each file is
                                frustum culled on its own:
@@ -24,9 +25,15 @@ Projects/Showcase/Assets/Scenes/roadatlanta.json):
                                far tree lines), kept whole
     collision.gltf/.bin        the .scn's Render=False collision proxies (walls,
                                armco, tyre walls): collider only, never drawn
+    surfaces.json              FoxSurfaces table from the track's .tdf terrain
+                               feedback (grip, bumps, rolling resistance, sink,
+                               track limits per surface), named by the level's
+                               settings.physics.surfaces
     textures/*.dds             BC-compressed, full mip chains
+    track.json                 FoxTrack corridor from the .AIW (see read_aiw_track)
     <scene>                    FoxLevel with one mesh entity per file, a
-                               CarSpawn on pole position and a camera behind it
+                               CarSpawn and a RaceControl on pole position and
+                               a camera behind it
 
 Pipeline:
     .scn  -> instances. Skipped: Render=False helpers other than collision
@@ -82,6 +89,14 @@ Pipeline:
              reference the hulls are not used.
     .AIW  -> pole position (GridIndex 0); heading along the starting grid,
              height from the drivable surface below it.
+    .tdf  -> one surface per drivable [FEEDBACK] section, named after its first
+             Materials prefix: Dry grip, [BumpAmp, BumpWavelen] (track variables
+             resolved), Sink, Legal, Resistance mapped through a saturating curve
+             (RESISTANCE_MAX * r / (r + RESISTANCE_HALF)) as rolling resistance
+             per N of load, type from Sound (rumble = kerb unless
+             legal). Surface (CollTarget) materials name the section whose
+             Materials prefix matches their LMU name (longest prefix, case-
+             insensitive) in extras.fox.surface.
 
 Frames:
     GMT world: left-handed, Y up; FoxEngine's frame is the same, so .scn/.AIW
@@ -209,6 +224,93 @@ def classify(instance, coll_target, shadow_caster, shadow_object):
     if coll_target and not instance.flag("Moveable"):
         return "surface"
     return "scenery" if shadow_caster else "ground"
+
+
+# --------------------------------------------------------------------------- .tdf
+
+# LMU's Resistance has no documented unit; a saturating curve maps grass (3000)
+# to ~0.077 and gravel (35000) to ~0.222, slowing a coasting car hard while still
+# letting a moving car power through gravel without immediately beaching.
+RESISTANCE_HALF = 7500.0
+RESISTANCE_MAX = 0.27
+
+
+class TerrainFeedback:
+    """The track's .tdf: drivable [FEEDBACK] sections as FoxSurfaces entries and
+    the LMU material-name prefixes that select them."""
+
+    def __init__(self, path):
+        trackvars, sections, current, block = {}, [], None, None
+        for raw in path.read_text(encoding="latin-1").splitlines():
+            line = strip_comment(raw)
+            if line.startswith("["):
+                block = line.upper()
+                current = {} if block == "[FEEDBACK]" else None
+                if current is not None:
+                    sections.append(current)
+                continue
+            if not line:
+                continue
+            if block == "[TRACKVARS]":
+                key, _, value = line.partition("=")
+                trackvars[key.strip()] = value.strip()
+            elif current is not None:
+                if line.lower().startswith("materials="):
+                    current["materials"] = [m.strip() for m in line.split("=", 1)[1].split(",") if m.strip()]
+                elif line.lower().startswith("wear="):
+                    for token in re.findall(r"(\w+)=(\([^)]*\)|\S+)", line):
+                        current[token[0].lower()] = trackvars.get(token[1], token[1])
+        self.surfaces, self.prefixes = {}, []
+        for section in sections:
+            if "materials" not in section or "dry" not in section:
+                continue  # walls and loose effects: not driven on
+            name = section["materials"][0].lower()
+            legal = section.get("legal", "true").lower() == "true"
+            sound = section.get("sound", "dry").lower()
+            if sound.startswith("rumble"):
+                kind = "kerb" if not legal else "road"
+            elif sound == "grass":
+                kind = "grass"
+            elif sound == "gravel":
+                kind = "dirt" if name.startswith("dirt") else "gravel"
+            else:
+                kind = "road" if legal else "runoff"
+            surface = {"type": kind, "grip": float(section["dry"])}
+            if sound in ("rumble", "rumbleflat"):  # others follow `type`
+                surface["sound"] = sound
+            resistance = float(section.get("resistance", 0.0))
+            if resistance > 0.0:
+                surface["rollingResistance"] = round(RESISTANCE_MAX * resistance / (resistance + RESISTANCE_HALF), 6)
+            amplitude = float(section.get("bumpamp", 0.0))
+            if amplitude > 0.0:
+                surface["bump"] = [amplitude, float(section.get("bumpwavelen", 1.0))]
+            sink = float(section.get("sink", 0.0))
+            if sink > 0.0:
+                surface["sink"] = sink
+            if not legal:
+                surface["legal"] = False
+            self.surfaces[name] = surface
+            self.prefixes += [(prefix.lower(), name) for prefix in section["materials"]]
+        self.used = set()
+
+    def surface(self, material_name):
+        """Surface name of an LMU material (longest matching prefix), or None."""
+        lowered = material_name.lower()
+        matches = [(len(prefix), name) for prefix, name in self.prefixes if lowered.startswith(prefix)]
+        if not matches:
+            return None
+        name = max(matches)[1]
+        self.used.add(name)
+        return name
+
+    def write(self, path, source):
+        table = {
+            "format": "FoxSurfaces",
+            "version": 1,
+            "_notes": [f"Generated by {GENERATOR} from {source} (terrain feedback)."],
+            "surfaces": {name: self.surfaces[name] for name in sorted(self.used)},
+        }
+        path.write_text(json.dumps(table, indent=2) + "\n", encoding="ascii", newline="\n")
 
 
 # --------------------------------------------------------------------------- materials
@@ -577,7 +679,7 @@ class CellGrid:
         self.cell_size = cell_size
         self.files = {}
 
-    def add(self, kind, gmt, builder, terrain):
+    def add(self, kind, gmt, builder, terrain, feedback):
         a, b, c = (gmt.pos[gmt.tris[:, k]] for k in range(3))
         has_area = np.linalg.norm(np.cross(b - a, c - a), axis=1) > 1e-12
         billboard = getattr(gmt, "billboard_faces", None)
@@ -631,6 +733,8 @@ class CellGrid:
                     color = np.ones((len(gmt.pos), 3), np.float32)
             if offsets is not None:
                 builder.mark_billboard(mat)
+            if kind == "surface":
+                mat.surface = feedback.surface(mat_name)
             if whole:
                 parts = [(whole, select)]
             else:
@@ -679,6 +783,99 @@ def read_pole(aiw_path, rows=10):
     return slots[0].copy(), axis
 
 
+AIW_PATH_NAMES = ["fastest", "left", "right", "fast", "block"]  # wp_pathinfo2 path ids, [Features] definepath order
+
+
+def read_aiw_track(aiw_path, name):
+    """FoxTrack corridor from the AIW waypoints: the main loop (branch 0) in
+    driving order from the start/finish line (lap distance 0), each waypoint's
+    position, right (wp_perp), up (wp_normal) and widths (wp_width road and far
+    widths, wp_dwidth collision widths) as the engine's hints, the pit lane
+    (branch 1, from where the main loop branches into it until it rejoins) and
+    the AI paths (wp_pathinfo2: lateral offset along wp_perp, speed in m/s)."""
+    text = aiw_path.read_text(encoding="latin-1")
+    body = text.split("[Waypoint]", 1)[1]
+
+    def floats(block, key):
+        m = re.search(key + r"=\(([^)]*)\)", block)
+        return [float(v) for v in m.group(1).split(",")] if m else None
+
+    waypoints = []
+    for block in body.split("wp_pos=")[1:]:
+        block = "wp_pos=" + block
+        paths = {}
+        for m in re.finditer(r"wp_pathinfo2=\(([^)]*)\)", block):
+            values = [float(v) for v in m.group(1).split(",")]
+            paths[int(values[0])] = (values[1], values[3])
+        waypoints.append({
+            "pos": floats(block, "wp_pos"), "perp": floats(block, "wp_perp"), "normal": floats(block, "wp_normal"),
+            "width": floats(block, "wp_width"), "dwidth": floats(block, "wp_dwidth"),
+            "score": floats(block, "wp_score")[1], "branch": int(floats(block, "wp_branchID")[0]),
+            "ptrs": [int(v) for v in floats(block, "WP_PTRS")], "paths": paths})
+
+    def chain(first, branch):
+        order, i = [], first
+        while i >= 0 and waypoints[i]["branch"] == branch and i not in order:
+            order.append(i)
+            i = waypoints[i]["ptrs"][1]
+        return order
+
+    main_ids = [i for i, w in enumerate(waypoints) if w["branch"] == 0]
+    start = min(main_ids, key=lambda i: waypoints[i]["score"])
+    main = chain(start, 0)
+    if len(main) != len(main_ids):
+        raise SystemExit(f"{aiw_path.name}: the main loop's next pointers visit {len(main)} of {len(main_ids)} waypoints")
+
+    def path(ids):
+        pos = np.array([waypoints[i]["pos"] for i in ids])
+        perp = np.array([waypoints[i]["perp"] for i in ids])
+        normal = np.array([waypoints[i]["normal"] for i in ids])
+        widths = [[*waypoints[i]["width"][:4], *waypoints[i]["dwidth"][:2]] for i in ids]
+        return pos, perp, normal, widths
+
+    pos, perp, normal, widths = path(main)
+    # wp_perp is the engine's right (up x forward in this left-handed frame).
+    forward = np.roll(pos, -1, axis=0) - np.roll(pos, 1, axis=0)
+    right = np.cross(normal, forward)
+    sign = 1.0 if np.sum(np.einsum("ij,ij->i", right, perp)) > 0 else -1.0
+    out = {
+        "format": "FoxTrack",
+        "version": 1,
+        "name": name,
+        "_notes": [f"Generated by Tools/External/LMU/import_lmu_track.py from {aiw_path.name}: main loop from the "
+                   "start/finish line, widths [roadL, roadR, farL, farR, collisionL, collisionR] from wp_width and "
+                   "wp_dwidth (hints; the engine probes the edges), lines from wp_pathinfo2."],
+        "main": {"points": rows(pos, 4), "right": rows(perp * sign, 4), "up": rows(normal, 4),
+                 "widths": rows(widths, 3)},
+    }
+
+    lines = {}
+    for path_id, line_name in enumerate(AIW_PATH_NAMES):
+        if all(path_id in waypoints[i]["paths"] for i in main):
+            lines[line_name] = {"lateral": [round(waypoints[i]["paths"][path_id][0] * sign, 3) for i in main],
+                                "speed": [round(waypoints[i]["paths"][path_id][1], 3) for i in main]}
+    if lines:
+        out["lines"] = lines
+
+    # Pit lane: the main waypoint whose branch pointer enters branch 1.
+    entry = next((i for i in main if waypoints[i]["ptrs"][2] >= 0 and waypoints[waypoints[i]["ptrs"][2]]["branch"] == 1
+                  and waypoints[waypoints[i]["ptrs"][2]]["ptrs"][0] == i), None)
+    pit = chain(waypoints[entry]["ptrs"][2], 1) if entry is not None else []
+    if len(pit) >= 2:
+        pos, perp, normal, widths = path(pit)
+        out["pitLane"] = {"points": rows(pos, 4), "right": rows(perp * sign, 4), "up": rows(normal, 4),
+                          "widths": rows(widths, 3)}
+    return out, len(main), len(pit), sorted(lines)
+
+
+def rows(array, digits):
+    return [rounded(row, digits) for row in array]
+
+
+def write_track(path, track):
+    path.write_text(json.dumps(track, separators=(",", ":"), allow_nan=False) + "\n", encoding="ascii", newline="\n")
+
+
 # --------------------------------------------------------------------------- probes
 
 IRRAD_VOLUME = re.compile(r"^IRRAD_VOL_", re.I)
@@ -713,7 +910,8 @@ def read_probes(instances, raw):
 
 # --------------------------------------------------------------------------- scene
 
-def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, floor_top, probes=None):
+def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, floor_top, surfaces, track,
+                probes=None):
     forward = np.array([math.sin(math.radians(yaw)), 0.0, math.cos(math.radians(yaw))])
     eye = pole - forward * 8.0 + [0.0, 2.5, 0.0]
     entities = [
@@ -722,6 +920,8 @@ def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, flo
         {"id": "", "name": "Sun", "components": {"directionalLight": {
             "elevation": 42.0, "azimuth": -35.0, "intensity": 2.6, "color": [1.0, 0.93, 0.82]}}},
         {"id": "", "name": "Car Spawn", "actor": "Assets/Scripts/Actors/CarSpawn.lua", "components": {
+            "transform": {"position": rounded(pole, 3), "rotationDegrees": [0, round(yaw, 3), 0]}}},
+        {"id": "", "name": "Race Control", "actor": "Assets/Scripts/Actors/RaceControl.lua", "components": {
             "transform": {"position": rounded(pole, 3), "rotationDegrees": [0, round(yaw, 3), 0]}}},
     ]
     for mesh_path, kind in mesh_entries:
@@ -739,16 +939,18 @@ def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, flo
         "version": 2,
         "name": name,
         "settings": {
-            "environment": {"skybox": "Assets/Textures/citrus_orchard_road_puresky_2k.dds",
-                            "iblIntensity": 0.4},
+            "environment": {"iblIntensity": 1.0, "diffuseIBLSaturation": 0.0, "skyMode": "procedural"},
             "physics": {
                 # Safety net below the whole track; the surfaces carry the cars.
                 "floor": {"min": rounded([bounds_min[0] - margin, floor_top - 1.0, bounds_min[2] - margin], 3),
                           "max": rounded([bounds_max[0] + margin, floor_top, bounds_max[2] + margin], 3),
                           "friction": 0.9, "restitution": 0.05},
+                "surfaces": surfaces,
                 "characterSpawn": rounded(pole + [0.0, 1.0, 0.0], 3),
                 "gravity": True,
             },
+            "ai": {"track": track},
+            "farSunShadow": {},
         },
         "entities": entities,
     }
@@ -775,15 +977,31 @@ def main():
     ap.add_argument("--max-texture-size", type=int, default=2048)
     ap.add_argument("--shared", type=Path, action="append", default=[],
                     help="extra directory searched for materials and textures (repeatable)")
+    ap.add_argument("--track-only", action="store_true",
+                    help="only rewrite track.json from the AIW and point the existing scene's settings.ai.track at it")
     args = ap.parse_args()
 
     raw = RawDir(args.raw, args.shared)
-    scn = next((p for p in raw.files.values() if p.suffix.lower() == ".scn"), None)
     aiw = next((p for p in raw.files.values() if p.suffix.lower() == ".aiw"), None)
-    if scn is None or aiw is None:
-        raise SystemExit(f"{args.raw} needs a .scn and an .AIW")
-
+    if aiw is None:
+        raise SystemExit(f"{args.raw} needs an .AIW")
     args.out.mkdir(parents=True, exist_ok=True)
+    track, main_count, pit_count, line_names = read_aiw_track(aiw, args.name)
+    write_track(args.out / "track.json", track)
+    track_path = project_path(args.out / "track.json")
+    print(f"Track: {main_count} main and {pit_count} pit lane waypoints, lines {', '.join(line_names) or 'none'}")
+    if args.track_only:
+        level = json.loads(args.scene.read_text(encoding="utf-8"))
+        level["settings"].setdefault("ai", {})["track"] = track_path
+        args.scene.write_text(json.dumps(level, indent=2, allow_nan=False) + "\n", encoding="ascii", newline="\n")
+        print(f"Output: {args.out / 'track.json'}  scene: {args.scene}")
+        return
+    scn = next((p for p in raw.files.values() if p.suffix.lower() == ".scn"), None)
+    tdf = next((p for p in raw.files.values() if p.suffix.lower() == ".tdf"), None)
+    if scn is None or tdf is None:
+        raise SystemExit(f"{args.raw} needs a .scn and a .tdf")
+    feedback = TerrainFeedback(tdf)
+
     for stale in [*args.out.glob("*.gltf"), *args.out.glob("*.bin"), *args.out.glob("*.foxmat"),
                   *args.out.glob("textures/*.dds")]:
         stale.unlink()
@@ -815,11 +1033,12 @@ def main():
                     camera_facing += facing
                     fixed += cards
                 gmts[key] = gmt
-            counts[kind] += grid.add(kind, gmts[key], builder, terrain)
+            counts[kind] += grid.add(kind, gmts[key], builder, terrain, feedback)
             if kind == "surface":
                 surfaces.append(gmts[key])
 
     terrain.write(args.out)
+    feedback.write(args.out / "surfaces.json", tdf.name)
     mesh_entries = []
     for stem, (kind, prims) in sorted(grid.files.items()):
         write_gltf(args.out / f"{stem}.gltf", stem, list(prims.values()), GENERATOR)
@@ -835,7 +1054,7 @@ def main():
     everything = np.concatenate([g.pos for g in gmts.values()])
     write_scene(args.scene, args.name, mesh_entries, pole, yaw, everything.min(axis=0),
                 everything.max(axis=0), float(positions[:, 1].min()) - 40.0,
-                probes)
+                project_path(args.out / "surfaces.json"), track_path, probes)
     print(f"Output: {args.out}  scene: {args.scene}")
     if shadow_distance is not None:
         print(f"  the track's shadow range is {shadow_distance:g} m: shadows, tone mapping, bloom and motion "
@@ -844,6 +1063,7 @@ def main():
     print(f"  {len(mesh_entries)} meshes, {len(builder.cache)} materials, {len(textures.written)} textures")
     print(f"  {len(probes)} reflection probes, {camera_facing} camera-facing, {fixed} fixed")
     print(f"  pole {rounded(pole, 3)} yaw {yaw:.2f} (surface {'found' if ground is not None else 'missing'})")
+    print(f"  surfaces: {', '.join(sorted(feedback.used))}")
     print("Materials:")
     for line in builder.report + terrain.report:
         print("  " + line)

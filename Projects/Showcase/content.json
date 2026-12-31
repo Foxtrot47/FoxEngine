@@ -1,25 +1,180 @@
 {
   "remote": "gdrive:FoxEngine/content",
   "packs": {
-    "Assets/Tracks/Daytona": {
-      "hash": "1e1b783ff4121a3d5c0b2ac9577af6827a3ee68f4b7ccece7aceb9b8d7b11222",
-      "files": 1057,
-      "bytes": 899337815
+    "Assets/Audio/Environment": {
+      "hash": "f4f0da9623a928a9c61f4468a7036889ebb6a1db0fa64825f165c99f6a220519",
+      "files": 52,
+      "bytes": 40521182
     },
-    "Assets/Tracks/RoadAtlanta": {
-      "hash": "ecca692bf9efe4ee7e3cb8f381bd6bd0981a045a2724641f0e1499feb46898cf",
-      "files": 749,
-      "bytes": 796397896
+    "Assets/Tracks/Daytona": {
+      "hash": "164801e3e647914e74c5a91ea03c08b684a5c4e7d66c927004e9789aa480bb98",
+      "files": 1060,
+      "bytes": 936371499
+    },
+    "Assets/Tracks/Delhi": {
+      "hash": "dca0eace56769590eb58bc24b74d965aa9f578c5dc7dc391606735f483487a8a",
+      "files": 428,
+      "bytes": 352323153
+    },
+    "Assets/Tracks/Hockenheim": {
+      "hash": "4eec07509a336889aa5718f8f089e35a581ef91d4f9620b1a6cefcc67cd62676",
+      "files": 955,
+      "bytes": 829965393
+    },
+    "Assets/Tracks/Imola": {
+      "hash": "47943a76299c62c57e31b032eb01276aec781ed69ab9cf8ff21c109666c97f2c",
+      "files": 1452,
+      "bytes": 2192927799
+    },
+    "Assets/Tracks/IstanbulPark": {
+      "hash": "668d266e0bfce2f94c155df76f373cdddcc565d826b5fa32d84eb2eeb1715dc7",
+      "files": 906,
+      "bytes": 763201424
+    },
+    "Assets/Tracks/RoadAmerica": {
+      "hash": "0dd79d768a4957afcde34b2aa32fc3c12cf98aa3465c6772b380a97d9256ed48",
+      "files": 254,
+      "bytes": 227325831
+    },
+    "Assets/Tracks/ZandvoortPlus": {
+      "hash": "75ef2be3ae654c016f7554c5b06c9c896e8d4aee951705eaac141a4ff9d01e9c",
+      "files": 1282,
+      "bytes": 2213808033
+    },
+    "Assets/Vehicles/AlpineA424": {
+      "hash": "c9f892d17319b34aab78099e31f1d52999376b520f239c8e84b8e3192aca4cc8",
+      "files": 208,
+      "bytes": 144297206
+    },
+    "Assets/Vehicles/AstonMartinValkyrie": {
+      "hash": "8fa82455c2c9cdea81361c7f5e7cfd4380db2a51a2bca57cecd406cac196f8bd",
+      "files": 225,
+      "bytes": 128972716
+    },
+    "Assets/Vehicles/AstonMartinVantageGT3": {
+      "hash": "532a9aafd1dce0c796aad010a99bd4b9d07466464c791aae975c3c38f4d44dad",
+      "files": 211,
+      "bytes": 141348024
+    },
+    "Assets/Vehicles/AstonMartinVantageGTE": {
+      "hash": "c8eb169ecedc05a595a3475658e5c84dc5c0b90c27d3b576ac54036f37ca15d1",
+      "files": 239,
+      "bytes": 140047479
+    },
+    "Assets/Vehicles/BMWM4GT3": {
+      "hash": "0dfd769ed11658c23faae59d5b36d3d035abd4917b6db6e3520caedc78891baa",
+      "files": 220,
+      "bytes": 139695267
+    },
+    "Assets/Vehicles/BMWMHybridV8": {
+      "hash": "29ac25eeb789eb663df7e5afb23055cf6b51f44eef0e22b0a2d9f25ca38bba33",
+      "files": 219,
+      "bytes": 104179829
+    },
+    "Assets/Vehicles/CadillacVSeriesR": {
+      "hash": "e50e14084f081d34f53fde877bd65d4ff52c8cc7344ece04b102c07de415c068",
+      "files": 199,
+      "bytes": 109627615
+    },
+    "Assets/Vehicles/CorvetteC8R": {
+      "hash": "c1a38f3f7d9144d95eacec6f5f454a1ad82471bc9466812e2daacbe0fb2113e6",
+      "files": 222,
+      "bytes": 120470431
+    },
+    "Assets/Vehicles/CorvetteZ06GT3R": {
+      "hash": "c8c072ce044edd6745b67bc6208ae036c5b55c3032c68e576545a873d6e30d81",
+      "files": 210,
+      "bytes": 127409913
+    },
+    "Assets/Vehicles/Ferrari296GT3": {
+      "hash": "a964bad9d8271e76bcc2f5c4546a4f68cc5dc4a524b99b4c62a3b6ee508d93b2",
+      "files": 223,
+      "bytes": 111618360
     },
     "Assets/Vehicles/Ferrari488GTEEvo": {
-      "hash": "f01cc03c824c8a9da6f4b1736610bb23218dce81c1a9b47db1a406e1ec5fcfdb",
-      "files": 139,
-      "bytes": 43915397
+      "hash": "b23e9be6a52c34dce722615179fd026daaed8cf877c03a03e0a62a7367c533c4",
+      "files": 219,
+      "bytes": 89501237
+    },
+    "Assets/Vehicles/Ferrari499P": {
+      "hash": "29cedaf9b115e04b70a15b31d795d39944ebc93a8f2a156953b45da7d5116b30",
+      "files": 228,
+      "bytes": 127972804
+    },
+    "Assets/Vehicles/FordMustangGT3": {
+      "hash": "cf29273c59359125e9c11e78fc29968c9ded23cbed778ed0ae2f47ebf6583c7d",
+      "files": 231,
+      "bytes": 117483083
+    },
+    "Assets/Vehicles/FormulaEGen4": {
+      "hash": "b58c7ffdfb165a869144b6c52544080af3cd35bc852c57613f0163c5d1cc12c9",
+      "files": 355,
+      "bytes": 102806510
+    },
+    "Assets/Vehicles/GenesisGMR001": {
+      "hash": "f5eed59b798e8fbbe3db8d22d9e996f47d46c98d231ff304e12bb9358b423491",
+      "files": 225,
+      "bytes": 141546192
+    },
+    "Assets/Vehicles/IsottaFraschiniTipo6": {
+      "hash": "8bdcec7e332bdc10bf880b50f5a8ac9bb38e826e2adf32c6626d4d8cff76401e",
+      "files": 200,
+      "bytes": 114974089
+    },
+    "Assets/Vehicles/LamborghiniHuracanGT3": {
+      "hash": "812fcead742d3428c66f8c9d501e9847ca2c15a1c5b10830ef8c642d2e160b0b",
+      "files": 253,
+      "bytes": 164959240
+    },
+    "Assets/Vehicles/LamborghiniSC63": {
+      "hash": "63e74e239f60fcc0f9aaf717522ad90d4fa5daf1b5e7cf646a93703113ee12de",
+      "files": 220,
+      "bytes": 127081690
+    },
+    "Assets/Vehicles/LexusRCFGT3": {
+      "hash": "7322b5abebda9f246fc111a69b43d27087fb118d448055ce41162b46883c8ccf",
+      "files": 247,
+      "bytes": 124956417
+    },
+    "Assets/Vehicles/McLaren720SGT3Evo": {
+      "hash": "cf1ffb038a9e00ba297df790e6e2985c450d42f481bf2c42565f658ed6fc4a84",
+      "files": 236,
+      "bytes": 151736921
+    },
+    "Assets/Vehicles/MercedesAMGGT3Evo": {
+      "hash": "aaa24ead371c32b0d585867b2a530ce2a916f1c98f3d13d85f7d3338663d97d4",
+      "files": 226,
+      "bytes": 122630052
+    },
+    "Assets/Vehicles/Peugeot9X8": {
+      "hash": "1d4d3f37e017b4f2176cb47845890fd248218cb6fa2c0fdd3db303930d0d5d1f",
+      "files": 204,
+      "bytes": 123843863
+    },
+    "Assets/Vehicles/Peugeot9X82024": {
+      "hash": "896b8f110dcba4e8ddfffaa8fd3dbdc31571c05985e28051399a4adc282f1435",
+      "files": 214,
+      "bytes": 140423723
     },
     "Assets/Vehicles/Porsche911GT3R": {
-      "hash": "3fc84da187bbdb867ab2dd7c480e6a1284f74ea443dbf903cbe8e21ddf227a06",
-      "files": 188,
-      "bytes": 103762847
+      "hash": "52cb0fe20924d8337bad2f136b01fa16cb5fb5e6e528c6c81d1794ddfefbf690",
+      "files": 238,
+      "bytes": 112233091
+    },
+    "Assets/Vehicles/Porsche911RSR19": {
+      "hash": "f9459f0c9281ac4961a550fcd179d54a8e2f3bb896e2d38a2b5dbe9a30cf043c",
+      "files": 204,
+      "bytes": 117786388
+    },
+    "Assets/Vehicles/Porsche963": {
+      "hash": "2eb3ea5ba58c86599fc555146cc063e3a2847d3168e44ed98bd8801f33e33610",
+      "files": 229,
+      "bytes": 106592562
+    },
+    "Assets/Vehicles/ToyotaGR010": {
+      "hash": "eabc72df78aa1137d14a1426d6cc4c8c637de37ac9eba6d337c2c582c4077425",
+      "files": 214,
+      "bytes": 97498647
     }
   }
 }
