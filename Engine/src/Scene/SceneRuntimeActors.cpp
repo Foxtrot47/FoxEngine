@@ -363,7 +363,7 @@ void SceneRuntime::CreatePartBody(LoadedActor& actor, ActorPart& part, PhysicsWo
     shape.mesh = part.collider;
     shape.scale = scale;
     part.body = physics.AddKinematicBody(shape, position, rotation, def.friction, def.restitution,
-                                         actor.transform);
+                                         actor.transform, InternSurface(def.surface));
     part.bodyPosition = position;
     part.bodyRotation = rotation;
 }

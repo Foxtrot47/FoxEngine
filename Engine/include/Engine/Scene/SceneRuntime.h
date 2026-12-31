@@ -1,6 +1,7 @@
 #pragma once
 #include "Engine/RHI/Rhi.h"
 #include <array>
+#include <deque>
 #include <DirectXMath.h>
 #include <functional>
 #include <memory>
@@ -8,6 +9,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "Engine/AI/TrackNav.h"
+#include "Engine/AI/AIDriver.h"
+#include "Engine/AI/RacingLine.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Physics/CharacterController.h"
 #include "Engine/Physics/OBB.h"
@@ -20,7 +24,10 @@
 #include "Engine/Renderer/ContactShadows.h"
 #include "Engine/Renderer/DecalRenderer.h"
 #include "Engine/Renderer/TireMarkSystem.h"
+#include "Engine/Renderer/RacingLineAssist.h"
 #include "Engine/Renderer/EnvironmentLighting.h"
+#include "Engine/Renderer/FarSunShadow.h"
+#include "Engine/Renderer/OcclusionCuller.h"
 #include "Engine/Renderer/FSRUpscaler.h"
 #include "Engine/Renderer/FXAA.h"
 #include "Engine/Renderer/ForwardPipeline.h"
@@ -36,6 +43,9 @@
 #include "Engine/Renderer/RTAO.h"
 #include "Engine/Renderer/ShadowBatcher.h"
 #include "Engine/Renderer/MirrorRenderer.h"
+#include "Engine/Renderer/CabinOcclusion.h"
+#include "Engine/Renderer/DriverRig.h"
+#include "Engine/Renderer/VehicleDash.h"
 #include "Engine/Renderer/ReflectionProbes.h"
 #include "Engine/Renderer/RenderTarget.h"
 #include "Engine/Renderer/GTAO.h"
@@ -68,6 +78,9 @@ class InputManager;
 //
 // Tunable state is public in the style of the individual effect classes
 // (ToneMap, Bloom, ...) so tooling UI can edit it directly.
+struct RacingLineJob; // SceneRuntimeRacingLines.cpp
+class Traffic;
+
 class SceneRuntime
 {
 public:
@@ -158,6 +171,9 @@ public:
     bool HasScene() const { return camera != nullptr; }
     LevelLoadStatus GetLoadStatus() const { return m_levelLoad.GetStatus(); }
     const std::string& GetLoadingScenePath() const { return m_loadingScenePath; }
+    // Why the last load failed; empty once another load starts. Unlike
+    // sceneLoadError, which the host clears when it has reported it.
+    const std::string& GetLastLoadFailure() const { return m_lastLoadFailure; }
     // Called on the main thread when a newly loaded scene is about to replace
     // the current one: every fallible load step has passed and the outgoing
     // scene is still intact (the ScriptSystem runs on_destroy here).
@@ -328,6 +344,14 @@ public:
         std::vector<DirectX::XMFLOAT2> outline; // glass corners (right, up) from `position`; empty: the rectangle
         float             reflectivity = 0.9f;  // fraction of the scene's light the glass returns
         uint32_t          resolution   = 512;   // width in pixels of the image it shows
+        bool              hideCar      = false; // a camera's screen: its image leaves out the car itself
+    };
+    // A camera position from the definition's "cameras" block.
+    struct VehicleCameraMount
+    {
+        DirectX::XMFLOAT3 position = {}; // vehicle space
+        float             pitch    = 0.0f; // degrees, > 0 = up
+        float             fov      = 0.0f; // vertical, degrees; 0 = the script's choice
     };
     struct VehicleMirror
     {
@@ -347,10 +371,16 @@ public:
     {
         uint32_t                 id        = 0;
         EntityID                 entity    = 0;
+        // AI driver while one drives the car (the vehicle's controller). Declared
+        // before `vehicle` so it outlives it.
+        std::unique_ptr<AIDriver> driver;
         std::unique_ptr<Vehicle> vehicle;
         std::unique_ptr<VehicleSound> sound; // null without audio or a sound definition
-        std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts; // vehicle space; "driver", "bumper"
-        bool                     onboardListener = false; // the camera rides a mount: inside sound bank
+        std::unordered_map<std::string, VehicleCameraMount> cameraMounts; // "driver", "bumper"
+        VehicleListenerView      listenerView = VehicleListenerView::Chase; // the camera, while this car is focused
+        std::string              definitionPath;          // vehicle.json, keys its racing lines
+        bool                     lineAssist = false;      // ground arrows along its optimal line
+        int                      trackHint = -1;          // last main-loop segment (TrackPath::Project)
         TransformComponent*      transform = nullptr; // vehicle origin, physics-driven
         std::vector<VehicleMirror> mirrors;
         std::vector<VehicleLightDesc> headlights;
@@ -373,6 +403,22 @@ public:
         }
         VehiclePart              body;
         VehiclePart              steeringWheel; // optional
+        VehiclePart              driverFigure;  // optional; posed by driverRig
+        std::unique_ptr<DriverRig> driverRig;
+        // The interior: `cockpit` is what the driver's camera sees (loaded once the car is
+        // the focused one), `cockpitOutside` what every other camera sees instead. Without
+        // an outside interior (cockpitAlways) `cockpit` is drawn for all of them.
+        VehiclePart              cockpit;
+        VehiclePart              cockpitOutside;
+        bool                     cockpitAlways = false;
+        std::string              cockpitPath;  // glTF still to load; empty once loaded
+        std::unique_ptr<MeshAddOperation> cockpitLoad;
+        CabinOcclusion::Desc     cabin; // no volume: the interior is lit like the outside
+        bool                     insideView = false; // the camera sits at the driver's eye this frame
+        // The live display ("dash"): its texture exists once the car has been seen from inside.
+        std::unique_ptr<VehicleDash::Definition> dashDefinition; // until `dash` is created
+        std::unique_ptr<VehicleDash> dash;
+        LapClock                 lapClock;
         std::array<VehiclePart, VehicleDesc::WheelCount> wheels;   // suspension, steering, spin
         std::array<VehiclePart, VehicleDesc::WheelCount> spindles; // suspension, steering; optional
         std::array<std::unique_ptr<ParticleSystem>, VehicleDesc::WheelCount> tireSmoke;
@@ -390,18 +436,24 @@ public:
     static constexpr size_t k_maxVehicleLamps = 4;
     enum class VehicleSpawnState { Idle, Loading, Failed };
 
-    // Starts loading a vehicle definition and its meshes asynchronously; the
+    // Queues loading a vehicle definition and its meshes asynchronously; the
     // car appears in `vehicles` (upright, wheels on groundPosition) once its
-    // meshes are uploaded. Returns the vehicle id (0 on failure, see
-    // GetVehicleSpawnError). One spawn may be in flight at a time.
+    // meshes are uploaded. Spawns complete in request order. Returns the
+    // vehicle id (0 when the definition is rejected, see GetVehicleSpawnError).
     uint32_t RequestVehicleSpawn(const std::string& vehiclePath,
                                  const DirectX::XMFLOAT3& groundPosition, float yawDeg);
-    VehicleSpawnState  GetVehicleSpawnState() const;
+    // Why the last RequestVehicleSpawn returned 0.
     const std::string& GetVehicleSpawnError() const { return m_vehicleSpawnError; }
+    // Loading while queued, Failed once its loading failed, Idle when ready or unknown.
+    VehicleSpawnState  GetVehicleSpawnState(uint32_t id) const;
+    std::string        GetVehicleSpawnError(uint32_t id) const;
     // The ready vehicle with this id, or null (still loading, failed, removed).
     VehicleInstance* FindVehicle(uint32_t id);
     const VehicleInstance* FindVehicle(uint32_t id) const;
     void RemoveVehicles();
+    // Removes one vehicle, or cancels its spawn. Unknown ids are ignored. Not
+    // from inside a physics step.
+    void RemoveVehicle(uint32_t id);
 
     // --- Physics balls (spawned on demand, e.g. by scripts; not saved) ---
     struct PhysicsBall
@@ -535,8 +587,13 @@ public:
     ForwardPipeline        pipeline;
     DecalRenderer          decalRenderer;
     TireMarkSystem         tireMarks;
+    RacingLineAssist       lineAssist;
     CascadedShadowMap      shadowMap;
     LocalShadowAtlas       localShadowAtlas;
+    // Cached sun shadow of the level's meshes past the cascades (settings.farSunShadow).
+    FarSunShadow           farSunShadow;
+    // Skips main-view submeshes hidden behind others.
+    OcclusionCuller        occlusionCuller;
     ContactShadows         contactShadows;
     ToneMap                toneMap;
     Bloom                  bloom;
@@ -561,7 +618,7 @@ public:
     bool                   fsrMachineLearning = true; // FSR 4 where it runs
     bool                   fsrSharpen        = true;
     float                  fsrSharpness      = 0.4f;
-    float                  fsrVelocityFactor = 0.0f; // 0 = stable thin features
+    float                  fsrVelocityFactor = 1.0f; // lower leaves ghost trails behind moving pixels
     bool                   frameGenerationEnabled = false; // where supported; only for GenerateFrame's callers
 
     // Global material overrides (scale texture-driven values)
@@ -596,6 +653,26 @@ public:
 
     // --- Physics ---
     PhysicsWorld            physicsWorld;
+    // Level surface table (settings.physics.surfaces); never null once a level loaded.
+    std::shared_ptr<const SurfaceTable> surfaces = std::make_shared<const SurfaceTable>();
+    // AI track corridor (settings.ai.track), probed against the level's colliders
+    // at load; null when the level names none.
+    std::shared_ptr<const TrackNav> track;
+    // Every car on the track as the AI drivers see it; made on first use
+    // (null without a track), dropped with the vehicles.
+    std::shared_ptr<Traffic> GetTraffic();
+
+    // Racing lines of a vehicle definition on this level's track: loaded from
+    // Cache/AI or computed on a worker thread (the car's envelope, its kerb
+    // classes, then the lines), cached for the next run. Requests made before
+    // the level has a track fail; a new level cancels the work in flight.
+    enum class RacingLineState { None, Computing, Ready, Failed };
+    RacingLineState RequestRacingLines(const std::string& vehiclePath);
+    RacingLineState GetRacingLineState(const std::string& vehiclePath) const;
+    std::shared_ptr<const RacingLineSet> GetRacingLines(const std::string& vehiclePath) const;
+    std::string GetRacingLineError(const std::string& vehiclePath) const;
+    // Every ready set (overlay, tools).
+    std::vector<std::pair<std::string, std::shared_ptr<const RacingLineSet>>> GetAllRacingLines() const;
     BodyHandle              floorBody     = k_invalidBody;
     float                   floorY        = 0.0f;
     OBB                     obbFloor;
@@ -605,10 +682,12 @@ public:
     bool                    rayHitValid  = false;
     // Declared after physicsWorld and world: vehicles and balls are destroyed first.
     std::vector<std::unique_ptr<VehicleInstance>> vehicles;
+    uint32_t focusedVehicle = 0; // id of the car the camera follows (picks its inside/outside sounds); 0 = none
     std::vector<PhysicsBall> balls;
 
     // --- Debug toggles ---
     bool showColliders = false;
+    bool showTrack     = false; // AI track corridor overlay
     bool drawDebugHelpers = true; // viewport-only; never serialized
     // Shown in place of the lit scene; needs ray tracing. Never serialized.
     enum class RayView
@@ -684,6 +763,7 @@ private:
         const std::vector<ShadowSubMesh>*   shadowSubMeshes  = nullptr;
         bool               castsShadows      = true;
         bool               isStatic          = true;
+        bool               isLevel           = false; // from loadedMeshes
         // Projected decals shade it: off for vehicles and moving actor parts, which
         // would slide under world-fixed decals.
         bool               receivesDecals    = true;
@@ -700,6 +780,8 @@ private:
 
     // Render phases
     void GatherShadowCasters();
+    // Draws what is due of farSunShadow; needs GatherShadowCasters.
+    void UpdateFarSunShadow();
     void RenderShadowMaps(DirectX::XMMATRIX view,
                           DirectX::XMMATRIX proj, float nearZ, float farZ);
     void RenderLocalShadowMaps(const Frustum* cameraFrustum,
@@ -733,6 +815,10 @@ private:
     void DrawBalls();
     void RecordPrevTransforms();
     void RenderDebugShapes();
+    // The track corridor near the camera: centreline, legal/kerb/drivable/wall
+    // edges, corners by type, pit lane, start line.
+    void RenderTrackOverlay();
+    bool UsesOcclusionCulling() const;
     void RenderParticles();
     void UpdateEnvironmentLighting(bool forceRebuild, bool markProbesDirty);
     void GetActiveDirectionalLight(DirectX::XMFLOAT3& outDir, DirectX::XMFLOAT3& outColor) const;
@@ -794,6 +880,7 @@ private:
     bool              m_sceneColorIsFsr       = false; // PostProcess tone mapped m_fsrOutputRT
     ReflectionProbes  m_reflectionProbes;
     MirrorRenderer    m_mirrorRenderer;
+    uint32_t          m_hiddenVehicle         = 0; // vehicle id left out of the view being rendered
     std::vector<SceneDescriptor::ReflectionProbeDesc> m_reflectionProbeDescs;
     bool                     m_probesDirty       = false;
     SceneDescriptor::SkyMode m_builtSkyMode      = SceneDescriptor::SkyMode::Panorama;
@@ -825,6 +912,7 @@ private:
     LevelLoadOperation m_levelLoad;
     std::string        m_pendingSceneLoad;
     std::string        m_loadingScenePath;
+    std::string        m_lastLoadFailure;
     bool               m_completeSceneLoadNextFrame = false;
 
     // Script-spawned decals, oldest first.
@@ -848,30 +936,84 @@ private:
     int GatherActiveSpotLights(SpotLight* outLights, int maxCount) const;
     // Brake state and lamp visibility of every vehicle for this frame.
     void UpdateVehicleLamps();
+    // Per frame, before anything is drawn: which car the camera sits in, its interior,
+    // the drivers' arms and the live dash.
+    void UpdateVehicleCockpits();
+    void UpdateLapClocks(float dt);
+    CabinOcclusion m_cabin;             // of the vehicle m_cabinVehicle, the one in view
+    uint32_t       m_cabinVehicle = 0;
+    // Uploads what is ready. Deterministic runs finish the mesh here, so it appears in the same frame every time.
+    void PumpVehicleMesh(MeshAddOperation& operation);
+    // Moves a finished mesh into the part; nothing for an optional part without one.
+    static void TakeVehiclePart(MeshAddOperation& operation, VehiclePart& part);
     void UpdateVehicleSmoke(float dt);
     void UpdateVehicleTireMarks();
+    // Lays the line assist arrows ahead of the first vehicle with lineAssist set.
+    void UpdateLineAssist();
+    // Hands AI drivers their car's racing lines once planned.
+    void UpdateDrivers();
+    void SyncTraffic(); // the traffic's cars from `vehicles`
+    std::shared_ptr<Traffic> m_traffic;
 
     // Body + wheel meshes import on MeshAddOperation workers while the vehicle
     // id is already handed to scripts.
     struct PendingVehicle
     {
         uint32_t          id = 0;
+        std::string       definitionPath;
         VehicleDesc       desc;
         VehicleSoundDesc  sound;
-        std::unordered_map<std::string, DirectX::XMFLOAT3> cameraMounts;
+        std::unordered_map<std::string, VehicleCameraMount> cameraMounts;
         std::vector<VehicleMirrorDesc> mirrors;
+        std::unique_ptr<DriverRig> driverRig;
+        std::unique_ptr<VehicleDash::Definition> dash;
+        std::string       cockpitPath;
+        CabinOcclusion::Desc cabin;
+        bool              cockpitAlways = false;
         std::vector<VehicleLightDesc> headlights;
         std::vector<VehicleLightDesc> taillights;
         std::vector<VehicleLampDesc>  lampDescs;
-        bool              hasSound = false;
         DirectX::XMFLOAT3 groundPosition = {};
         float             yawDeg = 0.0f;
-        // Body, wheels, spindles, then steering wheel; operations of absent optional parts stay Idle.
-        std::array<MeshAddOperation, 2 + 2 * VehicleDesc::WheelCount> meshes;
+        // Empty paths (absent optional parts) leave their operations Idle. Started when
+        // the spawn reaches the front of the queue.
+        enum MeshSlot : size_t
+        {
+            Body,
+            Wheels,
+            Spindles       = Wheels + VehicleDesc::WheelCount,
+            SteeringWheel  = Spindles + VehicleDesc::WheelCount,
+            Driver,
+            Cockpit,
+            CockpitOutside,
+            MeshSlotCount
+        };
+        std::array<std::string, MeshSlotCount> meshPaths;
+        std::array<MeshAddOperation, MeshSlotCount> meshes;
         std::array<MeshAddOperation, k_maxVehicleLamps> lampMeshes; // one per lampDescs entry
+        bool              started = false;
     };
-    std::unique_ptr<PendingVehicle> m_pendingVehicle;
-    std::string                     m_vehicleSpawnError;
+    bool StartVehicleMeshes(PendingVehicle& pending);
+    void FailPendingVehicle(const std::string& error);
+    struct RacingLineEntry
+    {
+        std::shared_ptr<RacingLineJob> job; // while computing
+        std::shared_ptr<const RacingLineSet> set;
+        std::string error;
+    };
+    void PollRacingLines();
+    // Stops the work in flight; keepReady keeps the finished sets for RevalidateRacingLines.
+    void CancelRacingLines(bool keepReady = false);
+    // Drops the finished sets that were planned for another track than the current one.
+    void RevalidateRacingLines();
+    std::unordered_map<std::string, RacingLineEntry> m_racingLines; // by vehicle definition path
+
+    // Spawns load one at a time in request order, so later cars of the same
+    // definition find its meshes cached.
+    std::deque<std::unique_ptr<PendingVehicle>> m_pendingVehicles;
+    std::unordered_map<uint32_t, std::string>  m_failedVehicleSpawns; // id -> reason, until the next scene
+    bool                                       m_lineAssistReady = false;
+    std::string                     m_vehicleSpawnError; // last RequestVehicleSpawn rejection
     uint32_t                        m_nextVehicleId = 1;
 };
 

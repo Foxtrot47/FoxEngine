@@ -185,6 +185,7 @@ std::vector<ShadowSubMesh> SceneRuntime::BuildShadowSubMeshes(
 SceneRuntime::~SceneRuntime()
 {
     m_levelLoad.Cancel();
+    CancelRacingLines();
 }
 
 bool SceneRuntime::Init(Renderer& renderer, AssetManager& assets,
@@ -222,6 +223,8 @@ bool SceneRuntime::Init(Renderer& renderer, AssetManager& assets,
 
     if (!localShadowAtlas.Init(device)) return false;
     if (!contactShadows.Init(device)) return false;
+    if (!farSunShadow.Init(device)) return false;
+    if (!occlusionCuller.Init(device)) return false;
     m_rayScene.Init(device);
     if (m_rayScene.IsSupported())
         pathTracer.Init(device);
@@ -281,6 +284,7 @@ void SceneRuntime::BeginAsyncSceneLoad(const std::string& scenePath)
 {
     m_levelLoad.Cancel();
     sceneLoadError.clear();
+    m_lastLoadFailure.clear();
     m_completeSceneLoadNextFrame = false;
     m_loadingScenePath = scenePath;
     // What earlier scenes left behind. Not after the load: actors that spawn later need what it prepares for them.
@@ -321,6 +325,7 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
         {
             sceneLoadError = operationStatus.failureReason.empty()
                 ? "LEVEL LOAD FAILED" : operationStatus.failureReason;
+            m_lastLoadFailure = sceneLoadError;
             m_loadingScenePath.clear();
         }
         else if (operationStatus.state == LevelLoadState::Complete)
@@ -331,7 +336,7 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
                 const bool loaded = ApplyScene(m_loadingScenePath, std::move(*prepared),
                                                pumpMessages);
                 if (!loaded)
-                    sceneLoadError = "LEVEL LOAD FAILED";
+                    m_lastLoadFailure = sceneLoadError = "LEVEL LOAD FAILED";
                 else
                     m_completeSceneLoadNextFrame = true;
             }
@@ -719,7 +724,8 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
         { desc.physics.floor.min[0], desc.physics.floor.min[1], desc.physics.floor.min[2] },
         { desc.physics.floor.max[0], desc.physics.floor.max[1], desc.physics.floor.max[2] });
     const BodyHandle newFloorBody = newPhysicsWorld.AddStaticBox(
-        newFloor, desc.physics.floor.friction, desc.physics.floor.restitution);
+        newFloor, desc.physics.floor.friction, desc.physics.floor.restitution,
+        InternSurface(desc.physics.floor.surface));
     // Level geometry collision (meshes flagged "collision"); placed once at
     // load, so editor moves of these meshes do not move their colliders.
     for (auto& loaded : newLoadedMeshes)
@@ -780,17 +786,31 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
         newActors.push_back(std::move(actor));
     }
 
+    // The track corridor's edges come from the new world's colliders (level
+    // meshes and actor parts) and the level's surface table.
+    if (prepared.track)
+    {
+        const TrackProbeStats stats = prepared.track->Probe(newPhysicsWorld, *prepared.surfaces);
+        SE_LOG_INFO("Track '%s': %.0f m, %zu corners, probed %d stations in %.2f s (%d without ground)",
+                    prepared.track->Name().c_str(), prepared.track->Main().Length(),
+                    prepared.track->Corners().size(), stats.stations, stats.seconds, stats.missingGround);
+    }
+
     // Commit only after every replacement mesh has completed its import.
     if (onSceneUnloading && HasScene())
         onSceneUnloading();
     // Vehicles, balls and actors reference the outgoing world/physics, so they
     // go first (their entities and bodies die with the outgoing world).
     RemoveVehicles();
+    CancelRacingLines(/*keepReady=*/true);
     balls.clear();
     actors.clear();
     world            = std::move(newWorld);
     camera           = newCamera;
     physicsWorld     = std::move(newPhysicsWorld);
+    surfaces         = prepared.surfaces ? prepared.surfaces : std::make_shared<const SurfaceTable>();
+    track            = prepared.track;
+    RevalidateRacingLines(); // an unchanged track keeps its lines (editor play sessions)
     floorBody        = newFloorBody;
     floorY           = newFloorY;
     obbFloor         = newFloor;
@@ -818,6 +838,9 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     currentScenePath = scenePath;
     currentDesc      = desc;
     sceneLoadError.clear();
+    farSunShadow.Reset(); // cached from the previous level's meshes
+    occlusionCuller.Reset();
+    shadowMap.Reset();
     return true;
 }
 
@@ -1516,6 +1539,8 @@ void SceneRuntime::Update(float dt, float totalTime)
     m_lastUpdateDt = dt;
 
     world.GetScene().Update(dt);
+    PollRacingLines();
+    UpdateDrivers();
     UpdateActors();
     if (simulatePhysics)
         physicsWorld.Step(dt);
@@ -1523,6 +1548,8 @@ void SceneRuntime::Update(float dt, float totalTime)
     UpdateVehicleLamps();
     UpdateVehicleSmoke(dt);
     UpdateVehicleTireMarks();
+    UpdateLineAssist();
+    UpdateLapClocks(simulatePhysics ? dt : 0.0f);
     UpdateRuntimeDecals(dt);
     for (auto& ps : particleSystems)
         ps->Update(device, dt);
@@ -1533,6 +1560,7 @@ void SceneRuntime::Update(float dt, float totalTime)
 
     m_lastTotalTime = totalTime;
     UpdatePointLightFlicker(totalTime - m_flickerStart);
+    pipeline.SetTime(totalTime - m_flickerStart);
 
     if (castRay)
     {
@@ -1596,6 +1624,9 @@ void SceneRuntime::RestartFrameSequence()
     pathTracer.Restart();
     ResetTemporalHistory();
     globalIllumination.Reset();
+    shadowMap.Reset();
+    farSunShadow.Reset();
+    occlusionCuller.Reset();
     taa.ResetJitter();
     fsr.ResetJitter();
     toneMap.ResetAutoExposure();
@@ -1605,6 +1636,7 @@ void SceneRuntime::RestartFrameSequence()
     m_cutoutFrameIndex = 0;
     m_flickerStart = m_lastTotalTime; // which holds the time of every scene before this one
     UpdatePointLightFlicker(0.0f);    // this frame's lights are already set
+    pipeline.SetTime(0.0f);
 }
 
 void SceneRuntime::Render(uint32_t width, uint32_t height)
@@ -1664,6 +1696,7 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
         std::fabs(std::log2(m_preExposure / m_probePreExposure)) > 5.0f)
         m_probesDirty = true; // stored at a pre-exposure too far from this frame's
 
+    UpdateVehicleCockpits();
     // Decals first: every lit pass of the frame (probes, planar, mirrors, main) shades them.
     PrepareDecals(camera->eye);
 
@@ -1704,8 +1737,7 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
                 if (!hasSecondaryView)
                 {
                     for (const auto& vehicle : vehicles)
-                        for (const VehicleMirror& mirror : vehicle->mirrors)
-                            if (mirror.image.IsValid()) { hasSecondaryView = true; break; }
+                        hasSecondaryView |= vehicle->insideView && !vehicle->mirrors.empty();
                 }
                 Frustum camFrustum;
                 if (!hasSecondaryView)
@@ -1775,6 +1807,7 @@ void SceneRuntime::ForEachLoadedMeshInstance(Fn& fn) const
         instance.shadowSubMeshes  = &loaded.shadowSubMeshes;
         instance.castsShadows     = loaded.def.castShadows;
         instance.isStatic         = true;
+        instance.isLevel          = true;
         fn(instance);
     }
 }
@@ -1815,6 +1848,8 @@ void SceneRuntime::ForEachVehicleMeshInstance(Fn& fn) const
 {
     for (const auto& vehicle : vehicles)
     {
+        if (vehicle->id == m_hiddenVehicle)
+            continue;
         const XMMATRIX chassis = vehicle->transform->GetWorldMatrix();
         // Wheels follow the chassis; reusing the previous chassis keeps their
         // motion vectors consistent with the body they are attached to.
@@ -1839,6 +1874,11 @@ void SceneRuntime::ForEachVehicleMeshInstance(Fn& fn) const
             fn(instance);
         };
         submit(vehicle->body, chassis, prevChassis);
+        submit(vehicle->driverFigure, chassis, prevChassis);
+        if (vehicle->insideView || vehicle->cockpitAlways)
+            submit(vehicle->cockpit, chassis, prevChassis);
+        if (!vehicle->insideView)
+            submit(vehicle->cockpitOutside, chassis, prevChassis);
         for (const VehicleInstance::Lamp& lamp : vehicle->lamps)
             if (lamp.lit)
                 submit(lamp.part, chassis, prevChassis, /*castsShadows=*/false);
@@ -1872,7 +1912,7 @@ void SceneRuntime::GatherShadowCasters()
         if (!instance.castsShadows || !instance.shadowSubMeshes)
             return;
         m_shadowCasters.AddMesh(*instance.mesh, instance.model, *instance.shadowSubMeshes,
-                                instance.isStatic);
+                                instance.isStatic, instance.isLevel);
     });
     for (const PhysicsBall& ball : balls)
         m_shadowCasters.AddSphere(ball.transform->position, ball.radius, /*isStatic=*/false);
@@ -1885,6 +1925,21 @@ void SceneRuntime::GatherShadowCasters()
                 object.def.radius, /*isStatic=*/true);
 }
 
+void SceneRuntime::UpdateFarSunShadow()
+{
+    const auto& settings = currentDesc.farSunShadow;
+    if (!settings.enabled)
+    {
+        if (farSunShadow.IsActive())
+            farSunShadow.Reset();
+        return;
+    }
+    XMFLOAT3 lightDir, lightColor;
+    GetActiveDirectionalLight(lightDir, lightColor);
+    m_shadowDrawCalls += farSunShadow.Update(m_shadowBatcher, m_shadowCasters, lightDir, camera->eye,
+                                             settings.texelSize, settings.maxResolution);
+}
+
 // Cascaded sun shadows fitted to one view (the camera, or a probe cube face);
 // the level shadow distance clamps the far plane.
 void SceneRuntime::RenderShadowMaps(XMMATRIX view, XMMATRIX proj,
@@ -1895,9 +1950,13 @@ void SceneRuntime::RenderShadowMaps(XMMATRIX view, XMMATRIX proj,
 
     XMFLOAT3 lightDir, lightColor;
     GetActiveDirectionalLight(lightDir, lightColor);
+    UpdateFarSunShadow();
     constexpr float k_defaultShadowDistance = 400.0f;
+    // The far maps take over past this range, so the cascades stay sharp.
+    constexpr float k_nearShadowDistance = 150.0f;
+    const float automaticDistance = farSunShadow.IsActive() ? k_nearShadowDistance : k_defaultShadowDistance;
     const float shadowFar = m_shadowDistance > 0.0f
-        ? (std::min)(farZ, m_shadowDistance) : (std::min)(farZ, k_defaultShadowDistance);
+        ? (std::min)(farZ, m_shadowDistance) : (std::min)(farZ, automaticDistance);
     shadowMap.Update(lightDir, view, proj, nearZ, shadowFar);
     m_shadowDrawCalls += shadowMap.Render(m_renderer->GetRhi(), m_shadowBatcher, m_shadowCasters);
 }
@@ -1961,6 +2020,8 @@ Rhi::Bindings SceneRuntime::LightingBindings(XMFLOAT3 eye, bool temporalResolve,
     Rhi::Bindings bindings;
     shadowMap.Bind(device, bindings, temporalResolve);
     localShadowAtlas.Bind(device.Commands(), bindings);
+    farSunShadow.Bind(bindings, 21);
+    m_cabin.Bind(device, bindings);
 
     XMFLOAT3 activeDir, activeColor;
     GetActiveDirectionalLight(activeDir, activeColor);
@@ -2055,18 +2116,11 @@ void SceneRuntime::RenderPlanarReflection()
     m_planarReflectionReady = true;
 }
 
-namespace {
-
-constexpr float k_mirrorRange = 3.0f; // m: a mirror is only legible from the cockpit
-
-} // namespace
-
 void SceneRuntime::RenderMirrorViews()
 {
     const bool lit = pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
     Frustum frustum;
     frustum.ExtractFromVP(m_cachedView * m_cachedProj);
-    const XMVECTOR eye = XMLoadFloat3(&camera->eye);
     Rhi::Device& device = m_renderer->GetRhi();
     Rhi::CommandList& commands = device.Commands();
 
@@ -2075,26 +2129,25 @@ void SceneRuntime::RenderMirrorViews()
         const XMMATRIX vehicleWorld = vehicle->transform->GetWorldMatrix();
         for (VehicleMirror& mirror : vehicle->mirrors)
         {
+            // Only the driver's own mirrors: every image is a scene render, and from
+            // outside the body's own glass is in the picture.
             mirror.visible = false;
-            if (!lit || !mirror.image.IsValid())
+            if (!lit || !vehicle->insideView || !mirror.image.IsValid())
                 continue;
             mirror.frame = MakeMirrorFrame(mirror.desc.position, mirror.desc.normal, mirror.desc.aim, mirror.desc.size,
                                            vehicleWorld);
 
-            // Only mirrors the camera is close to, in view and in front of: the others keep
-            // the body's own glass. A far mirror is a few pixels, not worth a scene render.
             const float radius = 0.5f * std::hypot(mirror.frame.width, mirror.frame.height);
-            const AABB bounds = AABB::FromCenterExtents(mirror.frame.center, { radius, radius, radius });
-            if (XMVectorGetX(XMVector3LengthSq(XMVectorSubtract(XMLoadFloat3(&mirror.frame.center), eye))) >
-                    k_mirrorRange * k_mirrorRange ||
-                !frustum.TestAABB(bounds))
+            if (!frustum.TestAABB(AABB::FromCenterExtents(mirror.frame.center, { radius, radius, radius })))
                 continue;
 
             if (!MakeMirrorView(mirror.frame, camera->eye, camera->farZ, mirror.view))
                 continue;
             const Rhi::Bindings lighting = LightingBindings(mirror.view.eye, false, true);
             commands.BeginRenderPass(ClearedPass(commands, mirror.image, Rhi::StoreOp::Discard));
+            m_hiddenVehicle = mirror.desc.hideCar ? vehicle->id : 0;
             RenderSceneToTarget(mirror.view.view, mirror.view.proj, lighting, false);
+            m_hiddenVehicle = 0;
             commands.EndRenderPass();
             mirror.image.GenerateMips(commands);
             mirror.visible = true;
@@ -2345,8 +2398,16 @@ void SceneRuntime::RenderForwardPass()
     RenderSceneToTarget(m_cachedView, m_cachedProj, lighting, true,
                         prepass ? ForwardPipeline::Stage::Lit : ForwardPipeline::Stage::Full);
     if (drawDebugHelpers) RenderDebugShapes();
+    // Shown in play too: it is how driving is watched against the plan.
+    if (showTrack && track) RenderTrackOverlay();
     commands.EndRenderPass();
     pipeline.SetRayReflectionLimit(0.0f); // other views have no rays
+}
+
+bool SceneRuntime::UsesOcclusionCulling() const
+{
+    // It reads depth back from earlier frames, which repeatable captures must not depend on.
+    return occlusionCuller.enabled && !camera->orthographic && !m_deterministic;
 }
 
 bool SceneRuntime::UsesGlobalIllumination() const
@@ -2464,7 +2525,14 @@ void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::
 
     pipeline.Begin(device, view, proj, lighting, /*motion=*/mainView, nullptr, stage);
     if (mainView)
+    {
         pipeline.SetTemporalMatrices(m_prevViewProjNoJitter, m_viewProjNoJitter);
+        if (UsesOcclusionCulling() && stage != Stage::Lit) // which draws what the prepass queued
+        {
+            occlusionCuller.BeginFrame(view, camera->eye);
+            pipeline.SetOcclusionCuller(&occlusionCuller);
+        }
+    }
     pipeline.SetGlobalMaterialParams(
         { matTint[0], matTint[1], matTint[2] }, roughnessScale, metallic,
         mainView && debugShadow ? 1.0f : 0.0f);
@@ -2520,6 +2588,11 @@ void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::
     if (stage != Stage::Prepass && tireMarks.GetSegmentCount() > 0) // blended
     {
         tireMarks.Submit(pipeline);
+        pipeline.Flush();
+    }
+    if (stage != Stage::Prepass && m_lineAssistReady)
+    {
+        lineAssist.Submit(pipeline);
         pipeline.Flush();
     }
 }
@@ -2730,6 +2803,8 @@ void SceneRuntime::CaptureReflectionProbes()
     const bool savedShowDiscs = skybox.showDiscs;
     skybox.showDiscs = false;
     GatherShadowCasters();
+    if (lights.sunEnabled)
+        UpdateFarSunShadow();
     {
         SpotLight activeSpots[SpotLight::k_maxSpotLights];
         const int activeSpotCount = GatherActiveSpotLights(activeSpots, SpotLight::k_maxSpotLights);
@@ -2837,6 +2912,133 @@ void SceneRuntime::RenderDebugShapes()
     }
 }
 
+void SceneRuntime::RenderTrackOverlay()
+{
+    constexpr float k_range = 400.0f; // m from the camera
+    static constexpr float k_lift = 0.08f; // above the ground, against z-fighting
+    const XMVECTOR eye = XMLoadFloat3(&camera->eye);
+    const auto at = [&](const TrackStation& st, float lateral, float lift = k_lift) {
+        XMFLOAT3 out;
+        XMStoreFloat3(&out, XMVectorAdd(XMLoadFloat3(&st.position),
+                                        XMVectorAdd(XMVectorScale(XMLoadFloat3(&st.right), lateral),
+                                                    XMVectorScale(XMLoadFloat3(&st.up), lift))));
+        return out;
+    };
+    const auto inRange = [&](const TrackStation& st) {
+        return XMVectorGetX(XMVector3LengthSq(XMVectorSubtract(XMLoadFloat3(&st.position), eye))) < k_range * k_range;
+    };
+
+    std::vector<XMFLOAT3> centre, legal, kerb, drivable, wall;
+    const auto addPath = [&](const TrackPath& path, std::vector<XMFLOAT3>& centreLines, std::vector<XMFLOAT3>& legalLines) {
+        const auto& st = path.Stations();
+        const size_t count = st.size();
+        const size_t segments = path.Closed() ? count : count - 1;
+        const auto edge = [&](std::vector<XMFLOAT3>& out, const TrackStation& a, const TrackStation& b, float la, float lb) {
+            out.push_back(at(a, la));
+            out.push_back(at(b, lb));
+        };
+        for (size_t i = 0; i < segments; ++i)
+        {
+            const TrackStation& a = st[i];
+            const TrackStation& b = st[(i + 1) % count];
+            if (!inRange(a))
+                continue;
+            centreLines.push_back(at(a, 0.0f));
+            centreLines.push_back(at(b, 0.0f));
+            for (int side = 0; side < 2; ++side)
+            {
+                const float sign = side == 0 ? -1.0f : 1.0f;
+                const TrackSide& sa = a.sides[side];
+                const TrackSide& sb = b.sides[side];
+                edge(legalLines, a, b, sign * sa.legal, sign * sb.legal);
+                if (sa.kerb.Present() && sb.kerb.Present())
+                    edge(kerb, a, b, sign * sa.kerb.outer, sign * sb.kerb.outer);
+                // Drivable edges and walls sit on barrier faces: draw them just inside.
+                constexpr float k_inset = 0.1f;
+                edge(drivable, a, b, sign * (sa.drivable - k_inset), sign * (sb.drivable - k_inset));
+                if (sa.wall < TrackSide::k_noWall && sb.wall < TrackSide::k_noWall)
+                {
+                    wall.push_back(at(a, sign * (sa.wall - k_inset), 0.5f));
+                    wall.push_back(at(b, sign * (sb.wall - k_inset), 0.5f));
+                }
+            }
+        }
+    };
+    addPath(track->Main(), centre, legal);
+    std::vector<XMFLOAT3> pitCentre, pitLegal;
+    if (const TrackPath* pit = track->PitLane())
+        addPath(*pit, pitCentre, pitLegal);
+
+    // Corners: a post at the apex and bars across the legal band at entry and
+    // exit, coloured by type.
+    std::array<std::vector<XMFLOAT3>, 4> corners;
+    const TrackPath& main = track->Main();
+    for (const TrackCorner& c : track->Corners())
+    {
+        std::vector<XMFLOAT3>& lines = corners[static_cast<int>(c.type)];
+        const TrackStation apex = main.Sample(c.apex);
+        if (!inRange(apex))
+            continue;
+        const float inside = c.direction > 0 ? apex.Side(TrackSideIndex::Right).legal
+                                             : -apex.Side(TrackSideIndex::Left).legal;
+        lines.push_back(at(apex, inside, 0.0f));
+        lines.push_back(at(apex, inside, 4.0f));
+        for (const float s : { c.start, c.end })
+        {
+            const TrackStation st = main.Sample(s);
+            lines.push_back(at(st, -st.Side(TrackSideIndex::Left).legal));
+            lines.push_back(at(st, st.Side(TrackSideIndex::Right).legal));
+        }
+    }
+    std::vector<XMFLOAT3> start;
+    {
+        const TrackStation& st = main.Stations().front();
+        if (inRange(st))
+        {
+            start.push_back(at(st, -st.Side(TrackSideIndex::Left).drivable, 0.15f));
+            start.push_back(at(st, st.Side(TrackSideIndex::Right).drivable, 0.15f));
+        }
+    }
+
+    pipeline.DrawLines(drivable, { 1.0f, 0.45f, 0.0f });
+    pipeline.DrawLines(legal, { 0.1f, 1.0f, 0.2f });
+    pipeline.DrawLines(kerb, { 1.0f, 0.1f, 0.1f });
+    pipeline.DrawLines(wall, { 1.0f, 0.1f, 1.0f });
+    pipeline.DrawLines(centre, { 0.9f, 0.9f, 0.9f });
+    pipeline.DrawLines(pitCentre, { 0.2f, 0.5f, 1.0f });
+    pipeline.DrawLines(pitLegal, { 0.2f, 0.5f, 1.0f });
+    pipeline.DrawLines(start, { 0.0f, 1.0f, 1.0f });
+    const XMFLOAT3 cornerColors[4] = { { 1.0f, 0.0f, 0.0f }, { 1.0f, 0.55f, 0.0f }, { 1.0f, 1.0f, 0.0f }, { 0.3f, 1.0f, 0.3f } };
+    for (int type = 0; type < 4; ++type)
+        pipeline.DrawLines(corners[type], cornerColors[type]);
+
+    // Planned optimal lines, coloured by speed: red slow through yellow to blue fast.
+    constexpr int k_speedBins = 6;
+    constexpr float k_slow = 15.0f, k_fast = 75.0f; // m/s
+    std::array<std::vector<XMFLOAT3>, k_speedBins> bins;
+    for (const auto& [path, set] : GetAllRacingLines())
+    {
+        const RacingLine* line = set->Optimal();
+        const auto& st = main.Stations();
+        if (!line || line->lateral.size() != st.size())
+            continue;
+        for (size_t i = 0; i < st.size(); ++i)
+        {
+            if (!inRange(st[i]))
+                continue;
+            const size_t j = (i + 1) % st.size();
+            const float t = std::clamp((line->speed[i] - k_slow) / (k_fast - k_slow), 0.0f, 0.999f);
+            auto& bin = bins[static_cast<int>(t * k_speedBins)];
+            bin.push_back(at(st[i], line->lateral[i], 0.12f));
+            bin.push_back(at(st[j], line->lateral[j], 0.12f));
+        }
+    }
+    const XMFLOAT3 speedColors[k_speedBins] = { { 1.0f, 0.0f, 0.0f }, { 1.0f, 0.5f, 0.0f }, { 1.0f, 1.0f, 0.0f },
+                                                 { 0.4f, 1.0f, 0.2f }, { 0.0f, 0.9f, 1.0f }, { 0.2f, 0.3f, 1.0f } };
+    for (int b = 0; b < k_speedBins; ++b)
+        pipeline.DrawLines(bins[b], speedColors[b]);
+}
+
 // Particles — render into HDR RT with depth read (no write).
 // Read-only depth, which soft particles sample in the same pass.
 void SceneRuntime::RenderParticles()
@@ -2891,6 +3093,18 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
 
     RenderTarget& hdrRT = m_forwardHDR_RT;
 
+    if (UsesOcclusionCulling())
+    {
+        OcclusionGrid::View captured;
+        XMStoreFloat4x4(&captured.view, m_cachedView);
+        XMStoreFloat4x4(&captured.proj, m_cachedProjNoJitter);
+        captured.eye    = camera->eye;
+        captured.width  = hdrRT.GetWidth();
+        captured.height = hdrRT.GetHeight();
+        hdrRT.DepthTo(commands, Rhi::State::ShaderRead);
+        occlusionCuller.Capture(device, hdrRT.GetDepthTexture(), captured);
+    }
+
     const bool litView = pipeline.viewShading == ForwardPipeline::ViewShading::Lit &&
                          !(rayView == RayView::Scene && RayTracingSupported());
     // Volumetric fog / god rays (in-scatter into hdrRT before bloom picks up shafts)
@@ -2914,6 +3128,7 @@ void SceneRuntime::PostProcess(const Rhi::TextureView& output, float frameDt)
         const Rhi::TexturePtr& irradiance = environmentLighting.GetIrradiance();
         volFog.Apply(device, hdrRT,
                      shadowMap.ReadCascades(commands), shadowMap.GetShadowSampler(),
+                     farSunShadow,
                      irradiance ? Rhi::TextureView(irradiance) : m_assets->GetDefaultBlack()->View(),
                      localShadowAtlas.ReadAtlas(commands), localShadowAtlas.GetComparisonSampler(),
                      localShadowAtlas.GetSpotTileUVRect(),
