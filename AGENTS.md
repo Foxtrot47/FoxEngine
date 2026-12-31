@@ -112,11 +112,12 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | b0 | ViewCB | View, Projection, ViewProjNoJitter, PrevViewProj (row_major) |
 | b1 | LightCB | LightDir, IBLIntensity, LightColor, CameraPos, LightViewProj (bound to VS and PS: billboards face `CameraPos`) |
 | b2 | PointLightCB | PointLight[8] (pos, radius, color, per-face atlas tile indices), NumPointLights |
-| b4 | ForwardShadowCB | FrameIndex, CutoutDitherWidth (temporal cutout dither), PreExposure (lit output multiplier), EnvDecode (1 / global IBL storage scale), SelfLitRefExposure |
+| b4 | ForwardShadowCB | FrameIndex, CutoutDitherWidth (temporal cutout dither), PreExposure (lit output multiplier), EnvDecode (1 / global IBL storage scale), SelfLitRefExposure, RayReflectionLimit (roughness from which surfaces keep the probes; 0 = off), RayReflectionExposure |
 | b5 | SpotLightCB | Active spot lights (position, direction, cone, colour, atlas tile) |
 | b6 | CSMCB | Cascade view-projections, splits and bias of t3 |
 | b7 | PlanarReflectionCB | Reflection view-projection, plane height, strength, clip switch |
 | b9 | ReflectionProbeCB | ProbeCenter[8], ProbeExtents[8] (xyz half extents, w blendDistance), ProbeInfo (x count, y mip count, z radiance scale: global sky brightness now / at capture) |
+| b10 | GlobalIlluminationCB | Grid origin, spacing and radiance decode of the four probe grids, GIEnabled |
 
 ### Texture Slots (Basic.hlsl)
 
@@ -130,10 +131,13 @@ A new per-frame source of variation (wall clock, async work, non-blocking readba
 | t10 | Prefiltered specular environment |
 | t11 | BRDF integration LUT |
 | t12 | Optional planar reflection |
+| t13 | Ambient visibility (AO), ambient light only |
+| t14 | Contact shadow, sunlight only |
+| t15, t16 | Ray-traced reflections (pre-exposed YCoCg) and the view depth they belong to |
+| t17, t18, t19 | Global illumination probes: irradiance, distance moments, offsets and age |
 | t28 | Reflection probe array (Texture2DArray, 8 slices of 256×128 equirect, 8 GGX mips; box-projected, weighted over t10) |
 | t29 (VS) | Instance table (`StructuredBuffer<InstanceData>`: Model, PrevModel, DecalMask, MaterialIndex), indexed by `SV_VulkanInstanceID`, so a draw starts at its first instance |
 | t33 | Material table (`StructuredBuffer<MaterialData>`, mirrored by `ForwardPipeline::MaterialData`, size asserted): the factors and per-slot UV settings of a material (UV set 3 = world X/Z), and `Textures[20]`, indices into the bindless set in `TEX_*` order |
-|t15, t16|Ray-traced reflections (pre-exposed YCoCg) and the view depth they belong to|
 | t30 | Projected decals (`StructuredBuffer<DecalData>`) |
 | t31, t32 | Decal albedo and normal arrays |
 

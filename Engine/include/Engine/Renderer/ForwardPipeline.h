@@ -37,10 +37,10 @@ public:
     // Layered terrain inputs (MaterialKind::Terrain; Basic.hlsl FOX_TERRAIN permutation).
     struct TerrainMat
     {
-        AssetHandle<Texture2D> layerAlbedo[k_maxTerrainLayers]; // t16-t19 (sRGB); nullptr → default white
-        AssetHandle<Texture2D> layerNormal[k_maxTerrainLayers]; // t22-t25; nullptr → flat
-        AssetHandle<Texture2D> splat;    // t20; nullptr → default black (layer A only)
-        AssetHandle<Texture2D> overlay;  // t21 (sRGB); nullptr → no overlay
+        AssetHandle<Texture2D> layerAlbedo[k_maxTerrainLayers]; // sRGB; nullptr → default white
+        AssetHandle<Texture2D> layerNormal[k_maxTerrainLayers]; // nullptr → flat
+        AssetHandle<Texture2D> splat;    // nullptr → default black (layer A only)
+        AssetHandle<Texture2D> overlay;  // sRGB; nullptr → no overlay
         float   layerScale[k_maxTerrainLayers] = { 1.0f, 1.0f, 1.0f, 1.0f };
         uint8_t layerCount = 1;
         bool    albedoAlphaIsRoughness = false;
@@ -56,12 +56,12 @@ public:
         AssetHandle<Texture2D> albedo;
         AssetHandle<Texture2D> normal;
         AssetHandle<Texture2D> roughness;
-        AssetHandle<Texture2D> metallic;   // t7; nullptr → default black (0 = dielectric)
-        AssetHandle<Texture2D> emissive;   // t9; nullptr → default black (no emission)
-        AssetHandle<Texture2D> occlusion;  // t13; nullptr → default white (no occlusion)
-        AssetHandle<Texture2D> detailAlbedo; // t14 (sRGB); nullptr → not sampled
-        AssetHandle<Texture2D> detailNormal; // t15; nullptr → not sampled
-        SlotTransform slots[SlotCount];      // t7 (metallic) follows SlotRoughness
+        AssetHandle<Texture2D> metallic;   // nullptr → default black (0 = dielectric)
+        AssetHandle<Texture2D> emissive;   // nullptr → default black (no emission)
+        AssetHandle<Texture2D> occlusion;  // nullptr → default white (no occlusion)
+        AssetHandle<Texture2D> detailAlbedo; // sRGB; nullptr → not sampled
+        AssetHandle<Texture2D> detailNormal; // nullptr → not sampled
+        SlotTransform slots[SlotCount];      // metallic follows SlotRoughness
         float     occlusionStrength = 1.0f;
         uint8_t   occlusionChannel = 0;      // 0 = R, 1 = G
         DetailBlend detailAlbedoBlend = DetailBlend::Overlay;
@@ -70,17 +70,17 @@ public:
         float     detailNormalStrength = 1.0f;
         AlphaMode alphaMode  = AlphaMode::Opaque;
         float     alphaCutoff = 0.5f;
-        MaterialWorkflow workflow = MaterialWorkflow::SeparateMR; // t1 interpretation
+        MaterialWorkflow workflow = MaterialWorkflow::SeparateMR; // how to read the roughness map
         float     roughnessScale = 1.0f;   // material roughness factor (scalar workflows)
-        float     glossinessFactor = 1.0f; // spec/gloss: multiplier on t1.a
+        float     glossinessFactor = 1.0f; // spec/gloss: multiplier on the roughness map's alpha
         bool      receiveShadows = true;
         DirectX::XMFLOAT3 tint = { 1.0f, 1.0f, 1.0f }; // multiplies the albedo (linear RGB)
         DirectX::XMFLOAT3 emissiveColor = { 1.0f, 1.0f, 1.0f }; // multiplies the emissive map (linear HDR)
         VertexTint vertexTint = VertexTint::None;
         MaterialKind kind = MaterialKind::Standard;
         TerrainMat terrain; // kind == Terrain: replaces albedo/roughness/normal; roughnessScale applies
-        AssetHandle<Texture2D> clearcoatTex;          // t26; nullptr → not sampled
-        AssetHandle<Texture2D> clearcoatRoughnessTex; // t27; nullptr → not sampled
+        AssetHandle<Texture2D> clearcoatTex;          // nullptr → not sampled
+        AssetHandle<Texture2D> clearcoatRoughnessTex; // nullptr → not sampled
         SlotTransform clearcoatSlot;
         SlotTransform clearcoatRoughnessSlot;
         float     clearcoat = 0.0f;

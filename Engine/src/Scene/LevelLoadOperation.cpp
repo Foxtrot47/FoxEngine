@@ -278,24 +278,28 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
                 {
                     ok = m_meshCache.Load(item.path, item.source,
                         [this](float) { return !m_cancelled.load(); }, &error);
+                    if (ok && collisionPaths.count(item.path) != 0)
+                    {
+                        std::string colliderError;
+                        item.collider = BuildLevelMeshCollider(item.source, &colliderError);
+                        if (!item.collider)
+                        {
+                            std::lock_guard lock(m_mutex);
+                            m_status.warnings.push_back({ LevelDiagnosticSeverity::Warning, item.path,
+                                "Collision not built: " + colliderError });
+                        }
+                    }
                 }
-                catch (const std::exception& exception) { error = exception.what(); }
+                catch (const std::exception& exception)
+                {
+                    ok = false;
+                    error = exception.what();
+                }
                 if (!ok && !m_cancelled.load())
                 {
                     meshFailed.store(true);
                     std::lock_guard failureLock(failureMutex);
                     if (meshFailure.empty()) meshFailure = "Required mesh failed: " + item.path + " (" + error + ")";
-                }
-                if (ok && collisionPaths.count(item.path) != 0)
-                {
-                    std::string colliderError;
-                    item.collider = BuildLevelMeshCollider(item.source, &colliderError);
-                    if (!item.collider)
-                    {
-                        std::lock_guard lock(m_mutex);
-                        m_status.warnings.push_back({ LevelDiagnosticSeverity::Warning, item.path,
-                            "Collision not built: " + colliderError });
-                    }
                 }
                 // A cached mesh was only re-imported for its collider.
                 if (m_cache.meshes.find(item.path) != m_cache.meshes.end())

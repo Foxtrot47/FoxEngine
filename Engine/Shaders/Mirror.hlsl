@@ -74,7 +74,9 @@ PSOut PS_Main(VSOut input)
 
     PSOut o;
     const float3 ray = input.world - Viewer.xyz;
-    const float3 onPlane = Viewer.xyz + ray * ((AimPlane.w - dot(Viewer.xyz, AimPlane.xyz)) / dot(ray, AimPlane.xyz));
+    const float  toward = dot(ray, AimPlane.xyz);
+    clip(abs(toward) - 1e-6f); // a line of sight along the plane never meets it
+    const float3 onPlane = Viewer.xyz + ray * ((AimPlane.w - dot(Viewer.xyz, AimPlane.xyz)) / toward);
     const float4 clip = mul(float4(onPlane, 1.0f), ImageViewProj);
     const float2 uv = float2(0.5f + 0.5f * clip.x / clip.w, 0.5f - 0.5f * clip.y / clip.w);
     // Trilinear through the image's mips: the screen-space footprint picks the level.

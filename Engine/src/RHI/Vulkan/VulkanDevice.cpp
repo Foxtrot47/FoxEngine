@@ -4,6 +4,8 @@
 #include "RHI/Vulkan/VulkanNative.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cassert>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -357,8 +359,9 @@ VkImageView GetView(const TextureView& view, ViewUse use)
     info.viewType = view.type == ViewType::Cube             ? VK_IMAGE_VIEW_TYPE_CUBE
                   : view.type == ViewType::Texture2DArray   ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
                                                             : VK_IMAGE_VIEW_TYPE_2D;
-    if (use != ViewUse::Sampled && LayersOf(view) > 1)
-        info.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    if (use != ViewUse::Sampled)
+        info.viewType = LayersOf(view) > 1 || view.type == ViewType::Texture2DArray ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                                                                    : VK_IMAGE_VIEW_TYPE_2D;
     info.format = ToVk(format);
     info.subresourceRange = { AspectOf(format), view.firstMip, mips, view.firstLayer, LayersOf(view) };
     Check(vkCreateImageView(texture.context->device, &info, nullptr, &cached), "view of", td.name);
@@ -500,7 +503,7 @@ public:
 
 private:
     void Unbind();
-    void BindForDraw();
+    bool BindForDraw(); // false when out of memory (logged): the draw must not happen
     static void Resolve(const Bindings& bindings, BoundSlots& slots);
 
     VulkanDevice&                   m_device;
@@ -540,12 +543,17 @@ public:
     void        EndFrame(bool vsync) override;
     Texture*    BackBuffer() override { return m_inFrame ? m_backBuffer.get() : nullptr; }
     Format      BackBufferFormat() const override { return m_format; }
-    void        Resize(uint32_t, uint32_t) override { m_recreate = true; }
+    void        Resize(uint32_t width, uint32_t height) override
+    {
+        m_width = width;
+        m_height = height;
+        m_recreate = true;
+    }
     bool        IsLost() const override { return m_context->lost; }
     bool        SetFrameGeneration(bool enabled) override;
     void        GenerateFrame(const GenerateFrameDesc& desc) override;
     void        WaitIdle() override;
-    int         ValidationMessages() override { return m_messenger ? m_messageCount : -1; }
+    int         ValidationMessages() override { return m_messenger ? m_messageCount.load() : -1; }
     const std::vector<ScopeTiming>& GpuTimings() const override { return m_timings; }
     float       GpuFrameMs() const override { return m_frameMs; }
     std::string AdapterName() const override { return m_adapterName; }
@@ -633,23 +641,24 @@ private:
     static VKAPI_ATTR VkBool32 VKAPI_CALL OnMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
                                                     const VkDebugUtilsMessengerCallbackDataEXT* data, void* user);
 
-    static std::string KeyOf(const ShaderDesc& shader)
+    static std::string KeyOf(const ShaderDesc& shader, ShaderStage stage)
     {
         std::vector<std::pair<std::string, std::string>> defines = shader.defines;
         std::sort(defines.begin(), defines.end());
-        std::string key = shader.path + "@" + shader.entry;
+        constexpr const char* k_stages[] = { "vertex", "pixel", "compute" };
+        std::string key = shader.path + "@" + shader.entry + "|" + k_stages[static_cast<size_t>(stage)];
         for (const auto& [name, value] : defines)
             key += "|" + name + "=" + value;
         return key;
     }
-    bool HasFailed(const ShaderDesc& shader) const
+    bool HasFailed(const ShaderDesc& shader, ShaderStage stage) const
     {
-        const auto cached = m_shaders.find(KeyOf(shader));
+        const auto cached = m_shaders.find(KeyOf(shader, stage));
         return cached != m_shaders.end() && cached->second.failed;
     }
-    bool IsReloaded(const ShaderDesc& shader) const
+    bool IsReloaded(const ShaderDesc& shader, ShaderStage stage) const
     {
-        const auto cached = m_shaders.find(KeyOf(shader));
+        const auto cached = m_shaders.find(KeyOf(shader, stage));
         return cached != m_shaders.end() && cached->second.reloaded;
     }
     static std::vector<ShaderDefine> Defines(const ShaderDesc& shader)
@@ -698,7 +707,7 @@ private:
     std::shared_ptr<VulkanBuffer> m_rayScratch; // for m_rayBuilds
     VkInstance               m_instance = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;
-    int                      m_messageCount = 0;
+    std::atomic<int>         m_messageCount = 0; // AMD's frame generation calls Vulkan from its own threads
     VkPhysicalDevice         m_physical = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties m_properties = {};
     uint32_t                 m_queueFamily = 0;
@@ -736,7 +745,7 @@ private:
     // Frames are drawn here and copied to m_images when done: under load the desktop still shows
     // an image after handing it back, so half-drawn frames would flicker on the screen.
     TexturePtr               m_backBuffer;
-    uint32_t                 m_width = 0, m_height = 0; // of a back buffer made before the first swap chain
+    uint32_t                 m_width = 0, m_height = 0; // of a back buffer made without a swap chain
     std::vector<VkSemaphore> m_rendered; // per image: presentation waits for it
     uint32_t                 m_image = 0;
     bool                     m_presenting = false;   // this frame has an image to show
@@ -897,25 +906,37 @@ void VulkanCommandList::Resolve(const Bindings& bindings, BoundSlots& slots)
     const auto range = [](const BufferSlice& slice) {
         return slice.buffer ? VkDescriptorBufferInfo{ Raw(*slice.buffer), slice.offset, slice.size } : VkDescriptorBufferInfo{};
     };
+    const auto fits = [](uint32_t slot, uint32_t count) {
+        assert(slot < count);
+        return slot < count;
+    };
     for (const auto& b : bindings.constants)
-        slots.constants[b.slot] = range(b.slice);
+        if (fits(b.slot, k_maxConstantSlots))
+            slots.constants[b.slot] = range(b.slice);
     for (const auto& b : bindings.textures)
     {
+        if (!fits(b.slot, k_maxTextureSlots))
+            continue;
         slots.buffers[b.slot] = {};
         slots.textures[b.slot] = { VK_NULL_HANDLE, GetView(b.view, ViewUse::Sampled),
                                    ReadLayout(b.view.texture && IsDepth(b.view.texture->Desc().format)) };
     }
     for (const auto& b : bindings.buffers)
     {
+        if (!fits(b.slot, k_maxTextureSlots))
+            continue;
         slots.textures[b.slot] = {};
         slots.buffers[b.slot] = range(b.slice);
     }
     for (const auto& b : bindings.samplers)
-        slots.samplers[b.slot] = b.sampler ? static_cast<VulkanSampler&>(*b.sampler).sampler : VK_NULL_HANDLE;
+        if (fits(b.slot, k_maxSamplerSlots))
+            slots.samplers[b.slot] = b.sampler ? static_cast<VulkanSampler&>(*b.sampler).sampler : VK_NULL_HANDLE;
     for (const auto& b : bindings.storageTextures)
-        slots.storageTextures[b.slot] = GetView(b.view, ViewUse::Storage);
+        if (fits(b.slot, k_maxStorageSlots))
+            slots.storageTextures[b.slot] = GetView(b.view, ViewUse::Storage);
     for (const auto& b : bindings.storageBuffers)
-        slots.storageBuffers[b.slot] = range(b.slice);
+        if (fits(b.slot, k_maxStorageSlots))
+            slots.storageBuffers[b.slot] = range(b.slice);
     if (bindings.rayScene)
         slots.rayScene = static_cast<const VulkanAccelerationStructure*>(bindings.rayScene)->handle;
 }
@@ -936,14 +957,19 @@ void VulkanCommandList::SetBindings(const Bindings& bindings)
 }
 
 // Writes what the pipeline's shaders declare into a fresh descriptor set.
-void VulkanCommandList::BindForDraw()
+bool VulkanCommandList::BindForDraw()
 {
     if (!m_dirty || !m_pipeline)
-        return;
-    m_dirty = false;
+        return true;
     if (m_pipeline->bindings.empty() && !m_pipeline->bindless)
-        return;
+    {
+        m_dirty = false;
+        return true;
+    }
     const VkDescriptorSet set = m_device.AllocateSet(m_pipeline->setLayout);
+    if (!set)
+        return false;
+    m_dirty = false;
     constexpr size_t k_most = k_maxConstantSlots + k_maxTextureSlots + k_maxSamplerSlots + k_maxStorageSlots;
     VkWriteDescriptorSet writes[k_most];
     VkDescriptorImageInfo images[k_maxSamplerSlots + k_maxStorageSlots];
@@ -999,6 +1025,7 @@ void VulkanCommandList::BindForDraw()
     vkCmdBindDescriptorSets(m_device.Main(),
                             m_pipeline->compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS,
                             m_pipeline->layout, 0, m_pipeline->bindless ? 2 : 1, sets, 0, nullptr);
+    return true;
 }
 
 void VulkanCommandList::SetVertexBuffer(uint32_t stream, const BufferSlice& slice)
@@ -1015,21 +1042,22 @@ void VulkanCommandList::SetIndexBuffer(const BufferSlice& slice, Format format)
 
 void VulkanCommandList::Draw(uint32_t vertices, uint32_t instances, uint32_t firstVertex, uint32_t firstInstance)
 {
-    BindForDraw();
-    vkCmdDraw(m_device.Main(), vertices, instances, firstVertex, firstInstance);
+    if (BindForDraw())
+        vkCmdDraw(m_device.Main(), vertices, instances, firstVertex, firstInstance);
 }
 
 void VulkanCommandList::DrawIndexed(uint32_t indices, uint32_t instances, uint32_t firstIndex, int32_t vertexOffset,
                                     uint32_t firstInstance)
 {
-    BindForDraw();
-    vkCmdDrawIndexed(m_device.Main(), indices, instances, firstIndex, vertexOffset, firstInstance);
+    if (BindForDraw())
+        vkCmdDrawIndexed(m_device.Main(), indices, instances, firstIndex, vertexOffset, firstInstance);
 }
 
 void VulkanCommandList::DrawIndexedIndirect(const BufferSlice& arguments)
 {
     static_assert(sizeof(DrawArguments) == sizeof(VkDrawIndexedIndirectCommand));
-    BindForDraw();
+    if (!BindForDraw())
+        return;
     uint32_t left = static_cast<uint32_t>(arguments.size / sizeof(DrawArguments));
     for (uint64_t offset = arguments.offset; left > 0;)
     {
@@ -1042,8 +1070,8 @@ void VulkanCommandList::DrawIndexedIndirect(const BufferSlice& arguments)
 
 void VulkanCommandList::Dispatch(uint32_t x, uint32_t y, uint32_t z)
 {
-    BindForDraw();
-    vkCmdDispatch(m_device.Main(), x, y, z);
+    if (BindForDraw())
+        vkCmdDispatch(m_device.Main(), x, y, z);
 }
 
 void VulkanCommandList::BuildRayScene(AccelerationStructure& scene, const RayInstance* instances, uint32_t count)
@@ -1866,6 +1894,12 @@ bool VulkanDevice::BeginFrame()
         if (!m_backBuffer && !CreateBackBuffer(m_width, m_height))
             return false;
     }
+    else if (m_offscreen && m_recreate)
+    {
+        if (!CreateBackBuffer(m_width, m_height))
+            return false;
+        m_recreate = false;
+    }
     return m_inFrame = !m_context->lost;
 }
 
@@ -2104,9 +2138,9 @@ bool VulkanDevice::CreateSwapchain()
     else if (!Check(vkCreateSwapchainKHR(m_context->device, &info, nullptr, &m_swapchain), "creating the swap chain"))
         return false;
     const auto getImages = m_generation ? m_generation->getImages : vkGetSwapchainImagesKHR;
-    getImages(m_context->device, m_swapchain, &count, nullptr);
+    bool ok = Check(getImages(m_context->device, m_swapchain, &count, nullptr), "swap chain images");
     std::vector<VkImage> images(count);
-    getImages(m_context->device, m_swapchain, &count, images.data());
+    ok = ok && Check(getImages(m_context->device, m_swapchain, &count, images.data()), "swap chain images");
     for (const VkImage image : images)
     {
         TextureDesc desc;
@@ -2119,7 +2153,12 @@ bool VulkanDevice::CreateSwapchain()
         texture->image = image;
         m_images.push_back(std::move(texture));
         VkSemaphoreCreateInfo semaphore = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-        Check(vkCreateSemaphore(m_context->device, &semaphore, nullptr, &m_rendered.emplace_back()), "semaphore");
+        ok = Check(vkCreateSemaphore(m_context->device, &semaphore, nullptr, &m_rendered.emplace_back()), "semaphore") && ok;
+    }
+    if (!ok)
+    {
+        DestroySwapchain();
+        return false;
     }
     m_recreate = false;
     return true;
@@ -2161,7 +2200,9 @@ std::shared_ptr<VulkanBuffer> VulkanDevice::CreateHostBuffer(uint64_t size, bool
 
 BufferSlice VulkanDevice::Upload(const void* data, uint64_t size, Usage usage)
 {
-    const uint64_t alignment = usage == Usage::Constant || usage == Usage::ShaderRead ? k_sliceAlignment : 16;
+    // Copies to textures start at a multiple of the texel or block size: up to 16 bytes, and 12 for RGB32.
+    const uint64_t alignment = usage == Usage::Constant || usage == Usage::ShaderRead ? k_sliceAlignment
+                             : usage == Usage::CopySource                             ? 48 : 16;
     Frame& frame = m_frames[m_frame];
     for (;; ++frame.page)
     {
@@ -2394,7 +2435,10 @@ VkDescriptorSet VulkanDevice::AllocateSet(VkDescriptorSetLayout layout)
             info.maxSets = k_setsPerPool;
             info.poolSizeCount = static_cast<uint32_t>(std::size(sizes)) - (RayTracing() ? 0 : 1);
             info.pPoolSizes = sizes;
-            Check(vkCreateDescriptorPool(m_context->device, &info, nullptr, &frame.descriptorPools.emplace_back()), "descriptor pool");
+            VkDescriptorPool pool = VK_NULL_HANDLE;
+            if (!Check(vkCreateDescriptorPool(m_context->device, &info, nullptr, &pool), "descriptor pool"))
+                return VK_NULL_HANDLE;
+            frame.descriptorPools.push_back(pool);
         }
         VkDescriptorSetAllocateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
         info.descriptorPool = frame.descriptorPools[frame.usedDescriptorPools];
@@ -2622,7 +2666,7 @@ void VulkanDevice::ShrinkRayMeshes()
 
 const SpirvShader* VulkanDevice::Compile(const ShaderDesc& shader, ShaderStage stage)
 {
-    const std::string key = KeyOf(shader);
+    const std::string key = KeyOf(shader, stage);
     if (const auto cached = m_shaders.find(key); cached != m_shaders.end())
         return &cached->second.code;
     CachedShader entry;
@@ -2656,10 +2700,22 @@ bool VulkanDevice::CreateLayout(VulkanPipeline& pipeline, std::initializer_list<
             continue;
         for (const ShaderBinding& b : ReflectBindings(shader->code))
         {
-            if (b.set == 0)
-                bindings[b.binding] = b.type;
-            else
+            if (b.set != 0)
+            {
                 pipeline.bindless = true;
+                continue;
+            }
+            const uint32_t end = b.binding >= k_vulkanUavShift       ? k_vulkanUavShift + k_maxStorageSlots
+                               : b.binding >= k_vulkanSamplerShift ? k_vulkanSamplerShift + k_maxSamplerSlots
+                               : b.binding >= k_vulkanSrvShift     ? k_vulkanSrvShift + k_maxTextureSlots
+                                                                   : k_vulkanCbvShift + k_maxConstantSlots;
+            if (b.array || b.binding >= end)
+            {
+                SE_LOG_ERROR("RHI: shader resource '%s' (binding %u) %s", b.name.c_str(), b.binding,
+                             b.array ? "is an array, which only set 1 may hold" : "is beyond the last slot");
+                return false;
+            }
+            bindings[b.binding] = b.type;
         }
     }
     std::vector<VkDescriptorSetLayoutBinding> layout;
@@ -2705,8 +2761,8 @@ bool SameSemantic(const char* a, const std::string& b)
 bool VulkanDevice::Build(const GraphicsPipelineDesc& desc, VulkanPipeline& target)
 {
     const SpirvShader* vertex = Compile(desc.vertex, ShaderStage::Vertex);
-    const SpirvShader* pixel = desc.pixel.entry.empty() ? nullptr : Compile(desc.pixel, ShaderStage::Pixel);
-    if (!vertex || (!desc.pixel.entry.empty() && !pixel))
+    const SpirvShader* pixel = desc.pixel.Exists() ? Compile(desc.pixel, ShaderStage::Pixel) : nullptr;
+    if (!vertex || (desc.pixel.Exists() && !pixel))
         return false;
     VulkanPipeline built(m_context);
     if (!CreateLayout(built, { vertex, pixel }, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT))
@@ -2797,7 +2853,8 @@ bool VulkanDevice::Build(const GraphicsPipelineDesc& desc, VulkanPipeline& targe
     info.pColorBlendState = &blend;
     info.pDynamicState = &dynamic;
     info.layout = built.layout;
-    const bool ok = Check(vkCreateGraphicsPipelines(m_context->device, m_pipelineCache, 1, &info, nullptr, &built.pipeline),
+    const bool ok = stages[0].module && (!pixel || stages[1].module) &&
+                    Check(vkCreateGraphicsPipelines(m_context->device, m_pipelineCache, 1, &info, nullptr, &built.pipeline),
                           "pipeline", desc.name);
     for (const auto& stage : stages)
         vkDestroyShaderModule(m_context->device, stage.module, nullptr);
@@ -2827,7 +2884,8 @@ bool VulkanDevice::Build(const ComputePipelineDesc& desc, VulkanPipeline& target
     info.stage.module = CreateModule(*shader);
     info.stage.pName = "main";
     info.layout = built.layout;
-    const bool ok = Check(vkCreateComputePipelines(m_context->device, m_pipelineCache, 1, &info, nullptr, &built.pipeline),
+    const bool ok = info.stage.module &&
+                    Check(vkCreateComputePipelines(m_context->device, m_pipelineCache, 1, &info, nullptr, &built.pipeline),
                           "pipeline", desc.name);
     vkDestroyShaderModule(m_context->device, info.stage.module, nullptr);
     if (!ok)
@@ -2873,11 +2931,13 @@ void VulkanDevice::PollShaderReload(float deltaTime)
     {
         const auto pipeline = weak.lock();
         // Both stages must match: with one broken, the old pair stays until it is fixed.
-        if (pipeline->graphics && (HasFailed(pipeline->graphics->vertex) || HasFailed(pipeline->graphics->pixel)))
+        if (pipeline->graphics && (HasFailed(pipeline->graphics->vertex, ShaderStage::Vertex) ||
+                                   HasFailed(pipeline->graphics->pixel, ShaderStage::Pixel)))
             continue;
-        if (pipeline->graphics && (IsReloaded(pipeline->graphics->vertex) || IsReloaded(pipeline->graphics->pixel)))
+        if (pipeline->graphics && (IsReloaded(pipeline->graphics->vertex, ShaderStage::Vertex) ||
+                                   IsReloaded(pipeline->graphics->pixel, ShaderStage::Pixel)))
             Build(GraphicsPipelineDesc(*pipeline->graphics), *pipeline);
-        else if (pipeline->compute && IsReloaded(pipeline->compute->compute))
+        else if (pipeline->compute && IsReloaded(pipeline->compute->compute, ShaderStage::Compute))
             Build(ComputePipelineDesc(*pipeline->compute), *pipeline);
     }
     for (auto& [key, shader] : m_shaders)

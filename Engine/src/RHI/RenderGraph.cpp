@@ -128,6 +128,11 @@ bool RenderGraph::Transition(const Pass& pass, std::vector<Barrier>& barriers)
             continue;
 
         Resource& resource = m_resources[index];
+        if (pass.generatesMips && !resource.texture)
+        {
+            SE_LOG_ERROR("RenderGraph: pass '%s' generates mips of '%s', a buffer", pass.name.c_str(), resource.name.c_str());
+            return false;
+        }
         std::vector<State> next = resource.states;
         std::vector<bool> used(next.size()), needed(next.size());
         const uint32_t mips = resource.texture ? resource.texture->Desc().mipLevels : 1;

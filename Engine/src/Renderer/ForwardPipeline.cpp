@@ -656,7 +656,8 @@ void ForwardPipeline::Flush()
         const QueuedDraw& queued = m_queuedDraws[item.meshIndex];
         const SubMat& mat = (*queued.mats)[item.subMeshIndex];
         m_draws.push_back({ queued.mesh, item.subMeshIndex, static_cast<uint32_t>(m_instanceData.size()), 1,
-                            StateOf(mat.alphaMode, item.decal), mat.kind, item.sortDepth });
+                            item.transparent ? DrawState::Transparent : StateOf(mat.alphaMode, item.decal), mat.kind,
+                            item.sortDepth });
         m_instanceData.push_back(MakeInstance(item.model, item.prevModel, item.decalMask, MaterialIndexOf(mat)));
     }
     m_lastDrawCalls += static_cast<uint32_t>(m_draws.size());

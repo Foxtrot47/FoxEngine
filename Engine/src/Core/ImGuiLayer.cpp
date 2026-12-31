@@ -8,7 +8,6 @@ namespace SE {
 
 bool ImGuiLayer::Init(SDL_Window* window, Rhi::Device& device)
 {
-    m_device = &device;
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -19,13 +18,17 @@ bool ImGuiLayer::Init(SDL_Window* window, Rhi::Device& device)
     if (!ImGui_ImplSDL3_InitForVulkan(window))
     {
         SE_LOG_ERROR("ImGui SDL3 backend init failed");
+        ImGui::DestroyContext();
         return false;
     }
     if (!device.InitImGui())
     {
         SE_LOG_ERROR("ImGui renderer init failed");
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
         return false;
     }
+    m_device = &device;
 
     SE_LOG_INFO("ImGui initialised (version %s)", IMGUI_VERSION);
     return true;
@@ -33,9 +36,12 @@ bool ImGuiLayer::Init(SDL_Window* window, Rhi::Device& device)
 
 void ImGuiLayer::Shutdown()
 {
+    if (!m_device) // Init failed or never ran
+        return;
     m_device->ShutdownImGui();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
+    m_device = nullptr;
 }
 
 void ImGuiLayer::BeginFrame(uint32_t width, uint32_t height)

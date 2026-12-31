@@ -43,6 +43,14 @@ float ToneMap::SelfLitScale(float preExposure, float weight)
     return ref * std::pow(preExposure / ref, std::clamp(weight, 0.0f, 1.0f));
 }
 
+void ToneMap::ResetAutoExposure()
+{
+    m_exposureHistoryValid = false;
+    m_preExposure = k_initialPreExposure;
+    m_stats = {};
+    m_readbacks = {};
+}
+
 float ToneMap::BeginFrame()
 {
     ++m_frameIndex;

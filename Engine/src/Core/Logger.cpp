@@ -28,8 +28,9 @@ void Logger::Initialize(const char* logFilePath)
 #if defined(SE_DEBUG) && defined(_WIN32)
     if (AllocConsole())
     {
-        freopen_s(reinterpret_cast<FILE**>(stdout), "CONOUT$", "w", stdout);
-        freopen_s(reinterpret_cast<FILE**>(stderr), "CONOUT$", "w", stderr);
+        FILE* reopened = nullptr; // the same stream again
+        freopen_s(&reopened, "CONOUT$", "w", stdout);
+        freopen_s(&reopened, "CONOUT$", "w", stderr);
         m_hasConsole = true;
 
         // Give the console window a sensible title.

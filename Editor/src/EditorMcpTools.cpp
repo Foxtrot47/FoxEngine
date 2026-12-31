@@ -581,8 +581,9 @@ bool McpTools::Start(uint16_t port)
     m_server = std::make_unique<Mcp::HttpServer>();
     std::string error;
     const Mcp::Protocol* protocol = m_protocol.get();
-    if (!m_server->Start(port, [protocol, port](const Mcp::HttpRequest& request) {
-            return Mcp::RouteMcpRequest(request, *protocol, port);
+    const Mcp::HttpServer* server = m_server.get();
+    if (!m_server->Start(port, [protocol, server](const Mcp::HttpRequest& request) {
+            return Mcp::RouteMcpRequest(request, *protocol, server->Port());
         }, error))
     {
         SE_LOG_WARN("MCP server disabled: %s (another FoxEditor may own port %u; use "

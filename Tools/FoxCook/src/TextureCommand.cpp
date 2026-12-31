@@ -357,7 +357,8 @@ int CommandTexture(const std::vector<std::string>& args)
         for (fs::recursive_directory_iterator it(input, ec), end; !ec && it != end; it.increment(ec))
         {
             const std::string extension = ToLower(it->path().extension().string());
-            if (it->is_regular_file() && (extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
+            std::error_code unreadable;
+            if (it->is_regular_file(unreadable) && (extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
                                           extension == ".tga" || extension == ".bmp" || extension == ".hdr"))
                 files.push_back(it->path());
         }

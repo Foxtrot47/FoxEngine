@@ -31,6 +31,7 @@ public:
     // exposure), so night radiance stays in normal half-float range. Call once per
     // frame before rendering; MeterExposure and Apply divide P back out.
     float BeginFrame();
+    static constexpr float k_initialPreExposure = 1.0f; // until the first exposure is read back
 
     // Self-lit content (emissive materials, sky discs, stars, unlit particles):
     // multiplier from true radiance to the pre-exposed HDR target. weight 1 is
@@ -54,7 +55,8 @@ public:
     // exposure from the latest MeterExposure when autoExposure is on.
     void Apply(Rhi::Device& device, RenderTarget& hdr, const Rhi::TextureView& target);
 
-    void ResetAutoExposure() { m_exposureHistoryValid = false; }
+    // Forgets the exposure so far, as after a scene change: the next frame meters anew.
+    void ResetAutoExposure();
     // Restart the output dither sequence (frame captures).
     void ResetFrameIndex() { m_frameIndex = 0; }
 
@@ -158,7 +160,7 @@ private:
     Rhi::BufferPtr   m_exposureBuffer;  // in m_exposureState
     Rhi::State       m_exposureState = Rhi::State::Storage;
     bool             m_exposureHistoryValid = false;
-    float            m_preExposure = 1.0f;
+    float            m_preExposure = k_initialPreExposure;
     uint32_t         m_frameIndex = 0;
 
     // Copies of the exposure on their way back, oldest first. When all are waiting for the

@@ -24,7 +24,7 @@ SamplerState      g_clampSampler : register(s5);  // also the BRDF LUT and plana
 
 float2 OctEncode(float3 n)
 {
-    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6f);
     return n.z >= 0.0f ? n.xy : (1.0f - abs(n.yx)) * float2(n.x >= 0.0f ? 1.0f : -1.0f, n.y >= 0.0f ? 1.0f : -1.0f);
 }
 
@@ -79,7 +79,8 @@ bool SampleGICascade(int cascade, float3 position, float3 normal, float3 directi
         const float3 probePosition = (float3(grid) + probe.xyz) * spacing;
         const float3 linear3 = lerp(1.0f - t, t, float3(corner));
         // Probes behind the surface count less.
-        const float  facing = dot(normalize(probePosition - position), normal) * 0.5f + 0.5f;
+        const float3 toProbe = probePosition - position;
+        const float  facing = dot(toProbe / max(length(toProbe), 1e-4f), normal) * 0.5f + 0.5f;
         float weight = facing * facing + 0.2f;
         // Chebyshev's bound on how likely the probe sees this point.
         const float3 fromProbe = biased - probePosition;

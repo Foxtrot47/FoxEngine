@@ -126,6 +126,8 @@ struct PSOut
 
 float2 ComputeVelocity(float4 currClip, float4 prevClip)
 {
+    if (prevClip.w == 0.0f) // it was in the camera's plane
+        return 0.0f;
     float2 currNDC = currClip.xy / currClip.w;
     float2 prevNDC = prevClip.xy / prevClip.w;
     return (currNDC - prevNDC) * float2(0.5f, -0.5f);

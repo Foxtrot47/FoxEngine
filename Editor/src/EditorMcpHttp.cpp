@@ -49,13 +49,15 @@ const char* Reason(int status)
     }
 }
 
-// Waits up to k_pollMs. An error counts as readable: the next call on the socket reports it.
+// Waits up to k_pollMs. An error counts as readable: the next call on the socket reports it. A signal does
+// not, as that call would block.
 bool IsReadable(Socket s)
 {
     pollfd waiting = {};
     waiting.fd = s;
     waiting.events = POLLIN;
-    return PollSockets(&waiting, 1, k_pollMs) != 0;
+    const int ready = PollSockets(&waiting, 1, k_pollMs);
+    return ready > 0 || (ready < 0 && !Interrupted(SocketError()));
 }
 
 void SendAll(Socket s, const std::string& data)

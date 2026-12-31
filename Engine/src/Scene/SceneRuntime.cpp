@@ -515,6 +515,7 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
     }
     ApplyGraphicsSettings();
     toneMap.ResetAutoExposure();
+    m_preExposure = ToneMap::k_initialPreExposure; // the sky is built before the next frame begins
     toneMap.temperature = desc.colorGrading.temperature;
     toneMap.tint = desc.colorGrading.tint;
     toneMap.saturation = desc.colorGrading.saturation;
@@ -1610,6 +1611,8 @@ void SceneRuntime::RestartFrameSequence()
     fsr.ResetJitter();
     toneMap.ResetAutoExposure();
     toneMap.ResetFrameIndex();
+    volFog.ResetNoise();
+    m_frameDelta = k_initialFrameDelta;
     m_cutoutFrameIndex = 0;
     m_flickerStart = m_lastTotalTime; // which holds the time of every scene before this one
     UpdatePointLightFlicker(0.0f);    // this frame's lights are already set
@@ -2032,7 +2035,6 @@ void SceneRuntime::RenderPlanarReflection()
     skybox.Draw(device, reflectedView, m_cachedProj);
     pipeline.Begin(device, reflectedView, m_cachedProj, lighting, /*motion=*/false, &m_planarReflectionY);
 
-    SubmitMeshInstances();
     DrawBalls();
     for (size_t objectIndex = 0; objectIndex < sceneObjects.size(); ++objectIndex)
     {
@@ -2057,6 +2059,7 @@ void SceneRuntime::RenderPlanarReflection()
                                   object.def.emissiveIntensity, emissive,
                                   &objectPrev);
     }
+    SubmitMeshInstances(); // last: it holds the blended surfaces
     m_planarDrawCalls = pipeline.GetLastDrawCalls(); // before the forward pass's Begin resets it
     commands.EndRenderPass();
     m_planarReflectionRT.GenerateMips(commands);
@@ -2476,14 +2479,8 @@ void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::
     pipeline.SetGlobalMaterialParams(
         { matTint[0], matTint[1], matTint[2] }, roughnessScale, metallic,
         mainView && debugShadow ? 1.0f : 0.0f);
-    if (stage == Stage::Lit)
-        pipeline.DrawQueued();
-    else
-        SubmitMeshInstances();
     DrawBalls();
     const bool lastStage = mainView && stage != Stage::Prepass;
-    if (lastStage)
-        RecordPrevTransforms();
 
     // JSON-driven scene objects — texture maps drive all PBR values (scalars = 1.0)
     for (size_t objectIndex = 0; objectIndex < sceneObjects.size(); ++objectIndex)
@@ -2522,6 +2519,14 @@ void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::
             lo.prevWorldValid = true;
         }
     }
+
+    // After every opaque shape: these include the blended surfaces.
+    if (stage == Stage::Lit)
+        pipeline.DrawQueued();
+    else
+        SubmitMeshInstances();
+    if (lastStage)
+        RecordPrevTransforms();
 
     if (stage != Stage::Prepass && tireMarks.GetSegmentCount() > 0) // blended
     {
@@ -3130,9 +3135,12 @@ void SceneRuntime::UpdateFsrLifetime(uint32_t rw, uint32_t rh, uint32_t w, uint3
         return;
     }
     fsr.SetVelocityFactor(fsrVelocityFactor);
-    m_fsrOutputRT.Shutdown();
-    m_fsrOutputRT.Init(dev, w, h, Rhi::Format::RGBA16_Float,
-                       /*withDepth=*/false, /*generateMips=*/false, /*withUAV=*/true);
+    if (!m_fsrOutputRT.Init(dev, w, h, Rhi::Format::RGBA16_Float,
+                            /*withDepth=*/false, /*generateMips=*/false, /*withUAV=*/true))
+    {
+        fsr.Shutdown();
+        fsrEnabled = false;
+    }
 }
 
 void SceneRuntime::DispatchFsr(float frameDt)

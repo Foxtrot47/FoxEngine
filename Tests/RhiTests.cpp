@@ -293,6 +293,7 @@ void TestTextureViews(Fixture& f)
     for (uint32_t face = 0; face < 6; ++face)
     {
         TextureView target = cube;
+        target.type = ViewType::Cube; // attachments ignore it
         target.firstLayer = face;
         target.firstMip = 1;
         RenderPassDesc pass;
@@ -1012,6 +1013,28 @@ void TestErrors(Fixture& f)
             "sRGB pairs");
 }
 
+void TestOffscreen()
+{
+    DeviceDesc desc;
+    desc.debug = true;
+    desc.offscreen = true;
+    desc.width = 16;
+    desc.height = 8;
+    const std::unique_ptr<Device> device = CreateDevice(desc);
+    Require(device != nullptr, "an offscreen device");
+    const auto frameHasSize = [&](uint32_t width, uint32_t height) {
+        const bool begun = device->BeginFrame();
+        const bool right = begun && device->BackBuffer()->Desc().width == width && device->BackBuffer()->Desc().height == height;
+        device->EndFrame();
+        return right;
+    };
+    Require(frameHasSize(16, 8), "the back buffer has the size asked for");
+    device->Resize(32, 4);
+    Require(frameHasSize(32, 4) && frameHasSize(32, 4), "a resize takes effect with the next frame");
+    device->WaitIdle();
+    Require(device->ValidationMessages() == 0, "no complaints about the offscreen device");
+}
+
 } // namespace
 
 int main()
@@ -1073,6 +1096,7 @@ int main()
     std::puts("(the message above is expected)");
     TestErrors(fixture);
     device->WaitIdle();
+    TestOffscreen();
     std::puts("RhiTests passed");
     return 0;
 }

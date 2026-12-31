@@ -205,10 +205,12 @@ using SamplerPtr = std::shared_ptr<Sampler>;
 struct ShaderDesc
 {
     std::string path;  // "Engine/Shaders/Basic.hlsl"
-    std::string entry; // "" = no such stage
+    std::string entry; // "" without `spirv` = no such stage
     std::vector<std::pair<std::string, std::string>> defines;
     // Compiled already: entry point "main", bindings numbered as in SpirvCompiler.h. `path` is then only its unique name.
     std::shared_ptr<const std::vector<uint32_t>> spirv;
+
+    bool Exists() const { return !entry.empty() || spirv; }
 };
 
 // Matched to the shader input by semantic (SPIR-V: through Slang's reflection).
@@ -601,6 +603,7 @@ public:
     virtual Texture* BackBuffer() = 0;
     // RGBA8_UNorm or BGRA8_UNorm, fixed for the life of the device.
     virtual Format BackBufferFormat() const = 0;
+    // From the next frame on. A window's own size decides; only an offscreen device takes this one.
     virtual void Resize(uint32_t width, uint32_t height) = 0;
     // The GPU hung, was removed or got a new driver: nothing can be drawn with this device any more.
     virtual bool IsLost() const = 0;

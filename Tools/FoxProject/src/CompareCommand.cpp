@@ -23,7 +23,14 @@ bool ReadManifest(const fs::path& directory, json& out)
     std::ifstream file(directory / "capture.json");
     if (file)
         out = json::parse(file, nullptr, /*allow_exceptions=*/false);
-    if (file && out.is_object() && out.value("format", "") == "FoxCaptureResult" && out.contains("images"))
+    const auto isImage = [](const json& image) {
+        if (!image.is_object() || !image.contains("name") || !image["name"].is_string())
+            return false;
+        const auto maxFlip = image.find("maxFlip");
+        return maxFlip == image.end() || maxFlip->is_number();
+    };
+    if (file && out.is_object() && out.contains("format") && out["format"] == "FoxCaptureResult" && out.contains("images") &&
+        out["images"].is_array() && std::all_of(out["images"].begin(), out["images"].end(), isImage))
         return true;
     std::fprintf(stderr, "FoxProject compare: %s has no complete capture (capture.json)\n",
                  directory.string().c_str());

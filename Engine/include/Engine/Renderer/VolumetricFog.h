@@ -15,6 +15,8 @@ class VolumetricFog
 public:
     bool Init(Rhi::Device& device, uint32_t width, uint32_t height);
     bool Resize(Rhi::Device& device, uint32_t width, uint32_t height);
+    // Restart the drift of the noise (frame captures).
+    void ResetNoise() { m_noiseTime = 0.0f; }
 
     // Ray-marches fog and composites it into hdrRT.
     //   cascades      – cascade shadow-map array and its comparison sampler

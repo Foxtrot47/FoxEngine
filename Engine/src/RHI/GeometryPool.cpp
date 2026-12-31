@@ -98,11 +98,13 @@ void Geometry::Update(Device& device, uint32_t first, const void* positions, con
         return;
     CommandList& commands = device.Commands();
     const auto copy = [&](Buffer& buffer, const void* data, uint32_t stride) {
+        const BufferSlice staged = device.Upload(data, uint64_t(count) * stride, Usage::CopySource);
+        if (!staged.buffer) // logged
+            return;
         const Barrier write = { nullptr, &buffer, State::VertexIndex, State::CopyDest };
         const Barrier read  = { nullptr, &buffer, State::CopyDest, State::VertexIndex };
         commands.Barriers(&write, 1);
-        commands.CopyBuffer(buffer, uint64_t(m_firstVertex + first) * stride,
-                            device.Upload(data, uint64_t(count) * stride, Usage::CopySource));
+        commands.CopyBuffer(buffer, uint64_t(m_firstVertex + first) * stride, staged);
         commands.Barriers(&read, 1);
     };
     copy(*m_chunk->positions, positions, GeometryPool::k_positionStride);

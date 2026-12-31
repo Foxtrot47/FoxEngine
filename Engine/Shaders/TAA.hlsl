@@ -106,7 +106,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
         velocity = SkyVelocity(uv);
 
     float2 prevUV = uv - velocity;
-    bool offscreen = any(prevUV < 0.0f) || any(prevUV > 1.0f);
+    bool offscreen = !(all(prevUV >= 0.0f) && all(prevUV <= 1.0f)); // also when it is NaN
     if (Reset > 0.5f || offscreen)
         return float4(curr, 1.0f);
 

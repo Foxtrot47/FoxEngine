@@ -111,7 +111,10 @@ bool DecodeThumb(const std::string& path, std::vector<uint8_t>& rgba,
 
 ThumbnailCache::~ThumbnailCache()
 {
-    m_stop.store(true);
+    {
+        std::lock_guard lock(m_mutex); // else the worker can miss it between its check and its wait
+        m_stop.store(true);
+    }
     m_wake.notify_all();
     if (m_worker.joinable())
         m_worker.join();

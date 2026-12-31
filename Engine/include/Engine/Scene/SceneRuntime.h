@@ -821,7 +821,8 @@ private:
     ShadowBatcher     m_shadowBatcher;
     RayScene          m_rayScene;
     bool              m_raySceneBuilt = false; // this frame
-    float             m_frameDelta = 1.0f / 60.0f; // seconds the last frame took; never 0
+    static constexpr float k_initialFrameDelta = 1.0f / 60.0f;
+    float             m_frameDelta = k_initialFrameDelta; // seconds the last frame took; never 0
     float             m_referenceExposure = 0.0f; // log2, what the reference started with
     ShadowCasterList  m_shadowCasters;
     uint32_t          m_planarDrawCalls       = 0;

@@ -80,7 +80,10 @@ bool LoadWav(const std::string& path, AudioClip& out, std::string* error)
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file)
         return Fail(error, "cannot open " + path);
-    std::vector<uint8_t> bytes(static_cast<size_t>(file.tellg()));
+    const std::streamoff size = file.tellg();
+    if (size < 0)
+        return Fail(error, "cannot read " + path);
+    std::vector<uint8_t> bytes(static_cast<size_t>(size));
     file.seekg(0);
     if (!file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
         return Fail(error, "cannot read " + path);

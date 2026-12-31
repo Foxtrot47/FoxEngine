@@ -201,6 +201,10 @@ void TestErrors()
     fails(State::ShaderRead, "an unknown handle", [](RenderGraph& g, RenderGraph::Handle) {
         g.AddPass("bad", Mark("bad")).Use({}, State::ShaderRead);
     });
+    FakeBuffer buffer;
+    fails(State::ShaderRead, "mips of a buffer", [&](RenderGraph& g, RenderGraph::Handle) {
+        g.AddGenerateMips("bad", g.Import(buffer, State::ShaderRead));
+    });
     fails(State::ShaderRead, "one texture under two handles", [&](RenderGraph& g, RenderGraph::Handle) {
         g.Import(texture);
     });

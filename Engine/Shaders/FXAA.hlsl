@@ -74,7 +74,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
 
     bool isHorizontal = (edgeH >= edgeV);
 
-    // Choose step direction perpendicular to the edge
+    // Step perpendicular to the edge, toward its steeper side
     float stepLength = isHorizontal ? RcpFrame.y : RcpFrame.x;
     float luma1 = isHorizontal ? lumaN : lumaW;
     float luma2 = isHorizontal ? lumaS : lumaE;
@@ -84,7 +84,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     bool is1Steeper = abs(gradient1) >= abs(gradient2);
     float gradientScaled = 0.25f * max(abs(gradient1), abs(gradient2));
 
-    if (!is1Steeper) stepLength = -stepLength;
+    if (is1Steeper) stepLength = -stepLength; // N and W lie at negative offsets
 
     // Subpixel aliasing test
     float lumaAvg = (1.0f / 12.0f) * (2.0f * (lumaNS + lumaWE) + lumaCornerNW_SW + lumaCornerNE_SE);
@@ -101,7 +101,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     float2 edgeStep = isHorizontal ? float2(RcpFrame.x, 0.0f) : float2(0.0f, RcpFrame.y);
 
     // Walk along edge in both directions
-    float lumaLocalAvg = 0.5f * (luma1 + luma2);
+    float lumaLocalAvg = 0.5f * (lumaM + (is1Steeper ? luma1 : luma2));
 
     float2 uvP = uvEdge + edgeStep;
     float2 uvN = uvEdge - edgeStep;
