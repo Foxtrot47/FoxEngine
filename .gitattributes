@@ -18,3 +18,5 @@
 *.dll filter=lfs diff=lfs merge=lfs -text
 *.lib filter=lfs diff=lfs merge=lfs -text
 *.exe filter=lfs diff=lfs merge=lfs -text
+# Generated, and compared byte for byte by a test.
+Engine/Scripts/types/fox.lua text eol=lf
