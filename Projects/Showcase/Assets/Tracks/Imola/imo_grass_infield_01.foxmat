@@ -20,7 +20,7 @@
     },
     {
       "albedo": "textures/imo_grass_infield_01_layer4.dds",
-      "worldScale": 0.128128,
+      "uvSet": 1,
       "normal": "textures/core_grass_a_04_n.dds"
     }
   ],

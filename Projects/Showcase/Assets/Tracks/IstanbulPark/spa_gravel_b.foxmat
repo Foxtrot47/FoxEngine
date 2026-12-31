@@ -5,7 +5,7 @@
   "layers": [
     {
       "albedo": "textures/spa_gravel_b_layer1.dds",
-      "worldScale": 0.192,
+      "uvSet": 1,
       "normal": "textures/core_gavel_a_02_n.dds"
     },
     {
@@ -20,7 +20,7 @@
     },
     {
       "albedo": "textures/spa_gravel_b_layer4.dds",
-      "worldScale": 0.128128,
+      "uvSet": 1,
       "normal": "textures/core_grass_a_04_n.dds"
     }
   ],

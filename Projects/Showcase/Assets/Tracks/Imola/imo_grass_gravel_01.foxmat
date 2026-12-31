@@ -5,7 +5,7 @@
   "layers": [
     {
       "albedo": "textures/imo_grass_gravel_01_layer1.dds",
-      "worldScale": 0.384,
+      "uvSet": 1,
       "normal": "textures/core_gavel_a_01_n.dds"
     },
     {
@@ -20,7 +20,7 @@
     },
     {
       "albedo": "textures/imo_grass_gravel_01_layer4.dds",
-      "worldScale": 0.12928,
+      "uvSet": 1,
       "normal": "textures/core_grass_a_04_n.dds"
     }
   ],

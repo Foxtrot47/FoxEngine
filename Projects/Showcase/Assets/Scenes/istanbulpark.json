@@ -33,7 +33,8 @@
     },
     "ai": {
       "track": "Assets/Tracks/IstanbulPark/track.json"
-    }
+    },
+    "farSunShadow": {}
   },
   "entities": [
     {
@@ -499,19 +500,6 @@
     },
     {
       "id": "0000000000000023",
-      "name": "ground_-2_-1",
-      "components": {
-        "meshRenderer": {
-          "mesh": "Assets/Tracks/IstanbulPark/ground_-2_-1.gltf",
-          "castShadows": false,
-          "receiveShadows": true,
-          "collision": false,
-          "visible": true
-        }
-      }
-    },
-    {
-      "id": "0000000000000024",
       "name": "ground_-2_1",
       "components": {
         "meshRenderer": {
@@ -524,46 +512,7 @@
       }
     },
     {
-      "id": "0000000000000025",
-      "name": "ground_-3_-11",
-      "components": {
-        "meshRenderer": {
-          "mesh": "Assets/Tracks/IstanbulPark/ground_-3_-11.gltf",
-          "castShadows": false,
-          "receiveShadows": true,
-          "collision": false,
-          "visible": true
-        }
-      }
-    },
-    {
-      "id": "0000000000000026",
-      "name": "ground_-3_-5",
-      "components": {
-        "meshRenderer": {
-          "mesh": "Assets/Tracks/IstanbulPark/ground_-3_-5.gltf",
-          "castShadows": false,
-          "receiveShadows": true,
-          "collision": false,
-          "visible": true
-        }
-      }
-    },
-    {
-      "id": "0000000000000027",
-      "name": "ground_-3_4",
-      "components": {
-        "meshRenderer": {
-          "mesh": "Assets/Tracks/IstanbulPark/ground_-3_4.gltf",
-          "castShadows": false,
-          "receiveShadows": true,
-          "collision": false,
-          "visible": true
-        }
-      }
-    },
-    {
-      "id": "0000000000000028",
+      "id": "0000000000000024",
       "name": "ground_0_1",
       "components": {
         "meshRenderer": {
@@ -576,46 +525,7 @@
       }
     },
     {
-      "id": "0000000000000029",
-      "name": "ground_0_2",
-      "components": {
-        "meshRenderer": {
-          "mesh": "Assets/Tracks/IstanbulPark/ground_0_2.gltf",
-          "castShadows": false,
-          "receiveShadows": true,
-          "collision": false,
-          "visible": true
-        }
-      }
-    },
-    {
-      "id": "000000000000002A",
-      "name": "ground_1_0",
-      "components": {
-        "meshRenderer": {
-          "mesh": "Assets/Tracks/IstanbulPark/ground_1_0.gltf",
-          "castShadows": false,
-          "receiveShadows": true,
-          "collision": false,
-          "visible": true
-        }
-      }
-    },
-    {
-      "id": "000000000000002B",
-      "name": "ground_2_3",
-      "components": {
-        "meshRenderer": {
-          "mesh": "Assets/Tracks/IstanbulPark/ground_2_3.gltf",
-          "castShadows": false,
-          "receiveShadows": true,
-          "collision": false,
-          "visible": true
-        }
-      }
-    },
-    {
-      "id": "000000000000002C",
+      "id": "0000000000000025",
       "name": "ground_wide",
       "components": {
         "meshRenderer": {
@@ -628,7 +538,7 @@
       }
     },
     {
-      "id": "000000000000002D",
+      "id": "0000000000000026",
       "name": "scenery_-1_-1",
       "components": {
         "meshRenderer": {
@@ -641,7 +551,7 @@
       }
     },
     {
-      "id": "000000000000002E",
+      "id": "0000000000000027",
       "name": "scenery_-1_-2",
       "components": {
         "meshRenderer": {
@@ -654,7 +564,7 @@
       }
     },
     {
-      "id": "000000000000002F",
+      "id": "0000000000000028",
       "name": "scenery_-1_-3",
       "components": {
         "meshRenderer": {
@@ -667,7 +577,7 @@
       }
     },
     {
-      "id": "0000000000000030",
+      "id": "0000000000000029",
       "name": "scenery_-1_-4",
       "components": {
         "meshRenderer": {
@@ -680,7 +590,7 @@
       }
     },
     {
-      "id": "0000000000000031",
+      "id": "000000000000002A",
       "name": "scenery_-1_-5",
       "components": {
         "meshRenderer": {
@@ -693,7 +603,7 @@
       }
     },
     {
-      "id": "0000000000000032",
+      "id": "000000000000002B",
       "name": "scenery_-1_-6",
       "components": {
         "meshRenderer": {
@@ -706,7 +616,7 @@
       }
     },
     {
-      "id": "0000000000000033",
+      "id": "000000000000002C",
       "name": "scenery_-1_0",
       "components": {
         "meshRenderer": {
@@ -719,7 +629,7 @@
       }
     },
     {
-      "id": "0000000000000034",
+      "id": "000000000000002D",
       "name": "scenery_-1_1",
       "components": {
         "meshRenderer": {
@@ -732,7 +642,7 @@
       }
     },
     {
-      "id": "0000000000000035",
+      "id": "000000000000002E",
       "name": "scenery_-1_2",
       "components": {
         "meshRenderer": {
@@ -745,7 +655,7 @@
       }
     },
     {
-      "id": "0000000000000036",
+      "id": "000000000000002F",
       "name": "scenery_-2_-1",
       "components": {
         "meshRenderer": {
@@ -758,7 +668,7 @@
       }
     },
     {
-      "id": "0000000000000037",
+      "id": "0000000000000030",
       "name": "scenery_-2_-2",
       "components": {
         "meshRenderer": {
@@ -771,7 +681,7 @@
       }
     },
     {
-      "id": "0000000000000038",
+      "id": "0000000000000031",
       "name": "scenery_-2_-3",
       "components": {
         "meshRenderer": {
@@ -784,7 +694,7 @@
       }
     },
     {
-      "id": "0000000000000039",
+      "id": "0000000000000032",
       "name": "scenery_-2_-4",
       "components": {
         "meshRenderer": {
@@ -797,7 +707,7 @@
       }
     },
     {
-      "id": "000000000000003A",
+      "id": "0000000000000033",
       "name": "scenery_-2_-5",
       "components": {
         "meshRenderer": {
@@ -810,7 +720,7 @@
       }
     },
     {
-      "id": "000000000000003B",
+      "id": "0000000000000034",
       "name": "scenery_-2_-6",
       "components": {
         "meshRenderer": {
@@ -823,7 +733,7 @@
       }
     },
     {
-      "id": "000000000000003C",
+      "id": "0000000000000035",
       "name": "scenery_-2_0",
       "components": {
         "meshRenderer": {
@@ -836,7 +746,7 @@
       }
     },
     {
-      "id": "000000000000003D",
+      "id": "0000000000000036",
       "name": "scenery_-2_1",
       "components": {
         "meshRenderer": {
@@ -849,7 +759,7 @@
       }
     },
     {
-      "id": "000000000000003E",
+      "id": "0000000000000037",
       "name": "scenery_-2_2",
       "components": {
         "meshRenderer": {
@@ -862,7 +772,7 @@
       }
     },
     {
-      "id": "000000000000003F",
+      "id": "0000000000000038",
       "name": "scenery_-2_3",
       "components": {
         "meshRenderer": {
@@ -875,7 +785,7 @@
       }
     },
     {
-      "id": "0000000000000040",
+      "id": "0000000000000039",
       "name": "scenery_-3_-1",
       "components": {
         "meshRenderer": {
@@ -888,7 +798,7 @@
       }
     },
     {
-      "id": "0000000000000041",
+      "id": "000000000000003A",
       "name": "scenery_-3_-2",
       "components": {
         "meshRenderer": {
@@ -901,7 +811,7 @@
       }
     },
     {
-      "id": "0000000000000042",
+      "id": "000000000000003B",
       "name": "scenery_-3_-3",
       "components": {
         "meshRenderer": {
@@ -914,7 +824,7 @@
       }
     },
     {
-      "id": "0000000000000043",
+      "id": "000000000000003C",
       "name": "scenery_-3_-4",
       "components": {
         "meshRenderer": {
@@ -927,7 +837,7 @@
       }
     },
     {
-      "id": "0000000000000044",
+      "id": "000000000000003D",
       "name": "scenery_-3_-5",
       "components": {
         "meshRenderer": {
@@ -940,7 +850,7 @@
       }
     },
     {
-      "id": "0000000000000045",
+      "id": "000000000000003E",
       "name": "scenery_-3_-6",
       "components": {
         "meshRenderer": {
@@ -953,7 +863,7 @@
       }
     },
     {
-      "id": "0000000000000046",
+      "id": "000000000000003F",
       "name": "scenery_-3_0",
       "components": {
         "meshRenderer": {
@@ -966,7 +876,7 @@
       }
     },
     {
-      "id": "0000000000000047",
+      "id": "0000000000000040",
       "name": "scenery_-3_1",
       "components": {
         "meshRenderer": {
@@ -979,7 +889,7 @@
       }
     },
     {
-      "id": "0000000000000048",
+      "id": "0000000000000041",
       "name": "scenery_-3_2",
       "components": {
         "meshRenderer": {
@@ -992,7 +902,7 @@
       }
     },
     {
-      "id": "0000000000000049",
+      "id": "0000000000000042",
       "name": "scenery_-3_3",
       "components": {
         "meshRenderer": {
@@ -1005,7 +915,7 @@
       }
     },
     {
-      "id": "000000000000004A",
+      "id": "0000000000000043",
       "name": "scenery_-3_4",
       "components": {
         "meshRenderer": {
@@ -1018,7 +928,7 @@
       }
     },
     {
-      "id": "000000000000004B",
+      "id": "0000000000000044",
       "name": "scenery_-3_5",
       "components": {
         "meshRenderer": {
@@ -1031,7 +941,7 @@
       }
     },
     {
-      "id": "000000000000004C",
+      "id": "0000000000000045",
       "name": "scenery_-4_-1",
       "components": {
         "meshRenderer": {
@@ -1044,7 +954,7 @@
       }
     },
     {
-      "id": "000000000000004D",
+      "id": "0000000000000046",
       "name": "scenery_-4_-2",
       "components": {
         "meshRenderer": {
@@ -1057,7 +967,7 @@
       }
     },
     {
-      "id": "000000000000004E",
+      "id": "0000000000000047",
       "name": "scenery_-4_-3",
       "components": {
         "meshRenderer": {
@@ -1070,7 +980,7 @@
       }
     },
     {
-      "id": "000000000000004F",
+      "id": "0000000000000048",
       "name": "scenery_-4_-4",
       "components": {
         "meshRenderer": {
@@ -1083,7 +993,7 @@
       }
     },
     {
-      "id": "0000000000000050",
+      "id": "0000000000000049",
       "name": "scenery_-4_-5",
       "components": {
         "meshRenderer": {
@@ -1096,7 +1006,7 @@
       }
     },
     {
-      "id": "0000000000000051",
+      "id": "000000000000004A",
       "name": "scenery_-4_-6",
       "components": {
         "meshRenderer": {
@@ -1109,7 +1019,7 @@
       }
     },
     {
-      "id": "0000000000000052",
+      "id": "000000000000004B",
       "name": "scenery_-4_0",
       "components": {
         "meshRenderer": {
@@ -1122,7 +1032,7 @@
       }
     },
     {
-      "id": "0000000000000053",
+      "id": "000000000000004C",
       "name": "scenery_-4_1",
       "components": {
         "meshRenderer": {
@@ -1135,7 +1045,7 @@
       }
     },
     {
-      "id": "0000000000000054",
+      "id": "000000000000004D",
       "name": "scenery_-4_2",
       "components": {
         "meshRenderer": {
@@ -1148,7 +1058,7 @@
       }
     },
     {
-      "id": "0000000000000055",
+      "id": "000000000000004E",
       "name": "scenery_-4_3",
       "components": {
         "meshRenderer": {
@@ -1161,7 +1071,7 @@
       }
     },
     {
-      "id": "0000000000000056",
+      "id": "000000000000004F",
       "name": "scenery_-4_4",
       "components": {
         "meshRenderer": {
@@ -1174,7 +1084,7 @@
       }
     },
     {
-      "id": "0000000000000057",
+      "id": "0000000000000050",
       "name": "scenery_-4_5",
       "components": {
         "meshRenderer": {
@@ -1187,7 +1097,7 @@
       }
     },
     {
-      "id": "0000000000000058",
+      "id": "0000000000000051",
       "name": "scenery_-5_-1",
       "components": {
         "meshRenderer": {
@@ -1200,7 +1110,7 @@
       }
     },
     {
-      "id": "0000000000000059",
+      "id": "0000000000000052",
       "name": "scenery_-5_-2",
       "components": {
         "meshRenderer": {
@@ -1213,7 +1123,7 @@
       }
     },
     {
-      "id": "000000000000005A",
+      "id": "0000000000000053",
       "name": "scenery_-5_-3",
       "components": {
         "meshRenderer": {
@@ -1226,7 +1136,7 @@
       }
     },
     {
-      "id": "000000000000005B",
+      "id": "0000000000000054",
       "name": "scenery_-5_-4",
       "components": {
         "meshRenderer": {
@@ -1239,7 +1149,7 @@
       }
     },
     {
-      "id": "000000000000005C",
+      "id": "0000000000000055",
       "name": "scenery_-5_-5",
       "components": {
         "meshRenderer": {
@@ -1252,7 +1162,7 @@
       }
     },
     {
-      "id": "000000000000005D",
+      "id": "0000000000000056",
       "name": "scenery_-5_-6",
       "components": {
         "meshRenderer": {
@@ -1265,7 +1175,7 @@
       }
     },
     {
-      "id": "000000000000005E",
+      "id": "0000000000000057",
       "name": "scenery_-5_0",
       "components": {
         "meshRenderer": {
@@ -1278,7 +1188,7 @@
       }
     },
     {
-      "id": "000000000000005F",
+      "id": "0000000000000058",
       "name": "scenery_-5_1",
       "components": {
         "meshRenderer": {
@@ -1291,7 +1201,7 @@
       }
     },
     {
-      "id": "0000000000000060",
+      "id": "0000000000000059",
       "name": "scenery_-5_2",
       "components": {
         "meshRenderer": {
@@ -1304,7 +1214,7 @@
       }
     },
     {
-      "id": "0000000000000061",
+      "id": "000000000000005A",
       "name": "scenery_-5_3",
       "components": {
         "meshRenderer": {
@@ -1317,7 +1227,7 @@
       }
     },
     {
-      "id": "0000000000000062",
+      "id": "000000000000005B",
       "name": "scenery_-5_4",
       "components": {
         "meshRenderer": {
@@ -1330,7 +1240,7 @@
       }
     },
     {
-      "id": "0000000000000063",
+      "id": "000000000000005C",
       "name": "scenery_-5_5",
       "components": {
         "meshRenderer": {
@@ -1343,7 +1253,7 @@
       }
     },
     {
-      "id": "0000000000000064",
+      "id": "000000000000005D",
       "name": "scenery_-6_-1",
       "components": {
         "meshRenderer": {
@@ -1356,7 +1266,7 @@
       }
     },
     {
-      "id": "0000000000000065",
+      "id": "000000000000005E",
       "name": "scenery_-6_-2",
       "components": {
         "meshRenderer": {
@@ -1369,7 +1279,7 @@
       }
     },
     {
-      "id": "0000000000000066",
+      "id": "000000000000005F",
       "name": "scenery_-6_-3",
       "components": {
         "meshRenderer": {
@@ -1382,7 +1292,7 @@
       }
     },
     {
-      "id": "0000000000000067",
+      "id": "0000000000000060",
       "name": "scenery_-6_-4",
       "components": {
         "meshRenderer": {
@@ -1395,7 +1305,7 @@
       }
     },
     {
-      "id": "0000000000000068",
+      "id": "0000000000000061",
       "name": "scenery_-6_-5",
       "components": {
         "meshRenderer": {
@@ -1408,7 +1318,7 @@
       }
     },
     {
-      "id": "0000000000000069",
+      "id": "0000000000000062",
       "name": "scenery_-6_-6",
       "components": {
         "meshRenderer": {
@@ -1421,7 +1331,7 @@
       }
     },
     {
-      "id": "000000000000006A",
+      "id": "0000000000000063",
       "name": "scenery_-6_0",
       "components": {
         "meshRenderer": {
@@ -1434,7 +1344,7 @@
       }
     },
     {
-      "id": "000000000000006B",
+      "id": "0000000000000064",
       "name": "scenery_-6_1",
       "components": {
         "meshRenderer": {
@@ -1447,7 +1357,7 @@
       }
     },
     {
-      "id": "000000000000006C",
+      "id": "0000000000000065",
       "name": "scenery_-6_2",
       "components": {
         "meshRenderer": {
@@ -1460,7 +1370,7 @@
       }
     },
     {
-      "id": "000000000000006D",
+      "id": "0000000000000066",
       "name": "scenery_-6_3",
       "components": {
         "meshRenderer": {
@@ -1473,7 +1383,7 @@
       }
     },
     {
-      "id": "000000000000006E",
+      "id": "0000000000000067",
       "name": "scenery_-6_4",
       "components": {
         "meshRenderer": {
@@ -1486,7 +1396,7 @@
       }
     },
     {
-      "id": "000000000000006F",
+      "id": "0000000000000068",
       "name": "scenery_-6_5",
       "components": {
         "meshRenderer": {
@@ -1499,7 +1409,7 @@
       }
     },
     {
-      "id": "0000000000000070",
+      "id": "0000000000000069",
       "name": "scenery_-7_-1",
       "components": {
         "meshRenderer": {
@@ -1512,7 +1422,7 @@
       }
     },
     {
-      "id": "0000000000000071",
+      "id": "000000000000006A",
       "name": "scenery_-7_-2",
       "components": {
         "meshRenderer": {
@@ -1525,7 +1435,7 @@
       }
     },
     {
-      "id": "0000000000000072",
+      "id": "000000000000006B",
       "name": "scenery_-7_-3",
       "components": {
         "meshRenderer": {
@@ -1538,7 +1448,7 @@
       }
     },
     {
-      "id": "0000000000000073",
+      "id": "000000000000006C",
       "name": "scenery_-7_-4",
       "components": {
         "meshRenderer": {
@@ -1551,7 +1461,7 @@
       }
     },
     {
-      "id": "0000000000000074",
+      "id": "000000000000006D",
       "name": "scenery_-7_-5",
       "components": {
         "meshRenderer": {
@@ -1564,7 +1474,7 @@
       }
     },
     {
-      "id": "0000000000000075",
+      "id": "000000000000006E",
       "name": "scenery_-7_-6",
       "components": {
         "meshRenderer": {
@@ -1577,7 +1487,7 @@
       }
     },
     {
-      "id": "0000000000000076",
+      "id": "000000000000006F",
       "name": "scenery_-7_0",
       "components": {
         "meshRenderer": {
@@ -1590,7 +1500,7 @@
       }
     },
     {
-      "id": "0000000000000077",
+      "id": "0000000000000070",
       "name": "scenery_-7_1",
       "components": {
         "meshRenderer": {
@@ -1603,7 +1513,7 @@
       }
     },
     {
-      "id": "0000000000000078",
+      "id": "0000000000000071",
       "name": "scenery_-7_2",
       "components": {
         "meshRenderer": {
@@ -1616,7 +1526,7 @@
       }
     },
     {
-      "id": "0000000000000079",
+      "id": "0000000000000072",
       "name": "scenery_-7_3",
       "components": {
         "meshRenderer": {
@@ -1629,7 +1539,7 @@
       }
     },
     {
-      "id": "000000000000007A",
+      "id": "0000000000000073",
       "name": "scenery_-7_4",
       "components": {
         "meshRenderer": {
@@ -1642,7 +1552,7 @@
       }
     },
     {
-      "id": "000000000000007B",
+      "id": "0000000000000074",
       "name": "scenery_-7_5",
       "components": {
         "meshRenderer": {
@@ -1655,7 +1565,7 @@
       }
     },
     {
-      "id": "000000000000007C",
+      "id": "0000000000000075",
       "name": "scenery_0_-1",
       "components": {
         "meshRenderer": {
@@ -1668,7 +1578,7 @@
       }
     },
     {
-      "id": "000000000000007D",
+      "id": "0000000000000076",
       "name": "scenery_0_-2",
       "components": {
         "meshRenderer": {
@@ -1681,7 +1591,7 @@
       }
     },
     {
-      "id": "000000000000007E",
+      "id": "0000000000000077",
       "name": "scenery_0_-3",
       "components": {
         "meshRenderer": {
@@ -1694,7 +1604,7 @@
       }
     },
     {
-      "id": "000000000000007F",
+      "id": "0000000000000078",
       "name": "scenery_0_-4",
       "components": {
         "meshRenderer": {
@@ -1707,7 +1617,7 @@
       }
     },
     {
-      "id": "0000000000000080",
+      "id": "0000000000000079",
       "name": "scenery_0_-5",
       "components": {
         "meshRenderer": {
@@ -1720,7 +1630,7 @@
       }
     },
     {
-      "id": "0000000000000081",
+      "id": "000000000000007A",
       "name": "scenery_0_-6",
       "components": {
         "meshRenderer": {
@@ -1733,7 +1643,7 @@
       }
     },
     {
-      "id": "0000000000000082",
+      "id": "000000000000007B",
       "name": "scenery_0_0",
       "components": {
         "meshRenderer": {
@@ -1746,7 +1656,7 @@
       }
     },
     {
-      "id": "0000000000000083",
+      "id": "000000000000007C",
       "name": "scenery_0_1",
       "components": {
         "meshRenderer": {
@@ -1759,7 +1669,7 @@
       }
     },
     {
-      "id": "0000000000000084",
+      "id": "000000000000007D",
       "name": "scenery_0_2",
       "components": {
         "meshRenderer": {
@@ -1772,7 +1682,7 @@
       }
     },
     {
-      "id": "0000000000000085",
+      "id": "000000000000007E",
       "name": "scenery_1_-1",
       "components": {
         "meshRenderer": {
@@ -1785,7 +1695,7 @@
       }
     },
     {
-      "id": "0000000000000086",
+      "id": "000000000000007F",
       "name": "scenery_1_-2",
       "components": {
         "meshRenderer": {
@@ -1798,7 +1708,7 @@
       }
     },
     {
-      "id": "0000000000000087",
+      "id": "0000000000000080",
       "name": "scenery_1_-3",
       "components": {
         "meshRenderer": {
@@ -1811,7 +1721,7 @@
       }
     },
     {
-      "id": "0000000000000088",
+      "id": "0000000000000081",
       "name": "scenery_1_-4",
       "components": {
         "meshRenderer": {
@@ -1824,7 +1734,7 @@
       }
     },
     {
-      "id": "0000000000000089",
+      "id": "0000000000000082",
       "name": "scenery_1_-5",
       "components": {
         "meshRenderer": {
@@ -1837,7 +1747,7 @@
       }
     },
     {
-      "id": "000000000000008A",
+      "id": "0000000000000083",
       "name": "scenery_1_-6",
       "components": {
         "meshRenderer": {
@@ -1850,7 +1760,7 @@
       }
     },
     {
-      "id": "000000000000008B",
+      "id": "0000000000000084",
       "name": "scenery_1_-7",
       "components": {
         "meshRenderer": {
@@ -1863,7 +1773,7 @@
       }
     },
     {
-      "id": "000000000000008C",
+      "id": "0000000000000085",
       "name": "scenery_1_0",
       "components": {
         "meshRenderer": {
@@ -1876,7 +1786,7 @@
       }
     },
     {
-      "id": "000000000000008D",
+      "id": "0000000000000086",
       "name": "scenery_1_1",
       "components": {
         "meshRenderer": {
@@ -1889,7 +1799,7 @@
       }
     },
     {
-      "id": "000000000000008E",
+      "id": "0000000000000087",
       "name": "scenery_1_2",
       "components": {
         "meshRenderer": {
@@ -1902,7 +1812,7 @@
       }
     },
     {
-      "id": "000000000000008F",
+      "id": "0000000000000088",
       "name": "scenery_2_-1",
       "components": {
         "meshRenderer": {
@@ -1915,7 +1825,7 @@
       }
     },
     {
-      "id": "0000000000000090",
+      "id": "0000000000000089",
       "name": "scenery_2_-2",
       "components": {
         "meshRenderer": {
@@ -1928,7 +1838,7 @@
       }
     },
     {
-      "id": "0000000000000091",
+      "id": "000000000000008A",
       "name": "scenery_2_-3",
       "components": {
         "meshRenderer": {
@@ -1941,7 +1851,7 @@
       }
     },
     {
-      "id": "0000000000000092",
+      "id": "000000000000008B",
       "name": "scenery_2_-4",
       "components": {
         "meshRenderer": {
@@ -1954,7 +1864,7 @@
       }
     },
     {
-      "id": "0000000000000093",
+      "id": "000000000000008C",
       "name": "scenery_2_-5",
       "components": {
         "meshRenderer": {
@@ -1967,7 +1877,7 @@
       }
     },
     {
-      "id": "0000000000000094",
+      "id": "000000000000008D",
       "name": "scenery_2_-6",
       "components": {
         "meshRenderer": {
@@ -1980,7 +1890,7 @@
       }
     },
     {
-      "id": "0000000000000095",
+      "id": "000000000000008E",
       "name": "scenery_2_-7",
       "components": {
         "meshRenderer": {
@@ -1993,7 +1903,7 @@
       }
     },
     {
-      "id": "0000000000000096",
+      "id": "000000000000008F",
       "name": "scenery_2_-8",
       "components": {
         "meshRenderer": {
@@ -2006,7 +1916,7 @@
       }
     },
     {
-      "id": "0000000000000097",
+      "id": "0000000000000090",
       "name": "scenery_2_-9",
       "components": {
         "meshRenderer": {
@@ -2019,7 +1929,7 @@
       }
     },
     {
-      "id": "0000000000000098",
+      "id": "0000000000000091",
       "name": "scenery_2_0",
       "components": {
         "meshRenderer": {
@@ -2032,7 +1942,7 @@
       }
     },
     {
-      "id": "0000000000000099",
+      "id": "0000000000000092",
       "name": "scenery_2_1",
       "components": {
         "meshRenderer": {
@@ -2045,7 +1955,7 @@
       }
     },
     {
-      "id": "000000000000009A",
+      "id": "0000000000000093",
       "name": "scenery_2_2",
       "components": {
         "meshRenderer": {
@@ -2058,7 +1968,7 @@
       }
     },
     {
-      "id": "000000000000009B",
+      "id": "0000000000000094",
       "name": "scenery_3_-1",
       "components": {
         "meshRenderer": {
@@ -2071,7 +1981,7 @@
       }
     },
     {
-      "id": "000000000000009C",
+      "id": "0000000000000095",
       "name": "scenery_3_-10",
       "components": {
         "meshRenderer": {
@@ -2084,7 +1994,7 @@
       }
     },
     {
-      "id": "000000000000009D",
+      "id": "0000000000000096",
       "name": "scenery_3_-11",
       "components": {
         "meshRenderer": {
@@ -2097,7 +2007,7 @@
       }
     },
     {
-      "id": "000000000000009E",
+      "id": "0000000000000097",
       "name": "scenery_3_-2",
       "components": {
         "meshRenderer": {
@@ -2110,7 +2020,7 @@
       }
     },
     {
-      "id": "000000000000009F",
+      "id": "0000000000000098",
       "name": "scenery_3_-3",
       "components": {
         "meshRenderer": {
@@ -2123,7 +2033,7 @@
       }
     },
     {
-      "id": "00000000000000A0",
+      "id": "0000000000000099",
       "name": "scenery_3_-4",
       "components": {
         "meshRenderer": {
@@ -2136,7 +2046,7 @@
       }
     },
     {
-      "id": "00000000000000A1",
+      "id": "000000000000009A",
       "name": "scenery_3_-5",
       "components": {
         "meshRenderer": {
@@ -2149,7 +2059,7 @@
       }
     },
     {
-      "id": "00000000000000A2",
+      "id": "000000000000009B",
       "name": "scenery_3_-6",
       "components": {
         "meshRenderer": {
@@ -2162,7 +2072,7 @@
       }
     },
     {
-      "id": "00000000000000A3",
+      "id": "000000000000009C",
       "name": "scenery_3_-7",
       "components": {
         "meshRenderer": {
@@ -2175,7 +2085,7 @@
       }
     },
     {
-      "id": "00000000000000A4",
+      "id": "000000000000009D",
       "name": "scenery_3_-8",
       "components": {
         "meshRenderer": {
@@ -2188,7 +2098,7 @@
       }
     },
     {
-      "id": "00000000000000A5",
+      "id": "000000000000009E",
       "name": "scenery_3_-9",
       "components": {
         "meshRenderer": {
@@ -2201,7 +2111,7 @@
       }
     },
     {
-      "id": "00000000000000A6",
+      "id": "000000000000009F",
       "name": "scenery_3_0",
       "components": {
         "meshRenderer": {
@@ -2214,7 +2124,7 @@
       }
     },
     {
-      "id": "00000000000000A7",
+      "id": "00000000000000A0",
       "name": "scenery_3_1",
       "components": {
         "meshRenderer": {
@@ -2227,7 +2137,7 @@
       }
     },
     {
-      "id": "00000000000000A8",
+      "id": "00000000000000A1",
       "name": "scenery_3_2",
       "components": {
         "meshRenderer": {
@@ -2240,7 +2150,7 @@
       }
     },
     {
-      "id": "00000000000000A9",
+      "id": "00000000000000A2",
       "name": "scenery_4_-1",
       "components": {
         "meshRenderer": {
@@ -2253,7 +2163,7 @@
       }
     },
     {
-      "id": "00000000000000AA",
+      "id": "00000000000000A3",
       "name": "scenery_4_-10",
       "components": {
         "meshRenderer": {
@@ -2266,7 +2176,7 @@
       }
     },
     {
-      "id": "00000000000000AB",
+      "id": "00000000000000A4",
       "name": "scenery_4_-11",
       "components": {
         "meshRenderer": {
@@ -2279,7 +2189,7 @@
       }
     },
     {
-      "id": "00000000000000AC",
+      "id": "00000000000000A5",
       "name": "scenery_4_-2",
       "components": {
         "meshRenderer": {
@@ -2292,7 +2202,7 @@
       }
     },
     {
-      "id": "00000000000000AD",
+      "id": "00000000000000A6",
       "name": "scenery_4_-3",
       "components": {
         "meshRenderer": {
@@ -2305,7 +2215,7 @@
       }
     },
     {
-      "id": "00000000000000AE",
+      "id": "00000000000000A7",
       "name": "scenery_4_-4",
       "components": {
         "meshRenderer": {
@@ -2318,7 +2228,7 @@
       }
     },
     {
-      "id": "00000000000000AF",
+      "id": "00000000000000A8",
       "name": "scenery_4_-5",
       "components": {
         "meshRenderer": {
@@ -2331,7 +2241,7 @@
       }
     },
     {
-      "id": "00000000000000B0",
+      "id": "00000000000000A9",
       "name": "scenery_4_-6",
       "components": {
         "meshRenderer": {
@@ -2344,7 +2254,7 @@
       }
     },
     {
-      "id": "00000000000000B1",
+      "id": "00000000000000AA",
       "name": "scenery_4_-7",
       "components": {
         "meshRenderer": {
@@ -2357,7 +2267,7 @@
       }
     },
     {
-      "id": "00000000000000B2",
+      "id": "00000000000000AB",
       "name": "scenery_4_-8",
       "components": {
         "meshRenderer": {
@@ -2370,7 +2280,7 @@
       }
     },
     {
-      "id": "00000000000000B3",
+      "id": "00000000000000AC",
       "name": "scenery_4_-9",
       "components": {
         "meshRenderer": {
@@ -2383,7 +2293,7 @@
       }
     },
     {
-      "id": "00000000000000B4",
+      "id": "00000000000000AD",
       "name": "scenery_4_0",
       "components": {
         "meshRenderer": {
@@ -2396,7 +2306,7 @@
       }
     },
     {
-      "id": "00000000000000B5",
+      "id": "00000000000000AE",
       "name": "scenery_5_-1",
       "components": {
         "meshRenderer": {
@@ -2409,7 +2319,7 @@
       }
     },
     {
-      "id": "00000000000000B6",
+      "id": "00000000000000AF",
       "name": "scenery_5_-10",
       "components": {
         "meshRenderer": {
@@ -2422,7 +2332,7 @@
       }
     },
     {
-      "id": "00000000000000B7",
+      "id": "00000000000000B0",
       "name": "scenery_5_-11",
       "components": {
         "meshRenderer": {
@@ -2435,7 +2345,7 @@
       }
     },
     {
-      "id": "00000000000000B8",
+      "id": "00000000000000B1",
       "name": "scenery_5_-2",
       "components": {
         "meshRenderer": {
@@ -2448,7 +2358,7 @@
       }
     },
     {
-      "id": "00000000000000B9",
+      "id": "00000000000000B2",
       "name": "scenery_5_-3",
       "components": {
         "meshRenderer": {
@@ -2461,7 +2371,7 @@
       }
     },
     {
-      "id": "00000000000000BA",
+      "id": "00000000000000B3",
       "name": "scenery_5_-4",
       "components": {
         "meshRenderer": {
@@ -2474,7 +2384,7 @@
       }
     },
     {
-      "id": "00000000000000BB",
+      "id": "00000000000000B4",
       "name": "scenery_5_-5",
       "components": {
         "meshRenderer": {
@@ -2487,7 +2397,7 @@
       }
     },
     {
-      "id": "00000000000000BC",
+      "id": "00000000000000B5",
       "name": "scenery_5_-6",
       "components": {
         "meshRenderer": {
@@ -2500,7 +2410,7 @@
       }
     },
     {
-      "id": "00000000000000BD",
+      "id": "00000000000000B6",
       "name": "scenery_5_-7",
       "components": {
         "meshRenderer": {
@@ -2513,7 +2423,7 @@
       }
     },
     {
-      "id": "00000000000000BE",
+      "id": "00000000000000B7",
       "name": "scenery_5_-8",
       "components": {
         "meshRenderer": {
@@ -2526,7 +2436,7 @@
       }
     },
     {
-      "id": "00000000000000BF",
+      "id": "00000000000000B8",
       "name": "scenery_5_-9",
       "components": {
         "meshRenderer": {
@@ -2539,7 +2449,7 @@
       }
     },
     {
-      "id": "00000000000000C0",
+      "id": "00000000000000B9",
       "name": "scenery_5_0",
       "components": {
         "meshRenderer": {
@@ -2552,7 +2462,7 @@
       }
     },
     {
-      "id": "00000000000000C1",
+      "id": "00000000000000BA",
       "name": "scenery_6_-1",
       "components": {
         "meshRenderer": {
@@ -2565,7 +2475,7 @@
       }
     },
     {
-      "id": "00000000000000C2",
+      "id": "00000000000000BB",
       "name": "scenery_6_-10",
       "components": {
         "meshRenderer": {
@@ -2578,7 +2488,7 @@
       }
     },
     {
-      "id": "00000000000000C3",
+      "id": "00000000000000BC",
       "name": "scenery_6_-11",
       "components": {
         "meshRenderer": {
@@ -2591,7 +2501,7 @@
       }
     },
     {
-      "id": "00000000000000C4",
+      "id": "00000000000000BD",
       "name": "scenery_6_-2",
       "components": {
         "meshRenderer": {
@@ -2604,7 +2514,7 @@
       }
     },
     {
-      "id": "00000000000000C5",
+      "id": "00000000000000BE",
       "name": "scenery_6_-3",
       "components": {
         "meshRenderer": {
@@ -2617,7 +2527,7 @@
       }
     },
     {
-      "id": "00000000000000C6",
+      "id": "00000000000000BF",
       "name": "scenery_6_-4",
       "components": {
         "meshRenderer": {
@@ -2630,7 +2540,7 @@
       }
     },
     {
-      "id": "00000000000000C7",
+      "id": "00000000000000C0",
       "name": "scenery_6_-5",
       "components": {
         "meshRenderer": {
@@ -2643,7 +2553,7 @@
       }
     },
     {
-      "id": "00000000000000C8",
+      "id": "00000000000000C1",
       "name": "scenery_6_-6",
       "components": {
         "meshRenderer": {
@@ -2656,7 +2566,7 @@
       }
     },
     {
-      "id": "00000000000000C9",
+      "id": "00000000000000C2",
       "name": "scenery_6_-7",
       "components": {
         "meshRenderer": {
@@ -2669,7 +2579,7 @@
       }
     },
     {
-      "id": "00000000000000CA",
+      "id": "00000000000000C3",
       "name": "scenery_6_-8",
       "components": {
         "meshRenderer": {
@@ -2682,7 +2592,7 @@
       }
     },
     {
-      "id": "00000000000000CB",
+      "id": "00000000000000C4",
       "name": "scenery_6_-9",
       "components": {
         "meshRenderer": {
@@ -2695,7 +2605,7 @@
       }
     },
     {
-      "id": "00000000000000CC",
+      "id": "00000000000000C5",
       "name": "scenery_6_0",
       "components": {
         "meshRenderer": {
@@ -2708,7 +2618,7 @@
       }
     },
     {
-      "id": "00000000000000CD",
+      "id": "00000000000000C6",
       "name": "scenery_7_-1",
       "components": {
         "meshRenderer": {
@@ -2721,7 +2631,7 @@
       }
     },
     {
-      "id": "00000000000000CE",
+      "id": "00000000000000C7",
       "name": "scenery_7_-2",
       "components": {
         "meshRenderer": {
@@ -2734,7 +2644,7 @@
       }
     },
     {
-      "id": "00000000000000CF",
+      "id": "00000000000000C8",
       "name": "scenery_7_-3",
       "components": {
         "meshRenderer": {
@@ -2747,7 +2657,7 @@
       }
     },
     {
-      "id": "00000000000000D0",
+      "id": "00000000000000C9",
       "name": "scenery_7_-4",
       "components": {
         "meshRenderer": {
@@ -2760,7 +2670,7 @@
       }
     },
     {
-      "id": "00000000000000D1",
+      "id": "00000000000000CA",
       "name": "scenery_7_-5",
       "components": {
         "meshRenderer": {
@@ -2773,7 +2683,7 @@
       }
     },
     {
-      "id": "00000000000000D2",
+      "id": "00000000000000CB",
       "name": "scenery_7_-6",
       "components": {
         "meshRenderer": {
@@ -2786,7 +2696,7 @@
       }
     },
     {
-      "id": "00000000000000D3",
+      "id": "00000000000000CC",
       "name": "scenery_7_-7",
       "components": {
         "meshRenderer": {
@@ -2799,7 +2709,7 @@
       }
     },
     {
-      "id": "00000000000000D4",
+      "id": "00000000000000CD",
       "name": "scenery_7_-8",
       "components": {
         "meshRenderer": {
@@ -2812,7 +2722,7 @@
       }
     },
     {
-      "id": "00000000000000D5",
+      "id": "00000000000000CE",
       "name": "scenery_7_0",
       "components": {
         "meshRenderer": {
@@ -2825,7 +2735,7 @@
       }
     },
     {
-      "id": "00000000000000D6",
+      "id": "00000000000000CF",
       "name": "scenery_8_-1",
       "components": {
         "meshRenderer": {
@@ -2838,7 +2748,7 @@
       }
     },
     {
-      "id": "00000000000000D7",
+      "id": "00000000000000D0",
       "name": "scenery_8_-2",
       "components": {
         "meshRenderer": {
@@ -2851,7 +2761,7 @@
       }
     },
     {
-      "id": "00000000000000D8",
+      "id": "00000000000000D1",
       "name": "scenery_8_-3",
       "components": {
         "meshRenderer": {
@@ -2864,7 +2774,7 @@
       }
     },
     {
-      "id": "00000000000000D9",
+      "id": "00000000000000D2",
       "name": "scenery_8_-4",
       "components": {
         "meshRenderer": {
@@ -2877,7 +2787,7 @@
       }
     },
     {
-      "id": "00000000000000DA",
+      "id": "00000000000000D3",
       "name": "scenery_8_-5",
       "components": {
         "meshRenderer": {
@@ -2890,7 +2800,7 @@
       }
     },
     {
-      "id": "00000000000000DB",
+      "id": "00000000000000D4",
       "name": "scenery_8_-6",
       "components": {
         "meshRenderer": {
@@ -2903,7 +2813,7 @@
       }
     },
     {
-      "id": "00000000000000DC",
+      "id": "00000000000000D5",
       "name": "scenery_8_-7",
       "components": {
         "meshRenderer": {
@@ -2916,7 +2826,7 @@
       }
     },
     {
-      "id": "00000000000000DD",
+      "id": "00000000000000D6",
       "name": "scenery_8_-8",
       "components": {
         "meshRenderer": {
@@ -2929,7 +2839,7 @@
       }
     },
     {
-      "id": "00000000000000DE",
+      "id": "00000000000000D7",
       "name": "scenery_8_0",
       "components": {
         "meshRenderer": {
@@ -2942,7 +2852,7 @@
       }
     },
     {
-      "id": "00000000000000DF",
+      "id": "00000000000000D8",
       "name": "scenery_9_-1",
       "components": {
         "meshRenderer": {
@@ -2955,7 +2865,7 @@
       }
     },
     {
-      "id": "00000000000000E0",
+      "id": "00000000000000D9",
       "name": "scenery_9_-2",
       "components": {
         "meshRenderer": {
@@ -2968,7 +2878,7 @@
       }
     },
     {
-      "id": "00000000000000E1",
+      "id": "00000000000000DA",
       "name": "scenery_9_-3",
       "components": {
         "meshRenderer": {
@@ -2981,7 +2891,7 @@
       }
     },
     {
-      "id": "00000000000000E2",
+      "id": "00000000000000DB",
       "name": "scenery_9_-4",
       "components": {
         "meshRenderer": {
@@ -2994,7 +2904,7 @@
       }
     },
     {
-      "id": "00000000000000E3",
+      "id": "00000000000000DC",
       "name": "scenery_9_-5",
       "components": {
         "meshRenderer": {
@@ -3007,7 +2917,7 @@
       }
     },
     {
-      "id": "00000000000000E4",
+      "id": "00000000000000DD",
       "name": "scenery_9_-6",
       "components": {
         "meshRenderer": {
@@ -3020,7 +2930,7 @@
       }
     },
     {
-      "id": "00000000000000E5",
+      "id": "00000000000000DE",
       "name": "scenery_9_-7",
       "components": {
         "meshRenderer": {
@@ -3033,7 +2943,7 @@
       }
     },
     {
-      "id": "00000000000000E6",
+      "id": "00000000000000DF",
       "name": "scenery_9_-8",
       "components": {
         "meshRenderer": {
@@ -3046,11 +2956,37 @@
       }
     },
     {
-      "id": "00000000000000E7",
+      "id": "00000000000000E0",
       "name": "scenery_9_0",
       "components": {
         "meshRenderer": {
           "mesh": "Assets/Tracks/IstanbulPark/scenery_9_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000E1",
+      "name": "ground_props",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/IstanbulPark/ground_props.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "00000000000000E2",
+      "name": "scenery_props",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/IstanbulPark/scenery_props.gltf",
           "castShadows": true,
           "receiveShadows": true,
           "collision": false,
