@@ -1,0 +1,1269 @@
+{
+  "format": "FoxLevel",
+  "version": 2,
+  "name": "Imola",
+  "settings": {
+    "environment": {
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.0,
+      "skyMode": "procedural"
+    },
+    "physics": {
+      "floor": {
+        "min": [
+          -9316.001,
+          -13.441,
+          -9316.001
+        ],
+        "max": [
+          9316.0,
+          -12.441,
+          9316.0
+        ],
+        "friction": 0.9,
+        "restitution": 0.05
+      },
+      "surfaces": "Assets/Tracks/Imola/surfaces.json",
+      "characterSpawn": [
+        241.666,
+        40.513,
+        355.309
+      ],
+      "gravity": true
+    },
+    "ai": {
+      "track": "Assets/Tracks/Imola/track.json"
+    },
+    "farSunShadow": {}
+  },
+  "entities": [
+    {
+      "id": "0000000000000001",
+      "name": "Main Camera",
+      "components": {
+        "camera": {
+          "eye": [
+            249.66,
+            42.013,
+            355.612
+          ],
+          "yaw": -92.173,
+          "pitch": -8,
+          "nearZ": 0.05,
+          "farZ": 4000
+        }
+      }
+    },
+    {
+      "id": "0000000000000002",
+      "name": "Sun",
+      "components": {
+        "directionalLight": {
+          "elevation": 52.0,
+          "azimuth": -35.0,
+          "intensity": 2.6,
+          "color": [
+            1.0,
+            0.96,
+            0.9
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000003",
+      "name": "Car Spawn",
+      "actor": "Assets/Scripts/Actors/CarSpawn.lua",
+      "components": {
+        "transform": {
+          "position": [
+            241.666,
+            39.513,
+            355.309
+          ],
+          "rotationDegrees": [
+            0,
+            -92.173,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000004",
+      "name": "Race Control",
+      "actor": "Assets/Scripts/Actors/RaceControl.lua",
+      "components": {
+        "transform": {
+          "position": [
+            241.666,
+            39.513,
+            355.309
+          ],
+          "rotationDegrees": [
+            0,
+            -92.173,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000005",
+      "name": "collision",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/collision.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000006",
+      "name": "crowd_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_-1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000007",
+      "name": "crowd_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_-1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000008",
+      "name": "crowd_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_-1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000009",
+      "name": "crowd_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_-2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000A",
+      "name": "crowd_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_-2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000B",
+      "name": "crowd_-3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_-3_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000C",
+      "name": "crowd_-3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_-3_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000D",
+      "name": "crowd_-3_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_-3_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000E",
+      "name": "crowd_-4_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_-4_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000F",
+      "name": "crowd_-4_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_-4_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000010",
+      "name": "crowd_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_0_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000011",
+      "name": "crowd_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_0_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000012",
+      "name": "crowd_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000013",
+      "name": "crowd_1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000014",
+      "name": "crowd_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000015",
+      "name": "crowd_2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000016",
+      "name": "crowd_3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/crowd_3_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000017",
+      "name": "ground_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000018",
+      "name": "ground_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000019",
+      "name": "ground_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001A",
+      "name": "ground_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001B",
+      "name": "ground_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001C",
+      "name": "ground_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001D",
+      "name": "ground_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001E",
+      "name": "ground_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001F",
+      "name": "ground_-2_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-2_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000020",
+      "name": "ground_-3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-3_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000021",
+      "name": "ground_-3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-3_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000022",
+      "name": "ground_-3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-3_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000023",
+      "name": "ground_-3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-3_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000024",
+      "name": "ground_-3_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-3_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000025",
+      "name": "ground_-4_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-4_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000026",
+      "name": "ground_-4_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-4_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000027",
+      "name": "ground_-4_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_-4_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000028",
+      "name": "ground_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_0_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000029",
+      "name": "ground_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_0_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002A",
+      "name": "ground_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_0_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002B",
+      "name": "ground_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002C",
+      "name": "ground_1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002D",
+      "name": "ground_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002E",
+      "name": "ground_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002F",
+      "name": "ground_2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000030",
+      "name": "ground_3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_3_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000031",
+      "name": "ground_3_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_3_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000032",
+      "name": "ground_wide",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_wide.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000033",
+      "name": "scenery_-15_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-15_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000034",
+      "name": "scenery_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-1_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000035",
+      "name": "scenery_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-1_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000036",
+      "name": "scenery_-1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-1_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000037",
+      "name": "scenery_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-1_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000038",
+      "name": "scenery_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-1_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000039",
+      "name": "scenery_-1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-1_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003A",
+      "name": "scenery_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-2_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003B",
+      "name": "scenery_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-2_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003C",
+      "name": "scenery_-2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-2_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003D",
+      "name": "scenery_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-2_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003E",
+      "name": "scenery_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-2_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003F",
+      "name": "scenery_-2_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-2_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000040",
+      "name": "scenery_-3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-3_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000041",
+      "name": "scenery_-3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-3_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000042",
+      "name": "scenery_-3_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-3_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000043",
+      "name": "scenery_-3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-3_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000044",
+      "name": "scenery_-3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-3_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000045",
+      "name": "scenery_-3_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-3_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000046",
+      "name": "scenery_-4_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-4_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000047",
+      "name": "scenery_-4_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-4_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000048",
+      "name": "scenery_-4_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-4_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000049",
+      "name": "scenery_-5_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-5_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004A",
+      "name": "scenery_-5_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_-5_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004B",
+      "name": "scenery_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_0_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004C",
+      "name": "scenery_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_0_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004D",
+      "name": "scenery_0_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_0_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004E",
+      "name": "scenery_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_0_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004F",
+      "name": "scenery_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_1_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000050",
+      "name": "scenery_1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_1_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000051",
+      "name": "scenery_1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_1_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000052",
+      "name": "scenery_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_1_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000053",
+      "name": "scenery_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_2_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000054",
+      "name": "scenery_2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_2_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000055",
+      "name": "scenery_2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_2_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000056",
+      "name": "scenery_2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_2_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000057",
+      "name": "scenery_3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_3_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000058",
+      "name": "scenery_3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_3_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000059",
+      "name": "scenery_3_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_3_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005A",
+      "name": "scenery_4_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_4_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005B",
+      "name": "scenery_wide",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_wide.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005C",
+      "name": "ground_props",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/ground_props.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000005D",
+      "name": "scenery_props",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/Imola/scenery_props.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    }
+  ]
+}

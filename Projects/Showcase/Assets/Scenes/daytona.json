@@ -26,12 +26,16 @@
         "friction": 0.9,
         "restitution": 0.05
       },
+      "surfaces": "Assets/Tracks/Daytona/surfaces.json",
       "characterSpawn": [
         68.572,
         9.701,
         124.736
       ],
       "gravity": true
+    },
+    "ai": {
+      "track": "Assets/Tracks/Daytona/track.json"
     },
     "colorGrading": {
       "temperature": 0.1,

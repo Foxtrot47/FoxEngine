@@ -1,0 +1,1216 @@
+{
+  "format": "FoxLevel",
+  "version": 2,
+  "name": "Road America",
+  "settings": {
+    "environment": {
+      "iblIntensity": 1.0,
+      "diffuseIBLSaturation": 0.0,
+      "skyMode": "procedural"
+    },
+    "physics": {
+      "floor": {
+        "min": [
+          -11196.139,
+          -119.526,
+          -11203.569
+        ],
+        "max": [
+          11284.294,
+          -118.526,
+          11276.688
+        ],
+        "friction": 0.9,
+        "restitution": 0.05
+      },
+      "surfaces": "Assets/Tracks/RoadAmerica/surfaces.json",
+      "characterSpawn": [
+        378.42,
+        -24.733,
+        -70.581
+      ],
+      "gravity": true
+    },
+    "ai": {
+      "track": "Assets/Tracks/RoadAmerica/track.json"
+    }
+  },
+  "entities": [
+    {
+      "id": "0000000000000001",
+      "name": "Main Camera",
+      "components": {
+        "camera": {
+          "eye": [
+            378.483,
+            -23.233,
+            -62.581
+          ],
+          "yaw": -179.545,
+          "pitch": -8,
+          "nearZ": 0.05,
+          "farZ": 4000
+        }
+      }
+    },
+    {
+      "id": "0000000000000002",
+      "name": "Sun",
+      "components": {
+        "directionalLight": {
+          "elevation": 52.0,
+          "azimuth": -35.0,
+          "intensity": 2.6,
+          "color": [
+            1.0,
+            0.96,
+            0.9
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000003",
+      "name": "Car Spawn",
+      "actor": "Assets/Scripts/Actors/CarSpawn.lua",
+      "components": {
+        "transform": {
+          "position": [
+            378.42,
+            -25.733,
+            -70.581
+          ],
+          "rotationDegrees": [
+            0,
+            -179.545,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000004",
+      "name": "Race Control",
+      "actor": "Assets/Scripts/Actors/RaceControl.lua",
+      "components": {
+        "transform": {
+          "position": [
+            378.42,
+            -25.733,
+            -70.581
+          ],
+          "rotationDegrees": [
+            0,
+            -179.545,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "id": "0000000000000005",
+      "name": "collision",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/collision.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": true,
+          "visible": false
+        }
+      }
+    },
+    {
+      "id": "0000000000000006",
+      "name": "ground_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000007",
+      "name": "ground_-1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-1_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000008",
+      "name": "ground_-1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-1_-4.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000009",
+      "name": "ground_-1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-1_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000A",
+      "name": "ground_-1_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-1_3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000B",
+      "name": "ground_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-2_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000C",
+      "name": "ground_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-2_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000D",
+      "name": "ground_-2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-2_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000E",
+      "name": "ground_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-2_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000000F",
+      "name": "ground_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-2_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000010",
+      "name": "ground_-3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-3_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000011",
+      "name": "ground_-3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_-3_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000012",
+      "name": "ground_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_0_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000013",
+      "name": "ground_0_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_0_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000014",
+      "name": "ground_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_0_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000015",
+      "name": "ground_0_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_0_3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000016",
+      "name": "ground_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_1_-1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000017",
+      "name": "ground_1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_1_-2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000018",
+      "name": "ground_1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_1_-3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000019",
+      "name": "ground_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_1_0.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001A",
+      "name": "ground_1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_1_1.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001B",
+      "name": "ground_1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_1_2.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001C",
+      "name": "ground_1_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_1_3.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001D",
+      "name": "ground_wide",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/ground_wide.gltf",
+          "castShadows": false,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001E",
+      "name": "scenery_-1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000001F",
+      "name": "scenery_-1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000020",
+      "name": "scenery_-1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000021",
+      "name": "scenery_-1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000022",
+      "name": "scenery_-1_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_-5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000023",
+      "name": "scenery_-1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000024",
+      "name": "scenery_-1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000025",
+      "name": "scenery_-1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000026",
+      "name": "scenery_-1_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000027",
+      "name": "scenery_-1_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000028",
+      "name": "scenery_-1_5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-1_5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000029",
+      "name": "scenery_-2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-2_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002A",
+      "name": "scenery_-2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-2_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002B",
+      "name": "scenery_-2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-2_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002C",
+      "name": "scenery_-2_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-2_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002D",
+      "name": "scenery_-2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-2_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002E",
+      "name": "scenery_-2_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-2_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000002F",
+      "name": "scenery_-2_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-2_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000030",
+      "name": "scenery_-2_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-2_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000031",
+      "name": "scenery_-3_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-3_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000032",
+      "name": "scenery_-3_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-3_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000033",
+      "name": "scenery_-3_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-3_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000034",
+      "name": "scenery_-3_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-3_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000035",
+      "name": "scenery_-3_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-3_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000036",
+      "name": "scenery_-4_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-4_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000037",
+      "name": "scenery_-4_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-4_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000038",
+      "name": "scenery_-4_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_-4_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000039",
+      "name": "scenery_0_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_0_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003A",
+      "name": "scenery_0_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_0_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003B",
+      "name": "scenery_0_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_0_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003C",
+      "name": "scenery_0_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_0_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003D",
+      "name": "scenery_0_-5",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_0_-5.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003E",
+      "name": "scenery_0_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_0_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000003F",
+      "name": "scenery_0_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_0_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000040",
+      "name": "scenery_0_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_0_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000041",
+      "name": "scenery_0_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_0_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000042",
+      "name": "scenery_0_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_0_4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000043",
+      "name": "scenery_1_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_1_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000044",
+      "name": "scenery_1_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_1_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000045",
+      "name": "scenery_1_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_1_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000046",
+      "name": "scenery_1_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_1_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000047",
+      "name": "scenery_1_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_1_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000048",
+      "name": "scenery_1_1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_1_1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000049",
+      "name": "scenery_1_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_1_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004A",
+      "name": "scenery_1_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_1_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004B",
+      "name": "scenery_1_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_1_4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004C",
+      "name": "scenery_2_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_2_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004D",
+      "name": "scenery_2_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_2_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004E",
+      "name": "scenery_2_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_2_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "000000000000004F",
+      "name": "scenery_2_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_2_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000050",
+      "name": "scenery_2_0",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_2_0.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000051",
+      "name": "scenery_2_2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_2_2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000052",
+      "name": "scenery_2_3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_2_3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000053",
+      "name": "scenery_2_4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_2_4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000054",
+      "name": "scenery_3_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_3_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000055",
+      "name": "scenery_4_-1",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_4_-1.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000056",
+      "name": "scenery_4_-2",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_4_-2.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000057",
+      "name": "scenery_4_-3",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_4_-3.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000058",
+      "name": "scenery_4_-4",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_4_-4.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    },
+    {
+      "id": "0000000000000059",
+      "name": "scenery_wide",
+      "components": {
+        "meshRenderer": {
+          "mesh": "Assets/Tracks/RoadAmerica/scenery_wide.gltf",
+          "castShadows": true,
+          "receiveShadows": true,
+          "collision": false,
+          "visible": true
+        }
+      }
+    }
+  ]
+}
