@@ -145,14 +145,14 @@ public:
         };
         if (!m_scripts.Start(host, project.autoloads))
             return false;
+        m_startupScene = startupScene;
+        m_scene.graphics = project.graphics;
         if (capture)
         {
             GetClock().SetFixedDelta(CaptureSession::k_fixedDelta);
             m_scene.SetDeterministic(true);
+            m_scene.graphics.rayTracing = {}; // the spec chooses what is ray-traced
         }
-
-        m_startupScene = startupScene;
-        m_scene.graphics = project.graphics;
         m_scene.RequestSceneLoad(startupScene);
         SE_LOG_INFO("Player: running '%s' from %s", project.name.c_str(), startupScene.c_str());
         return true;

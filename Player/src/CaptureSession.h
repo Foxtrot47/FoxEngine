@@ -24,7 +24,7 @@ namespace SE { class Renderer; }
 //   "globalIllumination": bool, "rays": "scene"|"reference",
 //   "bounces", "maxFlip", "simulateFrames", "settleFrames",
 //   "freeze", "shots": [ { "name", "eye": [x, y, z], "yaw", "pitch", "fov" } ] } ] }
-// `"rayTracing": false` renders as on a GPU without it.
+// `"rayTracing": false` renders as on a GPU without it. Only the spec turns ray-traced effects on, not the project.
 // `name` (default: the scene file's) prefixes the images, so a scene can appear more than
 // once. The ambient occlusion "reference" is RTAO with many rays and no denoiser. `rays` shows a SceneRuntime::RayView; the reference
 // adds PathTracer::k_samplesPerFrame samples in each of the scene's settleFrames. `lua` runs one frame into the simulation, once actors have started. A shot without

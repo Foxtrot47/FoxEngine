@@ -126,7 +126,7 @@ Shared includes: `Frame.hlsli` (per-frame constants), `Material.hlsli` (tables, 
 
 ## Captures
 
-`FoxPlayer --capture <spec.json> [--capture-out <dir>]` renders fixed views offscreen, without a window or display server, and writes a PNG, an HDR DDS and GPU timings. `Player/src/CaptureSession.h` documents the spec. `FoxProject compare <reference> <captured>` compares two folders with FLIP.
+`FoxPlayer --capture <spec.json> [--capture-out <dir>]` renders fixed views offscreen, without a window or display server, and writes a PNG, an HDR DDS and GPU timings. `Player/src/CaptureSession.h` documents the spec. Ray-traced effects are on only where the spec asks for them, whatever the project uses; its other settings do apply. `FoxProject compare <reference> <captured>` compares two folders with FLIP.
 
 | Test | Runs on | References |
 |---|---|---|
