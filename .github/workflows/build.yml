@@ -21,7 +21,8 @@ jobs:
       - uses: actions/checkout@v4
       # Images and meshes are in Git LFS; fetch only what the tests read.
       - run: git lfs pull --include "Engine/Textures/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: libraries
         with:
           path: .vcpkg-cache
           key: vcpkg-linux-${{ hashFiles('vcpkg.json') }}
@@ -31,7 +32,9 @@ jobs:
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev
           libwayland-dev libxkbcommon-dev wayland-protocols libegl-dev libdbus-1-dev libibus-1.0-dev
           autoconf autoconf-archive automake libtool libltdl-dev
+      # Compiles the libraries that are not in the cache.
       - name: Configure
+        id: configure
         run: |
           mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
           # The runner's own vcpkg may be older than the versions in vcpkg.json.
@@ -39,6 +42,12 @@ jobs:
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           export VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
           cmake --preset linux
+      # Also after a failed or cancelled run, under a name of its own: the next run compiles only the rest.
+      - uses: actions/cache/save@v4
+        if: always() && steps.configure.outcome != 'skipped' && steps.libraries.outputs.cache-hit != 'true'
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-linux-${{ hashFiles('vcpkg.json') }}${{ steps.configure.outcome != 'success' && format('-{0}-{1}', github.run_id, github.run_attempt) || '' }}
       - run: cmake --build --preset linux
       - run: ctest --preset linux
 
@@ -53,12 +62,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: git lfs pull --include "Engine/Textures/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: libraries
         with:
           path: .vcpkg-cache
           key: vcpkg-windows-${{ hashFiles('vcpkg.json') }}
           restore-keys: vcpkg-windows-
-      - name: Build and test
+      - name: Configure
+        id: configure
         run: |
           if not exist "%VCPKG_DEFAULT_BINARY_CACHE%" mkdir "%VCPKG_DEFAULT_BINARY_CACHE%"
           rem A full clone: vcpkg's own git calls cannot fetch missing blobs here.
@@ -67,6 +78,15 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           set "VCPKG_ROOT=%RUNNER_TEMP%\vcpkg"
           set "PATH=%ProgramFiles%\LLVM\bin;%PATH%"
-          cmake --preset windows || exit /b 1
-          cmake --build --preset windows || exit /b 1
-          ctest --preset windows
+          rem For the build step.
+          setlocal EnableDelayedExpansion
+          for %%v in (INCLUDE LIB PATH VCPKG_ROOT) do echo %%v=!%%v!>> "%GITHUB_ENV%"
+          endlocal
+          cmake --preset windows
+      - uses: actions/cache/save@v4
+        if: always() && steps.configure.outcome != 'skipped' && steps.libraries.outputs.cache-hit != 'true'
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-windows-${{ hashFiles('vcpkg.json') }}${{ steps.configure.outcome != 'success' && format('-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+      - run: cmake --build --preset windows
+      - run: ctest --preset windows
