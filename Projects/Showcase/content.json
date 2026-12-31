@@ -1,0 +1,25 @@
+{
+  "remote": "gdrive:FoxEngine/content",
+  "packs": {
+    "Assets/Tracks/Daytona": {
+      "hash": "1e1b783ff4121a3d5c0b2ac9577af6827a3ee68f4b7ccece7aceb9b8d7b11222",
+      "files": 1057,
+      "bytes": 899337815
+    },
+    "Assets/Tracks/RoadAtlanta": {
+      "hash": "ecca692bf9efe4ee7e3cb8f381bd6bd0981a045a2724641f0e1499feb46898cf",
+      "files": 749,
+      "bytes": 796397896
+    },
+    "Assets/Vehicles/Ferrari488GTEEvo": {
+      "hash": "f01cc03c824c8a9da6f4b1736610bb23218dce81c1a9b47db1a406e1ec5fcfdb",
+      "files": 139,
+      "bytes": 43915397
+    },
+    "Assets/Vehicles/Porsche911GT3R": {
+      "hash": "3fc84da187bbdb867ab2dd7c480e6a1284f74ea443dbf903cbe8e21ddf227a06",
+      "files": 188,
+      "bytes": 103762847
+    }
+  }
+}

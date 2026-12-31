@@ -67,4 +67,4 @@ Road Atlanta and Daytona are imported levels. Geometry is split into 250 m cells
 
 Grass becomes a terrain material and trees become billboards. Puddles, marshals, birds and timing triggers are left out.
 
-**The files are LMU's property.** `Assets/Tracks/` and the sound samples are not in the repository. A fresh clone passes `check` and the tests without them, but the two track scenes need the importer, and `publish` fails while `project.json` lists them.
+**The files are LMU's property**, so they are not in the repository: `python Tools/content.py pull` downloads them (see Content storage in [Assets.md](Assets.md)). A clone without them passes `check` and the tests, but shows no cars or tracks, and `publish` fails. After an import, push the pack.

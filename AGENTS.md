@@ -42,7 +42,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 | `FOX_STEAMWORKS_ROOT` | empty | Steamworks SDK (tested with 1.65); builds Steam Input in |
 | `FOX_FSR_SOURCE` | `OFF` on Windows | FSR 3.1 from source instead of AMD's signed libraries; always so on Linux |
 
-**Never commit** the FMOD or Steamworks SDK, NRD's source or shader files, or extracted LMU tracks and sounds. A game shipped with FMOD needs an FMOD licence and attribution; one with NRD must credit it and show NVIDIA's marks with their approval.
+**Never commit** the FMOD or Steamworks SDK, NRD's source or shader files, or anything extracted from another game: meshes, textures and sounds go to Google Drive with `Tools/content.py` (Content storage in `docs/Assets.md`). A game shipped with FMOD needs an FMOD licence and attribution; one with NRD must credit it and show NVIDIA's marks with their approval.
 
 ## Code Map
 
@@ -56,7 +56,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 | `Engine/Scripts/` | Lua prelude `fox/runtime.lua`, generated API reference `types/fox.lua` |
 | `Player/` | `FoxPlayer`: no game logic |
 | `Editor/` | `FoxEditor` |
-| `Tools/` | `FoxProject` (project CLI), `FoxCook` (meshes, textures), `External/LMU` (Python importers) |
+| `Tools/` | `FoxProject` (project CLI), `FoxCook` (meshes, textures), `content.py` (cars and tracks on Google Drive), `External/LMU` (Python importers) |
 | `Projects/Showcase/` | Sample game and integration target |
 | `Tests/` | C++ tests, capture specs, `Fixtures/` kept apart from game content |
 

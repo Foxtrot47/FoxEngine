@@ -51,6 +51,8 @@ Presets build Debug. Add `--config Release` to the build command for full speed.
 
 All of them open the sample game, `Projects/Showcase`, unless `--project <directory>` names another. Shaders and Lua scripts reload while the game runs; other assets need a restart, and only C++ changes need a build.
 
+The cars and tracks are not in the repository. With access to the project's Google Drive, `python Tools/content.py pull` downloads them ([setup](docs/Assets.md#content-storage)).
+
 ## Making a game
 
 Behaviour lives in **actors**: Lua classes made of components, with properties the editor shows for each placement.

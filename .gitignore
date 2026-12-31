@@ -15,12 +15,11 @@ imgui.ini
 editor.ini
 FoxEngine.log
 Cache/
-# Extracted LMU track (proprietary); regenerate with Tools/External/LMU/import_lmu_track.py
+# Content extracted from other games (proprietary): never in Git. Tools/content.py keeps it on Google Drive.
 Projects/Showcase/Assets/Tracks/
-# Extracted LMU vehicle sounds (proprietary); regenerate with Tools/External/LMU/export_lmu_audio.py
-Projects/Showcase/Assets/Vehicles/*/Audio/*.wav
-# Extracted LMU vehicle meshes
+Projects/Showcase/Assets/Vehicles/*/Audio/
 Projects/Showcase/Assets/Vehicles/*/*.bin
 Projects/Showcase/Assets/Vehicles/*/*.gltf
-Projects/Showcase/Assets/Vehicles/*/textures
+Projects/Showcase/Assets/Vehicles/*/*.dds
+Projects/Showcase/Assets/Vehicles/*/textures/
 __pycache__/

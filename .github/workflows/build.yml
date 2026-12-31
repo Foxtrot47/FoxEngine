@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Images and meshes are in Git LFS; fetch only what the tests read.
-      - run: git lfs pull --include "Engine/Textures/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds,Projects/Showcase/Assets/Vehicles/Porsche911GT3R/body.*"
+      - run: git lfs pull --include "Engine/Textures/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds"
       - uses: actions/cache@v4
         with:
           path: .vcpkg-cache
@@ -52,7 +52,7 @@ jobs:
         shell: cmd
     steps:
       - uses: actions/checkout@v4
-      - run: git lfs pull --include "Engine/Textures/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds,Projects/Showcase/Assets/Vehicles/Porsche911GT3R/body.*"
+      - run: git lfs pull --include "Engine/Textures/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds"
       - uses: actions/cache@v4
         with:
           path: .vcpkg-cache

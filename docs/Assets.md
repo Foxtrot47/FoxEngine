@@ -69,6 +69,21 @@ DDS, HDR, PNG, JPEG, TGA and BMP load directly. Ship block-compressed DDS:
 FoxCook texture --out <dir> <image-or-directory>...   # --help lists formats, resizing and alpha coverage
 ```
 
+## Content storage
+
+Cars and tracks extracted from other games never go into Git. `Tools/content.py` keeps them on Google Drive as packs, one directory each, such as `Assets/Tracks/Daytona`. `Projects/Showcase/content.json` names the version of every pack and is committed, so each branch gets its own files.
+
+```powershell
+python Tools/content.py status                                     # what is missing, outdated or changed
+python Tools/content.py pull [Assets/Tracks/Daytona]               # download; without a name, everything
+python Tools/content.py push Assets/Vehicles/Porsche911GT3R        # upload a new or changed pack
+```
+
+- After a push, commit `content.json`. After switching branches, pull.
+- A pack holds what `.gitignore` excludes in its directory. Files Git tracks, such as `vehicle.json`, stay in Git, so check the ignore rules before importing from a new game.
+- Pull keeps files changed here unless given `--force`. Old versions stay on Drive.
+- Setup, once per machine: install [rclone](https://rclone.org/drive/) and create a Google Drive remote called `gdrive` with `rclone config`. `FOX_CONTENT_REMOTE` selects another location.
+
 ## Particles
 
 Emitter presets are JSON files in `Assets/Particles/Presets/`. An emitter is additive or alpha-blended, textured (flipbook) or a procedural ember, and can stretch along its velocity for tracers. Colours above 1 bloom.
