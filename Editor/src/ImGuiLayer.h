@@ -4,14 +4,14 @@
 struct SDL_Window;
 union SDL_Event;
 
-namespace SE {
+namespace SE::Rhi { class Device; }
 
-namespace Rhi { class Device; }
+namespace Editor {
 
 class ImGuiLayer
 {
 public:
-    bool Init(SDL_Window* window, Rhi::Device& device);
+    bool Init(SDL_Window* window, SE::Rhi::Device& device);
     void Shutdown();
     // width/height: the swap-chain size, used while the window is minimized
     // (client rect 0x0) so ImGui keeps drawing into the back buffer.
@@ -22,7 +22,7 @@ public:
     static void HandleEvent(const SDL_Event& event);
 
 private:
-    Rhi::Device* m_device = nullptr;
+    SE::Rhi::Device* m_device = nullptr;
 };
 
-} // namespace SE
+} // namespace Editor

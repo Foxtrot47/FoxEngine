@@ -10,9 +10,11 @@
 #include <nlohmann/json.hpp>
 #include "Common.h"
 #include "Engine/Assets/MeshCache.h"
+#include "Engine/Audio/VehicleSound.h"
 #include "Engine/Core/Project.h"
 #include "Engine/Core/ProjectRoot.h"
 #include "Engine/Input/SteamInput.h"
+#include "Engine/Renderer/VehicleDash.h"
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
 #include "Engine/Scene/MeshMaterialUtil.h"
@@ -30,6 +32,7 @@ namespace FoxProject {
 namespace {
 
 constexpr const char* k_presetDirectory = "Assets/Particles/Presets";
+constexpr const char* k_vehiclesDirectory = "Assets/Vehicles";
 
 bool IsMeshSource(const std::string& path)
 {
@@ -215,12 +218,29 @@ public:
             if (visual.contains("steeringWheel"))
                 AddMesh(resolve(visual.at("steeringWheel").at("mesh").get<std::string>()),
                         { path, "/visual/steeringWheel/mesh", true });
+            if (visual.contains("driver"))
+            {
+                const nlohmann::json& driver = visual.at("driver");
+                AddMesh(resolve(driver.at("mesh").get<std::string>()), { path, "/visual/driver/mesh", true });
+                if (driver.contains("rig"))
+                    m_set.AddProjectFile(resolve(driver.at("rig").get<std::string>()), path, "/visual/driver/rig", true);
+            }
+            if (visual.contains("cockpit"))
+                for (const char* part : { "mesh", "outside" })
+                    if (visual.at("cockpit").contains(part))
+                        AddMesh(resolve(visual.at("cockpit").at(part).get<std::string>()),
+                                { path, std::string("/visual/cockpit/") + part, true });
+            if (visual.contains("cockpit") && visual.at("cockpit").contains("occlusion"))
+                m_set.AddProjectFile(resolve(visual.at("cockpit").at("occlusion").at("volume").get<std::string>()), path,
+                                     "/visual/cockpit/occlusion/volume", true);
+            if (visual.contains("dash"))
+                AddVehicleDash(resolve(visual.at("dash").get<std::string>()), path);
             if (root.contains("lamps"))
                 for (size_t i = 0; i < root.at("lamps").size(); ++i)
                     AddMesh(resolve(root.at("lamps").at(i).at("mesh").get<std::string>()),
                             { path, "/lamps/" + std::to_string(i) + "/mesh", true });
             if (root.contains("audio"))
-                AddVehicleSound(resolve(root.at("audio").get<std::string>()), path);
+                AddVehicleSound(root.at("audio"), directory.generic_string(), path);
         }
         catch (const nlohmann::json::exception& exception)
         {
@@ -229,31 +249,63 @@ public:
         return true;
     }
 
-    // The generated sound and its samples are optional (not in the
-    // repository): a missing one only warns and the car ships silent.
-    void AddVehicleSound(const std::string& path, const std::string& owner)
+    // A dash definition and the fonts and images its gauges draw.
+    void AddVehicleDash(const std::string& dash, const std::string& owner)
     {
-        m_set.AddProjectFile(path, owner, "/audio", false);
-        std::string text;
-        if (!IsRegularFile(path) || !ReadTextFile(path, text))
-            return;
-        const nlohmann::json sound = nlohmann::json::parse(text, nullptr, false);
-        if (!sound.is_object() || !sound.contains("banks") || !sound.at("banks").is_object())
+        m_set.AddProjectFile(dash, owner, "/visual/dash", true);
+        SE::VehicleDash::Definition definition;
+        std::string error;
+        if (!SE::VehicleDash::LoadDefinition(dash, definition, error))
         {
-            m_set.Report(Severity::Error, path, {}, "invalid vehicle sound definition");
+            m_set.Report(Severity::Error, owner, {}, error);
             return;
         }
-        const fs::path directory = fs::path(path).parent_path();
-        for (const auto& bank : sound.at("banks").items())
-            for (const char* list : { "engine", "starter", "shiftUp", "shiftDown" })
-            {
-                if (!bank.value().is_object() || !bank.value().contains(list))
-                    continue;
-                for (const nlohmann::json& clip : bank.value().at(list))
-                    if (clip.is_object() && clip.contains("sample") && clip.at("sample").is_string())
-                        m_set.AddProjectFile((directory / clip.at("sample").get<std::string>()).generic_string(),
-                                             path, "/banks/" + bank.key() + "/" + list, true);
-            }
+        for (const auto& [name, font] : definition.fonts)
+            m_set.AddProjectFile(NormalizePath(font.texture), dash, "/fonts/" + name, true);
+        for (const SE::VehicleDash::Bar& bar : definition.bars)
+            m_set.AddProjectFile(NormalizePath(bar.texture), dash, "/bars", true);
+    }
+
+    // Recordings are optional (not in the repository): a missing one only
+    // warns and the car ships silent.
+    void AddVehicleSound(const nlohmann::json& audio, const std::string& directory, const std::string& owner)
+    {
+        SE::VehicleSoundDesc sound;
+        std::string error;
+        if (!SE::ParseVehicleSoundDesc(audio, directory, sound, &error))
+        {
+            m_set.Report(Severity::Error, owner, {}, error);
+            return;
+        }
+        AddSound(sound.sound, owner, "/audio/sound");
+        if (!sound.environment.empty())
+            AddSound(sound.environment, owner, "/audio/environment");
+    }
+
+    void AddSound(const std::string& file, const std::string& owner, const std::string& pointer)
+    {
+        const std::string path = NormalizePath(file);
+        m_set.AddProjectFile(path, owner, pointer, false);
+        if (!IsRegularFile(path))
+            return;
+        SE::SoundTree::Tree tree;
+        std::string error;
+        std::vector<std::string> files; // the sound and what it is based on
+        if (!SE::SoundTree::Load(path, tree, &error, &files))
+        {
+            m_set.Report(Severity::Error, path, {}, error);
+            return;
+        }
+        for (const std::string& read : files)
+            m_set.AddProjectFile(NormalizePath(read), path, "/base", false);
+        const auto addSamples = [&](const auto& self, const SE::SoundTree::Node& node) -> void {
+            if (!node.sample.empty())
+                m_set.AddProjectFile(NormalizePath(node.sample), path, node.name, false);
+            for (const SE::SoundTree::Node& child : node.children)
+                self(self, child);
+        };
+        for (const SE::SoundTree::Node& bank : tree.banks)
+            addSamples(addSamples, bank);
     }
 
     void AddParticlePresets()
@@ -297,6 +349,12 @@ public:
             return;
         for (const std::string& literal : AssetLiterals(text))
             AddScriptLiteral(literal, scriptPath);
+        // fox.vehicle.definitions() picks cars at runtime: ship every installed definition.
+        if (text.find("fox.vehicle.definitions") != std::string::npos)
+            for (const std::string& path : ListFilesRecursive(k_vehiclesDirectory))
+                if (fs::path(path).filename() == "vehicle.json" &&
+                    fs::path(path).parent_path().parent_path() == fs::path(k_vehiclesDirectory))
+                    AddVehicleDefinition(path);
     }
 
     // Ships each mesh as its cooked cache entry (MeshCache loads entries whose
@@ -667,6 +725,8 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
 #endif
     for (const std::string& path : ListFilesRecursive(SE::EnginePath("Engine/Textures").generic_string()))
         set.Add(path, fs::path(path).lexically_relative(engineRoot).generic_string());
+    for (const std::string& path : ListFilesRecursive(SE::EnginePath("ThirdParty/fonts").generic_string()))
+        set.Add(path, fs::path(path).lexically_relative(engineRoot).generic_string());
     const std::string stubDirectory = SE::EnginePath(SE::ScriptSystem::k_apiStubPath).parent_path().generic_string() + "/";
     std::vector<std::string> scripts;
     for (const std::string& path : ListFilesRecursive(SE::EnginePath("Engine/Scripts").generic_string()))
@@ -694,6 +754,10 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
             collector.ScanScriptLiterals(path);
     collector.AddParticlePresets();
     collector.ResolveMeshes();
+    // Measured vehicle envelopes and planned racing lines, so the game does not
+    // recompute them on first use; entries whose key went stale are recomputed.
+    for (const std::string& path : ListFilesRecursive("Cache/AI"))
+        set.Add(path, path);
 
     if (project.steamAppId)
         for (SE::SteamInputFile& file : SE::BuildSteamInputFiles(project))

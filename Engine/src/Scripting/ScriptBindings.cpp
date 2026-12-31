@@ -11,7 +11,9 @@ void RegisterAllBindings(ScriptApi& api, ScriptContext& ctx)
     BindInput(api, ctx);
     BindScene(api, ctx);
     BindVehicle(api, ctx);
+    BindTrack(api, ctx);
     BindUi(api, ctx);
+    BindStorage(api, ctx);
 }
 
 } // namespace SE::Scripting

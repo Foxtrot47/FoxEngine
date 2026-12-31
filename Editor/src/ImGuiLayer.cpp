@@ -1,10 +1,12 @@
-#include "Engine/Core/ImGuiLayer.h"
+#include "ImGuiLayer.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/RHI/Rhi.h"
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 
-namespace SE {
+namespace Editor {
+
+namespace Rhi = SE::Rhi;
 
 bool ImGuiLayer::Init(SDL_Window* window, Rhi::Device& device)
 {
@@ -74,4 +76,4 @@ void ImGuiLayer::HandleEvent(const SDL_Event& event)
     ImGui_ImplSDL3_ProcessEvent(&event);
 }
 
-} // namespace SE
+} // namespace Editor

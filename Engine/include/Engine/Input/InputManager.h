@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <string>
 #include "Engine/Input/GamepadState.h"
 #include "Engine/Input/Key.h"
 
@@ -25,6 +26,12 @@ public:
     bool IsKeyDown    (int key) const;
     bool IsKeyPressed (int key) const;
     bool IsKeyReleased(int key) const;
+    // Key-down events this frame, auto-repeat included (text editing).
+    bool IsKeyTyped   (int key) const { return key >= 0 && key < 256 && m_keyTyped[key]; }
+    // Characters typed this frame, UTF-8, without control characters. Only while text input is on.
+    const std::string& GetTextInput() const { return m_text; }
+    // Asks the system for text (and its input methods, which would get in the way of a game's keys).
+    void SetTextInput(bool enabled);
 
     // Mouse — deltas accumulated since last NewFrame (raw motion while captured)
     int32_t GetMouseDeltaX()    const { return m_mouseDX; }
@@ -50,6 +57,9 @@ public:
     // mouse buttons) and produces the same pressed/released edges as events.
     void InjectKey(int key, bool down);
     void InjectMouseDelta(int32_t dx, int32_t dy);
+    // Client position reported by GetMouseX/Y until the real mouse moves.
+    void InjectMousePosition(int32_t x, int32_t y);
+    void InjectText(const std::string& utf8) { m_text += utf8; }
     // While enabled, cursor capture is tracked (IsCursorCaptured) but never
     // hides or holds the OS cursor.
     void SetVirtualCapture(bool enabled);
@@ -67,6 +77,9 @@ private:
     bool    m_keyDown    [256] = {};
     bool    m_keyPressed [256] = {};
     bool    m_keyReleased[256] = {};
+    bool    m_keyTyped   [256] = {};
+    std::string m_text;
+    bool    m_textInput = false;
 
     int32_t m_mouseDX     = 0;
     int32_t m_mouseDY     = 0;

@@ -86,7 +86,7 @@ void BindCore(ScriptApi& api, ScriptContext& ctx)
                   [&ctx] { return ctx.fps; })
         .Property("scale", "number",
                   "Time scale (read/write). 0 pauses physics, particles, scaled time and\n"
-                  "fox.wait timers; on_update still runs with dt = 0 and on_gui is unaffected.",
+                  "fox.wait timers; on_update still runs with dt = 0 and the UI is unaffected.",
                   [&ctx] { return ctx.scale; },
                   [&ctx](double value) {
                       if (!std::isfinite(value) || value < 0.0)
@@ -167,8 +167,9 @@ void BindCore(ScriptApi& api, ScriptContext& ctx)
         "Base of every script class. Instances are tables: store state on self\n"
         "(module-level locals reset on hot reload). Callbacks are optional methods.\n"
         "Order: on_enable, on_start, then every frame coroutines, on_update, physics\n"
-        "steps (on_fixed_update), on_hit, on_late_update, on_gui. A callback that raises an\n"
-        "error stops the instance until its file is saved again (hot reload).",
+        "steps (on_fixed_update), on_hit, on_late_update, then the UI's event callbacks and\n"
+        "bindings. A callback that raises an error stops the instance (and hides its UI)\n"
+        "until its file is saved again (hot reload).",
         {}, true);
     script.fields = {
         { "entity", "fox.Entity?", "Owning entity (nil for autoloads)." },
@@ -183,7 +184,9 @@ void BindCore(ScriptApi& api, ScriptContext& ctx)
           "(before on_late_update). Once per pair until they separate; a resting pair reports\n"
           "again when it wakes, so filter on hit.speed. Needs a dynamic body on either side:\n"
           "kinematic actor colliders touching level geometry, and the fox.character, report nothing." },
-        { "on_gui", "fun(self)?", "Inside the UI frame; the only place fox.ui works." },
+        { "on_ui", "fun(self): fox.UiDescription|fox.UiDescription[]|nil?",
+          "Returns the script's UI (see fox.ui), or a list of trees. Called after on_start and\n"
+          "again after any script reloads; the trees live, hide and go with the script." },
         { "on_enable", "fun(self)?", "When the script becomes active: on its first frame and after re-enabling." },
         { "on_disable", "fun(self)?", "When the script or its entity becomes inactive, and before on_destroy." },
         { "on_destroy", "fun(self)?",
@@ -197,6 +200,10 @@ void BindCore(ScriptApi& api, ScriptContext& ctx)
           "Runs fn as a coroutine owned by this script: it starts immediately and is\n"
           "resumed every frame (use fox.wait/fox.wait_frames). Stops on destroy.", true },
         { "stop_coroutines", "() -> nil", "Stops every coroutine started by this script.", true },
+        { "mount_ui", "(description: fox.UiDescription) -> fox.UiElement",
+          "Shows another tree owned by this script (on_ui covers the usual case). It stays until\n"
+          "removed or the script goes; rebuild_ui and hot reloads leave it alone.", true },
+        { "rebuild_ui", "() -> nil", "Removes the trees of on_ui and calls it again.", true },
         { "get_script", "(path: string) -> fox.Script?",
           "Another script instance on the same entity (autoloads: another autoload).", true },
     };
@@ -247,6 +254,9 @@ void BindCore(ScriptApi& api, ScriptContext& ctx)
         { "mass", "number?", "Dynamic body mass in kg (default 1)." },
         { "friction", "number?", "Default 0.5." },
         { "restitution", "number?", "Bounciness 0..1 (default 0.2)." },
+        { "surface", "string?",
+          "box/sphere: kinematic collider's ground surface, an entry of the level's\n"
+          "settings.physics.surfaces table (wheel grip, bumps, track limits; default none)." },
     };
 
     ApiDocs::Block& definition = api.DocClass("fox.ScriptDefinition", "Argument of fox.script.");
@@ -273,6 +283,14 @@ void BindCore(ScriptApi& api, ScriptContext& ctx)
           "\"enum\" # string from options", "\"entity\" # fox.Entity or nil", "\"scene\" # scene path string",
           "\"file\" # project-relative file path string" });
 
+    ApiDocs::Block& uiInput = api.DocClass("fox.UiTestInput", "Input of fox.test.ui_step.");
+    uiInput.fields = {
+        { "x", "number?", "Pointer in points." }, { "y", "number?", "" },
+        { "press", "boolean?", "The left button goes down." }, { "release", "boolean?", "It goes up." },
+        { "down", "boolean?", "It is held." }, { "wheel", "number?", "" },
+        { "key", "\"up\"|\"down\"|\"left\"|\"right\"|\"enter\"|\"escape\"|\"tab\"|\"backspace\"?", "" },
+        { "text", "string?", "Typed characters." }, { "dt", "number?", "Seconds (default 1/60)." },
+    };
     api.Module("test",
         "Unit tests for *_test.lua files, run headless by `FoxProject test`.\n"
         "```lua\n"
@@ -284,6 +302,9 @@ void BindCore(ScriptApi& api, ScriptContext& ctx)
         .LuaFunction("expect", "(condition: any, message?: string) -> nil", "Fails the case when condition is falsy.")
         .LuaFunction("expect_eq", "(actual: any, expected: any) -> nil",
             "Fails unless the values are equal (tables compared deeply).")
+        .LuaFunction("ui_step", "(input?: fox.UiTestInput) -> nil",
+            "Runs one UI frame (events, bindings, layout) in a 1920 x 1080 point view, so tests can\n"
+            "mount a tree with fox.ui.mount, click it and read it back.")
         .LuaFunction("expect_near", "(actual: number|fox.Vec3, expected: number|fox.Vec3, epsilon?: number) -> nil",
             "Fails unless the values differ by at most epsilon (default 1e-6).");
 }

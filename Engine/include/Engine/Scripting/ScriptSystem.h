@@ -12,9 +12,12 @@
 
 namespace SE {
 
+namespace Rhi { class Texture; }
+class AudioDevice;
 class ControllerActions;
 class InputManager;
 class SceneRuntime;
+class UiRenderer;
 class Window;
 
 // Engine services a script session may use. Everything is optional: headless
@@ -28,7 +31,12 @@ struct ScriptHost
     // The scene scripts run in: fox.scene, fox.camera, fox.physics,
     // fox.graphics and entity scripts. Simulate drives its Update.
     SceneRuntime* scene  = nullptr;
+    // Draws fox.ui. Without it the UI still builds, lays out and reacts (tests).
+    UiRenderer*   ui     = nullptr;
+    AudioDevice*  audio  = nullptr;
 
+    // fox.storage's file (ScriptSystem::DefaultStoragePath); empty: in memory only.
+    std::string storagePath;
     std::string projectName;
     bool editor    = false;   // fox.app.is_editor()
     bool published = false;   // fox.app.is_published()
@@ -49,8 +57,8 @@ struct ScriptHost
     std::function<void(const std::string&)> setTitle;       // fox.window.set_title()
 };
 
-// The game view in ImGui/client pixels: the whole client area in the player,
-// the viewport image in the editor. fox.ui and mouse positions are relative to it.
+// The game view in client pixels: the whole client area in the player, the
+// viewport image in the editor. fox.ui and mouse positions are relative to it.
 struct ScriptViewRect
 {
     float x = 0.0f;
@@ -97,6 +105,16 @@ struct ScriptTestResult
     std::string message;   // failure text with file(line)
 };
 
+// Cost of the game UI over the last frames (exponential averages, CPU).
+struct ScriptUiStats
+{
+    float    updateMs = 0.0f;  // events, bindings, layout and canvases (Lua included)
+    float    paintMs = 0.0f;   // recording changed trees and submitting
+    uint32_t nodes = 0;
+    uint32_t primitives = 0;
+    uint32_t drawCalls = 0;
+};
+
 using ScriptInstanceId = uint32_t;
 
 // Lua 5.4 scripting runtime: one sandboxed VM per session, Unity-style script
@@ -125,18 +143,22 @@ public:
     // on_fixed_update, then new contacts call on_hit), then on_late_update.
     // dt is unscaled seconds; the scene advances by dt * fox.time.scale.
     // Skip it while the scene loads.
-    // Once a scene is applied, Simulate only holds it (dt 0) and DrawGui
-    // draws nothing until OnSceneReady has created the scene's scripts.
+    // Once a scene is applied, Simulate only holds it (dt 0) and the UI is
+    // in its loading state until OnSceneReady has created the scene's scripts.
     void Simulate(float dt);
-    // Calls on_gui inside the current ImGui frame. Begin/End imbalances and
-    // errors are recovered so a broken script cannot corrupt the host UI.
-    void DrawGui();
+    // After Simulate: feeds this frame's input to the game UI, runs its event
+    // callbacks and bindings and lays it out. dt is unscaled seconds. Call it
+    // while a scene loads too: autoloads' trees marked during_loading stay up.
+    void UpdateUi(float dt);
+    // Draws the UI over the finished image in `target`, which is in State::RenderTarget and
+    // has the view rect's size; outside render passes. Needs ScriptHost::ui. False when
+    // nothing was drawn (the host may then show its own loading screen).
+    bool DrawUi(Rhi::Texture& target);
+    const ScriptUiStats& UiStats() const;
 
     void SetViewRect(const ScriptViewRect& view);
     // Without focus fox.input reports neutral state (nothing held, no deltas).
     void SetInputFocus(bool focused);
-    bool WantsMouse() const;      // a script window is hovered or being used
-    bool WantsKeyboard() const;   // a script text field has focus
 
     // Call on the frame SceneRuntime::TickSceneLoad reports a newly applied
     // scene: destroys the previous scene's entity scripts, instantiates each
@@ -186,6 +208,9 @@ public:
     // LuaLS stubs for every binding: the contents of Engine/Scripts/types/fox.lua.
     static std::string GenerateApiStubs();
     static constexpr const char* k_apiStubPath = "Engine/Scripts/types/fox.lua";
+
+    // The project's fox.storage file in the user's profile.
+    static std::string DefaultStoragePath(const std::string& projectName);
 
 private:
     struct Impl;

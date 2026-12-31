@@ -33,12 +33,12 @@ Examples: `Scenes/actors.json`, and `Scenes/shooting_range.json` for first-perso
 
 ## Lifecycle
 
-Each frame: coroutines → `on_update(dt)` → physics steps with `on_fixed_update(dt)` → `on_hit(hit)` → `on_late_update(dt)` → `on_gui`. Also `on_enable`, `on_start`, `on_disable`, `on_destroy` and `on_reload`. All are optional.
+Each frame: coroutines → `on_update(dt)` → physics steps with `on_fixed_update(dt)` → `on_hit(hit)` → `on_late_update(dt)` → UI events and bindings. Also `on_enable`, `on_start`, `on_disable`, `on_destroy` and `on_reload`. All are optional. `on_ui` returns the script's interface once: see [UI.md](UI.md).
 
 - `on_hit` runs once per pair until the bodies separate, and only when one is dynamic. Resting bodies report again when they wake, so filter on `hit.speed`. `fox.character` never reports.
 - `self:start_coroutine(fn)` with `fox.wait(seconds)` or `fox.wait_frames(n)` spreads work over frames.
-- `fox.time.scale = 0` pauses physics and particles; `on_update` (with `dt` 0) and `on_gui` keep running.
-- `fox.ui` works only inside `on_gui`.
+- `fox.time.scale = 0` pauses physics and particles; `on_update` (with `dt` 0) and the UI keep running.
+- `fox.storage.get` and `set` keep the player's data between runs, per project; headless sessions keep it in memory.
 - Keep state on `self`: locals of a module reset on hot reload.
 
 **Errors and safety.** A failing instance logs its traceback and stops until its file is saved again. A callback is aborted after 5 seconds. Unknown `fox.*` fields are errors. `io`, `load` and most of `os` and `debug` are not available.
@@ -87,6 +87,7 @@ The editor edits `graphics` in Edit > Project Settings. Every scene load applies
 | `eval <lua>` | Run Lua in a headless session |
 | `compare <reference> <captured> [--exact]` | Compare two capture folders |
 | `api [--check]` | Regenerate or verify `types/fox.lua` |
+| `audio-render <vehicle.json> --trace <csv> --out <wav>` | Render a car's sound along recorded driving data |
 | `publish [--out <dir>] [--clean] [--archive]` | Check, then write the standalone game; `--archive` packs it |
 
 **Publishing** writes `out/Publish/<ProjectName>/`: the player under the project's name, engine resources, scripts without tests, and the published scenes with their assets.

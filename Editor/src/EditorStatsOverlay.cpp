@@ -1,6 +1,7 @@
 #include "EditorStatsOverlay.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Scene/SceneRuntime.h"
+#include "Engine/Scripting/ScriptSystem.h"
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -57,7 +58,7 @@ private:
 } // namespace
 
 void DrawStatsOverlay(const SE::SceneRuntime& scene, const SE::AssetManager& assets,
-                      float frameMs, uint32_t width, uint32_t height,
+                      const SE::ScriptUiStats* gameUi, float frameMs, uint32_t width, uint32_t height,
                       ImVec2 imageMin, ImVec2 imageMax)
 {
     Rows rows;
@@ -75,12 +76,19 @@ void DrawStatsOverlay(const SE::SceneRuntime& scene, const SE::AssetManager& ass
     const SE::ForwardPipeline& pipeline = scene.pipeline;
     rows.Add("Draw calls", k_labelColor, k_valueColor, "%u", pipeline.GetLastDrawCalls());
     rows.Add("Culled", k_labelColor, k_valueColor, "%u", pipeline.GetLastCulledCount());
+    rows.Add("Occluded", k_labelColor, k_valueColor, "%u", pipeline.GetLastOccludedCount());
     rows.Add("Instanced", k_labelColor, k_valueColor, "%u draws / %u submeshes",
              pipeline.GetLastInstancedDraws(), pipeline.GetLastInstancedItems());
     rows.Add("Shadow draws", k_labelColor, k_valueColor, "%u", scene.GetShadowDrawCalls());
     rows.Add("Planar draws", k_labelColor, k_valueColor, "%u", scene.GetPlanarDrawCalls());
     rows.Add("Cached meshes", k_labelColor, k_valueColor, "%u", assets.CachedMeshCount());
     rows.Add("Cached textures", k_labelColor, k_valueColor, "%u", assets.CachedTextureCount());
+    if (gameUi)
+    {
+        rows.Add("Game UI", k_labelColor, k_valueColor, "%.2f ms", gameUi->updateMs + gameUi->paintMs);
+        rows.Add("UI elements", k_labelColor, k_valueColor, "%u (%u prims, %u draws)", gameUi->nodes,
+                 gameUi->primitives, gameUi->drawCalls);
+    }
     const SE::ToneMap::ExposureStats& exposure = scene.toneMap.GetExposureStats();
     if (exposure.valid)
         rows.Add("EV100", k_labelColor, k_valueColor, "%.2f  (comp %+.2f)",

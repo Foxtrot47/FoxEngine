@@ -810,11 +810,25 @@ struct ViewportRenderer::Impl
         commands.SetPassBindings(view);
         for (const OutlineDraw& draw : outlines)
         {
-            const MaskCBData object = { draw.world, { draw.id, draw.primary, 0.0f, 0.0f } };
-            commands.SetBindings(Rhi::Bindings().Constants(1, device.Constants(object)));
+            const auto drawSubMesh = [&](uint32_t s, const XMFLOAT4X4& world) {
+                const MaskCBData object = { world, { draw.id, draw.primary, 0.0f, 0.0f } };
+                commands.SetBindings(Rhi::Bindings().Constants(1, device.Constants(object)));
+                draw.mesh->DrawSubMesh(commands, s, 1, 0, /*positionOnly=*/true);
+            };
             for (uint32_t s = 0; s < draw.mesh->GetSubMeshCount(); ++s)
-                if (!draw.mesh->GetSubMeshInfo(s).billboard) // card vertices sit at their base point
-                    draw.mesh->DrawSubMesh(commands, s, 1, 0, /*positionOnly=*/true);
+            {
+                if (draw.mesh->GetSubMeshInfo(s).billboard) // card vertices sit at their base point
+                    continue;
+                const std::vector<SE::MeshInstance>& instances = draw.mesh->GetSubMeshInstances(s);
+                if (instances.empty())
+                    drawSubMesh(s, draw.world);
+                for (const SE::MeshInstance& instance : instances)
+                {
+                    XMFLOAT4X4 world;
+                    XMStoreFloat4x4(&world, XMLoadFloat4x4(&instance.transform) * XMLoadFloat4x4(&draw.world));
+                    drawSubMesh(s, world);
+                }
+            }
         }
         commands.EndRenderPass();
         mask.To(commands, Rhi::State::ShaderRead);

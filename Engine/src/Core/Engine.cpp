@@ -26,18 +26,16 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
 
     m_assets.Init(m_renderer.GetRhi());
 
-    if (!m_imgui.Init(m_window.GetSDL(), m_renderer.GetRhi()))
+    if (!m_ui.Init(m_renderer.GetRhi()))
     {
-        SE_LOG_FATAL("Failed to initialise ImGui");
+        SE_LOG_FATAL("Failed to initialise the UI renderer");
         return false;
     }
 
     m_input.Init(m_window.GetSDL());
     m_window.SetEventHook([this](const SDL_Event& event) {
         m_input.HandleEvent(event);
-        // While captured the cursor stands still, so ImGui must not see it move.
-        if (event.type != SDL_EVENT_MOUSE_MOTION || !m_input.IsCursorCaptured())
-            ImGuiLayer::HandleEvent(event);
+        OnEvent(event);
     });
 
     m_audio.Init(); // optional: without an output device the game runs silent
@@ -78,14 +76,13 @@ void Engine::Run()
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
-        m_imgui.BeginFrame(m_window.GetWidth(), m_window.GetHeight());
         OnUpdate();
         const bool quit = m_window.IsQuitRequested();
         if (!quit)
+        {
             OnPostProcess();
-        m_imgui.EndFrame();
-        if (!quit)
             OnPrePresent();
+        }
         m_renderer.Present(); // also when quitting: a begun frame must end
         if (quit) break;
 
@@ -127,7 +124,7 @@ void Engine::Shutdown()
     m_audio.Shutdown();
     m_window.SetEventHook(nullptr);
     m_input.Shutdown();
-    m_imgui.Shutdown();
+    m_ui.Shutdown();
 }
 
 Engine::~Engine()

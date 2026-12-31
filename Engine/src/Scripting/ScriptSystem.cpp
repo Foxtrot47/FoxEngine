@@ -13,8 +13,8 @@
 #include <tuple>
 #include <unordered_map>
 #include <utility>
-#include <imgui.h>
-#include <imgui_internal.h>
+#include <SDL3/SDL.h>
+#include "Engine/Audio/AudioDevice.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/ProjectRoot.h"
 #include "Engine/Input/InputManager.h"
@@ -22,6 +22,9 @@
 #include "Engine/Physics/PhysicsWorld.h"
 #include "Engine/Scene/LevelRuntimeComponents.h"
 #include "Engine/Scene/SceneRuntime.h"
+#include "Engine/UI/UiContext.h"
+#include "Engine/UI/UiRenderer.h"
+#include "Scripting/LuaJson.h"
 #include "Scripting/ScriptApi.h"
 #include "Scripting/ScriptContext.h"
 #include "Scripting/ScriptTypes.h"
@@ -35,9 +38,13 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr const char* k_runtimePath       = "Engine/Scripts/fox/runtime.lua";
+constexpr const char* k_uiPath            = "Engine/Scripts/fox/ui.lua";
 constexpr const char* k_scriptRoot        = "Assets/Scripts/";
 constexpr double      k_reloadPollSeconds = 0.5;
 constexpr int         k_hookInstructions  = 1000;
+constexpr double      k_storageSaveSeconds = 1.0;
+constexpr float       k_uiViewHeight      = 1080.0f; // points spanning the view's height
+constexpr float       k_uiMinScale        = 0.6f;    // small views show less instead of tiny text
 
 using SteadyClock = std::chrono::steady_clock;
 
@@ -199,97 +206,6 @@ void BudgetHook(lua_State* L, lua_Debug*)
     lua_error(L);
 }
 
-sol::object JsonToLua(sol::state_view lua, const json& value)
-{
-    switch (value.type())
-    {
-    case json::value_t::boolean:
-        return sol::make_object(lua, value.get<bool>());
-    case json::value_t::number_integer:
-        return sol::make_object(lua, static_cast<lua_Integer>(value.get<int64_t>()));
-    case json::value_t::number_unsigned:
-        return sol::make_object(lua, static_cast<lua_Integer>(value.get<uint64_t>()));
-    case json::value_t::number_float:
-        return sol::make_object(lua, value.get<double>());
-    case json::value_t::string:
-        return sol::make_object(lua, value.get<std::string>());
-    case json::value_t::array:
-    {
-        sol::table table = lua.create_table(static_cast<int>(value.size()), 0);
-        for (size_t i = 0; i < value.size(); ++i)
-            table[i + 1] = JsonToLua(lua, value[i]);
-        return sol::object(table);
-    }
-    case json::value_t::object:
-    {
-        sol::table table = lua.create_table(0, static_cast<int>(value.size()));
-        for (const auto& item : value.items())
-            table[item.key()] = JsonToLua(lua, item.value());
-        return sol::object(table);
-    }
-    default:
-        return sol::make_object(lua, sol::lua_nil);
-    }
-}
-
-// Sequences become arrays, string-keyed tables objects (an empty table is an
-// empty object); functions, cycles and other values become null.
-json LuaToJson(lua_State* L, const sol::object& value, int depth = 0)
-{
-    switch (value.get_type())
-    {
-    case sol::type::boolean:
-        return value.as<bool>();
-    case sol::type::number:
-    {
-        value.push(L);
-        const bool integer = lua_isinteger(L, -1) != 0;
-        const lua_Integer integerValue = integer ? lua_tointeger(L, -1) : 0;
-        const double number = lua_tonumber(L, -1);
-        lua_pop(L, 1);
-        return integer ? json(static_cast<int64_t>(integerValue)) : json(number);
-    }
-    case sol::type::string:
-        return value.as<std::string>();
-    case sol::type::userdata:
-        if (value.is<ScriptVec3>())
-        {
-            const ScriptVec3 v = value.as<ScriptVec3>();
-            return json::array({ v.x, v.y, v.z });
-        }
-        return nullptr;
-    case sol::type::table:
-    {
-        if (depth >= 32)
-            return nullptr;
-        const sol::table table = value.as<sol::table>();
-        const size_t length = table.size();
-        size_t count = 0;
-        bool stringKeys = true;
-        for (const auto& [key, item] : table)
-        {
-            ++count;
-            stringKeys = stringKeys && key.get_type() == sol::type::string;
-        }
-        if (length > 0 && count == length)
-        {
-            json array = json::array();
-            for (size_t i = 1; i <= length; ++i)
-                array.push_back(LuaToJson(L, table.raw_get<sol::object>(i), depth + 1));
-            return array;
-        }
-        if (!stringKeys)
-            return nullptr;
-        json object = json::object();
-        for (const auto& [key, item] : table)
-            object[key.as<std::string>()] = LuaToJson(L, item, depth + 1);
-        return object;
-    }
-    default:
-        return nullptr;
-    }
-}
-
 std::optional<double> OptionalNumber(const sol::table& table, const char* key)
 {
     const sol::object value = table.raw_get<sol::object>(key);
@@ -323,7 +239,8 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         bool started = false;         // on_start completed
         bool failed = false;          // a callback raised: silent until reloaded
         bool destroyed = false;
-        bool warnedOpenWindow = false;
+        bool hasUi = false;           // mounted a tree
+        bool uiShown = false;         // its trees take part in the UI
         uint32_t sceneNotified = 0;   // autoloads: generation on_scene_loaded was sent for
     };
 
@@ -388,6 +305,25 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
     sol::object m_rtResumeCoroutines;
     sol::object m_rtTakeTestCases;
     sol::object m_rtInspect;
+    sol::object m_rtUiBuild;
+    sol::object m_rtUiDestroy;
+    sol::object m_rtUiShow;
+    sol::object m_rtUiLoading;
+    sol::object m_rtUiUpdate;
+    sol::object m_rtUiDraw;
+    sol::object m_rtUiOwner;
+    sol::object m_rtUiEvent;
+    sol::object m_rtUiDropFailed;
+    std::unique_ptr<UiFontLibrary> m_ownFonts; // headless sessions only
+    std::unique_ptr<UiContext> m_ui;
+    UiDrawList m_uiDrawList;
+    ScriptUiStats m_uiStats;
+    float m_uiMouseX = 0.0f, m_uiMouseY = 0.0f;
+    bool m_uiLoading = false;       // only during_loading trees show
+    bool m_uiRebuild = false;       // a module reloaded: trees may hold its old functions
+    double m_nextStorageSave = 0.0;
+    bool m_storageFailed = false;   // the last save; warned about once
+    bool m_clockAdvanced = false;   // Simulate ran since the last UpdateUi
     std::map<std::string, Module> m_modules;
     std::unordered_map<std::string, std::string> m_requirePaths;
     std::vector<std::string> m_loadingStack;
@@ -736,6 +672,7 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         }
         module.ok = true;
         module.error.clear();
+        m_uiRebuild = true;
         NameClass(module);
         if (m_quietLoads == 0)
             Logger::Get().Log(LogLevel::Info, module.path.c_str(), 0, "reloaded");
@@ -751,7 +688,6 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
                 continue;
             }
             instance.failed = false;
-            instance.warnedOpenWindow = false;
             if (instance.started)
                 Callback(instance, "on_reload");
         }
@@ -812,6 +748,235 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
                 continue;
             ReloadModule(module, writeTime);
         }
+        if (std::exchange(m_uiRebuild, false))
+            for (size_t i = 0; i < m_instances.size(); ++i)
+                if (m_instances[i]->started)
+                    BuildUi(*m_instances[i]);
+    }
+
+    // --- UI --------------------------------------------------------------------------
+
+    // (Re)creates the trees of on_ui; those of mount_ui stay.
+    void BuildUi(Instance& instance)
+    {
+        if (instance.destroyed || instance.failed)
+            return;
+        std::string error;
+        if (Call(m_rtUiBuild, nullptr, &error, instance.self))
+            return;
+        instance.failed = true;
+        ReportError(error, instance.path);
+    }
+
+    Instance* UiOwner(UiNodeId node)
+    {
+        sol::object self;
+        if (!Call(m_rtUiOwner, &self, nullptr, node) || self.get_type() != sol::type::table)
+            return nullptr;
+        for (const auto& instance : m_instances)
+            if (instance->self == self)
+                return instance.get();
+        return nullptr;
+    }
+
+    UiInput GatherUiInput()
+    {
+        UiInput ui;
+        ui.mouseX = ui.mouseY = -1e6f;
+        const InputManager* input = m_ctx.inputFocus ? m_ctx.host.input : nullptr;
+        if (!input)
+            return ui;
+        if (!input->IsCursorCaptured())
+        {
+            ui.mouseX = static_cast<float>(input->GetMouseX()) - m_ctx.view.x;
+            ui.mouseY = static_cast<float>(input->GetMouseY()) - m_ctx.view.y;
+            ui.mouseDown = input->IsKeyDown(Key::MouseLeft);
+            ui.mousePressed = input->IsKeyPressed(Key::MouseLeft);
+            ui.mouseReleased = input->IsKeyReleased(Key::MouseLeft);
+            ui.wheel = static_cast<float>(input->GetMouseWheelDelta());
+        }
+        ui.mouseMoved = ui.mouseX != m_uiMouseX || ui.mouseY != m_uiMouseY;
+        m_uiMouseX = ui.mouseX;
+        m_uiMouseY = ui.mouseY;
+
+        constexpr float k_stick = 0.55f;
+        const GamepadState& pad = input->GetActiveGamepad();
+        ui.up = input->IsKeyDown(Key::Up) || pad.IsButtonDown(GamepadButton::DpadUp) || pad.leftY > k_stick;
+        ui.down = input->IsKeyDown(Key::Down) || pad.IsButtonDown(GamepadButton::DpadDown) || pad.leftY < -k_stick;
+        ui.left = input->IsKeyDown(Key::Left) || pad.IsButtonDown(GamepadButton::DpadLeft) || pad.leftX < -k_stick;
+        ui.right = input->IsKeyDown(Key::Right) || pad.IsButtonDown(GamepadButton::DpadRight) || pad.leftX > k_stick;
+        ui.enter = input->IsKeyPressed(Key::Enter);
+        ui.accept = ui.enter || input->IsKeyPressed(Key::Space) || pad.IsButtonPressed(GamepadButton::A);
+        ui.cancel = input->IsKeyPressed(Key::Escape) || pad.IsButtonPressed(GamepadButton::B);
+        ui.tab = input->IsKeyTyped(Key::Tab);
+        ui.shift = input->IsKeyDown(Key::Shift);
+        ui.text = input->GetTextInput();
+        ui.backspace = input->IsKeyTyped(Key::Backspace);
+        ui.erase = input->IsKeyTyped(Key::Delete);
+        ui.home = input->IsKeyTyped(Key::Home);
+        ui.end = input->IsKeyTyped(Key::End);
+        ui.caretLeft = input->IsKeyTyped(Key::Left);
+        ui.caretRight = input->IsKeyTyped(Key::Right);
+        return ui;
+    }
+
+    // While a scene loads only the autoloads' trees marked during_loading show.
+    bool UiLoading() const
+    {
+        return WaitingForScene() || (m_ctx.host.scene && m_ctx.host.scene->IsLoading());
+    }
+
+    void SetUiLoading(bool loading)
+    {
+        if (std::exchange(m_uiLoading, loading) != loading)
+            Call(m_rtUiLoading, nullptr, nullptr, loading);
+    }
+
+    // One UI frame: events, bindings, layout, canvases.
+    void StepUi(const UiInput& input, float dt)
+    {
+        DispatchScope dispatch(*this);
+        m_ui->SetView(m_ctx.view.width, m_ctx.view.height,
+                      (std::max)(m_ctx.view.height / k_uiViewHeight, k_uiMinScale) *
+                          static_cast<float>(m_ctx.uiScale));
+        m_ui->ProcessInput(input, dt);
+        std::string error;
+        const std::vector<UiEvent> events = m_ui->Events(); // handlers may focus elements, which adds events
+        for (const UiEvent& event : events)
+        {
+            static constexpr const char* k_names[] = { "on_click", "on_drag", "on_release", "on_enter", "on_leave",
+                                                       "on_focus", "on_blur", "on_adjust", "on_change", "on_submit",
+                                                       "on_cancel" };
+            if (!m_ui->Valid(event.node))
+                continue;
+            Instance* owner = UiOwner(event.node);
+            if (owner && !Runnable(*owner))
+                continue;
+            if (Call(m_rtUiEvent, nullptr, &error, event.node, k_names[static_cast<size_t>(event.type)],
+                     static_cast<double>(event.x), static_cast<double>(event.y)))
+                continue;
+            if (owner)
+                owner->failed = true;
+            ReportError(error, owner ? owner->path : "lua");
+        }
+
+        const auto each = [&](const sol::object& fn, const auto&... args) {
+            for (size_t i = 0; i < m_instances.size(); ++i)
+            {
+                Instance& instance = *m_instances[i];
+                if (!instance.hasUi || !instance.uiShown || !Runnable(instance) || (m_uiLoading && instance.owner != 0))
+                    continue;
+                if (Call(fn, nullptr, &error, instance.self, args...))
+                    continue;
+                instance.failed = true;
+                ReportError(error, instance.path);
+            }
+            if (!m_uiLoading && !Call(fn, nullptr, &error, sol::lua_nil, args...)) // trees no script owns
+            {
+                ReportError(error);
+                Call(m_rtUiDropFailed, nullptr, nullptr);
+            }
+        };
+        // A disabled or failed script's trees disappear until it runs again.
+        for (size_t i = 0; i < m_instances.size(); ++i)
+        {
+            Instance& instance = *m_instances[i];
+            const bool show = instance.hasUi && Runnable(instance);
+            if (instance.destroyed || show == instance.uiShown)
+                continue;
+            instance.uiShown = show;
+            Call(m_rtUiShow, nullptr, nullptr, instance.self, show);
+        }
+        each(m_rtUiUpdate, static_cast<double>(dt));
+        m_ui->Layout(dt);
+        each(m_rtUiDraw);
+    }
+
+    void UpdateUi(float dt)
+    {
+        if (!m_running)
+            return;
+        const bool loading = UiLoading();
+        if (!std::exchange(m_clockAdvanced, false) && loading)
+        {
+            // Simulate does not run meanwhile; in the frame a load begins it did.
+            m_ctx.unscaledDt = dt;
+            m_ctx.realTime += dt;
+            ++m_ctx.frame;
+        }
+        const auto begin = SteadyClock::now();
+        {
+            DispatchScope dispatch(*this);
+            SetUiLoading(loading);
+        }
+        StepUi(GatherUiInput(), (std::max)(dt, 0.0f));
+        if (m_ctx.host.input)
+            m_ctx.host.input->SetTextInput(m_ctx.inputFocus && m_ui->WantsText());
+        Average(m_uiStats.updateMs, begin);
+        m_uiStats.nodes = static_cast<uint32_t>(m_ui->NodeCount());
+    }
+
+    static void Average(float& ms, SteadyClock::time_point begin)
+    {
+        const float taken = std::chrono::duration<float, std::milli>(SteadyClock::now() - begin).count();
+        ms += (taken - ms) * 0.05f;
+    }
+
+    bool DrawUi(Rhi::Texture& target)
+    {
+        if (!m_running || !m_ctx.host.ui || UiLoading() != m_uiLoading)
+            return false;
+        const auto begin = SteadyClock::now();
+        m_uiDrawList.Clear();
+        m_ui->Paint(m_uiDrawList);
+        m_ctx.host.ui->Draw(m_uiDrawList, target);
+        Average(m_uiStats.paintMs, begin);
+        m_uiStats.primitives = static_cast<uint32_t>(m_uiDrawList.instances.size());
+        m_uiStats.drawCalls = static_cast<uint32_t>(m_uiDrawList.batches.size());
+        return !m_uiDrawList.instances.empty();
+    }
+
+    // --- Storage ---------------------------------------------------------------------
+
+    void LoadStorage()
+    {
+        std::string text;
+        if (m_ctx.host.storagePath.empty() || !ReadTextFile(m_ctx.host.storagePath, text))
+            return;
+        json stored = json::parse(text, nullptr, false);
+        if (stored.is_object())
+            m_ctx.storage = std::move(stored);
+        else
+            SE_LOG_WARN("fox.storage: %s is damaged; starting empty", m_ctx.host.storagePath.c_str());
+    }
+
+    // A failed write leaves the data dirty, so the next save tries again.
+    void SaveStorage()
+    {
+        if (!m_ctx.storageDirty)
+            return;
+        if (m_ctx.host.storagePath.empty())
+        {
+            m_ctx.storageDirty = false;
+            return;
+        }
+        // Written beside and renamed, so a crash cannot leave half a file.
+        const fs::path path(m_ctx.host.storagePath);
+        const fs::path temporary = path.string() + ".tmp";
+        std::error_code ec;
+        fs::create_directories(path.parent_path(), ec);
+        {
+            std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+            file << m_ctx.storage.dump(2, ' ', false, json::error_handler_t::replace) << '\n';
+            if (!file.flush())
+                ec = std::make_error_code(std::errc::io_error);
+        }
+        if (!ec)
+            fs::rename(temporary, path, ec);
+        m_ctx.storageDirty = static_cast<bool>(ec);
+        if (ec && !m_storageFailed)
+            SE_LOG_WARN("fox.storage: could not write %s: %s (will retry)", path.string().c_str(), ec.message().c_str());
+        m_storageFailed = static_cast<bool>(ec);
     }
 
     // --- Instances -------------------------------------------------------------------
@@ -970,6 +1135,8 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         }
         if (instance.started)
             Callback(instance, "on_destroy");
+        if (instance.hasUi)
+            Call(m_rtUiDestroy, nullptr, nullptr, instance.self);
     }
 
     void Purge()
@@ -1043,6 +1210,7 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
             if (!Callback(instance, "on_start"))
                 return;
             instance.started = true;
+            BuildUi(instance);
         }
         if (instance.autoload && instance.sceneNotified != m_ctx.sceneGeneration && SceneReady())
         {
@@ -1415,6 +1583,48 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
             return false;
         }
         m_rt = result.as<sol::table>();
+
+        // fox.test.ui_step: one UI frame from described input.
+        m_rt.set_function("ui_step", [this](const sol::table& t) {
+            UiInput input;
+            const sol::optional<double> x = t["x"], y = t["y"];
+            input.mouseX = static_cast<float>(x.value_or(-1e6)) * m_ui->Scale();
+            input.mouseY = static_cast<float>(y.value_or(-1e6)) * m_ui->Scale();
+            input.mouseMoved = x || y;
+            input.mousePressed = t.get_or("press", false);
+            input.mouseReleased = t.get_or("release", false);
+            input.mouseDown = input.mousePressed || t.get_or("down", false);
+            input.wheel = static_cast<float>(t.get_or("wheel", 0.0));
+            const std::string key = t.get_or<std::string>("key", "");
+            input.up = key == "up";
+            input.down = key == "down";
+            input.left = input.caretLeft = key == "left";
+            input.right = input.caretRight = key == "right";
+            input.accept = input.enter = key == "enter";
+            input.cancel = key == "escape";
+            input.tab = key == "tab";
+            input.backspace = key == "backspace";
+            input.text = t.get_or<std::string>("text", "");
+            StepUi(input, static_cast<float>(t.get_or("dt", 1.0 / 60.0)));
+            m_uiDrawList.Clear();
+            m_ui->Paint(m_uiDrawList); // the pointer hits what was painted
+        });
+        sol::table uiHost = CreateUiHost(*m_lua, m_ctx);
+        // Returns whether the owner's trees show now: not while it is disabled.
+        uiHost.set_function("own", [this](const sol::table& self) {
+            for (const auto& instance : m_instances)
+            {
+                if (instance->self != self)
+                    continue;
+                instance->hasUi = true;
+                instance->uiShown = instance->enabledNotified && !instance->failed;
+                return instance->uiShown;
+            }
+            return true;
+        });
+        if (!CompileFile(EnginePath(k_uiPath).string(), chunk, error) ||
+            !Call(chunk, nullptr, &error, uiHost, m_rt))
+            return false;
         const std::pair<const char*, sol::object*> functions[] = {
             { "new_instance", &m_rtNewInstance },
             { "properties", &m_rtProperties },
@@ -1423,6 +1633,15 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
             { "resume_coroutines", &m_rtResumeCoroutines },
             { "take_test_cases", &m_rtTakeTestCases },
             { "inspect", &m_rtInspect },
+            { "ui_build", &m_rtUiBuild },
+            { "ui_destroy", &m_rtUiDestroy },
+            { "ui_show", &m_rtUiShow },
+            { "ui_loading", &m_rtUiLoading },
+            { "ui_update", &m_rtUiUpdate },
+            { "ui_draw", &m_rtUiDraw },
+            { "ui_owner", &m_rtUiOwner },
+            { "ui_event", &m_rtUiEvent },
+            { "ui_drop_failed", &m_rtUiDropFailed },
         };
         for (const auto& [name, slot] : functions)
         {
@@ -1463,10 +1682,21 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         m_ctx = ScriptContext{};
         m_ctx.host = host;
         m_ctx.instances = this;
+        m_ctx.view = { 0.0f, 0.0f, 1920.0f, k_uiViewHeight }; // until the host sets it
+        if (!host.ui)
+        {
+            m_ownFonts = std::make_unique<UiFontLibrary>();
+            m_ownFonts->LoadDefaults();
+        }
+        m_ui = std::make_unique<UiContext>(host.ui ? host.ui->Fonts() : *m_ownFonts, host.ui);
+        m_ui->SetView(m_ctx.view.width, m_ctx.view.height, 1.0f);
+        m_ctx.ui = m_ui.get();
+        LoadStorage();
         m_ctx.actions.SetActions(m_ctx.host.inputActions, m_ctx.host.inputSets);
         m_errorCount = 0;
         m_readyGeneration = 0;
-        m_nextReloadPoll = 0.0;
+        m_nextReloadPoll = m_nextStorageSave = 0.0;
+        m_storageFailed = m_clockAdvanced = m_uiLoading = false;
 
         std::string error;
         if (!CreateVm(error))
@@ -1498,6 +1728,9 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
             DispatchScope dispatch(*this);
             for (size_t i = m_instances.size(); i-- > 0;)
                 DestroyNow(*m_instances[i]);
+            SaveStorage();
+            if (m_ctx.host.audio)
+                m_ctx.host.audio->SetMasterVolume(1.0f);
         }
         m_running = false;
         if (SceneRuntime* scene = m_ctx.host.scene)
@@ -1519,11 +1752,15 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         m_loadingStack.clear();
         m_rt = sol::table();
         for (sol::object* slot : { &m_rtNewInstance, &m_rtProperties, &m_rtPatch, &m_rtFillDefaults,
-                                   &m_rtResumeCoroutines, &m_rtTakeTestCases, &m_rtInspect })
+                                   &m_rtResumeCoroutines, &m_rtTakeTestCases, &m_rtInspect, &m_rtUiBuild,
+                                   &m_rtUiDestroy, &m_rtUiShow, &m_rtUiLoading, &m_rtUiUpdate, &m_rtUiDraw, &m_rtUiOwner,
+                                   &m_rtUiEvent, &m_rtUiDropFailed })
             *slot = sol::object();
         m_lua.reset();
         m_budget.depth = 0;
         m_ctx = ScriptContext{};
+        m_ui.reset();
+        m_ownFonts.reset();
     }
 
     // --- Scene transitions -----------------------------------------------------------
@@ -1607,6 +1844,7 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         m_ctx.realTime += dt;
         m_ctx.time += m_ctx.dt;
         ++m_ctx.frame;
+        m_clockAdvanced = true;
         m_ctx.fps = dt > 0.0 ? 1.0 / dt : 0.0;
         if (m_ctx.host.input)
             m_ctx.actions.Update(*m_ctx.host.input, m_ctx.host.controllers);
@@ -1614,6 +1852,11 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         {
             m_nextReloadPoll = m_ctx.realTime + k_reloadPollSeconds;
             ReloadChangedScripts();
+        }
+        if (m_ctx.storageDirty && m_ctx.realTime >= m_nextStorageSave)
+        {
+            m_nextStorageSave = m_ctx.realTime + k_storageSaveSeconds;
+            SaveStorage();
         }
 
         for (size_t i = 0; i < m_instances.size(); ++i)
@@ -1637,84 +1880,6 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
             if (Runnable(*m_instances[i]))
                 Callback(*m_instances[i], "on_late_update", m_ctx.dt);
         ProcessActorDestroys();
-    }
-
-    // A click-through window covering the game view, submitted before script
-    // windows so its draw list (fox.ui.draw_*, dim) sits behind them.
-    ImDrawList* BeginOverlay()
-    {
-        const ImVec2 origin(m_ctx.view.x, m_ctx.view.y);
-        const ImVec2 size((std::max)(m_ctx.view.width, 1.0f), (std::max)(m_ctx.view.height, 1.0f));
-        ImGui::SetNextWindowPos(origin);
-        ImGui::SetNextWindowSize(size);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::Begin("##FoxScriptOverlay", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
-                     ImGuiWindowFlags_NoFocusOnAppearing);
-        ImDrawList* list = ImGui::GetWindowDrawList();
-        ImGui::End();
-        ImGui::PopStyleVar(2);
-        list->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y));
-        return list;
-    }
-
-    static void RecoverImGui(const ImGuiErrorRecoveryState& state)
-    {
-        ImGuiIO& io = ImGui::GetIO();
-        const bool assertOn = io.ConfigErrorRecoveryEnableAssert;
-        const bool logOn = io.ConfigErrorRecoveryEnableDebugLog;
-        const bool tooltipOn = io.ConfigErrorRecoveryEnableTooltip;
-        io.ConfigErrorRecoveryEnableAssert = false;
-        io.ConfigErrorRecoveryEnableDebugLog = false;
-        io.ConfigErrorRecoveryEnableTooltip = false;
-        ImGui::ErrorRecoveryTryToRecoverState(&state);
-        io.ConfigErrorRecoveryEnableAssert = assertOn;
-        io.ConfigErrorRecoveryEnableDebugLog = logOn;
-        io.ConfigErrorRecoveryEnableTooltip = tooltipOn;
-    }
-
-    void DrawGui()
-    {
-        if (!m_running)
-            return;
-        if (WaitingForScene())
-        {
-            m_ctx.uiWantsMouse = false;
-            m_ctx.uiWantsKeyboard = false;
-            return;
-        }
-        DispatchScope dispatch(*this);
-        m_ctx.uiWantsMouseNext = false;
-        m_ctx.uiWantsKeyboardNext = false;
-        m_ctx.overlay = BeginOverlay();
-        m_ctx.inGui = true;
-        for (size_t i = 0; i < m_instances.size(); ++i)
-        {
-            Instance& instance = *m_instances[i];
-            if (!Runnable(instance) || FindMethod(instance.self, "on_gui").get_type() != sol::type::function)
-                continue;
-            ImGuiErrorRecoveryState state;
-            ImGui::ErrorRecoveryStoreState(&state);
-            m_ctx.uiWindowDepth = 0;
-            const bool ok = Callback(instance, "on_gui");
-            if (ok && m_ctx.uiWindowDepth > 0 && !instance.warnedOpenWindow)
-            {
-                instance.warnedOpenWindow = true;
-                Logger::Get().Log(LogLevel::Warning, instance.path.c_str(), 0,
-                                  "on_gui returned with %d window(s) open: call fox.ui.end_window after every "
-                                  "fox.ui.begin_window (closed automatically)", m_ctx.uiWindowDepth);
-            }
-            if (!ok || m_ctx.uiWindowDepth > 0)
-                RecoverImGui(state);
-            m_ctx.uiWindowDepth = 0;
-        }
-        m_ctx.inGui = false;
-        m_ctx.overlay->PopClipRect();
-        m_ctx.overlay = nullptr;
-        m_ctx.uiWantsMouse = m_ctx.uiWantsMouseNext;
-        m_ctx.uiWantsKeyboard = m_ctx.uiWantsKeyboardNext;
     }
 
     // --- Tools -----------------------------------------------------------------------
@@ -1963,9 +2128,19 @@ void ScriptSystem::Simulate(float dt)
     m_impl->Simulate(dt);
 }
 
-void ScriptSystem::DrawGui()
+void ScriptSystem::UpdateUi(float dt)
 {
-    m_impl->DrawGui();
+    m_impl->UpdateUi(dt);
+}
+
+bool ScriptSystem::DrawUi(Rhi::Texture& target)
+{
+    return m_impl->DrawUi(target);
+}
+
+const ScriptUiStats& ScriptSystem::UiStats() const
+{
+    return m_impl->m_uiStats;
 }
 
 void ScriptSystem::SetViewRect(const ScriptViewRect& view)
@@ -1979,16 +2154,6 @@ void ScriptSystem::SetInputFocus(bool focused)
     impl.m_ctx.inputFocus = focused;
     if (!focused && impl.m_running && impl.m_ctx.host.input && impl.m_ctx.host.input->IsCursorCaptured())
         impl.m_ctx.host.input->SetCursorCaptured(false);
-}
-
-bool ScriptSystem::WantsMouse() const
-{
-    return m_impl->m_running && m_impl->m_ctx.uiWantsMouse;
-}
-
-bool ScriptSystem::WantsKeyboard() const
-{
-    return m_impl->m_running && m_impl->m_ctx.uiWantsKeyboard;
 }
 
 void ScriptSystem::OnSceneReady()
@@ -2071,6 +2236,17 @@ uint32_t ScriptSystem::ErrorCount() const
 double ScriptSystem::TimeScale() const
 {
     return m_impl->m_ctx.scale;
+}
+
+std::string ScriptSystem::DefaultStoragePath(const std::string& projectName)
+{
+    std::string folder;
+    for (const char c : projectName)
+        folder += std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_' ? c : '_';
+    if (folder.empty())
+        folder = "Untitled";
+    const std::unique_ptr<char, decltype(&SDL_free)> directory(SDL_GetPrefPath("FoxEngine", folder.c_str()), SDL_free);
+    return directory ? std::string(directory.get()) + "storage.json" : std::string();
 }
 
 std::string ScriptSystem::GenerateApiStubs()

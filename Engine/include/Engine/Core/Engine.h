@@ -3,11 +3,11 @@
 #include "Engine/Core/Window.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/Clock.h"
-#include "Engine/Core/ImGuiLayer.h"
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Input/InputManager.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Audio/AudioDevice.h"
+#include "Engine/UI/UiRenderer.h"
 
 namespace SE {
 
@@ -21,14 +21,14 @@ public:
 
     bool Initialize(const WindowDesc& windowDesc = {});
     void Run(); // until the window closes or the GPU is lost (Rhi::Device::IsLost)
-    // Stops audio, input and ImGui; call it before destruction.
+    // Stops audio, input and the game UI; call it before destruction.
     void Shutdown();
 
     Window&              GetWindow()   { return m_window; }
     Clock&               GetClock()          { return m_clock; }
     const Clock&         GetClock()    const { return m_clock; }
     Renderer&            GetRenderer() { return m_renderer; }
-    ImGuiLayer&          GetImGui()    { return m_imgui; }
+    UiRenderer&          GetUi()       { return m_ui; }
     InputManager&        GetInput()          { return m_input; }
     const InputManager&  GetInput()    const { return m_input; }
     AssetManager&        GetAssets()         { return m_assets; }
@@ -44,11 +44,14 @@ public:
 protected:
     virtual void OnUpdate() {}
 
-    // Called after scene rendering, before ImGui, for post-process passes. The back buffer is
+    // Every SDL event of the window, after the input manager has seen it.
+    virtual void OnEvent(const SDL_Event&) {}
+
+    // Called after scene rendering, for post-process passes and UI. The back buffer is
     // cleared, in State::RenderTarget, and must stay in it.
     virtual void OnPostProcess() {}
 
-    // After ImGui has drawn into the back buffer, before Present (frame capture).
+    // After everything has drawn into the back buffer, before Present (frame capture).
     virtual void OnPrePresent() {}
 
 private:
@@ -58,9 +61,9 @@ private:
     Window        m_window;
     Clock         m_clock;
     Renderer      m_renderer;
-    ImGuiLayer    m_imgui;
     InputManager  m_input;
     AssetManager  m_assets;
+    UiRenderer    m_ui;
     AudioDevice   m_audio;
 };
 

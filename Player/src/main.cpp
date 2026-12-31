@@ -8,8 +8,8 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include <imgui.h>
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -138,6 +138,9 @@ public:
         host.inputActions = project.inputActions;
         host.inputSets = project.inputSets;
         host.scenes       = SE::Project::SceneList(project);
+        host.ui           = &GetUi();
+        host.audio        = &GetAudio();
+        host.storagePath  = SE::ScriptSystem::DefaultStoragePath(project.name);
         // Posted, so it is safe inside a script callback.
         host.requestQuit  = [this]() { GetWindow().RequestClose(); };
         host.setTitle     = [this](const std::string& title) {
@@ -180,11 +183,15 @@ protected:
             m_scene.sceneLoadError.clear();
         }
 
+        m_scripts.SetViewRect({ 0.0f, 0.0f, static_cast<float>(GetWindow().GetWidth()),
+                                static_cast<float>(GetWindow().GetHeight()) });
+        m_scripts.SetInputFocus(!m_capture && GetWindow().HasFocus());
         if (!m_scene.HasScene() || m_scene.IsLoading())
         {
-            if (!m_scene.HasScene() && !m_scene.sceneLoadError.empty())
+            if (m_scene.HasScene())
+                m_scripts.UpdateUi(GetClock().GetDeltaTime()); // the game's loading screen
+            else if (!m_scene.sceneLoadError.empty())
                 UpdateStartupFailure();
-            DrawLoadingUI();
             return;
         }
         if (!m_scene.sceneLoadError.empty())
@@ -195,9 +202,6 @@ protected:
             m_scene.sceneLoadError.clear();
         }
 
-        const ImGuiViewport* viewport = ImGui::GetMainViewport();
-        m_scripts.SetViewRect({ viewport->Pos.x, viewport->Pos.y, viewport->Size.x, viewport->Size.y });
-        m_scripts.SetInputFocus(!m_capture && GetWindow().HasFocus());
         if (m_capture)
         {
             const std::string setup = m_capture->DueSetupScript();
@@ -210,14 +214,16 @@ protected:
         }
         m_scripts.Simulate(m_capture ? m_capture->SimulationDelta() : GetClock().GetDeltaTime());
         if (m_capture)
+        {
             m_capture->BeforeRender(m_scene);
+        }
         else
+        {
+            m_scripts.UpdateUi(GetClock().GetDeltaTime());
             m_scene.UpdateAudio(GetClock().GetDeltaTime());
+        }
 
         const SE::Rhi::TextureDesc& output = GetRenderer().GetRhi().BackBuffer()->Desc();
-        // Before Render: a menu may change the AA mode, which Render and PostProcess must agree on.
-        if (!m_capture)
-            m_scripts.DrawGui();
         m_scene.Render(output.width, output.height);
     }
 
@@ -226,8 +232,13 @@ protected:
         if (m_scene.HasScene() && !m_scene.IsLoading()) // else the loading UI draws over the cleared back buffer
         {
             m_scene.PostProcess(GetRenderer().GetRhi().BackBuffer(), GetClock().GetDeltaTime());
-            m_scene.GenerateFrame();
+            m_scene.GenerateFrame(); // before the UI, which generated frames must not smear
+            if (!m_capture)
+                m_scripts.DrawUi(*GetRenderer().GetRhi().BackBuffer());
         }
+        // The loading screen draws directly over the cleared back buffer.
+        else if (!m_scene.HasScene() || !m_scripts.DrawUi(*GetRenderer().GetRhi().BackBuffer()))
+            DrawLoadingScreen();
     }
 
     void OnPrePresent() override
@@ -249,79 +260,78 @@ private:
             GetWindow().RequestClose();
     }
 
-    void DrawLoadingUI()
+    // For the startup level, whose scripts have not started yet, and for games
+    // without a loading screen of their own (a during_loading tree).
+    void DrawLoadingScreen()
     {
         const SE::LevelLoadStatus status = m_scene.GetLoadStatus();
-        const char* phaseText = "READING LEVEL DATA";
+        const char* phase = "Reading level data";
         switch (status.state)
         {
-        case SE::LevelLoadState::Preparing: phaseText = "PREPARING LEVEL DEPENDENCIES"; break;
-        case SE::LevelLoadState::Uploading: phaseText = "UPLOADING LEVEL RESOURCES"; break;
-        case SE::LevelLoadState::Complete:  phaseText = "READY"; break;
-        case SE::LevelLoadState::Failed:    phaseText = "LOAD FAILED"; break;
-        case SE::LevelLoadState::Cancelled: phaseText = "LOAD CANCELLED"; break;
+        case SE::LevelLoadState::Preparing: phase = "Preparing level dependencies"; break;
+        case SE::LevelLoadState::Uploading: phase = "Uploading level resources"; break;
+        case SE::LevelLoadState::Complete:  phase = "Ready"; break;
+        case SE::LevelLoadState::Failed:    phase = "Load failed"; break;
+        case SE::LevelLoadState::Cancelled: phase = "Load cancelled"; break;
         default: break;
         }
-
-        const float progress = std::clamp(status.progress, 0.0f, 1.0f);
+        const bool failed = !m_scene.sceneLoadError.empty();
         const std::string& path = m_scene.IsLoading() ? m_scene.GetLoadingScenePath()
                                                       : m_scene.lastRequestedScenePath;
-        ImGuiViewport* viewport = ImGui::GetMainViewport();
-        constexpr float overlayHeight = 64.0f;
-        constexpr float barHeight = 6.0f;
-        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x,
-                                       viewport->Pos.y + viewport->Size.y - overlayHeight),
-                                ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, overlayHeight), ImGuiCond_Always);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 6.0f));
-        ImGui::Begin("##LevelLoadingStrip", nullptr,
-                     ImGuiWindowFlags_NoDecoration |
-                     ImGuiWindowFlags_NoBackground |
-                     ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoNav |
-                     ImGuiWindowFlags_NoInputs);
 
-        // Blue (#00A0DE) with a dark shadow so the borderless overlay stays
-        // legible over bright level backgrounds.
-        constexpr ImU32 blue = IM_COL32(0, 160, 222, 255);
-        constexpr ImU32 textShadow = IM_COL32(0, 18, 32, 230);
-        const ImVec4 blueFloat(0.0f, 160.0f / 255.0f, 222.0f / 255.0f, 1.0f);
-        ImDrawList* drawList = ImGui::GetWindowDrawList();
-        auto drawShadow = [&](const char* text) {
-            const ImVec2 pos = ImGui::GetCursorScreenPos();
-            drawList->AddText(ImVec2(pos.x + 2.0f, pos.y + 2.0f), textShadow, text);
+        const float width = static_cast<float>(GetWindow().GetWidth());
+        const float height = static_cast<float>(GetWindow().GetHeight());
+        const float s = (std::max)(height / 1080.0f, 0.6f);
+        const SE::UiRect view = { 0.0f, 0.0f, width, height };
+        constexpr SE::UiColor k_text = SE::UiRgba(240, 241, 243), k_dim = SE::UiRgba(146, 150, 157);
+        constexpr SE::UiColor k_error = SE::UiRgba(255, 92, 80);
+
+        SE::UiFontLibrary& fonts = GetUi().Fonts();
+        fonts.BeginFrame();
+        m_loadingList.Clear();
+        SE::UiRectStyle fill;
+        fill.fill = fill.fillEnd = SE::UiRgba(12, 13, 15);
+        m_loadingList.Rect(view, fill, view);
+
+        const auto text = [&](const char* font, float size, const std::string& value, float x, float y,
+                              SE::UiColor color) {
+            SE::UiTextStyle style;
+            style.font = (std::max)(fonts.Find(font), 0);
+            style.pixelSize = static_cast<int>(size * s);
+            m_loadingList.Text(fonts, style, value, x, y, color, view);
         };
+        const float left = 72.0f * s, bottom = height - 72.0f * s;
+        text("semibold", 40.0f, LevelTitle(path), left, bottom - 96.0f * s, k_text);
+        text("default", 20.0f, failed ? m_scene.sceneLoadError + "   [R] Retry   [Esc] Quit" : phase, left,
+             bottom - 38.0f * s, failed ? k_error : k_dim);
 
-        char levelText[256];
-        std::snprintf(levelText, sizeof(levelText), "// LOADING LEVEL: %s", FileName(path).c_str());
-        drawShadow(levelText);
-        ImGui::TextColored(blueFloat, "%s", levelText);
-        if (m_scene.sceneLoadError.empty())
+        const float barWidth = width - 2.0f * left, barHeight = (std::max)(3.0f * s, 2.0f);
+        SE::UiRectStyle bar;
+        bar.fill = bar.fillEnd = SE::UiRgba(255, 255, 255, 28);
+        m_loadingList.Rect({ left, bottom, barWidth, barHeight }, bar, view);
+        bar.fill = bar.fillEnd = failed ? k_error : k_text;
+        m_loadingList.Rect({ left, bottom, barWidth * std::clamp(status.progress, 0.0f, 1.0f), barHeight }, bar, view);
+        GetUi().Draw(m_loadingList, *GetRenderer().GetRhi().BackBuffer());
+    }
+
+    // "Assets/Scenes/shooting_range.json" -> "Shooting Range"
+    static std::string LevelTitle(const std::string& path)
+    {
+        std::string title = FileName(path);
+        title.erase((std::min)(title.find_last_of('.'), title.size()));
+        bool first = true;
+        for (char& c : title)
         {
-            drawShadow(phaseText);
-            ImGui::TextColored(blueFloat, "%s", phaseText);
+            c = c == '_' ? ' ' : first ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c;
+            first = c == ' ';
         }
-        else
-        {
-            char errorText[256];
-            std::snprintf(errorText, sizeof(errorText), "%s  //  [R] RETRY   [ESC] QUIT", m_scene.sceneLoadError.c_str());
-            drawShadow(errorText);
-            ImGui::TextColored(ImVec4(1.0f, 0.18f, 0.08f, 1.0f), "%s", errorText);
-        }
-
-        const ImVec2 barMin(viewport->Pos.x, viewport->Pos.y + viewport->Size.y - barHeight);
-        const ImVec2 barMax(viewport->Pos.x + viewport->Size.x * progress,
-                            viewport->Pos.y + viewport->Size.y);
-        drawList->AddRectFilled(barMin, barMax, blue);
-
-        ImGui::End();
-        ImGui::PopStyleVar();
+        return title;
     }
 
     std::unique_ptr<SE::ControllerActions> m_steam; // used by m_scripts
     SE::SceneRuntime  m_scene;
     SE::ScriptSystem  m_scripts;
+    SE::UiDrawList    m_loadingList;
     std::string       m_title;         // window title when no script set one
     std::string       m_startupScene;
     CaptureSession*   m_capture = nullptr;

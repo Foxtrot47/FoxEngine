@@ -156,6 +156,7 @@ void InputManager::UpdateGamepads(const std::array<GamepadRawInput, k_MaxGamepad
         }
 
         gs.connected = true;
+        gs.isWheel   = raw[i].isWheel;
 
         const uint16_t cur  = raw[i].buttons;
         const uint16_t prev = m_prevButtons[i];
@@ -247,6 +248,7 @@ void InputManager::PollGamepads()
         if (!pad)
             continue;
         raw[i].connected = true;
+        raw[i].isWheel   = SDL_GetJoystickType(SDL_GetGamepadJoystick(pad)) == SDL_JOYSTICK_TYPE_WHEEL;
         for (const auto& [button, mask] : k_buttons)
             if (SDL_GetGamepadButton(pad, button))
                 raw[i].buttons |= mask;
@@ -265,6 +267,8 @@ void InputManager::NewFrame()
 {
     std::memset(m_keyPressed,  0, sizeof(m_keyPressed));
     std::memset(m_keyReleased, 0, sizeof(m_keyReleased));
+    std::memset(m_keyTyped,    0, sizeof(m_keyTyped));
+    m_text.clear();
     m_mouseDX    = 0;
     m_mouseDY    = 0;
     m_mouseWheel = 0;
@@ -284,7 +288,7 @@ void InputManager::InjectKey(int key, bool down)
 {
     if (key < 1 || key > 255)
         return;
-    if (down  && !m_keyDown[key]) m_keyPressed[key]  = true;
+    if (down  && !m_keyDown[key]) m_keyPressed[key] = m_keyTyped[key] = true;
     if (!down &&  m_keyDown[key]) m_keyReleased[key] = true;
     m_keyDown[key] = down;
 }
@@ -293,6 +297,23 @@ void InputManager::InjectMouseDelta(int32_t dx, int32_t dy)
 {
     m_mouseDX += dx;
     m_mouseDY += dy;
+}
+
+void InputManager::InjectMousePosition(int32_t x, int32_t y)
+{
+    m_mouseAbsX = x;
+    m_mouseAbsY = y;
+}
+
+void InputManager::SetTextInput(bool enabled)
+{
+    if (enabled == m_textInput || !m_window)
+        return;
+    m_textInput = enabled;
+    if (enabled)
+        SDL_StartTextInput(m_window);
+    else
+        SDL_StopTextInput(m_window);
 }
 
 void InputManager::SetVirtualCapture(bool enabled)
@@ -349,7 +370,15 @@ void InputManager::HandleEvent(const SDL_Event& event)
     {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
-        InjectKey(ToKey(event.key), event.key.down);
+    {
+        const int key = ToKey(event.key);
+        InjectKey(key, event.key.down);
+        if (key > 0 && event.key.down)
+            m_keyTyped[key] = true; // repeats too
+        break;
+    }
+    case SDL_EVENT_TEXT_INPUT:
+        m_text += event.text.text;
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:

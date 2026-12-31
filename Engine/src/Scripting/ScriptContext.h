@@ -3,12 +3,12 @@
 #include <string>
 #include <unordered_set>
 #include <vector>
+#include <nlohmann/json.hpp>
 #include "Engine/Input/ActionMap.h"
 #include "Engine/Scripting/ScriptSystem.h"
+#include "Engine/UI/UiContext.h"
 #include "Scripting/Sol.h"
 #include "Scripting/ScriptTypes.h"
-
-struct ImDrawList;
 
 namespace SE::Scripting {
 
@@ -64,15 +64,14 @@ struct ScriptContext
     // fox.scene: bumped whenever the scene changes, invalidating entity handles.
     uint32_t sceneGeneration = 1;
 
-    // fox.ui (valid only while inGui)
+    // fox.ui. The session's tree; null while registering for stubs.
     ScriptViewRect view;
-    bool inGui = false;
-    int uiWindowDepth = 0;
-    bool uiWantsMouse = false;
-    bool uiWantsKeyboard = false;
-    bool uiWantsMouseNext = false;
-    bool uiWantsKeyboardNext = false;
-    ImDrawList* overlay = nullptr;
+    UiContext* ui = nullptr;
+    double uiScale = 1.0;
+
+    // fox.storage
+    nlohmann::json storage = nlohmann::json::object();
+    bool storageDirty = false;
 };
 
 // One file per fox.* module under Bindings/; RegisterAllBindings lists them.
@@ -81,7 +80,12 @@ void BindMath(ScriptApi& api, ScriptContext& ctx);
 void BindInput(ScriptApi& api, ScriptContext& ctx);
 void BindScene(ScriptApi& api, ScriptContext& ctx);
 void BindVehicle(ScriptApi& api, ScriptContext& ctx);
+void BindTrack(ScriptApi& api, ScriptContext& ctx);
 void BindUi(ScriptApi& api, ScriptContext& ctx);
+void BindStorage(ScriptApi& api, ScriptContext& ctx);
+
+// The functions Engine/Scripts/fox/ui.lua builds the fox.ui elements with.
+sol::table CreateUiHost(sol::state_view lua, ScriptContext& ctx);
 
 void RegisterAllBindings(ScriptApi& api, ScriptContext& ctx);
 
