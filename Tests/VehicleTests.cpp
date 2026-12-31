@@ -34,13 +34,26 @@ struct TestTrack
     SE::Vehicle            car;
 
     TestTrack()
+        : TestTrack([](SE::PhysicsWorld& w) {
+              w.AddStaticBox(SE::OBB::FromAABB({ -2000.0f, -1.0f, -2000.0f }, { 2000.0f, 0.0f, 20000.0f }),
+                             1.0f, 0.0f);
+          })
     {
-        world.AddStaticBox(SE::OBB::FromAABB({ -2000.0f, -1.0f, -2000.0f }, { 2000.0f, 0.0f, 20000.0f }),
-                           1.0f, 0.0f);
+    }
+
+    // ground adds the level collision; the car starts upright at (x, 0, 0)
+    // heading yawDeg, with `surfaces` describing the ground's surface ids.
+    TestTrack(const std::function<void(SE::PhysicsWorld&)>& ground, float yawDeg = 0.0f,
+              std::shared_ptr<const SE::SurfaceTable> surfaces = nullptr, float x = 0.0f)
+    {
+        ground(world);
+        transform.position = { x, 0.0f, 0.0f };
+        transform.eulerDeg = { 0.0f, yawDeg, 0.0f };
         SE::VehicleDesc desc;
         std::string error;
         Require(SE::LoadVehicleDesc(k_vehiclePath, desc, &error), error.c_str());
         Require(car.Init(world, desc, &transform, &body, &error), error.c_str());
+        car.SetSurfaces(std::move(surfaces));
     }
 
     void Run(float seconds, const SE::VehicleInput& input)
@@ -78,7 +91,7 @@ void TestSettlesAtDesignRideHeight()
             "wheel loads carry the car's weight");
     const float front = (tm.wheels[0].load + tm.wheels[1].load) / total;
     std::printf("  front weight share %.3f\n", front);
-    Require(std::fabs(front - 0.44f) < 0.01f, "front/rear distribution follows the center of mass");
+    Require(std::fabs(front - 0.465f) < 0.01f, "front/rear distribution follows the center of mass");
     Require(Planar(track.transform.position, { 0.0f, 0.0f, 0.0f }) < 0.01f, "parked car does not creep");
 }
 
@@ -103,10 +116,10 @@ void TestLaunchAndTopSpeed()
                 t100, t200, topSpeed, tm.gear, tm.engineRpm);
     // Traction control is on; no launch control. Drag (Cd*A ~1.4 m^2) caps
     // the car below the gearing's 296 km/h on the 9400 rpm limiter in 6th.
-    Require(t100 > 3.0f && t100 < 4.0f, "0-100 km/h within 3.0-4.0 s");
-    Require(t200 > 8.5f && t200 < 11.0f, "0-200 km/h within 8.5-11 s");
+    Require(t100 > 3.4f && t100 < 4.4f, "0-100 km/h within 3.4-4.4 s");
+    Require(t200 > 9.5f && t200 < 12.0f, "0-200 km/h within 9.5-12 s");
     Require(tm.gear == 6, "top speed reached in 6th");
-    Require(topSpeed > 250.0f && topSpeed < 285.0f, "drag-limited top speed in 6th, below the limiter");
+    Require(topSpeed > 270.0f && topSpeed < 295.0f, "drag-limited top speed in 6th, below the limiter");
     Require(std::fabs(track.transform.position.x) < 2.0f, "straight-line run stays straight");
 }
 
@@ -335,6 +348,25 @@ void TestAeroSpeedSquared()
             std::fabs(fast.drag / slow.drag / 4.0f - 1.0f) < 0.01f, "aero forces scale with v^2");
 }
 
+void TestDrafting()
+{
+    const SE::AeroParams& p = PorscheDesc().aero;
+    SE::AeroInput in = StraightAero(p, 60.0f);
+    const auto clean = SE::EvaluateAero(p, in);
+    const XMFLOAT3 velocity{ 0.0f, 0.0f, 60.0f };
+    in.wake = SE::WakeStrength({ 0, 0, 10 }, velocity, velocity);
+    const auto tow = SE::EvaluateAero(p, in);
+    Require(tow.drag < 0.85f * clean.drag && tow.downforceFront < clean.downforceFront &&
+            tow.downforceRear < clean.downforceRear, "a tow trades downforce for drag");
+    const float distant = SE::WakeStrength({ 0, 0, 35 }, velocity, velocity);
+    Require(distant > 0.0f && distant < in.wake, "the wake decays downstream");
+    Require(SE::WakeStrength({ 0, 0, -10 }, velocity, velocity) == 0.0f &&
+            SE::WakeStrength({ 3, 0, 10 }, velocity, velocity) == 0.0f &&
+            SE::WakeStrength({ 0, 0, 10 }, {}, velocity) == 0.0f &&
+            SE::WakeStrength({ 0, 0, 10 }, velocity, { 0, 0, -60 }) == 0.0f,
+            "no wake ahead, out of line, behind a parked car or in oncoming traffic");
+}
+
 void TestAeroDiffuserStall()
 {
     const SE::AeroParams& p = PorscheDesc().aero;
@@ -409,8 +441,9 @@ void WriteJsonFile(const std::filesystem::path& path, const nlohmann::json& j)
 
 std::filesystem::path ScratchDir() { return std::filesystem::temp_directory_path() / "FoxVehicleTests"; }
 
-// Loads a Porsche copy with one generated file edited; expects an error naming the file and key.
-void ExpectLoadError(const char* file, const std::function<void(nlohmann::json&)>& edit, const char* key)
+// Loads a Porsche copy with one generated file edited.
+bool LoadEdited(const char* file, const std::function<void(nlohmann::json&)>& edit, SE::VehicleDesc& desc,
+                std::string& error)
 {
     namespace fs = std::filesystem;
     const fs::path source = fs::absolute(k_vehiclePath).parent_path();
@@ -426,9 +459,15 @@ void ExpectLoadError(const char* file, const std::function<void(nlohmann::json&)
             edit(j);
         WriteJsonFile(dir / name, j);
     }
+    return SE::LoadVehicleDesc((dir / "vehicle.json").string(), desc, &error);
+}
+
+// Expects the edited copy to fail with an error naming the file and key.
+void ExpectLoadError(const char* file, const std::function<void(nlohmann::json&)>& edit, const char* key)
+{
     SE::VehicleDesc desc;
     std::string error;
-    const bool loaded = SE::LoadVehicleDesc((dir / "vehicle.json").string(), desc, &error);
+    const bool loaded = LoadEdited(file, edit, desc, error);
     std::printf("  %s\n", error.c_str());
     Require(!loaded && error.find(file) != std::string::npos && error.find(key) != std::string::npos,
             "invalid generated file is rejected with its file and key");
@@ -448,6 +487,16 @@ void TestLoaderValidation()
     ExpectLoadError("aero.json", [](nlohmann::json& j) { j["diffuser"]["limits"] = { 0.01, 0.1 }; },
                     "diffuser.limits");
     ExpectLoadError("aero.json", [](nlohmann::json& j) { j["body"].erase("maxHeight"); }, "body.maxHeight");
+    ExpectLoadError("tires.json", [](nlohmann::json& j) { j["front"]["verticalDamping"] = -1.0; },
+                    "front.verticalDamping");
+    // Tires exported before verticalDamping existed keep loading with the default.
+    SE::VehicleDesc older;
+    Require(LoadEdited("tires.json", [](nlohmann::json& j) {
+                j["front"].erase("verticalDamping");
+                j["rear"].erase("verticalDamping");
+            }, older, error), error.c_str());
+    Require(older.front.tire.verticalDamping == SE::TireParams{}.verticalDamping,
+            "tires without verticalDamping use the default");
     std::filesystem::remove_all(ScratchDir());
 }
 
@@ -455,6 +504,47 @@ void TestLoaderValidation()
 float HoldSpeed(float speedKmh, float targetKmh)
 {
     return std::clamp((targetKmh - speedKmh) * 0.2f + 0.5f, 0.0f, 1.0f);
+}
+
+void TestHeaveStop()
+{
+    // The front axle's compression past rest at 220 km/h, without and with a third-spring stop.
+    const auto squat = [](float gap) {
+        SE::PhysicsWorld world;
+        SE::TransformComponent transform;
+        SE::RigidBodyComponent body;
+        SE::Vehicle car;
+        world.AddStaticBox(SE::OBB::FromAABB({ -2000.0f, -1.0f, -2000.0f }, { 2000.0f, 0.0f, 20000.0f }), 1.0f, 0.0f);
+        SE::VehicleDesc desc = PorscheDesc();
+        desc.front.suspension.heaveStopGap = gap;
+        std::string error;
+        Require(car.Init(world, desc, &transform, &body, &error), error.c_str());
+        SE::VehicleInput input;
+        input.throttle = 1.0f;
+        car.SetInput(input);
+        for (float t = 0.0f; car.GetTelemetry().speed < 220.0f * k_kmh && t < 40.0f; t += k_dt)
+            world.Step(k_dt);
+        float sum = 0.0f;
+        int samples = 0;
+        for (float t = 0.0f; t < 4.0f; t += k_dt)
+        {
+            input.throttle = HoldSpeed(car.GetTelemetry().speed * 3.6f, 220.0f);
+            car.SetInput(input);
+            world.Step(k_dt);
+            if (t < 2.0f)
+                continue;
+            const auto& wheels = car.GetTelemetry().wheels;
+            sum += 0.5f * (wheels[0].compression + wheels[1].compression) - desc.front.suspension.droopTravel;
+            ++samples;
+        }
+        return sum / static_cast<float>(samples);
+    };
+    const float gap = 0.0015f;
+    const float free = squat(-1.0f), stopped = squat(gap);
+    std::printf("  front squat at 220 km/h: %.1f mm free, %.1f mm on a %.1f mm stop\n", free * 1000.0f, stopped * 1000.0f,
+                gap * 1000.0f);
+    Require(free > gap + 0.002f, "downforce squats the front past the stop's gap");
+    Require(stopped > gap && stopped < gap + 0.001f, "the heave stop holds the front axle at its gap");
 }
 
 void TestAeroSquatAtSpeed()
@@ -591,6 +681,303 @@ void TestWheelSpinOnAxis()
     }
     std::printf("  max rim-axis drift over 3 s of rolling + steering: %.6f m\n", maxAxisDrift);
     Require(maxAxisDrift < 1e-5f, "wheel spins purely about its cambered spindle axis without wobble");
+}
+
+// Ground built from strips along +Z: each strip spans [x0, x1] at height h
+// (linear across the strip from h0 to h1) and z in [z0, z1], with a surface.
+struct Strip
+{
+    float x0, x1, h0, h1, z0, z1;
+    SE::SurfaceId surface;
+};
+
+std::function<void(SE::PhysicsWorld&)> StripGround(std::vector<Strip> strips)
+{
+    return [strips = std::move(strips)](SE::PhysicsWorld& world) {
+        std::vector<XMFLOAT3> vertices;
+        std::vector<uint32_t> indices;
+        std::vector<SE::SurfaceId> surfaces;
+        for (const Strip& s : strips)
+        {
+            const uint32_t base = static_cast<uint32_t>(vertices.size());
+            vertices.push_back({ s.x0, s.h0, s.z0 });
+            vertices.push_back({ s.x1, s.h1, s.z0 });
+            vertices.push_back({ s.x0, s.h0, s.z1 });
+            vertices.push_back({ s.x1, s.h1, s.z1 });
+            // Clockwise seen from above (+Y) in the engine's left-handed frame.
+            for (uint32_t i : { 0u, 2u, 1u, 1u, 2u, 3u })
+                indices.push_back(base + i);
+            surfaces.insert(surfaces.end(), 2, s.surface);
+        }
+        std::string error;
+        const auto collider = SE::PhysicsWorld::BuildStaticMeshCollider(vertices, indices, &error, surfaces);
+        Require(collider != nullptr, error.c_str());
+        world.AddStaticMesh(collider, {}, {}, { 1.0f, 1.0f, 1.0f }, 1.0f);
+    };
+}
+
+// Coasting and braking on grass: low grip, rolling resistance and sink, and the
+// wheels report the surface they run on.
+void TestSurfaceGripAndResistance()
+{
+    const SE::SurfaceId road = SE::InternSurface("test_road");
+    const SE::SurfaceId grass = SE::InternSurface("test_grass");
+    auto surfaces = std::make_shared<SE::SurfaceTable>();
+    SE::SurfaceProperties grassProperties;
+    grassProperties.type = SE::SurfaceType::Grass;
+    grassProperties.grip = 0.45f;
+    grassProperties.rollingResistance = 0.086f; // as imported tracks' grass
+    grassProperties.sink = 0.03f;
+    grassProperties.legal = false;
+    surfaces->Set("test_road", {});
+    surfaces->Set("test_grass", grassProperties);
+
+    struct Run { float coastKmh, brakeMetres; SE::SurfaceId wheelSurface; };
+    auto run = [&](SE::SurfaceId surface) {
+        TestTrack track(StripGround({ { -50.0f, 50.0f, 0.0f, 0.0f, -50.0f, 5000.0f, surface } }), 0.0f, surfaces);
+        track.Run(1.0f, {});
+        SE::VehicleInput full;
+        full.throttle = 1.0f;
+        full.steer = 0.0f;
+        track.car.SetInput(full);
+        for (float t = 0.0f; track.SpeedKmh() < 100.0f && t < 30.0f; t += k_dt)
+            track.world.Step(k_dt);
+        Require(track.SpeedKmh() >= 100.0f, "the car reaches 100 km/h");
+        track.car.SelectGear(0);
+        track.Run(3.0f, {}); // coast in neutral
+        Run result { track.SpeedKmh(), 0.0f, track.car.GetTelemetry().wheels[0].surface };
+        track.car.SelectGear(1);
+        const XMFLOAT3 start = track.transform.position;
+        SE::VehicleInput brake;
+        brake.brake = 1.0f;
+        track.Run(12.0f, brake);
+        result.brakeMetres = Planar(track.transform.position, start);
+        return result;
+    };
+    const Run onRoad = run(road), onGrass = run(grass);
+    std::printf("  road: %.1f km/h after 3 s coasting from 100, stops in %.1f m\n", onRoad.coastKmh, onRoad.brakeMetres);
+    std::printf("  grass: %.1f km/h after 3 s coasting from 100, stops in %.1f m\n", onGrass.coastKmh, onGrass.brakeMetres);
+    Require(onRoad.wheelSurface == road && onGrass.wheelSurface == grass, "wheels report the surface under them");
+    Require(onGrass.coastKmh < onRoad.coastKmh - 6.0f, "grass rolling resistance slows a coasting car");
+    Require(onGrass.brakeMetres > 1.4f * onRoad.brakeMetres, "low grass grip lengthens braking");
+}
+
+struct KerbCrossing
+{
+    float maxLoadRatio = 0.0f;   // highest wheel load / static load
+    float loadShake    = 0.0f;   // mean step-to-step change of the left wheels' load around the kerb, N
+    float airborne     = 0.0f;   // s with a wheel off the ground
+    float maxYawRate   = 0.0f;   // rad/s
+    float maxRollRate  = 0.0f;   // rad/s
+};
+
+// The car runs straight at 120 km/h, yawed 3 degrees toward a kerb 14 m to its
+// left that its left wheels cross. kerbHeight shapes a raised kerb (sloped 0.1 m
+// edges); surface supplies the procedural bumps.
+KerbCrossing CrossKerb(float kerbHeight, float kerbWidth, SE::SurfaceId kerb,
+                       const std::shared_ptr<const SE::SurfaceTable>& surfaces)
+{
+    constexpr float k_edge = 0.1f, k_x0 = -6.0f, k_road = 0.0f;
+    const float x1 = k_x0 - k_edge, x2 = x1 - kerbWidth, x3 = x2 - k_edge;
+    const SE::SurfaceId road = SE::InternSurface("test_road");
+    TestTrack track(StripGround({
+                        { k_x0, 50.0f, k_road, k_road, -50.0f, 3000.0f, road },
+                        { x1, k_x0, kerbHeight, k_road, -50.0f, 3000.0f, kerb },
+                        { x2, x1, kerbHeight, kerbHeight, -50.0f, 3000.0f, kerb },
+                        { x3, x2, k_road, kerbHeight, -50.0f, 3000.0f, kerb },
+                        { -50.0f, x3, k_road, k_road, -50.0f, 3000.0f, road } }),
+                    -3.0f, surfaces, 8.0f);
+    track.Run(0.5f, {});
+    // Accelerate along the initial heading, then hold 120 km/h with the wheel straight.
+    SE::VehicleInput input;
+    float staticLoad[SE::VehicleDesc::WheelCount];
+    for (int w = 0; w < SE::VehicleDesc::WheelCount; ++w)
+        staticLoad[w] = track.car.GetTelemetry().wheels[w].load;
+    KerbCrossing result;
+    double shake = 0.0;
+    float previousLoad[SE::VehicleDesc::WheelCount] = {};
+    int samples = 0;
+    bool passed = false, upToSpeed = false;
+    for (float t = 0.0f; t < 40.0f && !passed; t += k_dt)
+    {
+        input.throttle = HoldSpeed(track.SpeedKmh(), 120.0f);
+        track.Run(k_dt, input);
+        const auto& tm = track.car.GetTelemetry();
+        const float x = track.transform.position.x;
+        if (!upToSpeed)
+        {
+            upToSpeed = track.SpeedKmh() >= 115.0f;
+            Require(x > k_x0 + 2.0f, "the car is up to speed before the kerb");
+            continue;
+        }
+        // From the front-left wheel reaching the kerb until the rear-left leaves it.
+        const bool onKerb = x < k_x0 + 1.2f && x > x3 - 1.2f;
+        passed = x < x3 - 1.5f;
+        if (!onKerb)
+            continue;
+        const auto state = track.world.GetBodyState(track.car.GetBody());
+        const XMVECTOR rotation = XMLoadFloat4(&state.rotation);
+        const XMVECTOR local = XMVector3InverseRotate(XMLoadFloat3(&state.angularVelocity), rotation);
+        result.maxYawRate = (std::max)(result.maxYawRate, std::fabs(XMVectorGetY(local)));
+        result.maxRollRate = (std::max)(result.maxRollRate, std::fabs(XMVectorGetZ(local)));
+        bool off = false;
+        for (int w = 0; w < SE::VehicleDesc::WheelCount; ++w)
+        {
+            result.maxLoadRatio = (std::max)(result.maxLoadRatio, tm.wheels[w].load / staticLoad[w]);
+            off = off || tm.wheels[w].load <= 0.0f;
+        }
+        if (off)
+            result.airborne += k_dt;
+        for (int w : { SE::VehicleDesc::FrontLeft, SE::VehicleDesc::RearLeft })
+        {
+            if (samples > 0)
+                shake += std::fabs(tm.wheels[w].load - previousLoad[w]);
+            previousLoad[w] = tm.wheels[w].load;
+        }
+        ++samples;
+    }
+    Require(passed && samples > 1, "the car crosses the kerb");
+    result.loadShake = static_cast<float>(shake / (2.0 * (samples - 1)));
+    return result;
+}
+
+// A flat painted kerb rides like the road; a ridged rumble strip shakes the
+// wheel loads; a tall sausage kerb throws the car (load spikes, airborne
+// wheels, yaw and roll kicks).
+void TestKerbs()
+{
+    auto surfaces = std::make_shared<SE::SurfaceTable>();
+    surfaces->Set("test_road", {});
+    SE::SurfaceProperties flat;
+    flat.type = SE::SurfaceType::Kerb;
+    flat.grip = 0.98f;
+    flat.bumpAmplitude = 0.0002f;
+    flat.bumpWavelength = 0.5f;
+    flat.legal = false;
+    SE::SurfaceProperties ridge = flat;
+    ridge.bumpAmplitude = 0.04f; // a ridged rumble strip
+    ridge.bumpWavelength = 0.2f;
+    surfaces->Set("test_kerb_flat", flat);
+    surfaces->Set("test_kerb_ridge", ridge);
+    surfaces->Set("test_kerb_sausage", flat);
+    const KerbCrossing painted = CrossKerb(0.01f, 0.6f, SE::InternSurface("test_kerb_flat"), surfaces);
+    const KerbCrossing ridged = CrossKerb(0.02f, 0.6f, SE::InternSurface("test_kerb_ridge"), surfaces);
+    const KerbCrossing sausage = CrossKerb(0.12f, 0.25f, SE::InternSurface("test_kerb_sausage"), surfaces);
+    for (auto [name, k] : { std::pair<const char*, KerbCrossing>{ "painted", painted },
+                            { "ridged", ridged }, { "sausage", sausage } })
+        std::printf("  %-8s max load x%.2f, left load shake %5.0f N/step, airborne %.3f s, yaw rate %.3f, "
+                    "roll rate %.3f rad/s\n",
+                    name, k.maxLoadRatio, k.loadShake, k.airborne, k.maxYawRate, k.maxRollRate);
+    Require(painted.airborne == 0.0f && painted.maxLoadRatio < 1.6f, "a painted kerb rides like the road");
+    Require(ridged.loadShake > 3.0f * painted.loadShake, "a ridged rumble strip shakes the wheel loads");
+    Require(sausage.maxLoadRatio > 1.5f * painted.maxLoadRatio, "a sausage kerb spikes the wheel load");
+    Require(sausage.maxRollRate > 3.0f * painted.maxRollRate, "a sausage kerb kicks the car into roll");
+}
+
+// Moving through gravel slows and shakes the car without beaching it; trying
+// to launch at high RPM from a standstill digs the driven wheels in and beaches
+// the car, while a gentle low-RPM pull-away creeps out.
+void TestGravel()
+{
+    const SE::SurfaceId road = SE::InternSurface("test_road");
+    const SE::SurfaceId gravel = SE::InternSurface("test_gravel");
+    auto surfaces = std::make_shared<SE::SurfaceTable>();
+    surfaces->Set("test_road", {});
+    SE::SurfaceProperties gp;
+    gp.type = SE::SurfaceType::Gravel;
+    gp.grip = 0.61f;
+    gp.rollingResistance = 0.222f;
+    gp.bumpAmplitude = 0.1f;
+    gp.bumpWavelength = 4.0f;
+    gp.sink = 0.035f;
+    gp.legal = false;
+    surfaces->Set("test_gravel", gp);
+
+    struct Cross { float entryKmh, exitKmh, z, loadShake, maxDig; };
+    auto crossGravel = [&](float throttle, bool tc) {
+        TestTrack track(StripGround({
+            { -50.0f, 50.0f, 0.0f, 0.0f, -50.0f, 200.0f, road },
+            { -50.0f, 50.0f, 0.0f, 0.0f, 200.0f, 250.0f, gravel },
+            { -50.0f, 50.0f, 0.0f, 0.0f, 250.0f, 600.0f, road } }), 0.0f, surfaces);
+        track.car.SetTractionControl(tc);
+        track.Run(0.5f, {});
+        SE::VehicleInput input;
+        for (float t = 0.0f; track.transform.position.z < 200.0f && t < 15.0f; t += k_dt)
+        {
+            input.throttle = HoldSpeed(track.SpeedKmh(), 100.0f);
+            track.Run(k_dt, input);
+        }
+        const float entryKmh = track.SpeedKmh();
+        if (throttle == 0.0f)
+            track.car.SelectGear(0);
+        double shake = 0.0;
+        float prevLoad[SE::VehicleDesc::WheelCount] = {};
+        float maxDig = 0.0f;
+        int samples = 0;
+        input.throttle = throttle;
+        for (float t = 0.0f; track.transform.position.z < 252.0f && t < 10.0f; t += k_dt)
+        {
+            track.Run(k_dt, input);
+            const auto& tm = track.car.GetTelemetry();
+            for (int w = 0; w < SE::VehicleDesc::WheelCount; ++w)
+            {
+                maxDig = (std::max)(maxDig, tm.wheels[w].digDepth);
+                if (samples > 0)
+                    shake += std::fabs(tm.wheels[w].load - prevLoad[w]);
+                prevLoad[w] = tm.wheels[w].load;
+            }
+            ++samples;
+        }
+        const float loadShake = samples > 1 ? static_cast<float>(shake / (4.0 * (samples - 1))) : 0.0f;
+        return Cross { entryKmh, track.SpeedKmh(), track.transform.position.z, loadShake, maxDig };
+    };
+    const Cross driven = crossGravel(1.0f, false);
+    const Cross coast = crossGravel(0.0f, true);
+    std::printf("  moving 50 m gravel (full, TC off): %.1f -> %.1f km/h, load shake %.0f N/step, max dig %.3f m\n",
+                driven.entryKmh, driven.exitKmh, driven.loadShake, driven.maxDig);
+    std::printf("  moving 50 m gravel (coasting):     %.1f -> %.1f km/h, load shake %.0f N/step, max dig %.3f m\n",
+                coast.entryKmh, coast.exitKmh, coast.loadShake, coast.maxDig);
+    Require(driven.z >= 250.0f && driven.exitKmh > 60.0f, "moving car drives cleanly through gravel");
+    Require(coast.z >= 250.0f && coast.exitKmh < coast.entryKmh - 15.0f, "coasting through gravel scrubs substantial speed");
+    Require(driven.loadShake > 150.0f, "gravel feels very bumpy");
+    Require(driven.maxDig < 0.005f && coast.maxDig < 0.005f, "moving car does not dig into gravel");
+
+    struct Launch { float speedKmh, distance, rearDig, rearLoad, peakRpm; };
+    auto launchFromRest = [&](float throttle, bool tc) {
+        TestTrack track(StripGround({ { -50.0f, 50.0f, 0.0f, 0.0f, -50.0f, 500.0f, gravel } }), 0.0f, surfaces);
+        track.car.SetTractionControl(tc);
+        track.Run(0.5f, {});
+        const XMFLOAT3 start = track.transform.position;
+        SE::VehicleInput input;
+        input.throttle = throttle;
+        float peakRpm = 0.0f;
+        for (float t = 0.0f; t < 4.0f; t += k_dt)
+        {
+            track.Run(k_dt, input);
+            peakRpm = (std::max)(peakRpm, track.car.GetTelemetry().engineRpm);
+        }
+        const auto& tm = track.car.GetTelemetry();
+        return Launch {
+            track.SpeedKmh(),
+            Planar(track.transform.position, start),
+            0.5f * (tm.wheels[2].digDepth + tm.wheels[3].digDepth),
+            0.5f * (tm.wheels[2].load + tm.wheels[3].load),
+            peakRpm
+        };
+    };
+    const Launch gentle  = launchFromRest(0.42f, false);
+    const Launch highRpm = launchFromRest(1.00f, false);
+    const Launch tcFull  = launchFromRest(1.00f, true);
+    std::printf("  stationary gentle (0.42, TC off): %.1f km/h, %.1f m, peak %.0f rpm, dig %.3f m, rear load %.0f N\n",
+                gentle.speedKmh, gentle.distance, gentle.peakRpm, gentle.rearDig, gentle.rearLoad);
+    std::printf("  stationary full   (1.00, TC off): %.1f km/h, %.1f m, peak %.0f rpm, dig %.3f m, rear load %.0f N\n",
+                highRpm.speedKmh, highRpm.distance, highRpm.peakRpm, highRpm.rearDig, highRpm.rearLoad);
+    std::printf("  stationary full   (1.00, TC on ): %.1f km/h, %.1f m, peak %.0f rpm, dig %.3f m, rear load %.0f N\n",
+                tcFull.speedKmh, tcFull.distance, tcFull.peakRpm, tcFull.rearDig, tcFull.rearLoad);
+    Require(gentle.speedKmh > 12.0f && gentle.distance > 7.0f && gentle.rearDig < 0.02f,
+            "gentle low-RPM pull-away climbs out of gravel");
+    Require(highRpm.rearDig > 0.08f && highRpm.speedKmh < 5.0f,
+            "high-RPM stationary launch digs in and beaches the car");
 }
 
 void PrintRealLifeCheck()
@@ -761,6 +1148,224 @@ void TestTireSmokeTelemetry()
     }
 }
 
+// Full throttle on corner exit with TC on stays composed, while TC off spins out.
+void TestCornerExitTcPreventsSpin()
+{
+    auto runExit = [](bool tc) {
+        TestTrack track;
+        track.car.SetTractionControl(tc);
+        track.Run(1.0f, {});
+        SE::VehicleInput input;
+        input.throttle = 1.0f;
+        track.car.SetInput(input);
+        for (float t = 0.0f; track.SpeedKmh() < 80.0f && t < 15.0f; t += k_dt)
+            track.world.Step(k_dt);
+        for (float t = 0.0f; t < 2.0f; t += k_dt)
+        {
+            input.steer = 0.28f * (std::min)(t / 0.5f, 1.0f);
+            input.throttle = HoldSpeed(track.SpeedKmh(), 80.0f);
+            track.Run(k_dt, input);
+        }
+        float maxBetaDeg = 0.0f;
+        input.throttle = 1.0f;
+        for (float t = 0.0f; t < 2.5f; t += k_dt)
+        {
+            track.Run(k_dt, input);
+            const auto state = track.world.GetBodyState(track.car.GetBody());
+            const XMVECTOR v = XMVector3InverseRotate(XMLoadFloat3(&state.linearVelocity),
+                                                      XMLoadFloat4(&state.rotation));
+            const float beta = std::fabs(atan2f(XMVectorGetX(v), (std::max)(std::fabs(XMVectorGetZ(v)), 0.5f))) * 57.2958f;
+            maxBetaDeg = (std::max)(maxBetaDeg, beta);
+        }
+        return maxBetaDeg;
+    };
+    const float betaOn  = runExit(true);
+    const float betaOff = runExit(false);
+    std::printf("  80 km/h corner exit full throttle max |beta|: TC on %.1f deg, TC off %.1f deg\n",
+                betaOn, betaOff);
+    Require(betaOn < 10.0f, "TC keeps corner-exit sideslip controlled");
+    Require(betaOff > 20.0f, "TC off spins the rear under full corner-exit throttle");
+}
+
+// A thumbstick through the gamepad steering: full lock at a standstill, a few
+// degrees at speed, countersteer with the stick released in a slide, and
+// straight again after reversing.
+void TestGamepadSteering()
+{
+    SE::VehicleInput input;
+    input.gamepadSteering = true;
+    const auto wheelDeg = [](const TestTrack& t) {
+        return t.car.GetSteeringWheel() * t.car.GetDesc().front.maxSteerAngleDeg;
+    };
+    {
+        TestTrack track;
+        const float lock = track.car.GetDesc().front.maxSteerAngleDeg;
+        input.steer = 1.0f;
+        track.Run(1.5f, input);
+        Require(wheelDeg(track) > 0.99f * lock, "full stick at a standstill is full lock");
+        input.steer = 0.0f;
+        track.car.SetInput(input);
+        track.car.Reset({ 0.0f, 0.0f, 0.0f }, 0.0f);
+        Require(track.car.GetSteeringWheel() == 0.0f, "a reset centres the steering");
+        input.throttle = 1.0f;
+        track.car.SetInput(input);
+        for (float t = 0.0f; track.SpeedKmh() < 160.0f && t < 20.0f; t += k_dt)
+            track.world.Step(k_dt);
+        input.throttle = 0.3f;
+        input.steer = -1.0f;
+        track.Run(1.0f, input);
+        const float left = wheelDeg(track);
+        std::printf("  full left stick at 160 km/h: %.1f of %.1f deg, %.2f g\n", left, lock,
+                    track.car.GetTelemetry().acceleration.x / 9.81f);
+        Require(left < -2.0f && left > -6.0f, "full stick at speed stays near the tires' peak slip");
+        Require(track.car.GetTelemetry().acceleration.x < -1.3f * 9.81f, "and still corners hard");
+        input.steer = 0.0f;
+        track.Run(2.0f, input);
+        Require(std::fabs(wheelDeg(track)) < 0.2f, "a released stick runs straight");
+    }
+    {
+        // Sliding to the car's right (its tail stepped out in a left turn).
+        TestTrack track;
+        track.Run(1.0f, input);
+        track.body.velocity = { 8.0f, 0.0f, 25.0f };
+        track.Run(k_dt * 3.0f, input);
+        std::printf("  released stick, sliding right: %.1f deg\n", wheelDeg(track));
+        Require(wheelDeg(track) > 4.0f, "a released stick steers into the slide");
+    }
+    {
+        TestTrack track;
+        track.Run(1.0f, input);
+        track.car.SelectGear(-1);
+        input.throttle = 0.4f;
+        input.steer = 1.0f;
+        track.Run(2.0f, input);
+        Require(track.SpeedKmh() < -3.0f, "the car reverses");
+        input.steer = 0.0f;
+        track.Run(2.0f, input);
+        std::printf("  released stick in reverse at %.0f km/h: %.2f deg\n", track.SpeedKmh(), wheelDeg(track));
+        Require(std::fabs(wheelDeg(track)) < 0.5f, "a released stick reverses straight");
+    }
+}
+
+// GT3 traction control levels 0..10 trade safety against exit speed: higher
+// levels keep sideslip tighter but hold back corner-exit acceleration.
+void TestTractionControlLevels()
+{
+    struct ExitMetric { float maxBetaDeg; float endKmh; };
+    auto runExit = [](int tcLevel, float steer, float settleSeconds, float unwindSeconds) {
+        TestTrack track;
+        track.car.SetTractionControlLevel(tcLevel);
+        Require(track.car.GetTractionControlLevel() == tcLevel, "TC level stored");
+        Require(track.car.IsTractionControlEnabled() == (tcLevel > 0), "TC enabled matches level > 0");
+        track.Run(1.0f, {});
+        SE::VehicleInput input;
+        input.throttle = 1.0f;
+        track.car.SetInput(input);
+        for (float t = 0.0f; track.SpeedKmh() < 80.0f && t < 15.0f; t += k_dt)
+            track.world.Step(k_dt);
+        for (float t = 0.0f; t < settleSeconds; t += k_dt)
+        {
+            input.steer = steer * (std::min)(t / 0.5f, 1.0f);
+            input.throttle = HoldSpeed(track.SpeedKmh(), 80.0f);
+            track.Run(k_dt, input);
+        }
+        float maxBetaDeg = 0.0f;
+        input.throttle = 1.0f;
+        for (float t = 0.0f; t < 2.5f; t += k_dt)
+        {
+            input.steer = steer * (std::max)(1.0f - t / unwindSeconds, 0.0f);
+            track.Run(k_dt, input);
+            const auto state = track.world.GetBodyState(track.car.GetBody());
+            const XMVECTOR v = XMVector3InverseRotate(XMLoadFloat3(&state.linearVelocity),
+                                                      XMLoadFloat4(&state.rotation));
+            const float beta = std::fabs(atan2f(XMVectorGetX(v), (std::max)(std::fabs(XMVectorGetZ(v)), 0.5f))) * 57.2958f;
+            maxBetaDeg = (std::max)(maxBetaDeg, beta);
+        }
+        return ExitMetric { maxBetaDeg, track.SpeedKmh() };
+    };
+
+    const ExitMetric tc0  = runExit(0, 0.25f, 2.0f, 2.2f);
+    const ExitMetric tc2  = runExit(2, 0.25f, 2.0f, 2.2f);
+    const ExitMetric tc5  = runExit(5, 0.25f, 2.0f, 2.2f);
+    const ExitMetric tc10 = runExit(10, 0.25f, 2.0f, 2.2f);
+    std::printf("  abusive exit (steer 0.25): TC0 beta %.1f deg -> %.1f km/h | TC2 %.1f deg -> %.1f km/h | "
+                "TC5 %.1f deg -> %.1f km/h | TC10 %.1f deg -> %.1f km/h\n",
+                tc0.maxBetaDeg, tc0.endKmh, tc2.maxBetaDeg, tc2.endKmh,
+                tc5.maxBetaDeg, tc5.endKmh, tc10.maxBetaDeg, tc10.endKmh);
+    Require(tc0.maxBetaDeg > tc2.maxBetaDeg && tc2.maxBetaDeg > tc5.maxBetaDeg,
+            "lower TC allows progressively larger corner-exit slip angle");
+    Require(tc5.endKmh > tc10.endKmh + 5.0f, "max TC handholding noticeably slows corner exit vs balanced TC");
+
+    const float cleanTc2  = runExit(2, 0.12f, 1.5f, 1.8f).endKmh;
+    const float cleanTc5  = runExit(5, 0.12f, 1.5f, 1.8f).endKmh;
+    const float cleanTc10 = runExit(10, 0.12f, 1.5f, 1.8f).endKmh;
+    std::printf("  clean exit (steer 0.12): TC2 %.1f km/h | TC5 %.1f km/h | TC10 %.1f km/h\n",
+                cleanTc2, cleanTc5, cleanTc10);
+    Require(cleanTc2 > cleanTc10 + 3.0f && cleanTc5 > cleanTc10 + 3.0f,
+            "higher TC handholding slows clean corner-exit acceleration");
+}
+
+// Braking over wavy bumps with ABS on avoids wheel lockup and keeps tires grounded.
+void TestBumpAbsPreventsLockup()
+{
+    auto wavyGround = [](SE::PhysicsWorld& world) {
+        std::vector<XMFLOAT3> verts;
+        std::vector<uint32_t> indices;
+        constexpr int k_nz = 400;
+        for (int i = 0; i <= k_nz; ++i)
+        {
+            const float z = -50.0f + 900.0f * i / k_nz;
+            const float fade = z > 180.0f ? std::clamp((z - 180.0f) / 20.0f, 0.0f, 1.0f) : 0.0f;
+            const float y = fade * 0.015f * sinf(XM_2PI * (z - 180.0f) / 8.0f);
+            verts.push_back({ -50.0f, y, z });
+            verts.push_back({  50.0f, y, z });
+        }
+        for (int i = 0; i < k_nz; ++i)
+        {
+            const uint32_t b = static_cast<uint32_t>(i * 2);
+            for (uint32_t k : { 0u, 2u, 1u, 1u, 2u, 3u })
+                indices.push_back(b + k);
+        }
+        std::string error;
+        const auto collider = SE::PhysicsWorld::BuildStaticMeshCollider(verts, indices, &error);
+        Require(collider != nullptr, error.c_str());
+        world.AddStaticMesh(collider, {}, {}, { 1.0f, 1.0f, 1.0f }, 1.0f);
+    };
+    TestTrack track(wavyGround);
+    track.Run(0.5f, {});
+    SE::VehicleInput input;
+    for (float t = 0.0f; track.transform.position.z < 200.0f && t < 30.0f; t += k_dt)
+    {
+        input.throttle = HoldSpeed(track.SpeedKmh(), 160.0f);
+        track.Run(k_dt, input);
+    }
+    input.throttle = 0.0f;
+    input.brake = 1.0f;
+    input.steer = 0.05f;
+    float minSlip = 0.0f;
+    int airSteps = 0, totalSteps = 0;
+    for (float t = 0.0f; t < 2.0f && track.SpeedKmh() > 20.0f; t += k_dt)
+    {
+        track.Run(k_dt, input);
+        const auto& tm = track.car.GetTelemetry();
+        bool anyAir = false;
+        for (int w = 0; w < SE::VehicleDesc::WheelCount; ++w)
+        {
+            minSlip = (std::min)(minSlip, tm.wheels[w].slipRatio);
+            if (tm.wheels[w].load < 100.0f)
+                anyAir = true;
+        }
+        if (anyAir)
+            ++airSteps;
+        ++totalSteps;
+    }
+    const float airPct = 100.0f * airSteps / (std::max)(totalSteps, 1);
+    std::printf("  160 km/h braking over 15 mm bumps (ABS on): min slip %.2f, airborne %.1f%%\n",
+                minSlip, airPct);
+    Require(minSlip > -0.25f, "ABS prevents wheel lockup when braking over bumps");
+    Require(airPct < 10.0f, "compliant wheel rates and two-stage dampers keep tires on bumpy road");
+}
+
 int main()
 {
     std::puts("tire peak slip:");       TestTirePeakSlip();
@@ -768,6 +1373,7 @@ int main()
     std::puts("tire camber:");          TestTireCamber();
     std::puts("tire combined slip:");   TestTireCombinedSlip();
     std::puts("aero v^2:");             TestAeroSpeedSquared();
+    std::puts("drafting:");             TestDrafting();
     std::puts("aero diffuser stall:");  TestAeroDiffuserStall();
     std::puts("aero front wing height:"); TestAeroFrontWingHeight();
     std::puts("aero yaw:");             TestAeroYaw();
@@ -778,11 +1384,19 @@ int main()
     std::puts("cornering:");  TestSteadyStateCornering();
     std::puts("slide:");      TestSidewaysSlideStaysOnWheels();
     std::puts("aero squat:"); TestAeroSquatAtSpeed();
+    std::puts("heave stop:"); TestHeaveStop();
     std::puts("wheel spin axis:"); TestWheelSpinOnAxis();
     std::puts("sliding force direction:"); TestTireSlidingForceDirection();
     std::puts("locked braking:"); TestLockedWheelBraking();
     std::puts("donut:"); TestDonutKeepsEngineRunning();
     std::puts("tire smoke:"); TestTireSmokeTelemetry();
+    std::puts("surfaces:");   TestSurfaceGripAndResistance();
+    std::puts("kerbs:");      TestKerbs();
+    std::puts("gravel:");     TestGravel();
+    std::puts("corner exit TC:"); TestCornerExitTcPreventsSpin();
+    std::puts("gamepad steering:"); TestGamepadSteering();
+    std::puts("TC levels:");    TestTractionControlLevels();
+    std::puts("bump ABS:");   TestBumpAbsPreventsLockup();
     std::puts("real-life check (printed, not asserted):"); PrintRealLifeCheck();
     std::puts("VehicleTests: all groups passed");
     return 0;

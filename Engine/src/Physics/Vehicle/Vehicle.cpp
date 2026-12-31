@@ -1,6 +1,7 @@
 #include "Engine/Physics/Vehicle/Vehicle.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 
 namespace SE {
@@ -21,11 +22,33 @@ constexpr float k_autoDownshiftHold = 0.16f; // s between rapid braking downshif
 constexpr float k_blipThrottle  = 0.82f; // throttle of the auto-blip that rev-matches a downshift
 constexpr float k_blipSeconds   = 0.055f;
 constexpr float k_shiftMarginRpm = 500.0f;
-// Driver aids (TC/ABS): intervention starts at k_aidSlipStart x the tire's
-// peak slip and reaches full cut k_aidSlipWindow x peak later.
-constexpr float k_aidSlipStart  = 1.2f;
-constexpr float k_aidSlipWindow = 0.8f;
-constexpr float k_aidResponse   = 25.0f; // 1/s
+constexpr float k_kickdownMarginRpm = 1000.0f; // rev margin below upshift for downshifts under braking or full throttle
+// Driver aids (multi-level GT3 TC and per-substep ABS): TC compares driven
+// wheel speeds against yaw-compensated free-rolling reference speed using
+// aim-slip thresholds tightened by lateral G and rear slip angle across
+// levels 1..10 (lower = faster exits, higher = tighter intervention).
+constexpr float k_tcRefSpeedFloor   = 1.5f;   // m/s floor in ECU slip-ratio denominator
+constexpr float k_tcLatAccelRef     = 12.0f;  // m/s^2 (~1.22 g) full lateral-G tightening
+constexpr float k_tcBaseSlipLo      = 0.16f;  // level 1 straight-line slip threshold
+constexpr float k_tcBaseSlipHi      = 0.020f; // level 10 straight-line slip threshold
+constexpr float k_tcSlipWindowLo    = 0.070f; // level 1 ramp width
+constexpr float k_tcSlipWindowHi    = 0.025f; // level 10 ramp width
+constexpr float k_tcLatAngleLo      = 0.28f;  // rad (~16 deg) level 1 rear slip angle trim
+constexpr float k_tcLatAngleHi      = 0.061f; // rad (~3.5 deg) level 10 rear slip angle trim
+constexpr float k_tcLatWindowLo     = 0.16f;  // rad level 1 ramp width
+constexpr float k_tcLatWindowHi     = 0.06f;  // rad level 10 ramp width
+constexpr float k_tcLatMinSpeed     = 3.0f;   // m/s: below, relaxed slip angle is no guide
+constexpr float k_tcCutRateLo       = 45.0f;  // 1/s level 1 (smooth retard)
+constexpr float k_tcCutRateHi       = 140.0f; // 1/s level 10 (aggressive cut)
+constexpr float k_tcRecoverRateLo   = 28.0f;  // 1/s level 1 (snappy exit recovery)
+constexpr float k_tcRecoverRateHi   = 10.0f;  // 1/s level 10 (conservative recovery)
+constexpr float k_absLongStart      = 0.65f; // x peak braking slip
+constexpr float k_absLongWindow     = 0.35f;
+constexpr float k_absCombinedStart  = 0.82f; // combined (nx_brake, ny) utilization
+constexpr float k_absCombinedWindow = 0.35f;
+constexpr float k_absMinSpeed       = 1.5f;  // m/s below which ABS disengages
+constexpr float k_absReleaseRate    = 200.0f; // 1/s
+constexpr float k_absReapplyRate    = 30.0f;  // 1/s
 // Tire smoke: sliding friction power (|F| x slide speed) heats the tread surface,
 // which smokes from k_smokePowerStart and fully at k_smokePowerFull. Below
 // k_smokeSlipStart x the combined peak slip most of the patch still grips.
@@ -35,6 +58,63 @@ constexpr float k_smokePowerStart = 6000.0f;  // W
 constexpr float k_smokePowerFull  = 50000.0f; // W
 constexpr float k_smokeHeatRise   = 0.25f;    // s
 constexpr float k_smokeHeatFall   = 0.7f;     // s
+// Contact grid: rows sample the tire's circle this far ahead/behind the hub
+// (fraction of the free radius), lines span this fraction of the tire width.
+constexpr float k_rowSpan       = 0.45f;
+constexpr float k_lineSpan      = 0.7f;
+constexpr float k_rayMargin     = 0.30f; // m below the free tire bottom (bumps, sink, dig, droop)
+constexpr float k_teleportDistance = 0.5f; // m between predicted and actual pose that drops the history
+constexpr float k_maxChassisAccel = 50.0f; // m/s^2, clamp of the chassis heave fed to the wheels
+constexpr float k_resistanceFadeSpeed = 1.0f; // m/s below which rolling resistance fades out
+// Loose surfaces (sink > 0): moving wheels plane higher over loose ground and
+// compress soft bumps rather than bouncing off them as rigid rock. Stationary
+// or very slow wheelspin on granular surfaces (gravel/dirt) excavates a rut
+// (`digDepth`) until the chassis belly grounds out (beaching); rolling onto
+// fresh ground climbs back out.
+constexpr float k_sinkPlaneSpeed = 12.0f;  // m/s at which loose-surface sink halves
+constexpr float k_looseBumpScale = 0.35f;  // soft-ground compliance on procedural bumps
+// The tire envelops surface texture shorter than its contact: procedural bumps
+// are averaged over the effective enveloping length, k_envelopeRatio x the
+// patch length 2 sqrt(2 R deflection) (tandem-cam tire models), within limits.
+constexpr float k_envelopeRatio  = 1.5f;
+constexpr float k_minEnvelope    = 0.10f;  // m
+constexpr float k_maxEnvelope    = 0.40f;  // m
+constexpr int   k_patchSamples   = 7;
+constexpr float k_digMaxSpeed    = 4.0f;   // m/s; above this a moving wheel rolls onto fresh gravel instead of digging
+constexpr float k_digSpinStart   = 1.5f;   // m/s excess rim speed before the tire starts digging in
+constexpr float k_digRate        = 0.035f; // m of rut per m of excess tread spin at standstill
+constexpr float k_digClimbRate   = 0.15f;  // m of rut left behind per m rolled forward
+constexpr float k_maxDigDepth    = 0.16f;  // m, deep enough to ground the chassis floor on the gravel mesh
+constexpr float k_digResistance  = 0.8f;   // extra rolling resistance per N of load at full dig depth
+constexpr float k_digGripLoss    = 0.5f;   // fraction of surface grip lost in churned gravel at full dig depth
+
+// Mean procedural bump height over a contact patch of `length` along `forward`.
+float PatchBumpHeight(const SE::SurfaceProperties& surface, DirectX::XMFLOAT3 centre, DirectX::XMFLOAT3 forward,
+                      float length)
+{
+    if (surface.bumpAmplitude <= 0.0f)
+        return 0.0f;
+    float sum = 0.0f;
+    for (int i = 0; i < k_patchSamples; ++i)
+    {
+        const float d = length * (static_cast<float>(i) / (k_patchSamples - 1) - 0.5f);
+        sum += SE::SurfaceBumpHeight(surface, centre.x + forward.x * d, centre.z + forward.z * d);
+    }
+    return sum / k_patchSamples;
+}
+
+bool IsDiggable(const SurfaceProperties& surface)
+{
+    return surface.sink > 0.0f && (surface.type == SurfaceType::Gravel || surface.type == SurfaceType::Dirt);
+}
+
+float EffectiveSink(const SurfaceProperties& surface, float speed, float digDepth)
+{
+    if (surface.sink <= 0.0f)
+        return 0.0f;
+    const float plane = (std::min)(speed / k_sinkPlaneSpeed, 1.0f);
+    return surface.sink * (1.0f - 0.5f * plane) + (IsDiggable(surface) ? digDepth : 0.0f);
+}
 
 XMVECTOR Load(const XMFLOAT3& v) { return XMLoadFloat3(&v); }
 XMFLOAT3 Store(FXMVECTOR v) { XMFLOAT3 out; XMStoreFloat3(&out, v); return out; }
@@ -72,12 +152,20 @@ XMVECTOR ToWorld(FXMVECTOR position, FXMVECTOR rotation, const XMFLOAT3& local)
     return XMVectorAdd(position, XMVector3Rotate(Load(local), rotation));
 }
 
-// TC/ABS output (1 = no intervention) for a wheel slipping by `slip`, tire force peaking at `peak`.
-float AidTarget(bool enabled, float slip, float peak)
+// Linear ramp from 1 at `start` down to 0 at `start + window`.
+float AidRamp(float value, float start, float window)
 {
-    if (!enabled)
-        return 1.0f;
-    return std::clamp(1.0f - (slip - k_aidSlipStart * peak) / (k_aidSlipWindow * peak), 0.0f, 1.0f);
+    return std::clamp(1.0f - (value - start) / window, 0.0f, 1.0f);
+}
+
+// Two-stage damper force: slow up to knee, fast above (negative fast = linear).
+float DamperForce(float velocity, float slow, float fast, float knee)
+{
+    const float highSlope = fast >= 0.0f ? fast : slow;
+    const float speed = fabsf(velocity);
+    const float force = speed <= knee ? slow * speed
+                                      : slow * knee + highSlope * (speed - knee);
+    return velocity >= 0.0f ? force : -force;
 }
 
 } // namespace
@@ -111,6 +199,32 @@ bool Vehicle::Init(PhysicsWorld& world, const VehicleDesc& desc, TransformCompon
 
     PhysicsWorld::ConvexBodyDesc chassis;
     chassis.hullPoints   = desc.chassis.hullPoints;
+    // Visual body meshes include splitters and diffuser strakes at ~5-6 cm off the
+    // ground; as a rigid Jolt hull with friction 0.5 they snag on kerbs and
+    // road compressions and vault the car. Raise the hull's underside clear of
+    // suspension bump travel and overhang pitch while keeping it below gravel
+    // beaching depth (k_maxDigDepth), leaving desc.chassis.hullPoints untouched
+    // for footprint queries.
+    {
+        const float zFront = 0.5f * (desc.wheels[VehicleDesc::FrontLeft].center.z +
+                                     desc.wheels[VehicleDesc::FrontRight].center.z);
+        const float zRear  = 0.5f * (desc.wheels[VehicleDesc::RearLeft].center.z +
+                                     desc.wheels[VehicleDesc::RearRight].center.z);
+        const float groundFront = 0.5f * ((desc.wheels[VehicleDesc::FrontLeft].center.y - desc.wheels[VehicleDesc::FrontLeft].radius) +
+                                          (desc.wheels[VehicleDesc::FrontRight].center.y - desc.wheels[VehicleDesc::FrontRight].radius));
+        const float groundRear  = 0.5f * ((desc.wheels[VehicleDesc::RearLeft].center.y - desc.wheels[VehicleDesc::RearLeft].radius) +
+                                          (desc.wheels[VehicleDesc::RearRight].center.y - desc.wheels[VehicleDesc::RearRight].radius));
+        const float wheelbase = (std::max)(zFront - zRear, 0.5f);
+        for (XMFLOAT3& p : chassis.hullPoints)
+        {
+            const float t = std::clamp((p.z - zRear) / wheelbase, 0.0f, 1.0f);
+            const float groundY = groundRear + (groundFront - groundRear) * t;
+            const float overhang = (std::max)(0.0f, (std::max)(p.z - zFront, zRear - p.z));
+            const float minY = groundY + 0.095f + 0.055f * overhang;
+            if (p.y < minY)
+                p.y = minY;
+        }
+    }
     chassis.centerOfMass = desc.chassis.centerOfMass;
     chassis.inertia      = desc.chassis.inertia;
     // Forces are applied every step, and resistance is modelled explicitly
@@ -119,6 +233,7 @@ bool Vehicle::Init(PhysicsWorld& world, const VehicleDesc& desc, TransformCompon
     chassis.linearDamping  = 0.0f;
     chassis.angularDamping = 0.0f;
     chassis.allowSleeping  = false;
+    chassis.vehicleChassis = true;
     m_body = world.AddConvexBody(transform, body, chassis);
     if (m_body == k_invalidBody)
     {
@@ -158,12 +273,20 @@ void Vehicle::ResetState()
     const float frontShare = std::clamp((m_desc.chassis.centerOfMass.z - zRear) / (zFront - zRear), 0.0f, 1.0f);
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
-        const auto& sus = m_desc.AxleOf(w).suspension;
+        const auto& axle = m_desc.AxleOf(w);
+        const auto& sus = axle.suspension;
         const float share = w < VehicleDesc::RearLeft ? frontShare : 1.0f - frontShare;
         const float staticLoad = 0.5f * share * m_desc.chassis.mass * gravity;
+        // The spring carries the corner minus its unsprung weight; the tire
+        // carries both, deflected to the layout's (loaded) radius.
         m_wheels[w] = WheelState{};
-        m_wheels[w].preload     = staticLoad - sus.springRate * sus.droopTravel;
+        m_wheels[w].staticLoad  = staticLoad;
+        m_wheels[w].preload     = staticLoad - axle.unsprungMass * gravity - sus.springRate * sus.droopTravel;
         m_wheels[w].compression = sus.droopTravel;
+        m_wheels[w].restRadius  = m_desc.wheels[w].radius + staticLoad / axle.tire.verticalStiffness;
+        m_wheels[w].freeRadius  = m_wheels[w].restRadius;
+        m_wheels[w].load        = staticLoad;
+        m_contacts[w].history   = false;
     }
     m_gear = m_pendingGear = 1;
     m_shiftTimer  = 0.0f;
@@ -175,7 +298,24 @@ void Vehicle::ResetState()
     m_slideHeat   = {};
     m_prevVelocity = {};
     m_steeringWheel = 0.0f;
+    m_steer = 0.0f;
+    m_gamepadSteering.Reset();
     m_telemetry = VehicleTelemetry{};
+}
+
+void Vehicle::SetTractionControlLevel(int level)
+{
+    m_tcLevel = std::clamp(level, 0, k_maxTcLevel);
+    if (m_tcLevel > 0)
+        m_lastTcLevel = m_tcLevel;
+}
+
+void Vehicle::SetTractionControl(bool enabled)
+{
+    if (enabled)
+        m_tcLevel = m_lastTcLevel > 0 ? m_lastTcLevel : k_defaultTcLevel;
+    else
+        m_tcLevel = 0;
 }
 
 void Vehicle::Reset(XMFLOAT3 groundPosition, float yawDeg)
@@ -232,14 +372,14 @@ float Vehicle::EngineTorque(float omega, float throttle) const
     return throttle * drive - (1.0f - throttle) * friction;
 }
 
-void Vehicle::UpdateGearbox(float dt, float drivelineRpm)
+void Vehicle::UpdateGearbox(float dt, float drivelineRpm, float roadRpm)
 {
     if (AdvanceShiftTimer(dt))
         return;
     m_autoShiftHold = (std::max)(m_autoShiftHold - dt, 0.0f);
     if (m_autoShiftHold > 0.0f)
         return;
-    TryAutomaticShift(drivelineRpm);
+    TryAutomaticShift(drivelineRpm, roadRpm);
 }
 
 bool Vehicle::AdvanceShiftTimer(float dt)
@@ -256,7 +396,7 @@ bool Vehicle::AdvanceShiftTimer(float dt)
     return true;
 }
 
-void Vehicle::TryAutomaticShift(float drivelineRpm)
+void Vehicle::TryAutomaticShift(float drivelineRpm, float roadRpm)
 {
     if (!m_automatic || m_gear < 1)
         return;
@@ -268,16 +408,46 @@ void Vehicle::TryAutomaticShift(float drivelineRpm)
             SelectGear(m_gear + 1);
         return;
     }
-    if (CanDownshift(drivelineRpm))
+    if (CanDownshift(roadRpm))
         SelectGear(m_gear - 1);
 }
 
-bool Vehicle::CanDownshift(float drivelineRpm) const
+bool Vehicle::CanDownshift(float roadRpm) const
 {
-    if (m_gear <= 1 || drivelineRpm >= m_desc.gearbox.autoDownshiftRpm)
+    if (m_gear <= 1)
         return false;
-    const float lowerRpm = drivelineRpm * GearRatio(m_gear - 1) / GearRatio(m_gear);
-    return lowerRpm < m_desc.gearbox.autoUpshiftRpm - k_shiftMarginRpm;
+    const auto& gb = m_desc.gearbox;
+    const float lowerRpm = roadRpm * GearRatio(m_gear - 1) / GearRatio(m_gear);
+    // Coasting and light throttle follow autoDownshiftRpm; under braking or
+    // full throttle (kickdown), drop a gear whenever the lower gear still
+    // leaves a clean margin below the upshift point so the car does not lug
+    // out of corners one gear too high.
+    if (roadRpm < gb.autoDownshiftRpm)
+        return lowerRpm < gb.autoUpshiftRpm - k_shiftMarginRpm;
+    const bool demanding = m_input.brake > 0.3f || m_input.throttle > 0.8f;
+    return demanding && lowerRpm < gb.autoUpshiftRpm - k_kickdownMarginRpm;
+}
+
+void Vehicle::UpdateGamepadSteering(const PhysicsWorld::BodyState& state, float dt, FXMVECTOR right, FXMVECTOR fwd)
+{
+    const XMVECTOR velocity = Load(state.linearVelocity);
+    GamepadSteeringInput in;
+    in.stick = m_input.steer;
+    in.lateralVelocity = Dot(velocity, right);
+    const float forward = Dot(velocity, fwd);
+    in.speed = sqrtf(in.lateralVelocity * in.lateralVelocity + forward * forward);
+    in.lateralAcceleration = m_telemetry.acceleration.x;
+    // Peak grip at the static loads plus the current downforce.
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    {
+        const float downforce = w < VehicleDesc::RearLeft ? m_telemetry.downforceFront : m_telemetry.downforceRear;
+        const float load = (std::max)(m_wheels[w].staticLoad + 0.5f * downforce, 0.0f);
+        in.maxLateralAcceleration += m_tires[w].PeakLateralForce(load, in.speed) / m_desc.chassis.mass;
+    }
+    in.maxSteerAngle = XMConvertToRadians(m_desc.front.maxSteerAngleDeg);
+    in.trackWidth = fabsf(m_desc.wheels[VehicleDesc::RearRight].center.x -
+                          m_desc.wheels[VehicleDesc::RearLeft].center.x);
+    m_steer = m_steeringWheel = m_gamepadSteering.Step(in, dt);
 }
 
 void Vehicle::ComputeSteering()
@@ -288,7 +458,7 @@ void Vehicle::ComputeSteering()
         const auto& def = axle == 0 ? m_desc.front : m_desc.rear;
         const int left  = axle == 0 ? VehicleDesc::FrontLeft : VehicleDesc::RearLeft;
         const int right = left + 1;
-        const float delta = std::clamp(m_input.steer, -1.0f, 1.0f) * XMConvertToRadians(def.maxSteerAngleDeg);
+        const float delta = m_steer * XMConvertToRadians(def.maxSteerAngleDeg);
         m_wheels[left].steer = m_wheels[right].steer = delta;
         if (fabsf(delta) < 1e-4f || def.ackermann <= 0.0f)
             continue;
@@ -311,35 +481,71 @@ void Vehicle::ComputeSteering()
 
 void Vehicle::OnPhysicsStep(PhysicsWorld& world, float dt)
 {
+    if (m_controller)
+    {
+        VehicleInput input = m_input;
+        m_controller->Drive(*this, world, dt, input);
+        SetInput(input);
+    }
     const PhysicsWorld::BodyState state = world.GetBodyState(m_body);
     const XMVECTOR position = Load(state.position);
     const XMVECTOR rotation = XMLoadFloat4(&state.rotation);
     const XMVECTOR right = XMVector3Rotate(XMVectorSet(1, 0, 0, 0), rotation);
     const XMVECTOR up    = XMVector3Rotate(XMVectorSet(0, 1, 0, 0), rotation);
     const XMVECTOR fwd   = XMVector3Rotate(XMVectorSet(0, 0, 1, 0), rotation);
+    m_gravityUp = Dot(Load(world.GetSettings().gravity), up);
+    const float yawRate = XMVectorGetY(XMVector3InverseRotate(Load(state.angularVelocity), rotation)); // + = right
+    if (m_input.gamepadSteering)
+        UpdateGamepadSteering(state, dt, right, fwd);
+    else
+    {
+        m_steer = std::clamp(m_input.steer, -1.0f, 1.0f);
+        m_gamepadSteering.Reset();
+    }
 
     StepState step;
-    PrepareDrivetrain(dt, step);
-    SampleContacts(world, position, rotation, right, up, fwd);
-    ApplySuspensionForces(world, up);
+    PrepareDrivetrain(dt, yawRate, step);
+    SampleContacts(world, dt, position, rotation, right, up, fwd);
     SolveWheelDynamics(dt, step);
-    ApplyTireForces(world, up);
+    ApplyWheelForces(world, up, dt);
+    m_aeroInput.wake = 0.0f;
+    for (const auto& car : world.VehicleStates())
+    {
+        const XMFLOAT3 delta = Store(Load(car.position) - position);
+        m_aeroInput.wake = (std::max)(m_aeroInput.wake, WakeStrength(delta, car.linearVelocity, state.linearVelocity));
+    }
     ApplyAerodynamics(world, position, rotation);
     UpdateTelemetry(state, dt, right, up, fwd, step);
 }
 
-void Vehicle::PrepareDrivetrain(float dt, StepState& out)
+const SurfaceProperties& Vehicle::Surface(SurfaceId id) const
+{
+    static const SurfaceProperties k_default;
+    return m_surfaces ? m_surfaces->Get(id) : k_default;
+}
+
+void Vehicle::PrepareDrivetrain(float dt, float yawRate, StepState& out)
 {
     out.drivenLeft  = m_desc.front.driven ? VehicleDesc::FrontLeft : VehicleDesc::RearLeft;
     out.drivenRight = out.drivenLeft + 1;
     const float drivelineOmega =
         0.5f * (m_wheels[out.drivenLeft].omega + m_wheels[out.drivenRight].omega);
-    UpdateGearbox(dt, fabsf(drivelineOmega * GearRatio(m_gear)) * k_rpmPerRad);
+    // Road speed as driven-wheel spin: a locked or unloaded driven axle under-reads it,
+    // so the free-rolling axle (when one is not driven) counts too.
+    float roadOmega = fabsf(drivelineOmega);
+    if (m_desc.front.driven != m_desc.rear.driven)
+    {
+        const int rolling = m_desc.front.driven ? VehicleDesc::RearLeft : VehicleDesc::FrontLeft;
+        const float rollingSpeed = 0.5f * fabsf(m_wheels[rolling].omega * m_desc.wheels[rolling].radius +
+                                                m_wheels[rolling + 1].omega * m_desc.wheels[rolling + 1].radius);
+        roadOmega = (std::max)(roadOmega, rollingSpeed / m_desc.wheels[out.drivenLeft].radius);
+    }
+    UpdateGearbox(dt, fabsf(drivelineOmega * GearRatio(m_gear)) * k_rpmPerRad,
+                  roadOmega * fabsf(GearRatio(m_gear)) * k_rpmPerRad);
 
     const float engineRpm = m_engineOmega * k_rpmPerRad;
     float throttle = RevLimitedThrottle(engineRpm);
-    throttle *= TractionControlFactor(dt, out.drivenLeft, out.drivenRight);
-    UpdateAbsFactors(dt);
+    throttle *= TractionControlFactor(dt, out.drivenLeft, out.drivenRight, yawRate, throttle);
     throttle = IdleThrottle(throttle, engineRpm);
 
     out.shifting = m_shiftTimer > 0.0f;
@@ -378,27 +584,89 @@ float Vehicle::RevLimitedThrottle(float engineRpm)
     return m_limiterCut ? 0.0f : std::clamp(m_input.throttle, 0.0f, 1.0f);
 }
 
-float Vehicle::TractionControlFactor(float dt, int drivenLeft, int drivenRight)
+float Vehicle::TractionControlFactor(float dt, int drivenLeft, int drivenRight, float yawRate, float requestedThrottle)
 {
-    // Trims throttle when a driven wheel spins past the tire's peak slip.
-    float target = 1.0f;
-    for (int w : { drivenLeft, drivenRight })
+    if (m_tcLevel <= 0)
     {
-        const float peak = m_tires[w].PeakSlipRatio(m_wheels[w].load, PatchSpeed(w));
-        target = (std::min)(target, AidTarget(m_tractionControl, m_wheels[w].slipRatio, peak));
+        m_tcFactor = 1.0f;
+        return 1.0f;
     }
-    m_tcFactor += (target - m_tcFactor) * (std::min)(1.0f, dt * k_aidResponse);
+
+    const float u = static_cast<float>(m_tcLevel - 1) / static_cast<float>(k_maxTcLevel - 1);
+    float target = 1.0f;
+    if (requestedThrottle > 0.01f)
+    {
+        // Cornering-compensated reference speed from the free-rolling axle
+        // (left outer wheel moves faster by +halfTrack * yawRate when turning right).
+        const int rollingLeft  = drivenLeft == VehicleDesc::RearLeft ? VehicleDesc::FrontLeft : VehicleDesc::RearLeft;
+        const int rollingRight = rollingLeft + 1;
+        float refCenter = 0.0f;
+        int rollingCount = 0;
+        for (int rw : { rollingLeft, rollingRight })
+        {
+            if (m_wheels[rw].contact && m_wheels[rw].load > 0.0f)
+            {
+                refCenter += m_wheels[rw].omega * m_desc.wheels[rw].radius;
+                ++rollingCount;
+            }
+        }
+        if (rollingCount > 0)
+            refCenter /= static_cast<float>(rollingCount);
+        else
+            refCenter = 0.5f * (m_contacts[drivenLeft].vx + m_contacts[drivenRight].vx);
+
+        const float halfTrack = 0.5f * fabsf(m_desc.wheels[drivenRight].center.x - m_desc.wheels[drivenLeft].center.x);
+        const float latG = std::clamp(fabsf(m_telemetry.acceleration.x) / k_tcLatAccelRef, 0.0f, 1.0f);
+
+        // Aim-slip tightens with TC level and lateral acceleration.
+        const float baseSlip = k_tcBaseSlipLo + (k_tcBaseSlipHi - k_tcBaseSlipLo) * u;
+        const float slipStart = baseSlip * (std::max)(0.25f, 1.0f - (0.35f + 0.45f * u) * latG);
+        const float slipWindow = k_tcSlipWindowLo + (k_tcSlipWindowHi - k_tcSlipWindowLo) * u;
+        const float latAngleStart = k_tcLatAngleLo + (k_tcLatAngleHi - k_tcLatAngleLo) * u;
+        const float latAngleWindow = k_tcLatWindowLo + (k_tcLatWindowHi - k_tcLatWindowLo) * u;
+
+        for (int w : { drivenLeft, drivenRight })
+        {
+            const WheelState& ws = m_wheels[w];
+            const float sign = (w == drivenLeft) ? 1.0f : -1.0f;
+            const float vRef = refCenter + sign * halfTrack * yawRate;
+            const float vWheel = ws.omega * m_desc.wheels[w].radius;
+            const float ecuSlip = (std::max)(vWheel - vRef, 0.0f) / (std::max)(fabsf(vRef), k_tcRefSpeedFloor);
+            target = (std::min)(target, AidRamp(ecuSlip, slipStart, slipWindow));
+
+            const float speed = PatchSpeed(w);
+            if (speed >= k_tcLatMinSpeed)
+            {
+                const float slipAngle = fabsf(atanf(ws.tanSlip));
+                target = (std::min)(target, AidRamp(slipAngle, latAngleStart, latAngleWindow));
+            }
+        }
+    }
+
+    const float cutRate = k_tcCutRateLo + (k_tcCutRateHi - k_tcCutRateLo) * u;
+    const float recoverRate = k_tcRecoverRateLo + (k_tcRecoverRateHi - k_tcRecoverRateLo) * u;
+    const float rate = target < m_tcFactor ? cutRate : recoverRate;
+    m_tcFactor += (target - m_tcFactor) * (std::min)(1.0f, dt * rate);
     return m_tcFactor;
 }
 
-void Vehicle::UpdateAbsFactors(float dt)
+void Vehicle::UpdateAbsWheel(int wheel, float h, float brake)
 {
-    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    float target = 1.0f;
+    const WheelState& ws = m_wheels[wheel];
+    if (m_abs && brake > 0.0f && fabsf(m_contacts[wheel].vx) >= k_absMinSpeed)
     {
-        const float peak = m_tires[w].PeakSlipRatio(m_wheels[w].load, PatchSpeed(w));
-        const float target = AidTarget(m_abs, -m_wheels[w].slipRatio, peak);
-        m_absFactor[w] += (target - m_absFactor[w]) * (std::min)(1.0f, dt * k_aidResponse);
+        const float speed = PatchSpeed(wheel);
+        const float spx = m_tires[wheel].PeakSlipRatio(ws.load, speed);
+        const float spy = m_tires[wheel].PeakLateralSlip(ws.load, speed);
+        const float nx = (std::max)(-ws.slipRatio, 0.0f) / spx;
+        const float ny = fabsf(sinf(atanf(ws.tanSlip))) / spy;
+        target = AidRamp(nx, k_absLongStart, k_absLongWindow);
+        if (nx > 0.05f)
+            target = (std::min)(target, AidRamp(hypotf(nx, ny), k_absCombinedStart, k_absCombinedWindow));
     }
+    const float rate = target < m_absFactor[wheel] ? k_absReleaseRate : k_absReapplyRate;
+    m_absFactor[wheel] += (target - m_absFactor[wheel]) * (std::min)(1.0f, h * rate);
 }
 
 float Vehicle::PatchSpeed(int wheel) const
@@ -432,7 +700,45 @@ float Vehicle::LaunchClutch(float engineRpm, float ratio, float throttle, float 
                       Smoothstep(idle + 300.0f, idle + 1000.0f, inputRpm));
 }
 
-void Vehicle::SampleContacts(PhysicsWorld& world, XMVECTOR position, XMVECTOR rotation,
+bool Vehicle::CastGrid(PhysicsWorld& world, int wheel, XMVECTOR top, XMVECTOR up, XMVECTOR wheelForward,
+                       XMVECTOR wheelLateral, ContactGrid& out, PhysicsWorld::RaycastHit& nearest) const
+{
+    const auto& sus = m_desc.AxleOf(wheel).suspension;
+    const float travel = sus.bumpTravel + sus.droopTravel;
+    const float radius = m_wheels[wheel].freeRadius;
+    const float halfWidth = 0.5f * k_lineSpan * m_desc.wheels[wheel].width;
+    const float reach = travel + radius + k_rayMargin;
+    Ray ray;
+    ray.direction = Store(XMVectorNegate(up));
+    bool any = false, centre = false;
+    for (int line = 0; line < k_contactLines; ++line)
+    {
+        const float y = halfWidth * (2.0f * line / (k_contactLines - 1) - 1.0f);
+        for (int row = 0; row < k_contactRows; ++row)
+        {
+            const float x = k_rowSpan * radius * (2.0f * row / (k_contactRows - 1) - 1.0f);
+            ContactSample& sample = out[line * k_contactRows + row];
+            ray.origin = Store(XMVectorAdd(top, XMVectorAdd(XMVectorScale(wheelForward, x),
+                                                            XMVectorScale(wheelLateral, y))));
+            PhysicsWorld::RaycastHit hit;
+            sample.hit = world.Raycast(ray, hit, reach, m_body, /*ignoreVehicles=*/true);
+            if (!sample.hit)
+                continue;
+            sample.point = hit.point;
+            sample.surface = hit.surface;
+            // The compression at which the tire's circle touches the hit point.
+            sample.ground = travel + sqrtf(radius * radius - x * x) - hit.t;
+            const bool isCentre = line == k_contactLines / 2 && row == k_contactRows / 2;
+            if (!any || (isCentre && !centre))
+                nearest = hit;
+            centre = centre || isCentre;
+            any = true;
+        }
+    }
+    return any;
+}
+
+void Vehicle::SampleContacts(PhysicsWorld& world, float dt, XMVECTOR position, XMVECTOR rotation,
                              XMVECTOR right, XMVECTOR up, XMVECTOR fwd)
 {
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
@@ -441,38 +747,72 @@ void Vehicle::SampleContacts(PhysicsWorld& world, XMVECTOR position, XMVECTOR ro
         WheelContact& c = m_contacts[w];
         const auto& wheel = m_desc.wheels[w];
         const auto& sus = m_desc.AxleOf(w).suspension;
-        XMFLOAT3 top = wheel.center;
-        top.y += sus.bumpTravel;
-        const XMVECTOR origin = ToWorld(position, rotation, top);
-        const float travel = sus.bumpTravel + sus.droopTravel;
+        XMFLOAT3 topLocal = wheel.center;
+        topLocal.y += sus.bumpTravel;
+        const XMVECTOR top = ToWorld(position, rotation, topLocal);
+        const XMVECTOR topVelocity = Load(world.GetPointVelocity(m_body, Store(top)));
+        const float missed = XMVectorGetX(XMVector3Length(XMVectorSubtract(Load(c.predictedTop), top)));
+        const bool history = c.history && missed < k_teleportDistance;
 
-        Ray ray;
-        ray.origin = Store(origin);
-        ray.direction = Store(XMVectorNegate(up));
-        ws.contact = world.Raycast(ray, c.hit, travel + wheel.radius, m_body);
-        if (!ws.contact)
-        {
-            ws.compression = 0.0f;
-            continue;
-        }
-        const float length = c.hit.t - wheel.radius;
-        ws.compression = travel - length;
-        c.hub   = XMVectorSubtract(origin, XMVectorScale(up, length));
-        c.point = Load(c.hit.point);
-        const XMVECTOR relative = XMVectorSubtract(Load(world.GetPointVelocity(m_body, Store(c.hub))),
-                                                   Load(c.hit.surfaceVelocity));
-        const float compressionRate = -Dot(relative, up);
+        // Chassis heave at this corner, felt by the wheel mass (an inertial frame
+        // would need the chassis acceleration of this step, which Jolt has not
+        // integrated yet; the last step's stands in).
+        const float velocityUp = Dot(topVelocity, up);
+        ws.chassisAccelUp = history ? std::clamp((velocityUp - ws.topVelocityUp) / dt,
+                                                 -k_maxChassisAccel, k_maxChassisAccel) : 0.0f;
+        ws.topVelocityUp = velocityUp;
 
-        float force = ws.preload + sus.springRate * ws.compression;
-        force += (compressionRate > 0.0f ? sus.bumpDamping : sus.reboundDamping) * compressionRate;
-        if (ws.compression > travel)
-            force += sus.bumpStopRate * (ws.compression - travel);
-        m_suspensionForce[w] = force;
-
-        const XMVECTOR n = Load(c.hit.normal);
         const float s = sinf(ws.steer), co = cosf(ws.steer);
-        c.forward = OnPlane(XMVectorAdd(XMVectorScale(fwd, co), XMVectorScale(right, s)), n);
-        c.lateral = OnPlane(XMVectorSubtract(XMVectorScale(right, co), XMVectorScale(fwd, s)), n);
+        const XMVECTOR wheelForward = XMVectorAdd(XMVectorScale(fwd, co), XMVectorScale(right, s));
+        const XMVECTOR wheelLateral = XMVectorSubtract(XMVectorScale(right, co), XMVectorScale(fwd, s));
+
+        // The step starts on the last step's end grid, corrected by how far the
+        // chassis missed its predicted pose along its up axis.
+        PhysicsWorld::RaycastHit startHit;
+        if (history)
+        {
+            const float shift = Dot(XMVectorSubtract(Load(c.predictedTop), top), up);
+            c.start = c.end;
+            for (ContactSample& sample : c.start)
+                sample.ground += shift;
+        }
+        else
+            CastGrid(world, w, top, up, wheelForward, wheelLateral, c.start, startHit);
+        const XMVECTOR predictedTop = XMVectorAdd(top, XMVectorScale(topVelocity, dt));
+        c.predictedTop = Store(predictedTop);
+        c.hit = PhysicsWorld::RaycastHit{};
+        const bool endContact = CastGrid(world, w, predictedTop, up, wheelForward, wheelLateral, c.end, c.hit);
+        c.history = true;
+        if (!endContact && !history)
+            c.hit = startHit;
+
+        bool startContact = false;
+        for (int line = 0; line < k_contactLines; ++line)
+        {
+            float from = -FLT_MAX, to = -FLT_MAX;
+            for (int row = 0; row < k_contactRows; ++row)
+            {
+                const ContactSample& a = c.start[line * k_contactRows + row];
+                const ContactSample& b = c.end[line * k_contactRows + row];
+                if (a.hit) from = (std::max)(from, a.ground);
+                if (b.hit) to = (std::max)(to, b.ground);
+            }
+            startContact = startContact || from > -FLT_MAX;
+            c.lineRate[line] = from > -FLT_MAX && to > -FLT_MAX ? (to - from) / dt : 0.0f;
+        }
+        ws.contact = startContact || endContact;
+
+        const float travel = sus.bumpTravel + sus.droopTravel;
+        c.hub = XMVectorSubtract(top, XMVectorScale(up, travel - ws.compression));
+        if (!ws.contact)
+            continue;
+        const float stiffness = m_desc.AxleOf(w).tire.verticalStiffness;
+        c.point = XMVectorSubtract(c.hub, XMVectorScale(up, ws.freeRadius - ws.load / stiffness));
+        const XMVECTOR relative = XMVectorSubtract(Load(world.GetPointVelocity(m_body, Store(c.point))),
+                                                   Load(c.hit.surfaceVelocity));
+        const XMVECTOR n = XMVectorGetX(XMVector3LengthSq(Load(c.hit.normal))) > 0.5f ? Load(c.hit.normal) : up;
+        c.forward = OnPlane(wheelForward, n);
+        c.lateral = OnPlane(wheelLateral, n);
         c.vx = Dot(relative, c.forward);
         c.vy = Dot(relative, c.lateral);
         // Negative setup camber leans the top inboard; roll and banking add to it.
@@ -482,40 +822,153 @@ void Vehicle::SampleContacts(PhysicsWorld& world, XMVECTOR position, XMVECTOR ro
     }
 }
 
-void Vehicle::ApplySuspensionForces(PhysicsWorld& world, XMVECTOR up)
-{
-    for (int left : { VehicleDesc::FrontLeft, VehicleDesc::RearLeft })
-    {
-        const int r = left + 1;
-        const float bar = m_desc.AxleOf(left).suspension.antiRollRate *
-                          (m_wheels[left].compression - m_wheels[r].compression);
-        if (m_wheels[left].contact) m_suspensionForce[left] += bar;
-        if (m_wheels[r].contact)    m_suspensionForce[r]    -= bar;
-    }
-    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
-    {
-        WheelState& ws = m_wheels[w];
-        ws.load = ws.contact ? (std::max)(m_suspensionForce[w], 0.0f) : 0.0f;
-        if (ws.load <= 0.0f)
-            continue;
-        world.AddForceAtPoint(m_body, Store(XMVectorScale(up, ws.load)), Store(m_contacts[w].hub));
-        if (m_contacts[w].hit.dynamic)
-            world.AddForceAtPoint(m_contacts[w].hit.body, Store(XMVectorScale(up, -ws.load)),
-                                  Store(m_contacts[w].point));
-    }
-}
-
 void Vehicle::SolveWheelDynamics(float dt, const StepState& step)
 {
     ComputeLowSpeedDamping();
     m_fxSum.fill(0.0f);
     m_fySum.fill(0.0f);
+    m_loadSum.fill(0.0f);
+    m_gripLoadSum.fill(0.0f);
+    m_resistanceLoadSum.fill(0.0f);
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+        m_rateAtStart[w] = m_wheels[w].compressionRate;
     const float h = dt / k_subSteps;
     float engineOmega = m_engineOmega;
     m_clutchTorque = 0.0f;
     for (int substep = 0; substep < k_subSteps; ++substep)
+    {
+        IntegrateSuspension(h, (substep + 0.5f) / k_subSteps);
         engineOmega = IntegrateSubstep(h, step, engineOmega);
+    }
     m_engineOmega = engineOmega;
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+        m_wheels[w].freeRadius = m_wheels[w].restRadius +
+                                 m_desc.AxleOf(w).tire.radiusPerRpm * fabsf(m_wheels[w].omega) * k_rpmPerRad;
+}
+
+void Vehicle::IntegrateSuspension(float h, float fraction)
+{
+    // Spring (slack once fully extended past its preload), dampers, bump stop, anti-roll bars, heave stop.
+    float spring[VehicleDesc::WheelCount];
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    {
+        const WheelState& ws = m_wheels[w];
+        const auto& sus = m_desc.AxleOf(w).suspension;
+        const float travel = sus.bumpTravel + sus.droopTravel;
+        const float damper = ws.compressionRate >= 0.0f
+            ? DamperForce(ws.compressionRate, sus.bumpDamping, sus.fastBumpDamping, sus.bumpKnee)
+            : DamperForce(ws.compressionRate, sus.reboundDamping, sus.fastReboundDamping, sus.reboundKnee);
+        spring[w] = (std::max)(ws.preload + sus.springRate * ws.compression, 0.0f) + damper;
+        if (ws.compression > travel)
+            spring[w] += sus.bumpStopRate * (ws.compression - travel);
+    }
+    for (int left : { VehicleDesc::FrontLeft, VehicleDesc::RearLeft })
+    {
+        const float bar = m_desc.AxleOf(left).suspension.antiRollRate *
+                          (m_wheels[left].compression - m_wheels[left + 1].compression);
+        spring[left] += bar;
+        spring[left + 1] -= bar;
+        const auto& sus = m_desc.AxleOf(left).suspension;
+        const float heave = 0.5f * (m_wheels[left].compression + m_wheels[left + 1].compression) - sus.droopTravel;
+        if (sus.heaveStopGap >= 0.0f && heave > sus.heaveStopGap)
+        {
+            const float stop = sus.heaveStopRate * (heave - sus.heaveStopGap);
+            spring[left] += stop;
+            spring[left + 1] += stop;
+        }
+    }
+
+    for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    {
+        WheelState& ws = m_wheels[w];
+        const WheelContact& c = m_contacts[w];
+        const auto& axle = m_desc.AxleOf(w);
+        float load = 0.0f, gripLoad = 0.0f, resistanceLoad = 0.0f;
+        const float speed = PatchSpeed(w);
+        if (ws.contact)
+        {
+            const float tireDeflection = (std::max)(ws.load, 0.0f) / axle.tire.verticalStiffness;
+            const float patch = std::clamp(k_envelopeRatio * 2.0f * sqrtf(2.0f * ws.freeRadius * tireDeflection),
+                                           k_minEnvelope, k_maxEnvelope);
+            const XMFLOAT3 forward = Store(c.forward);
+            for (int line = 0; line < k_contactLines; ++line)
+            {
+                // The highest point under the tire's circle along this line, the
+                // ground interpolated through the step, plus the surface's bumps
+                // as the patch there feels them.
+                float ground = -FLT_MAX;
+                SurfaceId surface = k_defaultSurface;
+                XMFLOAT3 contact = {};
+                for (int row = 0; row < k_contactRows; ++row)
+                {
+                    const ContactSample& a = c.start[line * k_contactRows + row];
+                    const ContactSample& b = c.end[line * k_contactRows + row];
+                    const ContactSample* only = nullptr;
+                    float g = 0.0f;
+                    XMFLOAT3 p = {};
+                    if (a.hit && b.hit)
+                    {
+                        g = a.ground + (b.ground - a.ground) * fraction;
+                        XMStoreFloat3(&p, XMVectorLerp(Load(a.point), Load(b.point), fraction));
+                        only = fraction < 0.5f ? &a : &b;
+                    }
+                    else if (a.hit && fraction < 0.5f)
+                        only = &a;
+                    else if (b.hit && fraction >= 0.5f)
+                        only = &b;
+                    else
+                        continue;
+                    if (!(a.hit && b.hit))
+                    {
+                        g = only->ground;
+                        p = only->point;
+                    }
+                    g -= EffectiveSink(Surface(only->surface), speed, ws.digDepth);
+                    if (g > ground)
+                    {
+                        ground = g;
+                        surface = only->surface;
+                        contact = p;
+                    }
+                }
+                if (ground > -FLT_MAX)
+                {
+                    const SurfaceProperties& sp = Surface(surface);
+                    ground += PatchBumpHeight(sp, contact, forward, patch) * (sp.sink > 0.0f ? k_looseBumpScale : 1.0f);
+                }
+                const float deflection = ground - ws.compression;
+                if (deflection <= 0.0f)
+                    continue;
+                const float force = (std::max)(axle.tire.verticalStiffness * deflection +
+                    axle.tire.verticalDamping * (c.lineRate[line] - ws.compressionRate), 0.0f) / k_contactLines;
+                const SurfaceProperties& properties = Surface(surface);
+                const float digFraction = IsDiggable(properties) ? ws.digDepth / k_maxDigDepth : 0.0f;
+                load += force;
+                gripLoad += force * properties.grip * (1.0f - k_digGripLoss * digFraction);
+                resistanceLoad += force * (properties.rollingResistance + k_digResistance * digFraction);
+            }
+        }
+        ws.load = load;
+        if (load > 0.0f)
+        {
+            ws.grip = gripLoad / load;
+            ws.resistance = resistanceLoad / load;
+        }
+        m_loadSum[w] += load;
+        m_gripLoadSum[w] += gripLoad;
+        m_resistanceLoadSum[w] += resistanceLoad;
+
+        // Wheel heave relative to the chassis (semi-implicit Euler); full droop
+        // is a hard stop that hands the wheel's momentum to the chassis.
+        const float accel = (load - spring[w]) / axle.unsprungMass + m_gravityUp - ws.chassisAccelUp;
+        ws.compressionRate += accel * h;
+        ws.compression += ws.compressionRate * h;
+        if (ws.compression < 0.0f)
+        {
+            ws.compression = 0.0f;
+            ws.compressionRate = (std::max)(ws.compressionRate, 0.0f);
+        }
+    }
 }
 
 void Vehicle::ComputeLowSpeedDamping()
@@ -538,7 +991,7 @@ void Vehicle::ComputeLowSpeedDamping()
     }
 }
 
-void Vehicle::ComputeWheelTorques(const StepState& step)
+void Vehicle::ComputeWheelTorques(float h, const StepState& step)
 {
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
@@ -546,34 +999,39 @@ void Vehicle::ComputeWheelTorques(const StepState& step)
         const auto& axle = m_desc.AxleOf(w);
         const float r = m_desc.wheels[w].radius;
         ws.fx = ws.fy = 0.0f;
-        if (ws.contact && ws.load > 0.0f)
+        m_forceSlope[w] = 0.0f;
+        if (ws.contact)
         {
-            // Longitudinal slip is instantaneous: wheel spin is stiff
-            // against it, so it is integrated implicitly below instead of
-            // through a lagging relaxation state (which makes a light wheel
-            // overshoot after clutch/brake transients).
+            // Keep slipRatio live while unloaded over a bump so ABS/TC catch
+            // mid-air lockup or wheelspin.
             const float vd = (std::max)(fabsf(m_contacts[w].vx), k_slipSpeedFloor);
             ws.slipRatio = std::clamp((ws.omega * r - m_contacts[w].vx) / vd, -k_maxSlipRatio, k_maxSlipRatio);
-            const TireModel& tire = m_tires[w];
-            TireInput in;
-            in.slipRatio  = ws.slipRatio;
-            in.slipAngle  = atanf(ws.tanSlip);
-            in.normalLoad = ws.load;
-            in.speed      = PatchSpeed(w);
-            in.camber     = ws.camber;
-            const TireForces f = tire.Evaluate(in);
-            in.slipRatio += k_slopeEpsilon;
-            const float slope = (tire.Evaluate(in).longitudinal - f.longitudinal) / k_slopeEpsilon;
-            m_forceSlope[w] = (std::max)(slope, 0.0f) * r / vd;
-            ws.fx = f.longitudinal;
-            // The damper stands in for static friction at walking pace, so it fades out
-            // when the rubber itself is sliding (spinning or skidding) and never pushes
-            // the lateral force past the remaining friction budget.
-            const float slideSpeed = hypotf(ws.omega * r - m_contacts[w].vx, m_contacts[w].vy);
-            const float dampFade = 1.0f - (std::min)(slideSpeed / k_lowSpeed, 1.0f);
-            const float limit = (std::max)(fabsf(f.lateral), tire.PeakLateralForce(ws.load, in.speed) * dampFade);
-            ws.fy = std::clamp(f.lateral - m_latDamping[w] * dampFade * m_contacts[w].vy, -limit, limit);
+            if (ws.load > 0.0f)
+            {
+                const TireModel& tire = m_tires[w];
+                TireInput in;
+                in.slipRatio  = ws.slipRatio;
+                in.slipAngle  = atanf(ws.tanSlip);
+                in.normalLoad = ws.load;
+                in.speed      = PatchSpeed(w);
+                in.camber     = ws.camber;
+                // Surface grip scales the tire's friction (its forces at any slip).
+                const TireForces f = tire.Evaluate(in);
+                in.slipRatio += k_slopeEpsilon;
+                const float slope = ws.grip * (tire.Evaluate(in).longitudinal - f.longitudinal) / k_slopeEpsilon;
+                m_forceSlope[w] = (std::max)(slope, 0.0f) * r / vd;
+                ws.fx = ws.grip * f.longitudinal;
+                // The damper stands in for static friction at walking pace, so it fades out
+                // when the rubber itself is sliding (spinning or skidding) and never pushes
+                // the lateral force past the remaining friction budget.
+                const float slideSpeed = hypotf(ws.omega * r - m_contacts[w].vx, m_contacts[w].vy);
+                const float dampFade = 1.0f - (std::min)(slideSpeed / k_lowSpeed, 1.0f);
+                const float limit = ws.grip * (std::max)(fabsf(f.lateral),
+                                                         tire.PeakLateralForce(ws.load, in.speed) * dampFade);
+                ws.fy = std::clamp(ws.grip * f.lateral - m_latDamping[w] * dampFade * m_contacts[w].vy, -limit, limit);
+            }
         }
+        UpdateAbsWheel(w, h, step.brake);
         m_externalTorque[w] = -ws.fx * r;
         m_brakeTorque[w] = step.brake * axle.maxBrakeTorque * m_absFactor[w] +
                            step.handbrake * axle.handbrakeTorque +
@@ -620,7 +1078,7 @@ void Vehicle::DistributeDifferential(float h, const StepState& step, float clutc
 
 float Vehicle::IntegrateSubstep(float h, const StepState& step, float engineOmega)
 {
-    ComputeWheelTorques(step);
+    ComputeWheelTorques(h, step);
     const float engineTorque = EngineTorque(engineOmega, step.throttle);
     const float clutchTorque = ClutchTorqueForSubstep(h, step, engineOmega, engineTorque);
     const float blipFrom = engineOmega;
@@ -671,25 +1129,68 @@ void Vehicle::IntegrateWheelSpeeds(float h)
     }
 }
 
-void Vehicle::ApplyTireForces(PhysicsWorld& world, XMVECTOR up)
+void Vehicle::ApplyWheelForces(PhysicsWorld& world, XMVECTOR up, float dt)
 {
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
     {
         WheelState& ws = m_wheels[w];
+        const WheelContact& c = m_contacts[w];
+        const auto& axle = m_desc.AxleOf(w);
+        const float loadSum = m_loadSum[w];
+        ws.load = loadSum / k_subSteps;
+        if (loadSum > 0.0f)
+        {
+            ws.grip = m_gripLoadSum[w] / loadSum;
+            ws.resistance = m_resistanceLoadSum[w] / loadSum;
+        }
+        else
+        {
+            ws.grip = 1.0f;
+            ws.resistance = 0.0f;
+        }
+        // The chassis feels the tire's load less what accelerated the wheel mass
+        // along the suspension (momentum of the chassis + wheel pair).
+        const float heave = axle.unsprungMass * (ws.compressionRate - m_rateAtStart[w]) / dt;
+        world.AddForceAtPoint(m_body, Store(XMVectorScale(up, ws.load - heave)), Store(c.hub));
         if (!ws.contact)
+        {
+            ws.fx = ws.fy = 0.0f;
+            ws.digDepth = 0.0f;
             continue;
+        }
         ws.fx = m_fxSum[w] / k_subSteps;
         ws.fy = m_fySum[w] / k_subSteps;
-        const WheelContact& c = m_contacts[w];
-        const XMVECTOR force = XMVectorAdd(XMVectorScale(c.forward, ws.fx),
-                                           XMVectorScale(c.lateral, ws.fy));
+        XMVECTOR force = XMVectorAdd(XMVectorScale(c.forward, ws.fx), XMVectorScale(c.lateral, ws.fy));
+        // Rolling resistance of the surface drags against the patch's motion.
+        const float speed = PatchSpeed(w);
+        if (ws.resistance > 0.0f && speed > 1e-3f)
+        {
+            const float drag = ws.resistance * ws.load * (std::min)(speed / k_resistanceFadeSpeed, 1.0f) / speed;
+            force = XMVectorSubtract(force, XMVectorScale(XMVectorAdd(XMVectorScale(c.forward, c.vx),
+                                                                      XMVectorScale(c.lateral, c.vy)), drag));
+        }
+        // Low-speed wheelspin digs into gravel/dirt; rolling forward climbs out.
+        const ContactSample& centre = c.end[(k_contactLines / 2) * k_contactRows + k_contactRows / 2];
+        if (centre.hit && IsDiggable(Surface(centre.surface)))
+        {
+            const float spin = fabsf(ws.omega * m_desc.wheels[w].radius - c.vx);
+            const float slow = 1.0f - (std::min)(speed / k_digMaxSpeed, 1.0f);
+            const float excessSpin = (std::max)(spin - k_digSpinStart, 0.0f);
+            if (excessSpin > 0.0f && slow > 0.0f && (ws.load > 0.0f || ws.digDepth > 0.0f))
+                ws.digDepth = (std::min)(ws.digDepth + k_digRate * excessSpin * slow * dt, k_maxDigDepth);
+            if (speed > 0.25f)
+                ws.digDepth = (std::max)(ws.digDepth - k_digClimbRate * speed * dt, 0.0f);
+        }
+        else
+            ws.digDepth = 0.0f;
         // Acting above the patch at the axle's roll center height stands in
         // for the suspension linkage geometry.
-        const XMVECTOR apply = XMVectorAdd(c.point,
-            XMVectorScale(up, m_desc.AxleOf(w).suspension.rollCenterHeight));
+        const XMVECTOR apply = XMVectorAdd(c.point, XMVectorScale(up, axle.suspension.rollCenterHeight));
         world.AddForceAtPoint(m_body, Store(force), Store(apply));
         if (c.hit.dynamic)
-            world.AddForceAtPoint(c.hit.body, Store(XMVectorNegate(force)), Store(c.point));
+            world.AddForceAtPoint(c.hit.body, Store(XMVectorSubtract(XMVectorNegate(force),
+                                                                     XMVectorScale(up, ws.load))),
+                                  Store(c.point));
     }
 }
 
@@ -698,9 +1199,16 @@ void Vehicle::ApplyAerodynamics(PhysicsWorld& world, XMVECTOR position, XMVECTOR
     // The aero reference plane follows suspension travel from the static ride heights.
     const AeroParams& aero = m_desc.aero;
     float rideHeight[VehicleDesc::WheelCount];
+    // Suspension travel and tire deflection beyond their static values lower the car, tire growth lifts it.
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
+    {
+        const WheelState& ws = m_wheels[w];
+        const auto& axle = m_desc.AxleOf(w);
         rideHeight[w] = aero.staticRideHeight[w < VehicleDesc::RearLeft ? 0 : 1] -
-                        (m_wheels[w].compression - m_desc.AxleOf(w).suspension.droopTravel);
+                        (ws.compression - axle.suspension.droopTravel) -
+                        (ws.load - ws.staticLoad) / axle.tire.verticalStiffness +
+                        (ws.freeRadius - ws.restRadius);
+    }
     AeroInput& in = m_aeroInput;
     in.frontRideHeight = 0.5f * (rideHeight[VehicleDesc::FrontLeft] + rideHeight[VehicleDesc::FrontRight]);
     in.rearRideHeight  = 0.5f * (rideHeight[VehicleDesc::RearLeft] + rideHeight[VehicleDesc::RearRight]);
@@ -736,7 +1244,12 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
     t.transmissionRpm    = fabsf(carrier) * m_desc.gearbox.finalDrive * k_rpmPerRad;
     t.transmissionTorque = m_clutchTorque;
     t.shifting  = step.shifting;
+    t.throttlePedal = std::clamp(m_input.throttle, 0.0f, 1.0f);
+    if (m_blipTimer > 0.0f)
+        t.throttlePedal = (std::max)(t.throttlePedal, k_blipThrottle);
+    t.brake     = std::clamp(m_input.brake, 0.0f, 1.0f);
     t.tractionControlActive = m_tcFactor < 0.95f && m_input.throttle > 0.0f;
+    t.tractionControlCut    = t.tractionControlActive ? 1.0f - m_tcFactor : 0.0f;
     const float minAbs = (std::min)((std::min)(m_absFactor[0], m_absFactor[1]),
                                     (std::min)(m_absFactor[2], m_absFactor[3]));
     t.absActive = step.brake > 0.0f && minAbs < 0.95f;
@@ -746,6 +1259,7 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
     t.downforceFront  = m_aeroForces.downforceFront;
     t.downforceRear   = m_aeroForces.downforceRear;
     t.drag            = m_aeroForces.drag;
+    t.wake            = m_aeroInput.wake;
     t.rideHeightFront = m_aeroInput.frontRideHeight;
     t.rideHeightRear  = m_aeroInput.rearRideHeight;
     for (int w = 0; w < VehicleDesc::WheelCount; ++w)
@@ -755,6 +1269,7 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
         WheelTelemetry& wt = t.wheels[w];
         wt.contact           = ws.contact;
         wt.compression       = ws.compression;
+        wt.suspensionVelocity = ws.compressionRate;
         wt.load              = ws.load;
         wt.slipRatio         = ws.slipRatio;
         wt.slipAngle         = atanf(ws.tanSlip);
@@ -796,6 +1311,11 @@ void Vehicle::UpdateTelemetry(const PhysicsWorld::BodyState& state, float dt,
         const float tau = slidePower > heat ? k_smokeHeatRise : k_smokeHeatFall;
         heat += (slidePower - heat) * (1.0f - expf(-dt / tau));
         wt.smokeIntensity = grounded ? Smoothstep(k_smokePowerStart, k_smokePowerFull, heat) : 0.0f;
+        wt.tireDeflection    = ws.load / m_desc.AxleOf(w).tire.verticalStiffness;
+        wt.grip              = ws.grip;
+        wt.digDepth          = ws.digDepth;
+        const ContactSample& centre = m_contacts[w].end[(k_contactLines / 2) * k_contactRows + k_contactRows / 2];
+        wt.surface           = centre.hit ? centre.surface : k_defaultSurface;
     }
 }
 

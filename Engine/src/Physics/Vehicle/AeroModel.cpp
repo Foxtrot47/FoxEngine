@@ -108,6 +108,30 @@ XMFLOAT3 AeroElementCenter(const AeroParams& params, int element)
     }
 }
 
+float WakeStrength(XMFLOAT3 toLeader, XMFLOAT3 leaderVelocity, XMFLOAT3 followerVelocity)
+{
+    const XMVECTOR delta = XMLoadFloat3(&toLeader);
+    const XMVECTOR velocity = XMLoadFloat3(&leaderVelocity);
+    const float speed = XMVectorGetX(XMVector3Length(velocity));
+    if (speed <= 10.0f)
+        return 0.0f;
+    // A widening, decaying plume along the leader's travel, not the track:
+    // pulling out, turning away or crossing on a bridge breaks the tow.
+    const XMVECTOR axis = velocity / speed;
+    const float along = XMVectorGetX(XMVector3Dot(delta, axis));
+    if (along < 3.0f || along >= 80.0f)
+        return 0.0f;
+    const XMVECTOR follower = XMLoadFloat3(&followerVelocity);
+    const float alignment = XMVectorGetX(XMVector3Dot(follower, axis)) /
+                            (std::max)(XMVectorGetX(XMVector3Length(follower)), 10.0f);
+    const float width = 2.1f + 0.028f * along;
+    const float across = XMVectorGetX(XMVector3Length(delta - axis * along)) / width;
+    const float overlap = (std::max)(0.0f, 1.0f - across * across);
+    const float decay = (std::min)(1.0f, (80.0f - along) / 75.0f);
+    return std::clamp((alignment - 0.85f) / 0.15f, 0.0f, 1.0f) *
+           (std::min)(1.0f, (speed - 10.0f) / 30.0f) * overlap * overlap * decay * decay;
+}
+
 AeroForces EvaluateAero(const AeroParams& params, const AeroInput& input)
 {
     const float wheelbase = params.frontAxleZ - params.rearAxleZ;
@@ -141,6 +165,7 @@ AeroForces EvaluateAero(const AeroParams& params, const AeroInput& input)
 
     AeroForces out;
     const float rho = params.airDensity;
+    const float wake = std::clamp(input.wake, 0.0f, 1.0f);
     for (int e = 0; e < AeroElementCount; ++e)
     {
         const XMFLOAT3& v = input.elementVelocity[e];
@@ -148,8 +173,8 @@ AeroForces EvaluateAero(const AeroParams& params, const AeroInput& input)
         if (v.z > 0.0f)
         {
             const float q = 0.5f * rho * v.z * v.z;
-            force.y += q * lift[e] * YawFactor(*yaw[e], v);
-            force.z -= q * drag[e];
+            force.y += q * lift[e] * YawFactor(*yaw[e], v) * (1.0f - 0.25f * wake);
+            force.z -= q * drag[e] * (1.0f - 0.32f * wake);
         }
         AeroElementForce& element = out.elements[e];
         element.point = AeroElementCenter(params, e);

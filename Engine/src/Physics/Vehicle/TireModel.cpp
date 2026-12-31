@@ -11,7 +11,7 @@ constexpr float k_degPerRad = 57.29577951f;
 constexpr float k_minPeakSlip = 1e-4f;
 // Friction lost once the contact patch slides outright (locked, spinning or
 // spun): dry-asphalt locked-wheel friction is about 0.7-0.8 of peak, and the
-// .tbc curve tails already sit at 0.91-0.96 of it. The drop starts past
+// measured curve tails already sit at 0.91-0.96 of it. The drop starts past
 // 1.8x the combined peak slip, leaving peak grip, TC and ABS untouched.
 constexpr float k_slideDrop      = 0.22f;
 constexpr float k_slideDropStart = 1.8f;

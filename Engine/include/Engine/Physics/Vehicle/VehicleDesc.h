@@ -27,19 +27,28 @@ struct VehicleDesc
     struct Wheel
     {
         DirectX::XMFLOAT3 center = {}; // static (design load) position, vehicle space
-        float radius = 0.35f;
+        float radius = 0.35f;          // loaded at the static corner weight
+        float width  = 0.3f;           // tire section width
     };
 
     struct Suspension
     {
         float springRate      = 60000.0f; // wheel rate, N/m
-        float bumpDamping     = 3000.0f;  // N/(m/s), compression
-        float reboundDamping  = 6000.0f;  // N/(m/s), extension
+        float bumpDamping     = 3000.0f;  // N/(m/s), compression below bumpKnee
+        float reboundDamping  = 6000.0f;  // N/(m/s), extension below reboundKnee
+        float fastBumpDamping    = -1.0f; // N/(m/s) above bumpKnee (< 0 = linear)
+        float fastReboundDamping = -1.0f; // N/(m/s) above reboundKnee (< 0 = linear)
+        float bumpKnee        = 0.06f;    // m/s wheel velocity, slow -> fast bump
+        float reboundKnee     = 0.06f;    // m/s wheel velocity, slow -> fast rebound
         float bumpTravel      = 0.06f;    // m of compression above the design position
         float droopTravel     = 0.08f;    // m of extension below it
         float bumpStopRate    = 400000.0f; // N/m once compression exceeds bumpTravel
         float antiRollRate    = 30000.0f; // N per m of left/right compression difference
         float rollCenterHeight = 0.05f;   // m above the contact patch where tire forces act
+        // Third-spring bump stop (packers): holds the axle once both wheels have
+        // compressed this far past the design position on average, so roll does not reach it.
+        float heaveStopGap     = -1.0f;   // m (< 0 = none)
+        float heaveStopRate    = 1500000.0f; // N/m per wheel past the gap
     };
 
     struct Axle
@@ -49,6 +58,7 @@ struct VehicleDesc
         float relaxationLengthLat = 0.45f; // m
         float camberDeg        = 0.0f;    // setup camber, < 0 = top leaning inward
         float wheelInertia     = 1.2f;    // spin inertia per wheel incl. disc, kg*m^2
+        float unsprungMass     = 40.0f;   // per corner (wheel, tire, upright, brake, half the links), kg
         float maxBrakeTorque   = 2500.0f; // per wheel at full pedal, N*m
         float handbrakeTorque  = 0.0f;    // per wheel
         float maxSteerAngleDeg = 0.0f;    // road-wheel angle at full lock (0 = not steered)

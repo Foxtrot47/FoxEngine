@@ -8,6 +8,7 @@
 #include "Engine/Physics/OBB.h"
 #include "Engine/Physics/CharacterController.h"
 #include "Engine/Physics/RigidBodyComponent.h"
+#include "Engine/Physics/Surface.h"
 #include "Engine/Scene/TransformComponent.h"
 
 namespace SE {
@@ -83,6 +84,7 @@ public:
         BodyHandle          body      = k_invalidBody;
         bool                dynamic   = false;
         Kind                kind      = Kind::Box;
+        SurfaceId           surface   = k_defaultSurface; // the triangle's, else the body's
     };
 
     // Convex dynamic body with an explicit mass distribution. Mass comes
@@ -97,6 +99,7 @@ public:
         float linearDamping  = 0.05f; // 1/s
         float angularDamping = 0.05f; // 1/s
         bool  allowSleeping  = true;
+        bool  vehicleChassis = false; // skipped by Raycast(..., ignoreVehicles = true)
     };
 
     // Current simulation state (not render-interpolated).
@@ -134,23 +137,28 @@ public:
     BodyHandle AddSphere(TransformComponent* t, RigidBodyComponent* rb, float radius);
     BodyHandle AddConvexBody(TransformComponent* t, RigidBodyComponent* rb,
                              const ConvexBodyDesc& desc);
-    BodyHandle AddStaticBox(const OBB& box, float friction = 0.4f, float restitution = 0.5f);
+    BodyHandle AddStaticBox(const OBB& box, float friction = 0.4f, float restitution = 0.5f,
+                            SurfaceId surface = k_defaultSurface);
     // Static triangle-mesh collision (level geometry). Building is the
     // expensive part and is thread-safe, so loaders do it on worker threads;
     // the immutable collider can be shared by any number of bodies/worlds.
     // Triangles use the engine's winding (clockwise front faces in LH space).
+    // triangleSurfaces is empty or holds one surface per triangle (indices / 3);
+    // k_defaultSurface triangles report the body's surface.
     static std::shared_ptr<const StaticMeshCollider> BuildStaticMeshCollider(
         const std::vector<DirectX::XMFLOAT3>& vertices, const std::vector<uint32_t>& indices,
-        std::string* error = nullptr);
+        std::string* error = nullptr, const std::vector<SurfaceId>& triangleSurfaces = {});
     BodyHandle AddStaticMesh(const std::shared_ptr<const StaticMeshCollider>& collider,
                              DirectX::XMFLOAT3 position, DirectX::XMFLOAT3 eulerDeg,
-                             DirectX::XMFLOAT3 scale, float friction = 0.8f);
+                             DirectX::XMFLOAT3 scale, float friction = 0.8f,
+                             SurfaceId surface = k_defaultSurface);
     // Moving collision driven by game code (actor colliders): pushes dynamic
     // bodies, blocks the character, is hit by raycasts. owner is reported as
     // RaycastHit::transform (may be null). rotation is a quaternion (x, y, z, w).
     BodyHandle AddKinematicBody(const KinematicShape& shape, DirectX::XMFLOAT3 position,
                                 DirectX::XMFLOAT4 rotation, float friction = 0.5f,
-                                float restitution = 0.2f, TransformComponent* owner = nullptr);
+                                float restitution = 0.2f, TransformComponent* owner = nullptr,
+                                SurfaceId surface = k_defaultSurface);
     // Kinematic bodies: the body reaches the pose over the fixed steps run by the
     // next Step() call (Jolt MoveKinematic with that duration, so contacts see
     // its velocity); once there it stops (zero velocity) instead of drifting.
@@ -161,6 +169,8 @@ public:
     void RemoveBody(BodyHandle body);
 
     BodyState         GetBodyState(BodyHandle body) const;
+    // Chassis at the start of this fixed step, before any controller runs.
+    const std::vector<BodyState>& VehicleStates() const { return m_vehicleStates; }
     DirectX::XMFLOAT3 GetPointVelocity(BodyHandle body, DirectX::XMFLOAT3 worldPoint) const;
     // Accumulated until the end of the next fixed step; ignored for
     // non-dynamic bodies.
@@ -170,9 +180,10 @@ public:
     void AddStepListener(PhysicsStepListener* listener);
     void RemoveStepListener(PhysicsStepListener* listener);
 
-    // Closest hit along the ray, ignoring the character and `ignore`.
+    // Closest hit along the ray, ignoring the character, `ignore` and, with
+    // ignoreVehicles, every vehicle chassis (wheel contact rays).
     bool Raycast(const Ray& ray, RaycastHit& hit, float maxDistance = 10000.0f,
-                 BodyHandle ignore = k_invalidBody) const;
+                 BodyHandle ignore = k_invalidBody, bool ignoreVehicles = false) const;
 
     // Moves the character capsule (feet at cc.position) with gravity, stair
     // stepping and collision against all bodies; pushes dynamic bodies.
@@ -181,12 +192,16 @@ public:
 
     // Advances the simulation by dt seconds of frame time (0 pauses).
     void Step(float dt);
+    // Fixed steps begun so far (incremented before the step listeners run).
+    uint64_t StepCount() const { return m_stepCount; }
 
 private:
     struct Impl;
     Impl& GetImpl();
 
     Settings              m_settings;
+    uint64_t              m_stepCount = 0;
+    std::vector<BodyState> m_vehicleStates;
     std::unique_ptr<Impl> m_impl;
 };
 
