@@ -2,6 +2,17 @@
 #ifndef FOX_MATERIAL_HLSLI
 #define FOX_MATERIAL_HLSLI
 
+#include "Frame.hlsli"
+
+// What turns normals when `m` places an object: the cofactor matrix, which keeps them square to
+// unevenly scaled surfaces. The sign keeps them on their side when the object is mirrored.
+float3x3 NormalMatrix(float3x3 m)
+{
+    const float3 yz = cross(m[1], m[2]);
+    const float  side = dot(m[0], yz) < 0.0f ? -1.0f : 1.0f;
+    return float3x3(yz, cross(m[2], m[0]), cross(m[0], m[1])) * side;
+}
+
 // One drawn object (ForwardPipeline::InstanceData); a draw starts at its first instance.
 struct InstanceData
 {
@@ -29,14 +40,14 @@ struct MaterialData
     float4 SlotUVB;     // UV set of slots 4-6, w = DetailNormalStrength
     float4 SlotFlags;   // x hasOcclusion, y hasDetailAlbedo, z hasDetailNormal, w occlusionChannel (0 R, 1 G)
     float4 TintParams;  // x = vertex tint mode (0 none, 1 multiply, 2 albedoAlphaMask), y = detail albedo mode (0 overlay, 1 multiply, 2 alphaBlend), z = detail albedo strength, w = overlay neutral scale (1 / neutral)
-    float4 TerrainScale;   // world X/Z scale of terrain layers A-D
+    float4 TerrainScale;   // uv scale of terrain layers A-D
     float4 TerrainParams;  // x layerCount, y albedoAlphaIsRoughness, z overlayStrength, w overlay uvSet
-    float4 TerrainParams2; // x splat uvSet
+    float4 TerrainParams2; // x splat uvSet, y uv sets of layers A-D (2 bits each, 3 = world X/Z)
     float4 TerrainST;      // xy splat uv scale, zw overlay uv scale
     float4 Clearcoat;      // x factor, y roughness, z maskFromAlbedoAlpha, w hasTextures bitmask (1 coat, 2 rough)
     float4 ClearcoatST[2]; // 0 coat, 1 coat roughness: xy scale, zw offset
     float4 ClearcoatUV;    // x coat uv set, y coat-roughness uv set
-    float4 ExtraParams; // x = 1 cylindrical billboard (VS: TexCoord2 is the card offset), y emissive exposure weight, zw unused
+    float4 ExtraParams; // x = 1 cylindrical billboard (VS: TexCoord2 is the card offset), y emissive exposure weight, z = 1 inside a cabin (Cabin.hlsli), w = 1 water
     uint   Textures[20];   // indices into g_textures, see TEX_*; 0 = none, reads zero
 };
 StructuredBuffer<MaterialData> g_materials : register(t33);
@@ -93,6 +104,7 @@ struct SurfaceInput
     float  FaceSign;    // -1 on the back of a two-sided surface
     float3 dPdx, dPdy;  // of WorldPos: the footprint decals are filtered with
     float3 Density;     // how far each texture coordinate moves per metre; ray hits only
+    float3 CardBase;    // a billboard's base point; TexCoord2 is the offset from it
 };
 
 // The material there, before any lighting.
@@ -107,6 +119,8 @@ struct Surface
     float  Roughness, Metallic;
     float3 F0;
     float  Coat, CoatRoughness;
+    float3 CardBase;    // billboards: SurfaceInput's CardBase and TexCoord2
+    float2 CardOffset;
 };
 
 // Vertex UV set 0..2 (TEXCOORD0..2), or 3 = world planar (WorldPos.xz).
@@ -142,34 +156,46 @@ float3 SampleTangentNormal(uint slot, float2 uv, float density)
     return float3(rg, sqrt(saturate(1.0f - dot(rg, rg))));
 }
 
-// Layered terrain: layer i tiles world X/Z * TerrainScale[i]; the result starts at
+// UV set of terrain layer `index`.
+float TerrainSet(uint index) { return (float)(((uint)Mat.TerrainParams2.y >> (2u * index)) & 3u); }
+
+float4 SampleTerrainAlbedo(uint index, SurfaceInput i)
+{
+    const float set = TerrainSet(index);
+    return SAMPLE_MATERIAL(TEX_TERRAIN_ALBEDO + index, SetUV(set, i) * Mat.TerrainScale[index],
+                           SetDensity(set, i) * Mat.TerrainScale[index]);
+}
+
+float3 SampleTerrainNormal(uint index, SurfaceInput i)
+{
+    const float set = TerrainSet(index);
+    return SampleTangentNormal(TEX_TERRAIN_NORMAL + index, SetUV(set, i) * Mat.TerrainScale[index],
+                               SetDensity(set, i) * Mat.TerrainScale[index]);
+}
+
+// Layered terrain: layer i tiles world X/Z or a UV set, times TerrainScale[i]; the result starts at
 // layer A and lerps toward B, C, D by the splat's R, G, B. Tangent-space layer normals
 // blend with the same weights and are UDN-applied onto the vertex TBN. The overlay
 // multiplies the colour: w = strength * overlay.a, rgb *= 1 - w + w * overlay.rgb.
 void SampleTerrain(SurfaceInput i, out float4 albedo, out float3 normalTS)
 {
-    float2 xz = i.WorldPos.xz;
-    float2 uv = xz * Mat.TerrainScale.x;
-    albedo    = SAMPLE_MATERIAL(TEX_TERRAIN_ALBEDO, uv, Mat.TerrainScale.x);
-    float3 n  = SampleTangentNormal(TEX_TERRAIN_NORMAL, uv, Mat.TerrainScale.x);
+    albedo   = SampleTerrainAlbedo(0, i);
+    float3 n = SampleTerrainNormal(0, i);
     if (Mat.TerrainParams.x > 1.5f)
     {
         float3 splat = SAMPLE_MATERIAL(TEX_SPLAT, SetUV(Mat.TerrainParams2.x, i) * Mat.TerrainST.xy,
                                        ScaledDensity(SetDensity(Mat.TerrainParams2.x, i), Mat.TerrainST.xy)).rgb;
-        uv     = xz * Mat.TerrainScale.y;
-        albedo = lerp(albedo, SAMPLE_MATERIAL(TEX_TERRAIN_ALBEDO + 1, uv, Mat.TerrainScale.y), splat.r);
-        n      = lerp(n, SampleTangentNormal(TEX_TERRAIN_NORMAL + 1, uv, Mat.TerrainScale.y), splat.r);
+        albedo = lerp(albedo, SampleTerrainAlbedo(1, i), splat.r);
+        n      = lerp(n, SampleTerrainNormal(1, i), splat.r);
         if (Mat.TerrainParams.x > 2.5f)
         {
-            uv     = xz * Mat.TerrainScale.z;
-            albedo = lerp(albedo, SAMPLE_MATERIAL(TEX_TERRAIN_ALBEDO + 2, uv, Mat.TerrainScale.z), splat.g);
-            n      = lerp(n, SampleTangentNormal(TEX_TERRAIN_NORMAL + 2, uv, Mat.TerrainScale.z), splat.g);
+            albedo = lerp(albedo, SampleTerrainAlbedo(2, i), splat.g);
+            n      = lerp(n, SampleTerrainNormal(2, i), splat.g);
         }
         if (Mat.TerrainParams.x > 3.5f)
         {
-            uv     = xz * Mat.TerrainScale.w;
-            albedo = lerp(albedo, SAMPLE_MATERIAL(TEX_TERRAIN_ALBEDO + 3, uv, Mat.TerrainScale.w), splat.b);
-            n      = lerp(n, SampleTangentNormal(TEX_TERRAIN_NORMAL + 3, uv, Mat.TerrainScale.w), splat.b);
+            albedo = lerp(albedo, SampleTerrainAlbedo(3, i), splat.b);
+            n      = lerp(n, SampleTerrainNormal(3, i), splat.b);
         }
     }
     if (Mat.TerrainParams.z > 0.0f)
@@ -183,6 +209,29 @@ void SampleTerrain(SurfaceInput i, out float4 albedo, out float3 normalTS)
 }
 
 #include "Decals.hlsli"
+
+// Water: four sizes of the normal map's waves drift over world X/Z in different directions.
+// Waves smaller than a pixel become roughness, so far water keeps a broad sun glitter
+// instead of turning into a mirror.
+void SampleWater(SurfaceInput i, out float3 N, inout float roughness)
+{
+    static const float3 LAYERS[4] = { // x tiles per metre, yz drift in m/s
+        float3(0.29f, 0.35f, 0.22f), float3(0.17f, -0.28f, 0.31f),
+        float3(0.043f, 0.8f, -0.35f), float3(0.011f, -0.6f, -1.1f) };
+    static const float SLOPE[4] = { 0.10f, 0.10f, 0.09f, 0.06f };
+
+    const float footprint = max(length(i.dPdx.xz), length(i.dPdy.xz));
+    float2 slope = 0.0f;
+    float  lost  = 0.0f;
+    [unroll] for (int layer = 0; layer < 4; ++layer)
+    {
+        const float2 uv = (i.WorldPos.xz + LAYERS[layer].yz * Time) * LAYERS[layer].x;
+        slope += (SAMPLE_MATERIAL(TEX_NORMAL, uv, LAYERS[layer].x).rg * 2.0f - 1.0f) * SLOPE[layer];
+        lost  += SLOPE[layer] * SLOPE[layer] * saturate(footprint * LAYERS[layer].x * 4.0f);
+    }
+    N = normalize(float3(slope.x, 1.0f, slope.y));
+    roughness = sqrt(saturate(roughness * roughness + 0.5f * sqrt(lost)));
+}
 
 // terrain: MaterialKind::Terrain, which has layers instead of the base textures.
 Surface EvaluateSurface(SurfaceInput i, bool terrain)
@@ -298,6 +347,11 @@ Surface EvaluateSurface(SurfaceInput i, bool terrain)
             F0        = lerp(float3(0.04f, 0.04f, 0.04f), albedo.rgb, metallic);
         }
     }
+    if (Mat.ExtraParams.w > 0.5f)
+    {
+        SampleWater(i, N, roughness);
+        F0 = float3(0.02f, 0.02f, 0.02f);
+    }
     // Projected decals: before the specular AA kernel, which then sees their normals.
     if ((g_decalMask.x | g_decalMask.y) != 0u && Mat.Unlit <= 0.5f) // the unlit view shows the bare material
     {
@@ -318,6 +372,8 @@ Surface EvaluateSurface(SurfaceInput i, bool terrain)
     s.Roughness = roughness;
     s.Metallic  = metallic;
     s.F0        = F0;
+    s.CardBase   = i.CardBase;
+    s.CardOffset = i.TexCoord2;
 
     // Clearcoat (KHR_materials_clearcoat): a dielectric coat over the base, along the vertex normal.
     s.Coat          = 0.0f;

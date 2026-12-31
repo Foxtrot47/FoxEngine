@@ -1,5 +1,6 @@
 #include "Engine/Renderer/VolumetricFog.h"
 #include "Engine/Core/Logger.h"
+#include "Engine/Renderer/FarSunShadow.h"
 #include "Engine/Renderer/Fullscreen.h"
 #include <algorithm>
 
@@ -32,6 +33,7 @@ void VolumetricFog::Apply(Rhi::Device& device,
                           RenderTarget& hdrRT,
                           const Rhi::TextureView& cascades,
                           const Rhi::SamplerPtr& cascadeSampler,
+                          const FarSunShadow& farSunShadow,
                           const Rhi::TextureView& sky,
                           const Rhi::TextureView& spotShadow,
                           const Rhi::SamplerPtr& spotShadowSampler,
@@ -102,16 +104,17 @@ void VolumetricFog::Apply(Rhi::Device& device,
     using Rhi::State;
     Rhi::CommandList& commands = device.Commands();
     hdrRT.DepthTo(commands, State::ShaderRead);
-    DrawFullscreen(commands, m_march, m_fogRT,
-                   Rhi::Bindings()
-                       .Constants(0, device.Constants(cb))
-                       .Texture(0, hdrRT.GetDepthTexture())
-                       .Texture(1, cascades)
-                       .Texture(2, sky)
-                       .Texture(3, spotShadow)
-                       .Sampler(1, cascadeSampler)
-                       .Sampler(2, m_skySampler)
-                       .Sampler(3, spotShadowSampler));
+    Rhi::Bindings march;
+    march.Constants(0, device.Constants(cb))
+        .Texture(0, hdrRT.GetDepthTexture())
+        .Texture(1, cascades)
+        .Texture(2, sky)
+        .Texture(3, spotShadow)
+        .Sampler(1, cascadeSampler)
+        .Sampler(2, m_skySampler)
+        .Sampler(3, spotShadowSampler);
+    farSunShadow.Bind(march, 4);
+    DrawFullscreen(commands, m_march, m_fogRT, march);
 
     // Depth-aware upsample + composite into the HDR buffer.
     UpsampleCBData up = {};

@@ -6,6 +6,7 @@
 #include "Engine/RHI/Rhi.h"
 #include "Engine/Renderer/RenderQueue.h"
 #include "Engine/Renderer/Frustum.h"
+#include "Engine/Renderer/OcclusionCuller.h"
 #include "Engine/Renderer/Mesh.h"
 #include "Engine/Renderer/ToneMap.h"
 
@@ -42,6 +43,7 @@ public:
         AssetHandle<Texture2D> splat;    // nullptr → default black (layer A only)
         AssetHandle<Texture2D> overlay;  // sRGB; nullptr → no overlay
         float   layerScale[k_maxTerrainLayers] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        uint8_t layerUVSet[k_maxTerrainLayers] = { k_worldUVSet, k_worldUVSet, k_worldUVSet, k_worldUVSet };
         uint8_t layerCount = 1;
         bool    albedoAlphaIsRoughness = false;
         uint8_t splatUVSet = 0;
@@ -95,6 +97,8 @@ public:
         // follows exposure (ToneMap::SelfLitScale weight).
         float     emissiveIntensity = 1.0f;
         float     emissiveExposureWeight = ToneMap::k_defaultEmissiveExposureWeight;
+        bool      cabin = false; // reflects the sky only through the windows (CabinOcclusion)
+        bool      water = false; // drifting waves (SubMeshInfo::water)
     };
 
     bool Init(Rhi::Device& device, AssetManager& assets);
@@ -154,6 +158,9 @@ public:
     // Use a non-zero width only while a temporal resolve (TAA or FSR) is active.
     void SetCutoutDither(uint32_t frameIndex, float width);
 
+    // Seconds that move the waves of water materials (b4).
+    void SetTime(float seconds) { m_time = seconds; }
+
     // Per-frame radiance scales (b4): the lit output is multiplied by preExposure
     // (ToneMap::BeginFrame); envDecode undoes the storage scale of the global IBL
     // maps (EnvironmentLighting::GetStorageScale). Planar reflections rendered this
@@ -170,7 +177,8 @@ public:
     // Submit a mesh for sorted draw. Call Flush() after all submits to actually draw.
     // prevModel: last frame's model matrix for per-object motion vectors;
     // nullptr means the object did not move (velocity from camera only).
-    // Culls the whole mesh, then each submesh, against the view frustum; each
+    // Culls the whole mesh, then each submesh, then each placement of an instanced
+    // submesh against the view frustum and the occlusion culler, if set; each
     // submesh sorts by the view depth of its own bounds centre. receiveDecals:
     // opaque and cutout submeshes take the projected decals (SetDecals) that touch
     // their bounds; off for moving objects (vehicles), which would slide under them.
@@ -179,11 +187,15 @@ public:
                     const DirectX::XMMATRIX* prevModel = nullptr, bool receiveDecals = true);
     // Opaque and cutout submeshes submitted at least k_minInstanceGroup times with
     // identical materials are drawn first as one instanced draw each;
-    // the rest follow in sorted order.
+    // the rest follow in sorted order. Leaves the queue empty.
     void Flush();
     // In the lit pass: draws what the prepass's Flush collected, blended surfaces included. No
     // other view may use this pipeline in between.
     void DrawQueued();
+
+    // Also skip what `culler` reports hidden, until the next Begin(). Main view only:
+    // its depth is the main camera's.
+    void SetOcclusionCuller(const OcclusionCuller* culler) { m_occlusion = culler; }
 
     // --- Immediate rendering ---
     void DrawSphere(DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 tint,
@@ -193,6 +205,8 @@ public:
     void DrawWireSphere(DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 color);
     void DrawWireBox(DirectX::XMMATRIX world, DirectX::XMFLOAT3 color);
     void DrawLine(DirectX::XMFLOAT3 from, DirectX::XMFLOAT3 to, DirectX::XMFLOAT3 color);
+    // Line list in one draw: points holds pairs of world-space endpoints.
+    void DrawLines(const std::vector<DirectX::XMFLOAT3>& points, DirectX::XMFLOAT3 color);
     // Triangle edges of the mesh's opaque submeshes (what a static mesh
     // collider is built from), drawn over the shaded surface.
     void DrawWireMesh(const Mesh& mesh,
@@ -219,11 +233,13 @@ public:
     // Submesh draws since the last Begin(), one per instanced group; several go out in one indirect call.
     uint32_t GetLastDrawCalls() const { return m_lastDrawCalls; }
     uint32_t GetLastCulledCount() const { return m_lastCulled; }
+    // Submeshes inside the frustum but hidden behind others (not in the culled count).
+    uint32_t GetLastOccludedCount() const { return m_lastOccluded; }
     // Instanced draws issued since the last Begin() and the submeshes they covered.
     uint32_t GetLastInstancedDraws() const { return m_lastInstancedDraws; }
     uint32_t GetLastInstancedItems() const { return m_lastInstancedItems; }
 
-    static constexpr uint32_t k_minInstanceGroup = 4;
+    static constexpr uint32_t k_minInstanceGroup = 2;
 
     static constexpr uint32_t k_materialTextureCount = 20;
     // Field-for-field mirror of Basic.hlsl MaterialData, an element of t33. Defaults are the neutral
@@ -241,14 +257,14 @@ public:
         DirectX::XMFLOAT4 slotUVB;   // UV set of slots 4-6, w = detail normal strength
         DirectX::XMFLOAT4 slotFlags; // x hasOcclusion, y hasDetailAlbedo, z hasDetailNormal, w occlusionChannel
         DirectX::XMFLOAT4 tintParams = { 0.0f, 0.0f, 1.0f, 4.59479f }; // x = VertexTint (0..2), y = DetailBlend (0..2), z = detailAlbedoStrength, w = 1 / detailAlbedoNeutral
-        DirectX::XMFLOAT4 terrainScale = { 1.0f, 1.0f, 1.0f, 1.0f }; // world X/Z scale of layers A-D
+        DirectX::XMFLOAT4 terrainScale = { 1.0f, 1.0f, 1.0f, 1.0f }; // uv scale of layers A-D
         DirectX::XMFLOAT4 terrainParams;  // x layerCount, y albedoAlphaIsRoughness, z overlayStrength, w overlay uvSet
-        DirectX::XMFLOAT4 terrainParams2; // x splat uvSet
+        DirectX::XMFLOAT4 terrainParams2; // x splat uvSet, y uv sets of layers A-D, 2 bits each
         DirectX::XMFLOAT4 terrainST = { 1.0f, 1.0f, 1.0f, 1.0f }; // xy splat uv scale, zw overlay uv scale
         DirectX::XMFLOAT4 clearcoat = { 0.0f, 0.0f, 0.0f, 0.0f }; // x factor, y roughness, z maskFromAlbedoAlpha, w hasTextures (1 coat, 2 rough)
         DirectX::XMFLOAT4 clearcoatST[2] = { { 1, 1, 0, 0 }, { 1, 1, 0, 0 } }; // 0 coat, 1 coat roughness: xy scale, zw offset
         DirectX::XMFLOAT4 clearcoatUV = { 0.0f, 0.0f, 0.0f, 0.0f }; // x coat uv set, y coat-roughness uv set
-        DirectX::XMFLOAT4 extraParams = { 0.0f, 0.0f, 0.0f, 0.0f }; // x = 1 cylindrical billboard (VS), y emissive exposure weight
+        DirectX::XMFLOAT4 extraParams = { 0.0f, 0.0f, 0.0f, 0.0f }; // x = 1 cylindrical billboard (VS), y emissive exposure weight, z = 1 cabin, w = 1 water
         uint32_t textures[k_materialTextureCount] = {}; // Device::TextureIndex in k_materialTextures order; 0 reads as zero
     };
     static_assert(sizeof(MaterialData) == 464, "MaterialData must match Basic.hlsl");
@@ -273,7 +289,7 @@ private:
         float selfLitRefExposure; // ToneMap::SelfLitRefExposure
         float rayReflectionLimit;
         float rayReflectionExposure; // RayReflections::Exposure
-        float pad;
+        float time;                  // s, moves water
     };
 
     struct ViewCBData
@@ -353,8 +369,8 @@ private:
                    const DirectX::XMMATRIX* prevModel, uint64_t decalMask,
                    const PlanarReflection* reflection = nullptr);
     // Flat, unlit colour with `pipeline`.
-    void SetFlat(const Rhi::PipelinePtr& pipeline, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color);
-    void DrawLines(const Rhi::Geometry& shape, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color);
+    void SetFlat(const Rhi::PipelinePtr& pipeline, const InstanceData* instances, size_t count, DirectX::XMFLOAT3 color);
+    void DrawLineShape(const Rhi::Geometry& shape, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color);
 
     // Basic.hlsl by [motion targets][material kind][draw state][wireframe].
     Rhi::PipelinePtr m_pipelines[2][2][4][2];
@@ -385,6 +401,7 @@ private:
     float m_globalDebugShadow = 0.0f;
     uint32_t                                  m_cutoutFrameIndex  = 0;
     float                                     m_cutoutDitherWidth = 0.0f;
+    float                                     m_time = 0.0f;
     float                                     m_preExposure = 1.0f;
     float                                     m_envDecode = 1.0f;
     Rhi::GeometryPtr m_sphere;
@@ -408,6 +425,8 @@ private:
     std::vector<QueuedDraw>  m_queuedDraws;
     uint32_t                 m_lastDrawCalls = 0;
     uint32_t                 m_lastCulled    = 0;
+    uint32_t                 m_lastOccluded  = 0;
+    const OcclusionCuller*   m_occlusion     = nullptr;
     uint32_t                 m_lastInstancedDraws = 0;
     uint32_t                 m_lastInstancedItems = 0;
 
@@ -416,7 +435,10 @@ private:
     std::vector<MaterialData>       m_materials;
     std::unordered_map<const SubMat*, uint32_t> m_materialOf;
     std::vector<DrawItem>           m_draws;
-    std::vector<InstanceData>       m_instanceData;
+    std::vector<InstanceData>       m_instanceData; // SubmitMesh's placements, then Flush's groups
+    std::vector<uint8_t>            m_clusterView;  // SubmitMesh scratch, per instance cluster
+    std::vector<MeshVertexPos>      m_linePositions; // DrawLines scratch
+    std::vector<MeshVertexAttrs>    m_lineAttrs;
     std::vector<Rhi::DrawArguments> m_arguments; // of m_draws
     // The last Flush on the GPU; valid until the end of the frame.
     Rhi::Bindings                   m_drawBindings;

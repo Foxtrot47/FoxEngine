@@ -195,6 +195,20 @@ bool Texture2D::Upload(Rhi::Device& device, const TextureSourceData& source)
 
 bool Texture2D::CreateFromMemory(Rhi::Device& device, const uint8_t* rgba, uint32_t width, uint32_t height)
 {
+    if (!CreateRgba8(device, width, height, { { rgba, width * 4, width * height * 4 } }))
+        return false;
+    if (m_texture->Desc().mipLevels > 1)
+        device.Commands().GenerateMips(*m_texture, Rhi::State::ShaderRead);
+    return true;
+}
+
+bool Texture2D::CreateRenderable(Rhi::Device& device, uint32_t width, uint32_t height)
+{
+    return CreateRgba8(device, width, height, {});
+}
+
+bool Texture2D::CreateRgba8(Rhi::Device& device, uint32_t width, uint32_t height, const std::vector<Rhi::TextureData>& data)
+{
     Rhi::TextureDesc desc;
     desc.width  = width;
     desc.height = height;
@@ -203,10 +217,8 @@ bool Texture2D::CreateFromMemory(Rhi::Device& device, const uint8_t* rgba, uint3
     desc.name   = "texture";
     for (uint32_t size = (std::max)(width, height); size > 1; size /= 2)
         ++desc.mipLevels;
-    m_texture = device.CreateTexture(desc, { { rgba, width * 4, width * height * 4 } });
+    m_texture = device.CreateTexture(desc, data);
     if (!m_texture) return false;
-    if (desc.mipLevels > 1)
-        device.Commands().GenerateMips(*m_texture, Rhi::State::ShaderRead);
     m_width = width;
     m_height = height;
     m_hasAlpha = true;

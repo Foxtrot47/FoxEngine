@@ -20,7 +20,7 @@ A forward renderer in HDR, without a deferred pass. Settings live in `project.js
 - Targets: HDR colour (RGBA16F), view-space normal + roughness, UV velocity, `D32_FLOAT` depth.
 - To read and write one target, use a multiply blend state instead of binding it as a texture.
 
-**Culling and batching.** `ForwardPipeline::SubmitMesh` culls the mesh, then each submesh. `Flush` instances submeshes submitted four or more times with one material and sorts the rest: opaque front to back, blended back to front. Mesh parts are ranges of large shared buffers (`GeometryPool`), so neighbours merge into one indirect draw.
+**Culling and batching.** `ForwardPipeline::SubmitMesh` culls the mesh, then each submesh: against the frustum, and in the main view against what hid it a few frames ago (`OcclusionCuller`). `Flush` instances submeshes submitted more than once with one material and sorts the rest: opaque front to back, blended back to front. A submesh with placements of its own is one instanced draw of those in view. Mesh parts are ranges of large shared buffers (`GeometryPool`), so neighbours merge into one indirect draw.
 
 ## Classes
 
@@ -28,7 +28,10 @@ A forward renderer in HDR, without a deferred pass. Settings live in `project.js
 |---|---|
 | `Renderer` | Owns the RHI device and swap chain |
 | `ForwardPipeline` | Material shading, tables and render queue |
-| `CascadedShadowMap` | Four stabilised sun cascades |
+| `CascadedShadowMap` | Four stabilised sun cascades. Level meshes are cached: moving the camera draws only the uncovered strips, moving casters go on top every frame |
+| `FarSunShadow` | Two cached maps of the level's meshes past the cascades, for levels with `settings.farSunShadow`; redrawn a tile per frame, so they lag a fast sun |
+| `OcclusionCuller` | Reads back a reduced depth buffer and tests boxes on the CPU, one to three frames late (`fox.graphics.occlusion_culling`) |
+| `CabinOcclusion`, `VehicleDash`, `DriverRig` | A car's interior light, live display and driver's arms |
 | `LocalShadowAtlas` | 2048² atlas for 8 point and 8 spot lights, caching static tiles |
 | `ShadowBatcher` | Instanced shadow draws: opaque without a pixel shader, then cutouts and billboards |
 | `ContactShadows` | Short screen-space sun shadows; darkens sunlight only |
@@ -39,6 +42,7 @@ A forward renderer in HDR, without a deferred pass. Settings live in `project.js
 | `PrepassRays`, `Denoiser` | What RTAO and reflections share; NRD's REBLUR behind it |
 | `ToneMap` | Auto-exposure, tone curve, grading |
 | `ParticleSystem` | GPU simulation and indirect draws |
+| `UiRenderer` | The game UI, see [UI.md](UI.md) |
 | `RenderTarget`, `Fullscreen` | State-tracking targets; full-screen passes |
 | `Rhi::GpuScope` | RenderDoc marker + GPU timing, shown in the editor's statistics |
 
@@ -99,11 +103,13 @@ Shared includes: `Frame.hlsli` (per-frame constants), `Material.hlsli` (tables, 
 | b0 | View matrices, current and previous |
 | b1 | Sun, camera position, IBL intensity |
 | b2, b5 | Point lights; spot lights |
-| b4 | Frame index, pre-exposure, IBL storage scale, reflection limit and exposure |
+| b4 | Frame index, pre-exposure, IBL storage scale, reflection limit and exposure, time |
 | b6 | Shadow cascades |
 | b7 | Planar reflection |
+| b8 | Far sun shadow (also in the fog pass) |
 | b9 | Reflection probes |
 | b10 | Global illumination grids |
+| b11 | Cabin of the car in view |
 
 **Textures and buffers**
 
@@ -117,6 +123,8 @@ Shared includes: `Frame.hlsli` (per-frame constants), `Material.hlsli` (tables, 
 | t13, t14 | Ambient visibility; contact shadow |
 | t15, t16 | Ray-traced reflections and the view depth they belong to |
 | t17–t19 | GI probes: irradiance, distance moments, offset and age |
+| t20 | Cabin distance field, a layer per depth slice |
+| t21, t22 | Far sun shadow: near, whole level |
 | t29, t33 | Instance table (vertex shader); material table |
 | t30–t32 | Decals: data, albedo, normal |
 

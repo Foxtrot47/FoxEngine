@@ -201,6 +201,9 @@ SurfaceInput HitSurfaceInput(RayHit hit, RayDesc ray, out float3 flat)
     if (Mat.ExtraParams.x > 0.5f) // Basic.hlsl VS_Main, for a card that faces the ray
     {
         const BillboardFrame frame = BillboardFacing(-ray.Direction);
+        const bool   firstCard = hit.Primitive < part.Triangles;
+        i.CardBase = i.WorldPos - mul(toWorld, float3(firstCard ? i.TexCoord2.x : 0.0f, i.TexCoord2.y,
+                                                      firstCard ? 0.0f : i.TexCoord2.x));
         i.T = frame.right;
         i.B = float3(0.0f, 1.0f, 0.0f);
         i.N = 0.0f;
@@ -211,17 +214,19 @@ SurfaceInput HitSurfaceInput(RayHit hit, RayDesc ray, out float3 flat)
                                                           float3(0.0f, offset.y > 0.0f ? 1.0f : -1.0f, 0.0f)));
         }
         // Which of the two cards (Mesh::Upload).
-        flat = normalize(mul(toWorld, hit.Primitive < part.Triangles ? float3(0, 0, 1) : float3(1, 0, 0)));
+        flat = normalize(mul(toWorld, firstCard ? float3(0, 0, 1) : float3(1, 0, 0)));
         if (dot(flat, ray.Direction) > 0.0f)
             flat = -flat;
         return i;
     }
-#define RAY_VECTOR(offset) normalize(mul(toWorld, RayVector(part, v.x, offset))) * b.x + \
-                           normalize(mul(toWorld, RayVector(part, v.y, offset))) * b.y + \
-                           normalize(mul(toWorld, RayVector(part, v.z, offset))) * b.z
-    i.N = RAY_VECTOR(0);
-    i.T = RAY_VECTOR(20);
-    i.B = RAY_VECTOR(32);
+    i.CardBase = i.WorldPos;
+#define RAY_VECTOR(m, offset) normalize(mul(m, RayVector(part, v.x, offset))) * b.x + \
+                              normalize(mul(m, RayVector(part, v.y, offset))) * b.y + \
+                              normalize(mul(m, RayVector(part, v.z, offset))) * b.z
+    const float3x3 normals = NormalMatrix(toWorld);
+    i.N = RAY_VECTOR(normals, 0);
+    i.T = RAY_VECTOR(toWorld, 20);
+    i.B = RAY_VECTOR(toWorld, 32);
 #undef RAY_VECTOR
     const float3 a = RayPosition(part, v.x);
     flat = normalize(cross(mul(toWorld, RayPosition(part, v.y) - a), mul(toWorld, RayPosition(part, v.z) - a)));

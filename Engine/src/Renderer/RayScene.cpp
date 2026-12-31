@@ -41,18 +41,24 @@ void RayScene::AddMesh(Rhi::Device& device, const ForwardPipeline& pipeline, con
         m_visibility.push_back(mat.decal || mat.alphaMode == AlphaMode::Transparent ? RayVisibility::None
                                : mat.alphaMode == AlphaMode::Cutout                ? RayVisibility::Cutout
                                                                                     : RayVisibility::Opaque);
-    const RayMesh& rays = mesh.GetRayMesh(device, m_visibility);
-    if (!rays.structure)
-        return;
-    AddInstance(*rays.structure, model, static_cast<uint32_t>(m_parts.size()), castsShadows);
-    for (const RayMesh::Part& part : rays.parts)
+    for (const RayMesh::Group& group : mesh.GetRayMesh(device, m_visibility).groups)
     {
-        const AABB& bounds = mesh.GetSubMeshBounds(part.subMesh);
-        const uint64_t decals = !receivesDecals ? 0 : pipeline.DecalMaskFor(
-            Frustum::TransformAABB(bounds.IsValid() ? bounds : mesh.GetBounds(), model));
-        m_parts.push_back({ part.positions, part.attributes, part.indices, part.triangles, static_cast<uint32_t>(m_materials.size()),
-                            { static_cast<uint32_t>(decals), static_cast<uint32_t>(decals >> 32) } });
-        m_materials.push_back(pipeline.BuildMaterial(materials[part.subMesh]));
+        // Every part of a group has the same placements.
+        const std::vector<MeshInstance>& placements = mesh.GetSubMeshInstances(group.parts[0].subMesh);
+        const uint32_t firstPart = static_cast<uint32_t>(m_parts.size());
+        if (placements.empty())
+            AddInstance(*group.structure, model, firstPart, castsShadows);
+        for (const MeshInstance& placement : placements)
+            AddInstance(*group.structure, XMLoadFloat4x4(&placement.transform) * model, firstPart, castsShadows);
+        for (const RayMesh::Part& part : group.parts)
+        {
+            const AABB& bounds = mesh.GetSubMeshBounds(part.subMesh);
+            const uint64_t decals = !receivesDecals ? 0 : pipeline.DecalMaskFor(
+                Frustum::TransformAABB(bounds.IsValid() ? bounds : mesh.GetBounds(), model));
+            m_parts.push_back({ part.positions, part.attributes, part.indices, part.triangles, static_cast<uint32_t>(m_materials.size()),
+                                { static_cast<uint32_t>(decals), static_cast<uint32_t>(decals >> 32) } });
+            m_materials.push_back(pipeline.BuildMaterial(materials[part.subMesh]));
+        }
     }
 }
 

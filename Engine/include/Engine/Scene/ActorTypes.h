@@ -52,6 +52,7 @@ struct ActorComponentDefinition
     float mass = 1.0f;
     float friction = 0.5f;
     float restitution = 0.2f;
+    std::string surface; // kinematic collider's ground surface (level surface table entry)
 
     bool IsShape() const { return type == ActorComponentType::Box || type == ActorComponentType::Sphere; }
 };

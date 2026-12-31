@@ -1,5 +1,7 @@
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Core/Logger.h"
+#include "Engine/AI/TrackNav.h"
+#include "Engine/Physics/Surface.h"
 
 #include <algorithm>
 #include <cmath>
@@ -610,6 +612,113 @@ void ValidateReflectionProbes(LevelAssetLoadResult& result)
     }
 }
 
+// settings.physics.surfaces names a FoxSurfaces table; floor.surface an entry of it.
+void ValidatePhysicsSurfaces(LevelAssetLoadResult& result)
+{
+    if (!result.asset.settings.contains("physics") || !result.asset.settings["physics"].is_object())
+        return;
+    const json& physics = result.asset.settings["physics"];
+    std::string floorSurface;
+    if (physics.contains("floor") && physics["floor"].is_object() && physics["floor"].contains("surface"))
+    {
+        if (!physics["floor"]["surface"].is_string())
+        {
+            AddDiagnostic(result, Severity::Error, "/settings/physics/floor/surface", "expected a surface name");
+            return;
+        }
+        floorSurface = physics["floor"]["surface"].get<std::string>();
+    }
+    if (!physics.contains("surfaces"))
+    {
+        if (!floorSurface.empty())
+            AddDiagnostic(result, Severity::Error, "/settings/physics/floor/surface",
+                          "names a surface but settings.physics.surfaces names no surface table");
+        return;
+    }
+    std::string path;
+    if (!NormalizeAssetPath(physics["surfaces"], path))
+    {
+        AddDiagnostic(result, Severity::Error, "/settings/physics/surfaces",
+                      "expected a project-relative path below Assets/");
+        return;
+    }
+    SurfaceTable table;
+    std::string error;
+    if (!table.Load(path, &error))
+    {
+        AddDiagnostic(result, Severity::Error, "/settings/physics/surfaces", error);
+        return;
+    }
+    if (!floorSurface.empty() && !table.Contains(InternSurface(floorSurface)))
+        AddDiagnostic(result, Severity::Error, "/settings/physics/floor/surface",
+                      "'" + floorSurface + "' is not in " + path);
+}
+
+// settings.ai.track names a FoxTrack corridor.
+void ValidateAiTrack(LevelAssetLoadResult& result)
+{
+    if (!result.asset.settings.contains("ai"))
+        return;
+    const json& ai = result.asset.settings["ai"];
+    if (!ai.is_object())
+    {
+        AddDiagnostic(result, Severity::Error, "/settings/ai", "expected an object");
+        return;
+    }
+    for (const auto& item : ai.items())
+        if (item.key() != "track")
+            AddDiagnostic(result, Severity::Warning, "/settings/ai/" + item.key(), "unknown key");
+    if (!ai.contains("track"))
+        return;
+    std::string path;
+    if (!NormalizeAssetPath(ai["track"], path))
+    {
+        AddDiagnostic(result, Severity::Error, "/settings/ai/track", "expected a project-relative path below Assets/");
+        return;
+    }
+    TrackNav track;
+    std::string error;
+    if (!track.Load(path, &error))
+        AddDiagnostic(result, Severity::Error, "/settings/ai/track", error);
+}
+
+bool IsNumberIn(const json& value, double lo, double hi)
+{
+    return value.is_number() && value.get<double>() >= lo && value.get<double>() <= hi;
+}
+
+// settings.farSunShadow opts the level into the cached sun shadow past the cascades.
+void ValidateFarSunShadow(LevelAssetLoadResult& result)
+{
+    if (!result.asset.settings.contains("farSunShadow"))
+        return;
+    const json& farShadow = result.asset.settings["farSunShadow"];
+    if (!farShadow.is_object())
+    {
+        AddDiagnostic(result, Severity::Error, "/settings/farSunShadow", "expected an object");
+        return;
+    }
+    for (const auto& item : farShadow.items())
+    {
+        const std::string& key = item.key();
+        const json& value = item.value();
+        if (key == "texelSize")
+        {
+            if (!IsNumberIn(value, 0.1, 16.0))
+                AddDiagnostic(result, Severity::Error, "/settings/farSunShadow/texelSize",
+                              "must be a number between 0.1 and 16");
+        }
+        else if (key == "maxResolution")
+        {
+            if (!value.is_number_integer() || !IsNumberIn(value, 256, 8192))
+                AddDiagnostic(result, Severity::Error, "/settings/farSunShadow/maxResolution",
+                              "must be an integer between 256 and 8192");
+        }
+        else
+            AddDiagnostic(result, Severity::Warning, "/settings/farSunShadow/" + key, "unknown key");
+    }
+}
+
 void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
 {
     if (root.contains("settings"))
@@ -671,10 +780,14 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
     for (const auto& setting : result.asset.settings.items())
     {
         const std::string& key = setting.key();
-        if (key != "environment" && key != "physics" && key != "colorGrading" && key != "fog" && key != "reflectionProbes")
+        if (key != "environment" && key != "physics" && key != "colorGrading" && key != "fog" && key != "reflectionProbes" &&
+            key != "ai" && key != "farSunShadow")
             AddDiagnostic(result, Severity::Error, "/settings/" + key, "unknown setting");
     }
     ValidateReflectionProbes(result);
+    ValidatePhysicsSurfaces(result);
+    ValidateAiTrack(result);
+    ValidateFarSunShadow(result);
 }
 
 // Validates a project-relative .lua path, normalizing separators.

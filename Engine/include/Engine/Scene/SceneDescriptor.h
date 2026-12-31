@@ -67,12 +67,20 @@ struct SceneDescriptor
             std::array<float, 3> max = {  30.0f,  0.0f,  30.0f };
             float friction    = 0.6f;
             float restitution = 0.4f;
+            std::string surface; // surface table entry ("" = default)
         };
         FloorDesc floor;
+        std::string surfaces; // FoxSurfaces table path ("" = none: every surface has defaults)
         std::array<float, 3> characterSpawn = { 0.0f, 5.0f, 0.0f };
         bool                 gravity        = true;
     };
     PhysicsDesc physics;
+
+    // AI drivers
+    struct AiDesc {
+        std::string track; // FoxTrack corridor path ("" = none)
+    };
+    AiDesc ai;
 
     // Tone mapping, bloom, motion blur, shadows, ambient occlusion and anti-aliasing
     // are project-wide (GraphicsSettings in project.json), not part of a level.
@@ -113,6 +121,14 @@ struct SceneDescriptor
         float                blendDistance = 5.0f;            // >= 0
     };
     std::vector<ReflectionProbeDesc> reflectionProbes;
+
+    // Sun shadow past the cascades, cached from the level's meshes (settings.farSunShadow).
+    struct FarSunShadowDesc {
+        bool     enabled       = false;
+        float    texelSize     = 0.5f;  // m around the camera, 0.1..16
+        uint32_t maxResolution = 4096;  // side of the map over the whole level, 256..8192
+    };
+    FarSunShadowDesc farSunShadow;
 
     // Optional array of scene objects with explicit geometry and PBR material paths.
     // Rendered in addition to the main mesh. Enables a fully JSON-driven PBR showcase.

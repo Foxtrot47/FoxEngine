@@ -139,18 +139,26 @@ uint32_t ShadowBatcher::DrawPass(Rhi::Device& device,
         return cfg.skipNearPlane ? frustum.TestAABBNoNear(bounds) : frustum.TestAABB(bounds);
     };
 
+    const auto inSet = [&](bool isLevel) {
+        return cfg.casterSet == ShadowCasterSet::All || (cfg.casterSet == ShadowCasterSet::Level) == isLevel;
+    };
+
     const auto& meshes = casters.Meshes();
     const auto& subMeshBounds = casters.SubMeshBounds();
     for (uint32_t ci = 0; ci < static_cast<uint32_t>(meshes.size()); ++ci)
     {
         const ShadowCaster& caster = meshes[ci];
-        if (!caster.mesh)
+        if (!caster.mesh || !inSet(caster.isLevel))
             continue;
         if (!testBounds(caster.worldBounds))
             continue;
 
         const uint32_t count = caster.mesh->GetSubMeshCount();
         const auto* subMeshes = caster.subMeshes;
+        const XMMATRIX model = XMLoadFloat4x4(&caster.model);
+        m_clusterVisible.clear();
+        for (const AABB& bounds : caster.mesh->GetInstanceClusters())
+            m_clusterVisible.push_back(testBounds(Frustum::TransformAABB(bounds, model)));
         for (uint32_t si = 0; si < count; ++si)
         {
             const bool hasSub = subMeshes && si < subMeshes->size();
@@ -163,12 +171,30 @@ uint32_t ShadowBatcher::DrawPass(Rhi::Device& device,
                     continue;
             }
 
+            // An instanced submesh is a group of its own: gather its placements in view now.
+            const std::vector<MeshInstance>& instances = caster.mesh->GetSubMeshInstances(si);
+            const uint32_t firstInstance = static_cast<uint32_t>(m_instances.size());
+            for (const MeshInstanceRun& run : caster.mesh->GetSubMeshInstanceRuns(si))
+            {
+                if (!m_clusterVisible[run.cluster])
+                    continue;
+                for (uint32_t k = run.first; k < run.first + run.count; ++k)
+                    if (testBounds(Frustum::TransformAABB(instances[k].bounds, model)))
+                        XMStoreFloat4x4(&m_instances.emplace_back(), XMLoadFloat4x4(&instances[k].transform) * model);
+            }
+            const uint32_t instanceCount = static_cast<uint32_t>(m_instances.size()) - firstInstance;
+            if (!instances.empty() && instanceCount == 0)
+                continue;
+
             const bool alphaTest = hasSub && (*subMeshes)[si].alphaCutoff > 0.0f &&
                                    (*subMeshes)[si].albedo != nullptr;
             const bool billboard = hasSub && (*subMeshes)[si].billboard;
             if (!alphaTest && !billboard)
             {
-                m_opaqueItems.push_back({ caster.mesh, si, ci });
+                if (instances.empty())
+                    m_opaqueItems.push_back({ caster.mesh, si, ci });
+                else
+                    m_opaqueGroups.push_back({ caster.mesh, si, firstInstance, instanceCount });
             }
             else
             {
@@ -186,22 +212,21 @@ uint32_t ShadowBatcher::DrawPass(Rhi::Device& device,
                 item.mat.uvScale[1]  = sub.uvScale[1];
                 item.mat.uvOffset[0] = sub.uvOffset[0];
                 item.mat.uvOffset[1] = sub.uvOffset[1];
-                m_cutoutItems.push_back(item);
+                if (instances.empty())
+                    m_cutoutItems.push_back(item);
+                else
+                    m_cutoutGroups.push_back({ item.mat, caster.mesh, si, firstInstance, instanceCount });
             }
         }
     }
 
     for (const ShadowSphereCaster& sphere : casters.Spheres())
     {
+        if (!inSet(sphere.isStatic))
+            continue;
         if (cfg.minCasterSize > 0.0f && sphere.radius * 2.0f < cfg.minCasterSize)
             continue;
-        AABB bounds;
-        bounds.min = { sphere.position.x - sphere.radius,
-                       sphere.position.y - sphere.radius,
-                       sphere.position.z - sphere.radius };
-        bounds.max = { sphere.position.x + sphere.radius,
-                       sphere.position.y + sphere.radius,
-                       sphere.position.z + sphere.radius };
+        const AABB bounds = sphere.Bounds();
         if (!(cfg.skipNearPlane ? frustum.TestAABBNoNear(bounds) : frustum.TestAABB(bounds)))
             continue;
         XMMATRIX model = XMMatrixScaling(sphere.radius, sphere.radius, sphere.radius) *
@@ -211,7 +236,7 @@ uint32_t ShadowBatcher::DrawPass(Rhi::Device& device,
         m_visibleSpheres.push_back(m);
     }
 
-    if (m_opaqueItems.empty() && m_cutoutItems.empty() && m_visibleSpheres.empty())
+    if (m_opaqueItems.empty() && m_cutoutItems.empty() && m_visibleSpheres.empty() && m_instances.empty())
         return 0;
 
     // Sort opaque items by (mesh, subMesh) to batch identical submeshes into single instanced draws.
@@ -273,6 +298,8 @@ uint32_t ShadowBatcher::DrawPass(Rhi::Device& device,
         m_cutoutGroups.push_back(group);
         i = j;
     }
+    std::stable_sort(m_cutoutGroups.begin(), m_cutoutGroups.end(),
+        [](const CutoutGroup& a, const CutoutGroup& b) { return a.mat < b.mat; });
 
     Rhi::CommandList& commands = device.Commands();
     const Rhi::BufferSlice instances =

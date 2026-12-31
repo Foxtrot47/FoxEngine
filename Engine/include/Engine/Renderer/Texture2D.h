@@ -37,6 +37,10 @@ public:
     // 8-bit RGBA; generates the mips.
     bool CreateFromMemory(Rhi::Device& device, const uint8_t* rgba, uint32_t width, uint32_t height);
 
+    // An empty mipmapped RGBA8 texture to draw into, in State::Undefined. Rendering to it writes values
+    // as stored (no sRGB encoding); follow with CommandList::GenerateMips.
+    bool CreateRenderable(Rhi::Device& device, uint32_t width, uint32_t height);
+
     // The data as stored (normal, roughness, metallic, data maps), or decoded from sRGB
     // where the format has such a variant (authored colour).
     Rhi::TextureView View() const;
@@ -49,6 +53,8 @@ public:
     bool HasAlpha() const { return m_hasAlpha; }
 
 private:
+    bool CreateRgba8(Rhi::Device& device, uint32_t width, uint32_t height, const std::vector<Rhi::TextureData>& data);
+
     Rhi::TexturePtr m_texture;
     uint32_t m_width = 0;
     uint32_t m_height = 0;

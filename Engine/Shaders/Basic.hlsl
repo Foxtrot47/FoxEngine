@@ -3,6 +3,7 @@
 //            b4=ForwardShadowCB, b5=SpotLightCB, b6=CSMCB, b7=PlanarReflectionCB, b9=ReflectionProbeCB
 //            t3=shadowMap, t4=irradiance, t5-t6=local shadows, t8=probe irradiance, t10=prefiltered environment,
 //            t11=BRDF LUT, t12=planar reflection, t13=ambient visibility, t14=contact shadow (FOX_PREPASSED),
+//            b8, t21, t22=far sun shadow, b11, t20=cabin distance field,
 //            t28=reflection probe array, t29=instances, t30=projected decals, t31=decal albedo array,
 //            t32=decal normal array, t33=materials; set 1=every material texture
 //            s0=sampler, s1=shadowSampler(cmp), s2=local shadow sampler(cmp), s3=decal sampler (clamp),
@@ -24,6 +25,7 @@
 #endif
 
 #include "Billboard.hlsli"
+#include "Cabin.hlsli"
 #include "Environment.hlsli"
 #include "Lights.hlsli"
 #include "Material.hlsli"
@@ -102,7 +104,7 @@ PSIn VS_Main(VSIn input)
     {
         o.T = normalize(mul(input.Tangent,   m3));
         o.B = normalize(mul(input.Bitangent, m3));
-        o.N = normalize(mul(input.Normal,    m3));
+        o.N = normalize(mul(input.Normal,    NormalMatrix(m3)));
     }
     o.WorldPos   = world.xyz;
     float4 viewPos = mul(world, View);
@@ -176,6 +178,8 @@ SurfaceInput MakeSurfaceInput(PSIn input, bool isFrontFace)
     i.dPdx = ddx(input.WorldPos);
     i.dPdy = ddy(input.WorldPos);
     i.Density = 0.0f;
+    // The vertex shader expanded the card along T, the camera-facing right.
+    i.CardBase = input.WorldPos - input.T * input.TexCoord2.x - float3(0.0f, input.TexCoord2.y, 0.0f);
     return i;
 }
 
@@ -227,6 +231,10 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
         return o;
     }
 
+    const float3 V = normalize(CameraPos - input.WorldPos);
+    // A wave facing away from the eye would mirror what is below the horizon.
+    if (Mat.ExtraParams.w > 0.5f)
+        s.N = normalize(s.N + V * max(0.02f - dot(s.N, V), 0.0f));
     s.Roughness = FilterRoughness(s.Roughness, s.N);
     o.normal = float4(normalize(mul(s.N, (float3x3)View)) * 0.5f + 0.5f, s.Roughness);
 #if FOX_PREPASS
@@ -239,9 +247,8 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     if (Mat.Clearcoat.x > 0.0f)
         s.CoatRoughness = FilterRoughness(s.CoatRoughness, s.Ng);
 
-    const float3 V = normalize(CameraPos - input.WorldPos);
     const float3 L = normalize(LightDir);
-    float shadow = DebugLightMode > 0.5f ? 1.0f : SunShadow(s.WorldPos, s.Ng, L, input.ViewZ, input.Position.xy);
+    float shadow = DebugLightMode > 0.5f ? 1.0f : SunShadow(s, L, input.ViewZ, input.Position.xy);
     // Ambient light is darkened by baked and screen-space occlusion; direct light never is.
     float ao = SurfaceOcclusion(point);
 #if FOX_PREPASSED
@@ -253,12 +260,18 @@ PSOut PS_Main(PSIn input, bool isFrontFace : SV_IsFrontFace)
     const bool coated = Mat.Clearcoat.x > 0.0f;
     const ProbeLight probes = SurfaceProbes(s.N, V, s.WorldPos, s.Roughness);
     float3 light = SpecularLight(s.N, V, s.WorldPos, s.Roughness, probes);
+    float  fill  = 1.0f;
+    if (Mat.ExtraParams.z > 0.5f)
+    {
+        light *= CabinReflection(s.WorldPos, s.N, reflect(-V, s.N), s.Roughness);
+        fill   = lerp(CABIN_FILL, 1.0f, probes.Cover); // the light probes know what the cabin bounces
+    }
 #if FOX_PREPASSED
     light = coated ? light * ao : ReflectedLight(light, ao, s.Roughness, input.ViewZ, input.Position.xy);
 #else
     light *= ao;
 #endif
-    float3 ambient = DiffuseIBL(s.N, V, s.WorldPos, s.Albedo, s.Roughness, s.Metallic, s.F0, probes) * ao +
+    float3 ambient = DiffuseIBL(s.N, V, s.WorldPos, s.Albedo, s.Roughness, s.Metallic, s.F0, probes) * (ao * fill) +
                      light * SpecularWeight(s.N, V, s.Roughness, s.F0);
     if (coated)
     {

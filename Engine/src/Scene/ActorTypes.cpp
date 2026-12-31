@@ -27,10 +27,10 @@ const TypeInfo k_types[] = {
     { ActorComponentType::ParticleEmitter, "particle_emitter", { "preset" } },
     { ActorComponentType::Box, "box",
       { "size", "visible", "collision", "color", "emissive", "cast_shadows", "body", "mass", "friction",
-        "restitution" } },
+        "restitution", "surface" } },
     { ActorComponentType::Sphere, "sphere",
       { "radius", "visible", "collision", "color", "emissive", "cast_shadows", "body", "mass", "friction",
-        "restitution" } },
+        "restitution", "surface" } },
 };
 
 const TypeInfo* FindType(const std::string& name)
@@ -119,6 +119,19 @@ bool ReadVec3(const json& source, const char* key, std::array<float, 3>& out, st
     }
     for (size_t i = 0; i < 3; ++i)
         out[i] = value[i].get<float>();
+    return true;
+}
+
+bool ReadString(const json& source, const char* key, std::string& out, std::string& error)
+{
+    if (!source.contains(key))
+        return true;
+    if (!source[key].is_string())
+    {
+        error = std::string("'") + key + "' must be a string";
+        return false;
+    }
+    out = source[key].get<std::string>();
     return true;
 }
 
@@ -271,7 +284,8 @@ bool ParseActorComponent(const json& source, ActorComponentDefinition& out, std:
         }
         if (!ReadPositive(source, "mass", out.mass, fieldError) ||
             !ReadNumber(source, "friction", out.friction, fieldError, 0.0f) ||
-            !ReadNumber(source, "restitution", out.restitution, fieldError, 0.0f, 1.0f))
+            !ReadNumber(source, "restitution", out.restitution, fieldError, 0.0f, 1.0f) ||
+            !ReadString(source, "surface", out.surface, fieldError))
             return fail();
         if (out.body == ActorBodyType::Dynamic && !out.collision)
         {

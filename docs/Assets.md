@@ -24,7 +24,9 @@ Levels load asynchronously: `LevelLoadOperation` prepares files on worker thread
 }
 ```
 
-- `settings` takes `environment`, `physics`, `colorGrading`, `fog` and `reflectionProbes`; anything else is an error. Other rendering settings are the project's.
+- `settings` takes `environment`, `physics`, `ai`, `colorGrading`, `fog`, `reflectionProbes` and `farSunShadow`; anything else is an error. Other rendering settings are the project's.
+- `farSunShadow`: `{ "texelSize": 0.5, "maxResolution": 4096 }`, both optional, adds sun shadows past the cascades for large levels (see [Rendering.md](Rendering.md)).
+- `ai.track`: the level's racing circuit (see [Racing.md](Racing.md)).
 - `reflectionProbes`: `[{ "position", "extents", "blendDistance" }]`, extents being half sizes; the first 8 are used.
 - Transforms use `rotationDegrees` (Lua spells it `rotation`).
 - `meshRenderer` options: `collision` (static collider from the opaque parts), `visible: false` (collider only), `emissiveIntensity`, and `emissiveExposureWeight` (0–1, how far emission follows exposure).
@@ -49,6 +51,8 @@ Engine features sit in the material's `extras.fox`:
 | `billboard: "cylindrical"` | Cards that turn to the camera; needs a `_BILLBOARD` attribute, uses UV set 2 |
 | `vertexTint` | Multiplies vertex colour in: `"multiply"` everywhere, `"albedoAlphaMask"` where the albedo's alpha allows |
 | `clearcoatMask: "albedoAlpha"` | Takes the clearcoat mask from the albedo's alpha |
+| `water` | `true` makes the surface moving water |
+| `surface` | Ground surface of its triangles, see below |
 | `material` | Path of a `.foxmat` terrain material |
 
 **Terrain** (`.foxmat`): up to four tiled layers blended by a splat map (B, C, D over A by its R, G, B), with an optional colour overlay. Texture paths are relative to the file; an invalid one logs why and the glTF material is used.
@@ -60,6 +64,17 @@ Engine features sit in the material's `extras.fox`:
   "splat": { "texture": "splat.dds", "uvSet": 1 },
   "overlay": { "texture": "tint.dds", "uvSet": 0, "strength": 1.0 } }
 ```
+
+**Surfaces.** `settings.physics.surfaces` names a FoxSurfaces table; glTF materials pick an entry with `extras.fox.surface`, actor `box` and `sphere` components and `physics.floor` with `surface`. Every key is optional:
+
+```json
+{ "format": "FoxSurfaces", "version": 1, "surfaces": {
+  "gravel": { "type": "gravel", "grip": 0.6, "bump": [0.01, 0.4], "rollingResistance": 0.22, "sink": 0.05, "legal": false } } }
+```
+
+`type` is `road`, `runoff`, `kerb`, `grass`, `gravel`, `dirt` or `other`; `bump` is amplitude and wavelength in metres; `sound` overrides which tire sound plays; `legal` marks the track limits. `Assets/Physics/surfaces.json` holds generic ones.
+
+**Repeated props.** Meshes placed several times, by nodes or `EXT_mesh_gpu_instancing`, are stored once and drawn instanced.
 
 ## Textures
 

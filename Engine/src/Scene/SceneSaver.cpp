@@ -72,6 +72,12 @@ ojson WriteSettings(const SceneDescriptor& desc)
         { "characterSpawn", desc.physics.characterSpawn },
         { "gravity", desc.physics.gravity }
     };
+    if (!desc.physics.floor.surface.empty())
+        settings["physics"]["floor"]["surface"] = desc.physics.floor.surface;
+    if (!desc.physics.surfaces.empty())
+        settings["physics"]["surfaces"] = desc.physics.surfaces;
+    if (!desc.ai.track.empty())
+        settings["ai"]["track"] = desc.ai.track;
     settings["colorGrading"] = {
         { "temperature", desc.colorGrading.temperature },
         { "tint", desc.colorGrading.tint },
@@ -109,6 +115,11 @@ ojson WriteSettings(const SceneDescriptor& desc)
             });
         settings["reflectionProbes"] = std::move(probes);
     }
+    if (desc.farSunShadow.enabled)
+        settings["farSunShadow"] = {
+            { "texelSize", desc.farSunShadow.texelSize },
+            { "maxResolution", desc.farSunShadow.maxResolution }
+        };
     return settings;
 }
 

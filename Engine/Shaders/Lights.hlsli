@@ -2,6 +2,7 @@
 #ifndef FOX_LIGHTS_HLSLI
 #define FOX_LIGHTS_HLSLI
 
+#include "Billboard.hlsli"
 #include "Brdf.hlsli"
 #include "Frame.hlsli"
 #include "Material.hlsli"
@@ -58,10 +59,16 @@ Texture2D                      g_localShadowAtlas   : register(t5);  // Unified 
 StructuredBuffer<LocalShadowTile> g_localShadowTiles : register(t6); // Local shadow tile metadata
 SamplerComparisonState         g_shadowSampler      : register(s1);  // CSM LESS_EQUAL
 SamplerComparisonState         g_localShadowSampler : register(s2);  // Local atlas Reversed-Z GREATER_EQUAL
+#define FAR_SUN_NEAR_REG t21
+#define FAR_SUN_WIDE_REG t22
+#define FAR_SUN_SAMPLER  g_shadowSampler
+#include "FarSunShadow.hlsli"
 
 // 8-tap temporal IGN-rotated Vogel disk PCF for one directional shadow cascade.
 // Uses isotropic normal-offset + Z-normalized bias (replaces fixed NDC bias and 3x3 grid).
-float SampleCascadeVogelPCF(int cascade, float3 worldPos, float3 gN, float NdotLg, float rotAngle)
+// `valid` turns false when the point lies outside the cascade (the result is then 1).
+float SampleCascadeVogelPCF(int cascade, float3 worldPos, float3 gN, float NdotLg, float rotAngle,
+                            inout bool valid)
 {
     float normalOffset = CascadeTexel[cascade] * (1.25f * (1.0f - NdotLg) + 0.35f);
     float3 samplePos   = worldPos + gN * normalOffset;
@@ -73,7 +80,10 @@ float SampleCascadeVogelPCF(int cascade, float3 worldPos, float3 gN, float NdotL
     float  dref = ndc.z - zBias;
 
     if (saturate(uv.x) != uv.x || saturate(uv.y) != uv.y || dref >= 1.0f)
+    {
+        valid = false;
         return 1.0f;
+    }
     // Receivers clamped before the near plane stay lit unless occluded at z=0.
     dref = max(dref, 0.0f);
 
@@ -89,6 +99,92 @@ float SampleCascadeVogelPCF(int cascade, float3 worldPos, float3 gN, float NdotL
             g_shadowSampler, float3(uv + off, (float)cascade), dref);
     }
     return sum * 0.125f;
+}
+
+// The cascades at a view depth inside their range, blended over the last 10% of cascades 0..2.
+// `valid` turns false when the point lies outside its cascade.
+float SampleCascades(float viewZ, float3 pos, float3 n, float NdotLg, float ign, inout bool valid)
+{
+    int cascade = 3;
+    float prevSplit = 0.0f;
+    float nextSplit = CascadeSplits.w;
+    if (viewZ < CascadeSplits.x)
+    {
+        cascade   = 0;
+        nextSplit = CascadeSplits.x;
+    }
+    else if (viewZ < CascadeSplits.y)
+    {
+        cascade   = 1;
+        prevSplit = CascadeSplits.x;
+        nextSplit = CascadeSplits.y;
+    }
+    else if (viewZ < CascadeSplits.z)
+    {
+        cascade   = 2;
+        prevSplit = CascadeSplits.y;
+        nextSplit = CascadeSplits.z;
+    }
+
+    const float rotAngle   = ign * 6.2831853f;
+    const float span       = max(nextSplit - prevSplit, 1e-4f);
+    const float blendStart = nextSplit - span * 0.10f;
+    const float blendT     = saturate((viewZ - blendStart) / (span * 0.10f));
+    if (cascade == 3 || blendT <= 0.0f)
+        return SampleCascadeVogelPCF(cascade, pos, n, NdotLg, rotAngle, valid);
+    if (CascadeInfo.w > 0.5f)
+    {
+        // Under TAA/FSR, IGN-dithered cascade switch gives zero extra shadow taps.
+        const int pick = (ign < blendT) ? (cascade + 1) : cascade;
+        return SampleCascadeVogelPCF(pick, pos, n, NdotLg, rotAngle, valid);
+    }
+    bool nextValid = true;
+    const float s0 = SampleCascadeVogelPCF(cascade,     pos, n, NdotLg, rotAngle, valid);
+    const float s1 = SampleCascadeVogelPCF(cascade + 1, pos, n, NdotLg, rotAngle, nextValid);
+    return lerp(s0, s1, blendT);
+}
+
+// The cached maps of the level's meshes; lit without them.
+float SampleFarSunShadow(float3 pos, float3 n, float NdotLg, float ign)
+{
+    if (!FarSunShadowEnabled())
+        return 1.0f;
+    return FarSunShadowPCF(pos, n, NdotLg, ign);
+}
+
+// Sun visibility: the cascades, then the far maps past them and wherever a reflected view
+// leaves them.
+float SampleSunShadow(float viewZ, float3 pos, float3 n, float NdotLg, float ign)
+{
+    if (viewZ >= CascadeInfo.z)
+        return SampleFarSunShadow(pos, n, NdotLg, ign);
+
+    bool valid = true;
+    const float shadow = SampleCascades(viewZ, pos, n, NdotLg, ign, valid);
+    if (!valid && FarSunShadowEnabled())
+        return FarSunShadowPCF(pos, n, NdotLg, ign);
+    if (viewZ <= CascadeInfo.y)
+        return shadow;
+    // Smooth far fade over the last 12% of the shadow range.
+    const float fade = smoothstep(CascadeInfo.y, CascadeInfo.z, viewZ);
+    return lerp(shadow, SampleFarSunShadow(pos, n, NdotLg, ign), fade);
+}
+
+// Where shadow maps are read for a surface lit from `toLight`, a vector to the light from the point
+// or from a card's base. Billboards: the shadow passes turn each card toward the light
+// (ShadowDepth.hlsl), the lit pass toward the camera. The two cards cross on the card's vertical
+// axis, so half of the camera-facing card lies behind its own caster and would shadow itself.
+// Lookups use the same (side, up) point of the card as the light sees it, and that card's facing.
+void ShadowReceiver(Surface s, float3 toLight, out float3 pos, out float3 n)
+{
+    pos = s.WorldPos;
+    n   = s.Ng;
+    if (Mat.ExtraParams.x > 0.5f)
+    {
+        const BillboardFrame frame = BillboardFacing(toLight);
+        pos = BillboardExpand(s.CardBase, frame.right, s.CardOffset);
+        n   = frame.f;
+    }
 }
 
 // Selects the cube map face index (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z) for direction v.
@@ -163,85 +259,23 @@ float SamplePointShadowVogelPCF(PointLight pl, float3 worldPos, float3 gN,
     return SampleLocalShadowVogelPCF(tileIdx, worldPos, gN, toLightDir, distToLight, rotAngle);
 }
 
-// How much of the sun reaches a point. pixel seeds the filter's rotation; viewZ picks the cascade.
-float SunShadow(float3 worldPos, float3 gN, float3 L, float viewZ, float2 pixel)
+// How much of the sun reaches a surface. pixel seeds the filter's rotation; viewZ picks the cascade.
+float SunShadow(Surface s, float3 L, float viewZ, float2 pixel)
 {
-    float shadow = 1.0f;
-    const float NdotLg = dot(gN, L);
     if (Mat.ReceiveShadows <= 0.5f)
-        return shadow;
+        return 1.0f;
+    float3 pos, n;
+    ShadowReceiver(s, L, pos, n);
+    const float NdotLg = dot(n, L);
     // Geometric back-faces are self-shadowed (prevents normal-map light leaks).
     if (NdotLg <= 0.0f && Mat.ExtraParams.x <= 0.5f)
         return 0.0f;
-    // Stabilized 4-cascade directional shadow with 10% transition blend, far fade,
-    // IGN-rotated Vogel disk PCF, and zero-sun early-out.
-    if (viewZ < CascadeInfo.z && (Mat.DebugShadow > 0.5f || dot(LightColor, LightColor) > 0.0f))
-    {
-    int cascade = 3;
-    float prevSplit = 0.0f;
-    float nextSplit = CascadeSplits.w;
-    if (viewZ < CascadeSplits.x)
-    {
-        cascade   = 0;
-        prevSplit = 0.0f;
-        nextSplit = CascadeSplits.x;
-    }
-    else if (viewZ < CascadeSplits.y)
-    {
-        cascade   = 1;
-        prevSplit = CascadeSplits.x;
-        nextSplit = CascadeSplits.y;
-    }
-    else if (viewZ < CascadeSplits.z)
-    {
-        cascade   = 2;
-        prevSplit = CascadeSplits.y;
-        nextSplit = CascadeSplits.z;
-    }
-
+    if (Mat.DebugShadow <= 0.5f && dot(LightColor, LightColor) <= 0.0f)
+        return 1.0f;
     // Temporal IGN seed when TAA/FSR is active; static screen-space IGN otherwise.
-    float temporalOffset = (CascadeInfo.w > 0.5f) ? (FrameIndex * 5.588238f) : 0.0f;
-    float ign      = InterleavedGradientNoise(pixel + temporalOffset);
-    float rotAngle = ign * 6.2831853f;
-    float NdotLgSat = saturate(NdotLg);
-
-    // 10% transition zone at the far end of cascades 0..2.
-    float blendT = 0.0f;
-    if (cascade < 3)
-    {
-        float span       = max(nextSplit - prevSplit, 1e-4f);
-        float blendStart = nextSplit - span * 0.10f;
-        blendT = saturate((viewZ - blendStart) / (span * 0.10f));
-    }
-
-    if (blendT > 0.0f && cascade < 3)
-    {
-        if (CascadeInfo.w > 0.5f)
-        {
-            // Under TAA/FSR, IGN-dithered cascade switch gives zero extra shadow taps.
-            int pick = (ign < blendT) ? (cascade + 1) : cascade;
-            shadow = SampleCascadeVogelPCF(pick, worldPos, gN, NdotLgSat, rotAngle);
-        }
-        else
-        {
-            float s0 = SampleCascadeVogelPCF(cascade,     worldPos, gN, NdotLgSat, rotAngle);
-            float s1 = SampleCascadeVogelPCF(cascade + 1, worldPos, gN, NdotLgSat, rotAngle);
-            shadow = lerp(s0, s1, blendT);
-        }
-    }
-    else
-    {
-        shadow = SampleCascadeVogelPCF(cascade, worldPos, gN, NdotLgSat, rotAngle);
-    }
-
-    // Smooth far fade-out over the last 12% of the shadow range.
-    if (viewZ > CascadeInfo.y)
-    {
-        float fade = smoothstep(CascadeInfo.y, CascadeInfo.z, viewZ);
-        shadow = lerp(shadow, 1.0f, fade);
-    }
-    }
-    return shadow;
+    const float temporalOffset = (CascadeInfo.w > 0.5f) ? (FrameIndex * 5.588238f) : 0.0f;
+    const float ign = InterleavedGradientNoise(pixel + temporalOffset);
+    return SampleSunShadow(viewZ, pos, n, saturate(NdotLg), ign);
 }
 
 // What the base lobes keep under the clearcoat.
@@ -322,8 +356,11 @@ float3 LocalLights(Surface s, float3 V, float2 pixel)
             }
             else
             {
-                ptShadow = SamplePointShadowVogelPCF(
-                    PointLights[i], s.WorldPos, s.Ng, PL, d, rotAngle);
+                float3 pos, n;
+                ShadowReceiver(s, PointLights[i].Position - s.CardBase, pos, n);
+                const float3 toLight = PointLights[i].Position - pos;
+                const float  reach   = max(length(toLight), 1e-5f);
+                ptShadow = SamplePointShadowVogelPCF(PointLights[i], pos, n, toLight / reach, reach, rotAngle);
             }
         }
 
@@ -345,8 +382,13 @@ float3 LocalLights(Surface s, float3 V, float2 pixel)
             if (dot(s.Ng, SL) <= 0.0f && Mat.ExtraParams.x <= 0.5f)
                 spotShadow = 0.0f;
             else
-                spotShadow = SampleLocalShadowVogelPCF(
-                    sl.ShadowTile, s.WorldPos, s.Ng, SL, dist, rotAngle);
+            {
+                float3 pos, n;
+                ShadowReceiver(s, sl.Position - s.CardBase, pos, n);
+                const float3 toLight = sl.Position - pos;
+                const float  reach   = max(length(toLight), 1e-5f);
+                spotShadow = SampleLocalShadowVogelPCF(sl.ShadowTile, pos, n, toLight / reach, reach, rotAngle);
+            }
         }
 
         color += spotShadow * cone * distAtten * sl.Color * EvaluateBrdf(s, V, SL);

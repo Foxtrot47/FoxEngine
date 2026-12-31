@@ -6,6 +6,8 @@
 
 namespace SE {
 
+class FarSunShadow;
+
 // Single-scattering volumetric fog with directional (sun) light shafts / god rays.
 // Ray-marches from the camera to the reconstructed scene depth, sampling the
 // cascaded shadow map at each step to accumulate in-scattered sunlight, then
@@ -29,6 +31,7 @@ public:
                RenderTarget& hdrRT,
                const Rhi::TextureView& cascades,
                const Rhi::SamplerPtr& cascadeSampler,
+               const FarSunShadow& farSunShadow,
                const Rhi::TextureView& sky,
                const Rhi::TextureView& spotShadow,
                const Rhi::SamplerPtr& spotShadowSampler,

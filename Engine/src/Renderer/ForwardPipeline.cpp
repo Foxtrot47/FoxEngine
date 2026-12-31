@@ -3,6 +3,7 @@
 #include "Engine/Renderer/DecalRenderer.h"
 #include "Engine/Renderer/PrimitiveMesh.h"
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -263,7 +264,7 @@ Rhi::Bindings ForwardPipeline::PassBindings(Rhi::Device& device, const Rhi::Bind
 {
     ForwardShadowCBData frame = {
         static_cast<float>(m_cutoutFrameIndex), m_cutoutDitherWidth, m_preExposure, m_envDecode,
-        ToneMap::SelfLitRefExposure(), m_rayReflectionLimit, m_rayReflectionExposure, 0.0f };
+        ToneMap::SelfLitRefExposure(), m_rayReflectionLimit, m_rayReflectionExposure, m_time };
     PlanarReflectionCBData planar = {};
     DirectX::XMStoreFloat4x4(&planar.reflectionViewProj, DirectX::XMMatrixIdentity());
     if (clipPlaneY)
@@ -294,10 +295,12 @@ void ForwardPipeline::Begin(Rhi::Device& device, DirectX::XMMATRIX view, DirectX
     m_frustum.ExtractFromVP(DirectX::XMMatrixMultiply(view, proj));
     m_queue.Clear();
     m_queuedDraws.clear();
+    m_instanceData.clear();
+    m_occlusion = nullptr;
     if (stage != Stage::Lit) // which draws and counts what the prepass collected
     {
         m_draws.clear();
-        m_lastDrawCalls = m_lastCulled = m_lastInstancedDraws = m_lastInstancedItems = 0;
+        m_lastDrawCalls = m_lastCulled = m_lastOccluded = m_lastInstancedDraws = m_lastInstancedItems = 0;
     }
 
     Rhi::Bindings pass = PassBindings(device, lighting, clipPlaneY);
@@ -401,6 +404,12 @@ void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
         m_lastCulled += mesh.GetSubMeshCount();
         return;
     }
+    const uint32_t count = mesh.GetSubMeshCount();
+    if (m_occlusion && m_occlusion->IsOccluded(Frustum::TransformAABB(mesh.GetBounds(), model)))
+    {
+        m_lastOccluded += count;
+        return;
+    }
 
     // Fallback sort depth for submeshes without bounds: the mesh origin.
     const XMMATRIX modelView = XMMatrixMultiply(model, m_view);
@@ -410,31 +419,34 @@ void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
     m_queuedDraws.push_back({ &mesh, &mats });
     receiveDecals = receiveDecals && m_decals && m_decals->GetCount() > 0;
 
-    const uint32_t count = mesh.GetSubMeshCount();
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        float depth = originDepth;
-        const AABB& bounds = mesh.GetSubMeshBounds(i);
-        AABB worldBounds;
-        if (bounds.IsValid())
+    const auto visible = [&](const AABB& worldBounds, uint32_t placements) {
+        if (!m_frustum.TestAABB(worldBounds))
         {
-            worldBounds = Frustum::TransformAABB(bounds, model);
-            // A single submesh shares the mesh bounds tested above.
-            if (count > 1 && !m_frustum.TestAABB(worldBounds))
-            {
-                ++m_lastCulled;
-                continue;
-            }
-            const XMFLOAT3 center = bounds.Center();
-            depth = XMVectorGetZ(XMVector3Transform(XMLoadFloat3(&center), modelView));
+            m_lastCulled += placements;
+            return false;
         }
-
+        if (m_occlusion && m_occlusion->IsOccluded(worldBounds))
+        {
+            m_lastOccluded += placements;
+            return false;
+        }
+        return true;
+    };
+    const auto depthOf = [&](const AABB& bounds) {
+        const XMFLOAT3 center = bounds.Center();
+        return XMVectorGetZ(XMVector3Transform(XMLoadFloat3(&center), modelView));
+    };
+    // `bounds` are the item's in mesh space, `worldBounds` the same placed by `model`.
+    const auto makeItem = [&](uint32_t i, const AABB& bounds, const AABB& worldBounds,
+                              const XMMATRIX& itemModel, const XMMATRIX& itemPrevModel) {
         RenderItem item;
-        item.model        = model;
-        item.prevModel    = prevModel ? *prevModel : model;
+        item.model        = itemModel;
+        item.prevModel    = itemPrevModel;
         item.meshIndex    = drawIdx;
         item.subMeshIndex = i;
-        item.sortDepth    = depth;
+        item.sortDepth    = bounds.IsValid() ? depthOf(bounds) : originDepth;
+        item.firstInstance = 0;
+        item.instanceCount = 0;
         item.decal        = mats[i].decal && !transparent;
         item.decalOrder   = mats[i].decalOrder;
         item.transparent  = !item.decal && (transparent || mats[i].alphaMode == AlphaMode::Transparent);
@@ -442,7 +454,84 @@ void ForwardPipeline::SubmitMesh(const Mesh& mesh, DirectX::XMMATRIX model,
         if (receiveDecals && !item.decal && !item.transparent)
             item.decalMask = DecalMaskFor(bounds.IsValid() ? worldBounds
                                                            : Frustum::TransformAABB(mesh.GetBounds(), model));
-        m_queue.Push(item);
+        return item;
+    };
+
+    enum ClusterView : uint8_t { OutOfView, Occluded, Partial, Inside };
+    m_clusterView.clear();
+    for (const AABB& bounds : mesh.GetInstanceClusters())
+    {
+        const AABB worldBounds = Frustum::TransformAABB(bounds, model);
+        ClusterView view = Partial;
+        if (!m_frustum.TestAABB(worldBounds))
+            view = OutOfView;
+        else if (m_occlusion && m_occlusion->IsOccluded(worldBounds))
+            view = Occluded;
+        else if (m_frustum.ContainsAABB(worldBounds))
+            view = Inside;
+        m_clusterView.push_back(view);
+    }
+
+    const XMMATRIX& previous = prevModel ? *prevModel : model;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const AABB& bounds = mesh.GetSubMeshBounds(i);
+        const std::vector<MeshInstance>& instances = mesh.GetSubMeshInstances(i);
+        AABB worldBounds;
+        if (bounds.IsValid())
+        {
+            worldBounds = Frustum::TransformAABB(bounds, model);
+            // A single submesh shares the mesh bounds tested above.
+            if (count > 1 && !visible(worldBounds, (std::max)(1u, static_cast<uint32_t>(instances.size()))))
+                continue;
+        }
+        if (instances.empty())
+        {
+            m_queue.Push(makeItem(i, bounds, worldBounds, model, previous));
+            continue;
+        }
+
+        RenderItem group = makeItem(i, bounds, worldBounds, model, previous);
+        const bool sorted = group.transparent || group.decal; // blended: one by one, in depth order
+        group.firstInstance = static_cast<uint32_t>(m_instanceData.size());
+        group.sortDepth     = FLT_MAX;
+        for (const MeshInstanceRun& run : mesh.GetSubMeshInstanceRuns(i))
+        {
+            const uint8_t view = m_clusterView[run.cluster];
+            if (view == OutOfView || view == Occluded)
+            {
+                (view == Occluded ? m_lastOccluded : m_lastCulled) += run.count;
+                continue;
+            }
+            for (uint32_t k = run.first; k < run.first + run.count; ++k)
+            {
+                const MeshInstance& instance = instances[k];
+                const AABB instanceBounds = Frustum::TransformAABB(instance.bounds, model);
+                if (view == Partial && !m_frustum.TestAABB(instanceBounds))
+                {
+                    ++m_lastCulled;
+                    continue;
+                }
+                if (m_occlusion && m_occlusion->IsOccluded(instanceBounds))
+                {
+                    ++m_lastOccluded;
+                    continue;
+                }
+                const XMMATRIX local = XMLoadFloat4x4(&instance.transform);
+                if (sorted)
+                {
+                    m_queue.Push(makeItem(i, instance.bounds, instanceBounds, local * model, local * previous));
+                    continue;
+                }
+                // Flush fills in the material.
+                m_instanceData.push_back(MakeInstance(local * model, local * previous,
+                                                      receiveDecals ? DecalMaskFor(instanceBounds) : 0, 0));
+                group.sortDepth = (std::min)(group.sortDepth, depthOf(instance.bounds));
+            }
+        }
+        group.instanceCount = static_cast<uint32_t>(m_instanceData.size()) - group.firstInstance;
+        if (group.instanceCount > 0)
+            m_queue.Push(group);
     }
 }
 
@@ -490,7 +579,10 @@ ForwardPipeline::MaterialData ForwardPipeline::BuildMaterial(const SubMat& mat) 
                              terrain.albedoAlphaIsRoughness ? 1.0f : 0.0f,
                              terrain.overlay ? terrain.overlayStrength : 0.0f,
                              static_cast<float>(terrain.overlayUVSet) };
-        mc.terrainParams2 = { static_cast<float>(terrain.splatUVSet), 0.0f, 0.0f, 0.0f };
+        uint32_t layerUVSets = 0;
+        for (uint32_t i = 0; i < k_maxTerrainLayers; ++i)
+            layerUVSets |= uint32_t(terrain.layerUVSet[i]) << (2 * i);
+        mc.terrainParams2 = { static_cast<float>(terrain.splatUVSet), static_cast<float>(layerUVSets), 0.0f, 0.0f };
         mc.terrainST = { terrain.splatUVScale[0], terrain.splatUVScale[1],
                          terrain.overlayUVScale[0], terrain.overlayUVScale[1] };
     }
@@ -504,7 +596,8 @@ ForwardPipeline::MaterialData ForwardPipeline::BuildMaterial(const SubMat& mat) 
                           mat.clearcoatRoughnessSlot.offset[0], mat.clearcoatRoughnessSlot.offset[1] };
     mc.clearcoatUV = { static_cast<float>(mat.clearcoatSlot.uvSet),
                        static_cast<float>(mat.clearcoatRoughnessSlot.uvSet), 0.0f, 0.0f };
-    mc.extraParams = { mat.billboard ? 1.0f : 0.0f, mat.emissiveExposureWeight, 0.0f, 0.0f };
+    mc.extraParams = { mat.billboard ? 1.0f : 0.0f, mat.emissiveExposureWeight, mat.cabin ? 1.0f : 0.0f,
+                       mat.water ? 1.0f : 0.0f };
 
     // In k_materialTextures order; null reads as zero. Terrain does not read the first three.
     const Texture2D* t[k_materialTextureCount] = {};
@@ -552,7 +645,7 @@ void ForwardPipeline::GroupInstances()
     m_candidates.clear();
     for (uint32_t i = 0; i < items.size(); ++i)
     {
-        if (items[i].transparent || items[i].decal)
+        if (items[i].transparent || items[i].decal || items[i].instanceCount > 0)
             continue;
         const QueuedDraw& draw = m_queuedDraws[items[i].meshIndex];
         m_candidates.push_back({ draw.mesh, &(*draw.mats)[items[i].subMeshIndex],
@@ -645,7 +738,6 @@ void ForwardPipeline::Flush()
     m_materials.clear();
     m_materialOf.clear();
     m_draws.clear();
-    m_instanceData.clear();
     m_instanced.assign(items.size(), 0);
     GroupInstances();
     for (size_t i = 0; i < items.size(); ++i)
@@ -655,11 +747,25 @@ void ForwardPipeline::Flush()
         const RenderItem& item = items[i];
         const QueuedDraw& queued = m_queuedDraws[item.meshIndex];
         const SubMat& mat = (*queued.mats)[item.subMeshIndex];
-        m_draws.push_back({ queued.mesh, item.subMeshIndex, static_cast<uint32_t>(m_instanceData.size()), 1,
-                            item.transparent ? DrawState::Transparent : StateOf(mat.alphaMode, item.decal), mat.kind,
-                            item.sortDepth });
-        m_instanceData.push_back(MakeInstance(item.model, item.prevModel, item.decalMask, MaterialIndexOf(mat)));
+        const uint32_t material = MaterialIndexOf(mat);
+        DrawItem draw = { queued.mesh, item.subMeshIndex, static_cast<uint32_t>(m_instanceData.size()), 1,
+                          item.transparent ? DrawState::Transparent : StateOf(mat.alphaMode, item.decal), mat.kind,
+                          item.sortDepth };
+        if (item.instanceCount > 0)
+        {
+            draw.firstInstance = item.firstInstance;
+            draw.count         = item.instanceCount;
+            for (uint32_t k = 0; k < draw.count; ++k)
+                m_instanceData[draw.firstInstance + k].materialIndex = material;
+            ++m_lastInstancedDraws;
+            m_lastInstancedItems += draw.count;
+        }
+        else
+            m_instanceData.push_back(MakeInstance(item.model, item.prevModel, item.decalMask, material));
+        m_draws.push_back(draw);
     }
+    m_queue.Clear();
+    m_queuedDraws.clear();
     m_lastDrawCalls += static_cast<uint32_t>(m_draws.size());
     if (m_draws.empty())
         return;
@@ -668,6 +774,7 @@ void ForwardPipeline::Flush()
         m_arguments.push_back(draw.mesh->GetDrawArguments(draw.subMesh, draw.count, draw.firstInstance));
     m_drawArguments = m_device->Upload(m_arguments.data(), m_arguments.size() * sizeof(Rhi::DrawArguments), Rhi::Usage::Indirect);
     m_drawBindings  = DrawBindings(m_instanceData.data(), m_instanceData.size(), m_materials.data(), m_materials.size());
+    m_instanceData.clear();
     DrawQueued();
 }
 
@@ -788,49 +895,78 @@ void ForwardPipeline::DrawPBRPlane(DirectX::XMFLOAT3 center, float halfSizeX, fl
               prevModel, DecalMaskFor(AABB::FromCenterExtents(center, { halfSizeX, 0.0f, halfSizeZ })), reflection);
 }
 
-void ForwardPipeline::SetFlat(const Rhi::PipelinePtr& pipeline, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color)
+void ForwardPipeline::SetFlat(const Rhi::PipelinePtr& pipeline, const InstanceData* instances, size_t count,
+                              DirectX::XMFLOAT3 color)
 {
     MaterialData mc = {}; // unlit reads no texture
     mc.albedoTint = color; mc.roughnessScale = 1.0f; mc.unlit = 1.0f;
-    const InstanceData instance = MakeInstance(world, world, 0, 0);
     SetPipeline(pipeline);
-    m_device->Commands().SetBindings(DrawBindings(&instance, 1, &mc, 1));
+    m_device->Commands().SetBindings(DrawBindings(instances, count, &mc, 1));
 }
 
-void ForwardPipeline::DrawLines(const Rhi::Geometry& shape, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color)
+void ForwardPipeline::DrawLineShape(const Rhi::Geometry& shape, DirectX::FXMMATRIX world, DirectX::XMFLOAT3 color)
 {
-    SetFlat(m_linePipelines[m_motion ? 1 : 0], world, color);
+    const InstanceData instance = MakeInstance(world, world, 0, 0);
+    SetFlat(m_linePipelines[m_motion ? 1 : 0], &instance, 1, color);
     shape.Draw(m_device->Commands(), shape.IndexCount(), 1, 0, /*positionOnly=*/false);
 }
 
 void ForwardPipeline::DrawWireSphere(DirectX::XMFLOAT3 position, float radius, DirectX::XMFLOAT3 color)
 {
     using namespace DirectX;
-    DrawLines(*m_wireSphere,
-              XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z), color);
+    DrawLineShape(*m_wireSphere,
+                  XMMatrixScaling(radius, radius, radius) * XMMatrixTranslation(position.x, position.y, position.z), color);
 }
 
 void ForwardPipeline::DrawWireBox(DirectX::XMMATRIX world, DirectX::XMFLOAT3 color)
 {
-    DrawLines(*m_wireBox, world, color);
+    DrawLineShape(*m_wireBox, world, color);
 }
 
 void ForwardPipeline::DrawWireMesh(const Mesh& mesh, DirectX::XMMATRIX world, DirectX::XMFLOAT3 color)
 {
-    SetFlat(m_wireOverlayPipelines[m_motion ? 1 : 0], world, color);
+    // The object itself, then the placements of its instanced submeshes.
+    std::vector<InstanceData> instances = { MakeInstance(world, world, 0, 0) };
     for (uint32_t i = 0; i < mesh.GetSubMeshCount(); ++i)
         if (mesh.GetSubMeshAlphaMode(i) == AlphaMode::Opaque)
-            mesh.DrawSubMesh(m_device->Commands(), i, 1, 0, /*positionOnly=*/false);
+            for (const MeshInstance& instance : mesh.GetSubMeshInstances(i))
+            {
+                const DirectX::XMMATRIX placed = DirectX::XMLoadFloat4x4(&instance.transform) * world;
+                instances.push_back(MakeInstance(placed, placed, 0, 0));
+            }
+    SetFlat(m_wireOverlayPipelines[m_motion ? 1 : 0], instances.data(), instances.size(), color);
+    uint32_t next = 1;
+    for (uint32_t i = 0; i < mesh.GetSubMeshCount(); ++i)
+    {
+        if (mesh.GetSubMeshAlphaMode(i) != AlphaMode::Opaque)
+            continue;
+        const uint32_t placements = static_cast<uint32_t>(mesh.GetSubMeshInstances(i).size());
+        mesh.DrawSubMesh(m_device->Commands(), i, (std::max)(placements, 1u), placements ? next : 0, /*positionOnly=*/false);
+        next += placements;
+    }
 }
 
 void ForwardPipeline::DrawLine(DirectX::XMFLOAT3 from, DirectX::XMFLOAT3 to, DirectX::XMFLOAT3 color)
 {
-    SetFlat(m_linePipelines[m_motion ? 1 : 0], DirectX::XMMatrixIdentity(), color);
-    const MeshVertexPos vertices[2] = { { from.x, from.y, from.z }, { to.x, to.y, to.z } };
+    DrawLines({ from, to }, color);
+}
+
+void ForwardPipeline::DrawLines(const std::vector<DirectX::XMFLOAT3>& points, DirectX::XMFLOAT3 color)
+{
+    const size_t count = points.size() & ~size_t(1);
+    if (count == 0)
+        return;
+    m_linePositions.resize(count);
+    for (size_t i = 0; i < count; ++i)
+        m_linePositions[i] = { points[i].x, points[i].y, points[i].z };
+    if (m_lineAttrs.size() < count)
+        m_lineAttrs.resize(count); // neutral
+    const InstanceData instance = MakeInstance(DirectX::XMMatrixIdentity(), DirectX::XMMatrixIdentity(), 0, 0);
+    SetFlat(m_linePipelines[m_motion ? 1 : 0], &instance, 1, color);
     Rhi::CommandList& commands = m_device->Commands();
-    commands.SetVertexBuffer(0, m_device->Upload(vertices, sizeof(vertices), Rhi::Usage::Vertex));
-    commands.SetVertexBuffer(1, m_wireBox->Attributes());
-    commands.Draw(2);
+    commands.SetVertexBuffer(0, m_device->Upload(m_linePositions.data(), count * sizeof(MeshVertexPos), Rhi::Usage::Vertex));
+    commands.SetVertexBuffer(1, m_device->Upload(m_lineAttrs.data(), count * sizeof(MeshVertexAttrs), Rhi::Usage::Vertex));
+    commands.Draw(static_cast<uint32_t>(count));
 }
 
 } // namespace SE

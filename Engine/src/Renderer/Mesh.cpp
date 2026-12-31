@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -426,7 +427,71 @@ Rhi::GeometryPtr CreateGeometry(Rhi::Device& device, const MeshVertex* vertices,
                                       static_cast<uint32_t>(indexCount));
 }
 
-bool Mesh::Upload(Rhi::Device& device, MeshSourceData&& source)
+namespace {
+
+// Splits order[0, count) at the median of the longest axis until each cluster is small;
+// clusterOf[i] becomes the cluster of instance i.
+void BuildInstanceClusters(const std::vector<MeshInstance>& instances, uint32_t* order, size_t count,
+                           std::vector<uint32_t>& clusterOf, std::vector<AABB>& clusters)
+{
+    constexpr size_t k_clusterSize = 64;
+    AABB bounds;
+    for (size_t i = 0; i < count; ++i)
+    {
+        bounds.Expand(instances[order[i]].bounds.min);
+        bounds.Expand(instances[order[i]].bounds.max);
+    }
+    if (count <= k_clusterSize)
+    {
+        for (size_t i = 0; i < count; ++i)
+            clusterOf[order[i]] = static_cast<uint32_t>(clusters.size());
+        clusters.push_back(bounds);
+        return;
+    }
+    const DirectX::XMFLOAT3 size = bounds.Extents();
+    float DirectX::XMFLOAT3::* const axis = size.x >= size.y && size.x >= size.z ? &DirectX::XMFLOAT3::x
+        : (size.y >= size.z ? &DirectX::XMFLOAT3::y : &DirectX::XMFLOAT3::z);
+    const size_t half = count / 2;
+    std::nth_element(order, order + half, order + count, [&instances, axis](uint32_t a, uint32_t b) {
+        const AABB& x = instances[a].bounds;
+        const AABB& y = instances[b].bounds;
+        return x.min.*axis + x.max.*axis < y.min.*axis + y.max.*axis;
+    });
+    BuildInstanceClusters(instances, order, half, clusterOf, clusters);
+    BuildInstanceClusters(instances, order + half, count - half, clusterOf, clusters);
+}
+
+} // namespace
+
+void Mesh::UploadInstances(const MeshSourceData& source)
+{
+    m_instanceClusters.clear();
+    if (source.instances.empty())
+        return;
+    std::vector<uint32_t> order(source.instances.size()), clusterOf(source.instances.size());
+    std::iota(order.begin(), order.end(), 0u);
+    BuildInstanceClusters(source.instances, order.data(), order.size(), clusterOf, m_instanceClusters);
+
+    for (size_t s = 0; s < m_subMeshes.size(); ++s)
+    {
+        const MeshSubMeshSource& input = source.subMeshes[s];
+        SubMesh& sm = m_subMeshes[s];
+        order.resize(input.instanceCount);
+        std::iota(order.begin(), order.end(), input.firstInstance);
+        std::sort(order.begin(), order.end(),
+                  [&clusterOf](uint32_t a, uint32_t b) { return clusterOf[a] < clusterOf[b]; });
+        sm.instances.reserve(order.size());
+        for (const uint32_t i : order)
+        {
+            if (sm.runs.empty() || sm.runs.back().cluster != clusterOf[i])
+                sm.runs.push_back({ clusterOf[i], static_cast<uint32_t>(sm.instances.size()), 0 });
+            ++sm.runs.back().count;
+            sm.instances.push_back(source.instances[i]);
+        }
+    }
+}
+
+bool Mesh::Upload(Rhi::Device& device, MeshSourceData&& source, bool dynamicVertices)
 {
     m_subMeshes.clear();
     m_rayMeshes.clear();
@@ -445,22 +510,51 @@ bool Mesh::Upload(Rhi::Device& device, MeshSourceData&& source)
         {
             const MeshVertex* vertices = source.vertices.data() + input.firstVertex;
             const uint32_t* indices = source.indices.data() + input.firstIndex;
-            sm.rayCards.resize(size_t(input.vertexCount) * 2);
+            sm.rayPositions.resize(size_t(input.vertexCount) * 2);
             for (uint32_t v = 0; v < input.vertexCount; ++v)
             {
                 const MeshVertex& s = vertices[v]; // (u2, v2): side and up from the base point
-                sm.rayCards[v] = { s.x + s.u2, s.y + s.v2, s.z };
-                sm.rayCards[input.vertexCount + v] = { s.x, s.y + s.v2, s.z + s.u2 };
+                sm.rayPositions[v] = { s.x + s.u2, s.y + s.v2, s.z };
+                sm.rayPositions[input.vertexCount + v] = { s.x, s.y + s.v2, s.z + s.u2 };
             }
             sm.rayIndices.assign(indices, indices + input.indexCount);
             for (uint32_t i = 0; i < input.indexCount; ++i)
                 sm.rayIndices.push_back(indices[i] + input.vertexCount);
         }
+        else if (dynamicVertices && device.RayTracing())
+        {
+            sm.rayPositions.reserve(input.vertexCount);
+            for (uint32_t v = 0; v < input.vertexCount; ++v)
+            {
+                const MeshVertex& s = source.vertices[input.firstVertex + v];
+                sm.rayPositions.push_back({ s.x, s.y, s.z });
+            }
+            const uint32_t* indices = source.indices.data() + input.firstIndex;
+            sm.rayIndices.assign(indices, indices + input.indexCount);
+        }
         m_subMeshes.push_back(std::move(sm));
     }
+    UploadInstances(source);
     m_directory = std::move(source.directory);
     m_bounds = source.bounds;
     return true;
+}
+
+void Mesh::UpdateVertices(Rhi::Device& device, uint32_t index, const MeshVertexPos* positions,
+                          const MeshVertexAttrs* attrs, uint32_t vertexCount, const AABB& bounds)
+{
+    SubMesh& changed = m_subMeshes[index];
+    changed.geometry->Update(device, 0, positions, attrs, vertexCount);
+    changed.bounds = bounds;
+    if (!changed.rayPositions.empty())
+        changed.rayPositions.assign(positions, positions + vertexCount);
+    m_rayMeshes.clear();
+    m_bounds = {};
+    for (const SubMesh& sm : m_subMeshes)
+    {
+        m_bounds.Expand(sm.bounds.min);
+        m_bounds.Expand(sm.bounds.max);
+    }
 }
 
 bool Mesh::CreateDynamicQuadMesh(Rhi::Device& device, uint32_t maxQuads, const SubMeshInfo& info)
@@ -514,28 +608,39 @@ const RayMesh& Mesh::GetRayMesh(Rhi::Device& device, const std::vector<RayVisibi
         if (key == visibility)
             return mesh;
     RayMesh mesh;
-    std::vector<Rhi::RayTriangles> parts;
+    RayMesh::Group once;
+    std::vector<Rhi::RayTriangles> onceTriangles;
+    const auto finish = [&](RayMesh::Group&& group, const std::vector<Rhi::RayTriangles>& triangles) {
+        if (group.parts.empty())
+            return;
+        group.structure = device.CreateRayMesh(triangles, "ray mesh");
+        if (group.structure)
+            mesh.groups.push_back(std::move(group));
+    };
     for (uint32_t i = 0; i < m_subMeshes.size(); ++i)
     {
         const SubMesh& sm = m_subMeshes[i];
         if (visibility[i] == RayVisibility::None)
             continue;
         Rhi::RayTriangles triangles = sm.geometry->Triangles(visibility[i] == RayVisibility::Opaque);
-        mesh.parts.push_back({ i, sm.geometry->IndexCount() / 3, device.Address(triangles.positions),
-                               device.Address(sm.geometry->Attributes()), device.Address(triangles.indices) });
-        if (!sm.rayCards.empty()) // read by the build only, so this frame's memory will do
+        const RayMesh::Part part = { i, sm.geometry->IndexCount() / 3, device.Address(triangles.positions),
+                                     device.Address(sm.geometry->Attributes()), device.Address(triangles.indices) };
+        if (!sm.rayPositions.empty()) // read by the build only, so this frame's memory will do
         {
-            triangles.positions = device.Upload(sm.rayCards.data(), sm.rayCards.size() * sizeof(MeshVertexPos), Rhi::Usage::RayTracing);
+            triangles.positions = device.Upload(sm.rayPositions.data(), sm.rayPositions.size() * sizeof(MeshVertexPos), Rhi::Usage::RayTracing);
             triangles.indices = device.Upload(sm.rayIndices.data(), sm.rayIndices.size() * sizeof(uint32_t), Rhi::Usage::RayTracing);
             if (!triangles.positions.buffer || !triangles.indices.buffer)
-            {
-                mesh.parts.pop_back();
                 continue;
-            }
         }
-        parts.push_back(triangles);
+        if (sm.instances.empty())
+        {
+            once.parts.push_back(part);
+            onceTriangles.push_back(triangles);
+        }
+        else
+            finish({ nullptr, { part } }, { triangles });
     }
-    mesh.structure = device.CreateRayMesh(parts, "ray mesh");
+    finish(std::move(once), onceTriangles);
     return m_rayMeshes.emplace_back(visibility, std::move(mesh)).second;
 }
 

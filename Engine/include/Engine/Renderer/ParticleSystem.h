@@ -60,7 +60,7 @@ struct ParticleEmitterConfig
     float tracerStretch   = 0.0f; // 0 = disabled, >0 = velocity-aligned stretch
     float lightingInfluence = 0.0f;
 
-    // World position (controlled via ImGui)
+    // World position
     DirectX::XMFLOAT3 position = { 0.0f, 0.0f, 0.0f };
 };
 

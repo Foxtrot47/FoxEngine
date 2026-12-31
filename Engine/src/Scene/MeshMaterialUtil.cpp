@@ -183,6 +183,7 @@ std::vector<ForwardPipeline::SubMat> BuildSubMeshMaterials(AssetManager& assets,
         material.billboard = info.billboard;
         material.decal = info.decal;
         material.decalOrder = info.decalOrder;
+        material.water = info.water;
         material.clearcoatTex = resolve(info.clearcoatTex);
         material.clearcoatRoughnessTex = resolve(info.clearcoatRoughnessTex);
         const auto copySlot = [](const TextureSlot& src, ForwardPipeline::SlotTransform& dst) {
@@ -205,6 +206,7 @@ std::vector<ForwardPipeline::SubMat> BuildSubMeshMaterials(AssetManager& assets,
                 terrain.layerAlbedo[layer] = resolve(source.layerAlbedo[layer]);
                 terrain.layerNormal[layer] = resolve(source.layerNormal[layer]);
                 terrain.layerScale[layer] = source.layerScale[layer];
+                terrain.layerUVSet[layer] = source.layerUVSet[layer];
             }
             terrain.splat = resolve(source.splat);
             terrain.overlay = resolve(source.overlay);

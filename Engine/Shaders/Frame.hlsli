@@ -20,7 +20,7 @@ cbuffer ForwardShadowCB : register(b4)
     float SelfLitRefExposure; // emissive exposure weighting starts above this exposure
     float RayReflectionLimit; // roughness from which surfaces keep the probes; 0 = no ray-traced reflections
     float RayReflectionExposure; // what the ray-traced reflections are multiplied by, in place of PreExposure
-    float _forwardShadowPad;
+    float Time;               // s, moves water
 };
 
 // Interleaved gradient noise in [0, 1) (Jimenez 2014), for dithering

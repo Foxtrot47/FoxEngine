@@ -11,6 +11,12 @@ SamplerComparisonState    g_shadowCmp    : register(s1);
 SamplerState              g_skySampler   : register(s2);
 SamplerComparisonState    g_spotShadowCmp: register(s3); // Reversed-Z GREATER_EQUAL for local atlas
 
+// Far sun shadow maps (SceneRuntime binds them at t4, t5 / b8 for this pass).
+#define FAR_SUN_NEAR_REG t4
+#define FAR_SUN_WIDE_REG t5
+#define FAR_SUN_SAMPLER  g_shadowCmp
+#include "FarSunShadow.hlsli"
+
 static const float PI = 3.14159265359f;
 
 #include "Equirect.hlsli"
@@ -186,7 +192,8 @@ float SampleSunVisibility(float3 worldPos)
             return result.x;
     }
 
-    return 0.0f;
+    // Outside every cascade: the far maps when the level has them.
+    return FarSunShadowEnabled() ? FarSunShadowTap(worldPos) : 0.0f;
 }
 float SampleSpotVisibility(float3 worldPos)
 {

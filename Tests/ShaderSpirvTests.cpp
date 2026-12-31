@@ -50,6 +50,10 @@ const std::vector<Permutation> k_permutations = {
     { "ShadowDepth", {}, {} },
     { "ShadowDepth", { { "SHADOW_ALPHA_TEST", "1" } }, {} },
     { "DepthClear", {}, {} },
+    { "ShadowCacheResolve", {}, {} },
+    { "DepthMinMax", {}, { "CS_Main" } },
+    { "Dash", {}, {} },
+    { "UI", {}, {} },
     { "DecalBlit", {}, {} },
     { "Mirror", {}, {} },
     { "Skybox", {}, {} },
@@ -622,9 +626,9 @@ int main()
         std::set<std::string> sources;
         for (const auto& source : basic.sources)
             sources.insert(source.filename().string());
-        if (sources != std::set<std::string>{ "Basic.hlsl", "Billboard.hlsli", "Brdf.hlsli", "Decals.hlsli", "Environment.hlsli",
-                                                 "Equirect.hlsli", "Frame.hlsli", "GlobalIllumination.hlsli", "Lights.hlsli", "Material.hlsli" })
-            Fail("Basic.hlsl reports %zu sources instead of itself and its nine includes", sources.size());
+        if (sources != std::set<std::string>{ "Basic.hlsl", "Billboard.hlsli", "Brdf.hlsli", "Cabin.hlsli", "Decals.hlsli", "Environment.hlsli",
+                                                 "Equirect.hlsli", "FarSunShadow.hlsli", "Frame.hlsli", "GlobalIllumination.hlsli", "Lights.hlsli", "Material.hlsli" })
+            Fail("Basic.hlsl reports %zu sources instead of itself and its eleven includes", sources.size());
     }
     SpirvShader missing;
     if (compiler.Compile("Engine/Shaders/DoesNotExist.hlsl", "VS_Main", ShaderStage::Vertex, {}, missing) ||

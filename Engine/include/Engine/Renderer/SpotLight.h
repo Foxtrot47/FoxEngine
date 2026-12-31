@@ -16,7 +16,7 @@ public:
     static void BindMany(Rhi::Device& device, Rhi::Bindings& bindings, const SpotLight* lights,
                          const int* shadowTileIndices, int count);
 
-    // Public parameters (tweak via ImGui)
+    // Public parameters
     bool  enabled     = false;
     DirectX::XMFLOAT3 position  = { 0.0f, 10.0f, 0.0f };
     DirectX::XMFLOAT3 direction = { 0.0f, -1.0f, 0.0f }; // normalized

@@ -70,7 +70,7 @@ static json BuildSettingsJson(const LevelAsset& asset)
             if (environment.contains(field))
                 root[field] = environment[field];
     }
-    for (const char* field : { "physics", "colorGrading", "fog", "reflectionProbes" })
+    for (const char* field : { "physics", "ai", "colorGrading", "fog", "reflectionProbes", "farSunShadow" })
         if (asset.settings.contains(field))
             root[field] = asset.settings[field];
 
@@ -270,9 +270,20 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
             out.physics.floor.max = ReadFloat3(f, "max", out.physics.floor.max);
             if (f.contains("friction"))    out.physics.floor.friction    = f["friction"].get<float>();
             if (f.contains("restitution")) out.physics.floor.restitution = f["restitution"].get<float>();
+            if (f.contains("surface"))     out.physics.floor.surface     = f["surface"].get<std::string>();
         }
+        if (p.contains("surfaces"))   out.physics.surfaces   = p["surfaces"].get<std::string>();
         out.physics.characterSpawn = ReadFloat3(p, "characterSpawn", out.physics.characterSpawn);
         if (p.contains("gravity"))    out.physics.gravity    = p["gravity"].get<bool>();
+    }
+    if (root.contains("ai") && root["ai"].is_object() && root["ai"].contains("track"))
+        out.ai.track = root["ai"]["track"].get<std::string>();
+    if (root.contains("farSunShadow") && root["farSunShadow"].is_object())
+    {
+        const auto& b = root["farSunShadow"];
+        out.farSunShadow.enabled = true;
+        if (b.contains("texelSize"))     out.farSunShadow.texelSize     = b["texelSize"].get<float>();
+        if (b.contains("maxResolution")) out.farSunShadow.maxResolution = b["maxResolution"].get<uint32_t>();
     }
 
     // Color grading
