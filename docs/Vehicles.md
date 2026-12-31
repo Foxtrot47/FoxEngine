@@ -2,7 +2,7 @@
 
 Cars are run-time objects, not level entities: `fox.vehicle.spawn(path, position, yaw)` loads one asynchronously and returns a handle to drive once `ready` is true. The next scene load removes every car. `Assets/Scripts/Actors/CarSpawn.lua` is the reference: input, cameras and HUD.
 
-The Porsche 911 GT3 R (default) and Ferrari 488 GTE Evo come from Le Mans Ultimate (LMU).
+Two cars are set up: the Porsche 911 GT3 R (default) and the Ferrari 488 GTE Evo. Their meshes and sounds are proprietary.
 
 ## vehicle.json
 
@@ -35,22 +35,15 @@ FMOD plays a car's `audio.json`; without it, or without the sound files, the car
 - Distance is plain 1/d. There is no reverb.
 - Layered loops exceed full scale, so the output limiter works hard.
 
-To compare with the game, record its output (`record_loopback.py`), render the same rpm sweep offline (`render_vehicle_audio.py`), then run `compare_vehicle_audio.py` on the two. `--track-rpm` recovers the rpm from a recording.
+To compare with the original, record its output (`record_loopback.py`), render the same rpm sweep offline (`render_vehicle_audio.py`), then run `compare_vehicle_audio.py` on the two. `--track-rpm` recovers the rpm from a recording.
 
-## Importing from LMU
+## Importing
 
-The scripts are in `Tools/External/LMU/`; run each with `--help`. Extract the `.mas` archives with lmu-gamerip first, and build `FoxCook`, which compresses the textures.
+The importers in `Tools/External/` turn extracted source files into a car's meshes, textures, `layout.json`, `tires.json`, `aero.json` and `Audio/`, or into a track and its scene. Run one with `--help` for its inputs. Build `FoxCook` first: it compresses the textures.
 
-| Script | Writes |
-|---|---|
-| `import_lmu_vehicle.py <raw> <livery.veh>` | Body, wheels, lamps, textures, `layout.json` |
-| `export_lmu_physics.py <raw> --hdv <file> --out <car>` | `tires.json`, `aero.json` |
-| `fit_lmu_mirrors.py <raw> <livery.veh>` | Mirror entries to paste: only the glass, not displays |
-| `export_lmu_audio.py <raw> --snd <car>-snd.json --out <car>` | `Audio/` |
-| `import_lmu_track.py <raw> --shared <commonmaps>` | Track meshes and the scene |
-
-- LMU's shared archives (`Commonmaps.mas`, `Sounds/Default.mas`) are encrypted. lmu-gamerip's `dump_mas_entries.py` dumps them through the running game; pass the result with `--shared`. Without it, parked cars and tents are grey.
-- LMU aero coefficients are per ρv², ours per ½ρv²: the exporter doubles them.
+- Paste only the glass from the mirror fitter's output: it lists displays too.
+- Shared files are passed with `--shared`; without them, parked cars and tents are grey.
+- The source's aero coefficients are per ρv², ours per ½ρv²: the exporter doubles them.
 - The Porsche's sound was exported with `--loop-gain inside:992_GT3R_in_idle.wav:10` and `--loop-gain outside:GT3_EXT_SKID_HARD.WAV:14`, tuned against recordings and by ear.
 
 ## Tracks
@@ -67,4 +60,4 @@ Road Atlanta and Daytona are imported levels. Geometry is split into 250 m cells
 
 Grass becomes a terrain material and trees become billboards. Puddles, marshals, birds and timing triggers are left out.
 
-**The files are LMU's property**, so they are not in the repository: `python Tools/content.py pull` downloads them (see Content storage in [Assets.md](Assets.md)). A clone without them passes `check` and the tests, but shows no cars or tracks, and `publish` fails. After an import, push the pack.
+**The files are proprietary**, so they are not in the repository: `python Tools/content.py pull` downloads them (see Content storage in [Assets.md](Assets.md)). A clone without them passes `check` and the tests, but shows no cars or tracks, and `publish` fails. After an import, push the pack.

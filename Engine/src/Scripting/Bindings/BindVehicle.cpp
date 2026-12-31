@@ -182,9 +182,8 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             })
         .Property("onboard_sound", "boolean",
             "True while the camera rides one of the car's camera mounts (driver,\n"
-            "bumper): the engine plays its inside sound bank head-locked, as LMU's\n"
-            "onboard cameras do. False (default) for every other camera, which hears\n"
-            "the outside bank in 3D.",
+            "bumper): the engine plays its inside sound bank head-locked. False\n"
+            "(default) for every other camera, which hears the outside bank in 3D.",
             [&ctx](const ScriptVehicle& self) {
                 return RequireVehicle(ctx, self, "fox.Vehicle.onboard_sound").onboardListener;
             },

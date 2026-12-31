@@ -9,7 +9,7 @@ Read the document for the area you change, and update it when behaviour changes:
 | Renderer, shaders, RHI, ray tracing, captures | `docs/Rendering.md` |
 | Lua, bindings, input, `project.json`, publishing | `docs/Scripting.md` |
 | Levels, meshes, materials, textures, colliders | `docs/Assets.md` |
-| Cars, tracks, LMU importers, vehicle sound | `docs/Vehicles.md` |
+| Cars, tracks, their importers, vehicle sound | `docs/Vehicles.md` |
 | Editor and its MCP server | `Editor/README.md` |
 
 ## Build and Test
@@ -56,7 +56,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 | `Engine/Scripts/` | Lua prelude `fox/runtime.lua`, generated API reference `types/fox.lua` |
 | `Player/` | `FoxPlayer`: no game logic |
 | `Editor/` | `FoxEditor` |
-| `Tools/` | `FoxProject` (project CLI), `FoxCook` (meshes, textures), `content.py` (cars and tracks on Google Drive), `External/LMU` (Python importers) |
+| `Tools/` | `FoxProject` (project CLI), `FoxCook` (meshes, textures), `content.py` (cars and tracks on Google Drive), `External/` (importers) |
 | `Projects/Showcase/` | Sample game and integration target |
 | `Tests/` | C++ tests, capture specs, `Fixtures/` kept apart from game content |
 
@@ -82,7 +82,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 3. **No backwards compatibility.** Change formats and APIs cleanly: update every file in the repository, reject the old form, write no converters or shims.
 4. **No premature abstraction.** Refactor when duplication hurts (three or more uses).
 5. **Dependencies** come from vcpkg or `ThirdParty/`. Never paste library source.
-6. **Commits** follow Conventional Commits, e.g. `feat(renderer): add GTAO pass`.
+6. **Commits** follow Conventional Commits, e.g. `feat(renderer): add GTAO pass`. In commits, docs and comments, never name the game that content came from: say "proprietary".
 7. **Ray-traced effects are optional.** Each needs a raster fallback.
 8. **Captures must repeat.** Pin any new per-frame variation (clock, async work, frame counter) in `SceneRuntime::SetDeterministic` or `RestartFrameSequence`.
 

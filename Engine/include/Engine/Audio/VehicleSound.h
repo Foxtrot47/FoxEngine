@@ -114,7 +114,7 @@ public:
         float                   dt        = 0.0f; // real seconds since the last frame
         bool                    paused    = false;
         // The camera rides one of the car's camera mounts (driver, bumper): the
-        // inside bank plays head-locked, as LMU's onboard cameras do. Any other
+        // inside bank plays head-locked, as if recorded in the cockpit. Any other
         // camera hears the outside bank placed in 3D.
         bool                    onboard   = false;
     };

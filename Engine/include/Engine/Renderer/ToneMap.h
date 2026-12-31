@@ -15,7 +15,7 @@ public:
     bool Init(Rhi::Device& device);
 
     // Scene radiance unit -> luminance (cd/m2): the engine's light convention is sun
-    // intensity 2.6 = 100,000 lux (vehicle.json headlights, LMU tracks). Auto-exposure
+    // intensity 2.6 = 100,000 lux (vehicle.json headlights, imported tracks). Auto-exposure
     // and the Purkinje shift work in absolute EV100 through it.
     static constexpr float k_nitsPerUnit = 100000.0f / 2.6f;
     static constexpr uint32_t k_maxCurvePoints = 8;

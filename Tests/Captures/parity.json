@@ -1,6 +1,6 @@
 {
   // Reference views for comparing renderers and catching unintended image changes.
-  // Needs every sample scene's assets, including the imported LMU tracks and cars.
+  // Needs every sample scene's assets, including the proprietary tracks and cars.
   "format": "FoxCapture", "version": 1,
   "width": 1280, "height": 720,
   "simulateFrames": 120, "settleFrames": 64,

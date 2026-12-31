@@ -254,7 +254,7 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
                 if (role == "head")
                 {
                     lamp.role = SceneRuntime::VehicleLampRole::Head;
-                    lamp.offLevel = 0.15f; // LMU keeps the LED modules glowing with the headlights off
+                    lamp.offLevel = 0.15f; // the LED modules glow with the headlights off
                 }
                 else if (role == "tail")
                 {

@@ -315,7 +315,7 @@ function CarSpawn:update_camera(dt, car)
 end
 
 -- Bumper and driver cameras ride the chassis and pitch and roll with it; both
--- hear the inside sound bank (onboard_sound), as in LMU.
+-- hear the inside sound bank (onboard_sound).
 function CarSpawn:update_mounted_camera(dt, car, mode)
     local position, forward, up = car:camera_mount(mode.mount)
     if mode.pitch then

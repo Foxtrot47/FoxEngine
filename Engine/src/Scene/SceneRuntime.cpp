@@ -2057,7 +2057,7 @@ void SceneRuntime::RenderPlanarReflection()
 
 namespace {
 
-constexpr float k_mirrorRange = 3.0f; // m: like the 2 m LODOut of LMU's cockpit-only meshes, with slack
+constexpr float k_mirrorRange = 3.0f; // m: a mirror is only legible from the cockpit
 
 } // namespace
 
