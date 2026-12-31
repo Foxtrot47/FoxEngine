@@ -1,0 +1,269 @@
+{
+  "format": "FoxAero",
+  "version": 1,
+  "source": "aero.ini MAP_1 \"High Downforce\" (ride-height maps)",
+  "airDensity": 1.225,
+  "staticRideHeight": [
+    0.0371,
+    0.05
+  ],
+  "frontAxleZ": 1.53991,
+  "rearAxleZ": -1.53991,
+  "frontWing": {
+    "center": [
+      0.0,
+      0.2,
+      1.5399
+    ],
+    "drag": 0.0,
+    "lift": -1.75028,
+    "rakeDrag": {
+      "noseDown": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "noseUp": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "rakeLift": {
+      "noseDown": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "noseUp": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "yaw": {
+      "sideways": 0.3,
+      "peakDeg": 25.0,
+      "peakMult": 0.96
+    },
+    "directional": {
+      "left": [
+        0.2,
+        0.0,
+        0.0
+      ],
+      "right": [
+        -0.2,
+        0.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        -0.4,
+        0.0
+      ],
+      "down": [
+        0.0,
+        0.4,
+        0.0
+      ],
+      "back": [
+        0.0,
+        0.0,
+        0.15
+      ]
+    },
+    "heightLut": {
+      "range": [
+        0.0,
+        0.04
+      ],
+      "values": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        0.97245,
+        0.9452,
+        0.92727,
+        0.90885,
+        0.88845,
+        0.8678,
+        0.84113,
+        0.81478,
+        0.78758,
+        0.76084,
+        0.73197,
+        0.7036
+      ]
+    }
+  },
+  "rearWing": {
+    "center": [
+      0.0,
+      0.8,
+      -1.5399
+    ],
+    "drag": 0.0,
+    "lift": 0.0,
+    "rakeDrag": {
+      "noseDown": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "noseUp": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "rakeLift": {
+      "noseDown": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "noseUp": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "yaw": {
+      "sideways": 0.0,
+      "peakDeg": 0.0,
+      "peakMult": 1.0
+    },
+    "directional": {
+      "left": [
+        0.3,
+        0.0,
+        0.0
+      ],
+      "right": [
+        -0.3,
+        0.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        -0.4,
+        0.0
+      ],
+      "down": [
+        0.0,
+        0.4,
+        0.0
+      ],
+      "back": [
+        0.0,
+        0.0,
+        0.2
+      ]
+    }
+  },
+  "body": {
+    "center": [
+      0.0,
+      0.35,
+      0.0
+    ],
+    "drag": 0.94405,
+    "lift": 0.0,
+    "rakeDrag": {
+      "noseDown": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "noseUp": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "rakeLift": {
+      "noseDown": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "noseUp": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "directional": {
+      "left": [
+        1.4,
+        0.0,
+        0.0
+      ],
+      "right": [
+        -1.4,
+        0.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        -0.8,
+        0.0
+      ],
+      "down": [
+        0.0,
+        0.8,
+        0.0
+      ],
+      "back": [
+        0.0,
+        0.0,
+        0.7
+      ]
+    },
+    "dragHeightAvg": -0.0098,
+    "dragHeightDiff": 0.8103,
+    "maxHeight": 0.055
+  },
+  "diffuser": {
+    "center": [
+      0.0,
+      0.1,
+      -1.5399
+    ],
+    "lift": -1.51136,
+    "yaw": {
+      "sideways": 0.3,
+      "peakDeg": 25.0,
+      "peakMult": 0.96
+    },
+    "rearHeight": [
+      0.0,
+      -3.5,
+      128.428
+    ],
+    "frontHeight": [
+      0.0,
+      -9.6674,
+      112.26,
+      0.04
+    ],
+    "rake": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "limits": [
+      0.0,
+      0.055,
+      0.05
+    ],
+    "stall": [
+      0.0,
+      0.0
+    ],
+    "undertrayHalfWidth": 0.75
+  }
+}
