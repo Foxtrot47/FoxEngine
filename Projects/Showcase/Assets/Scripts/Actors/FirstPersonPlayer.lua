@@ -13,6 +13,7 @@
 -- frame. Shots are Actors/Projectile.lua dynamic spheres aimed from the muzzle
 -- at whatever the crosshair points at.
 
+require("UI.Theme")
 local CameraMath = require("Game.CameraMath")
 local Projectile = require("Actors.Projectile")
 local Target = require("Actors.Target")
@@ -321,33 +322,30 @@ end
 
 -- HUD ---------------------------------------------------------------------
 
-local CROSSHAIR = fox.ui.rgba(1, 1, 1, 0.85)
-local SHADOW = fox.ui.rgba(0, 0, 0, 0.6)
-local HINT = fox.ui.rgba(1, 1, 1, 0.55)
-local SCORE = fox.ui.rgba(1, 0.85, 0.5, 1)
-
-function FirstPersonPlayer:on_gui()
-    if fox.time.scale <= 0 then
-        return
-    end
-    local w, h = fox.ui.screen_size()
-    local cx, cy = w * 0.5, h * 0.5
-    local gap, len = 5 + 6 * self.kick, 8
-    for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
-        local x1, y1 = cx + d[1] * gap, cy + d[2] * gap
-        local x2, y2 = cx + d[1] * (gap + len), cy + d[2] * (gap + len)
-        fox.ui.draw_line(x1 + 1, y1 + 1, x2 + 1, y2 + 1, SHADOW, 2)
-        fox.ui.draw_line(x1, y1, x2, y2, CROSSHAIR, 2)
-    end
-
-    local hit, total = Target.tally()
-    if total > 0 then
-        local text = string.format("Targets %d / %d", hit, total)
-        local x = cx - fox.ui.calc_text_width(text) * 0.5
-        fox.ui.draw_text(x + 1, 21, text, SHADOW)
-        fox.ui.draw_text(x, 20, text, SCORE)
-    end
-    fox.ui.draw_text(16, h - 30, "WASD move   Shift sprint   Space jump   LMB fire   R reset   Esc menu", HINT)
+function FirstPersonPlayer:on_ui()
+    local ui = fox.ui
+    return ui.screen { visible = function() return fox.time.scale > 0 end,
+        ui.canvas { anchor = "center", width = 80, height = 80, draw = function(c, w, h)
+            local cx, cy = w / 2, h / 2
+            local gap, len = 7 + 9 * self.kick, 11
+            for pass = 1, 2 do
+                local offset, color = pass == 1 and 1 or 0, pass == 1 and "#00000099" or "#ffffffd9"
+                for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+                    c:line(cx + d[1] * gap + offset, cy + d[2] * gap + offset,
+                           cx + d[1] * (gap + len) + offset, cy + d[2] * (gap + len) + offset, color, 2.5)
+                end
+            end
+        end },
+        ui.row { class = "widget", anchor = "top", y = 20, height = 40, padding = { 0, 14 }, gap = 10, update_rate = 10,
+            visible = function() return select(2, Target.tally()) > 0 end,
+            ui.text { "Targets", class = "label" },
+            ui.text { class = "number", font_size = 22, text = function()
+                return string.format("%d / %d", Target.tally())
+            end },
+        },
+        ui.text { class = "note", anchor = "bottom_left", x = 20, y = -20, color = "$text_dim",
+            text = "WASD move   Shift sprint   Space jump   LMB fire   R reset   Esc menu" },
+    }
 end
 
 return FirstPersonPlayer

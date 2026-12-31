@@ -1,20 +1,23 @@
 {
   "name": "FoxEngine Showcase",
-  "startupScene": "Assets/Scenes/showcase.json",
+  "startupScene": "Assets/Scenes/menu.json",
   "scenes": [
-    "Assets/Scenes/showcase.json",
-    "Assets/Scenes/bistro.json",
-    "Assets/Scenes/suntemple.json",
-    "Assets/Scenes/specgloss.json",
-    "Assets/Scenes/actors.json",
-    "Assets/Scenes/shooting_range.json",
+    "Assets/Scenes/menu.json",
     "Assets/Scenes/monza.json",
-    "Assets/Scenes/roadatlanta.json",
-    "Assets/Scenes/daytona.json"
+    "Assets/Scenes/delhi.json",
+    "Assets/Scenes/hockenheim.json",
+    "Assets/Scenes/imola.json",
+    "Assets/Scenes/istanbulpark.json",
+    "Assets/Scenes/roadamerica.json",
+    "Assets/Scenes/zandvoort_plus.json"
   ],
   "autoload": [
     "Assets/Scripts/Game/PlayerController.lua",
+    "Assets/Scripts/Game/LoadingScreen.lua",
+    "Assets/Scripts/Game/MainMenu.lua",
     "Assets/Scripts/Game/PauseMenu.lua",
+    "Assets/Scripts/Game/CarHud.lua",
+    "Assets/Scripts/Game/Telemetry.lua",
     {
       "script": "Assets/Scripts/Game/DayNightCycle.lua",
       // Day/night clock speed: 4 = a 6 hour day, 1 = real time.
@@ -36,23 +39,29 @@
     "pause": ["Escape", "Gamepad.Start"],
     "day_night": ["N"],
     "reset": ["R", "Gamepad.Back"],
-    "drive_throttle": ["W", "Up", "Gamepad.RightTrigger"],
-    "drive_brake": ["S", "Down", "Gamepad.LeftTrigger"],
-    "drive_steer": { "positive": ["D", "Right", "Gamepad.LeftX"], "negative": ["A", "Left"] },
+    "drive_throttle": ["W", "Gamepad.RightTrigger"],
+    "drive_brake": ["S", "Gamepad.LeftTrigger"],
+    "drive_steer": { "positive": ["D", "Gamepad.LeftX"], "negative": ["A"] },
     "drive_orbit": { "x": ["Gamepad.RightX"], "y": ["Gamepad.RightY"] },
     "drive_handbrake": ["Space", "Gamepad.A"],
     "drive_toggle_auto": ["M", "Gamepad.X"],
     "drive_shift_up": ["E", "Gamepad.RightShoulder"],
     "drive_shift_down": ["Q", "Gamepad.LeftShoulder"],
-    "drive_tc": ["T"],
-    "drive_abs": ["B"],
     "drive_headlights": ["L"],
-    "drive_camera": ["C", "Gamepad.RightThumb"]
+    "drive_camera": ["C", "Gamepad.RightThumb"],
+    "next_car": ["Tab"],
+    "telemetry": ["T"],
+    "mfd_page": ["B", "Gamepad.B"],
+    "mfd_up": ["Up", "Gamepad.DpadUp"],
+    "mfd_down": ["Down", "Gamepad.DpadDown"],
+    "mfd_left": ["Left", "Gamepad.DpadLeft"],
+    "mfd_right": ["Right", "Gamepad.DpadRight"]
   },
   "inputSets": {
     "on_foot": ["move", "move_vertical", "look_stick", "sprint", "jump", "look", "toggle_walk", "fire"],
     "driving": ["drive_throttle", "drive_brake", "drive_steer", "drive_orbit", "drive_handbrake", "drive_toggle_auto",
-                "drive_shift_up", "drive_shift_down", "drive_tc", "drive_abs", "drive_headlights", "drive_camera"],
+                "drive_shift_up", "drive_shift_down", "drive_headlights", "drive_camera",
+                "telemetry", "mfd_page", "mfd_up", "mfd_down", "mfd_left", "mfd_right"],
     "menu": []
   },
   // Valve's sample game (Spacewar), for Steam Input in builds with the Steamworks SDK.
@@ -136,7 +145,7 @@
         "machineLearning": true,
         "sharpen": true,
         "sharpness": 0.4,
-        "velocityFactor": 0.0
+        "velocityFactor": 1.0
       },
       "taa": {
         "blendFactor": 0.93,
