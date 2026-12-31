@@ -1,0 +1,27 @@
+{
+  "format": "FoxMaterial",
+  "version": 1,
+  "type": "terrain",
+  "layers": [
+    {
+      "albedo": "textures/astroa_albr.dds",
+      "normal": "textures/astroa_nm.dds",
+      "worldScale": 1.5
+    },
+    {
+      "albedo": "textures/astrob_albr.dds",
+      "normal": "textures/astroa_nm.dds",
+      "worldScale": 2.5
+    }
+  ],
+  "albedoAlphaIsRoughness": true,
+  "splat": {
+    "texture": "textures/terrain_main_spl.dds",
+    "uvSet": 1,
+    "uvScale": [
+      1.0,
+      1.0
+    ]
+  },
+  "roughnessScale": 1.0
+}
