@@ -61,7 +61,8 @@ jobs:
       - name: Build and test
         run: |
           if not exist "%VCPKG_DEFAULT_BINARY_CACHE%" mkdir "%VCPKG_DEFAULT_BINARY_CACHE%"
-          git clone --filter=blob:none https://github.com/microsoft/vcpkg "%RUNNER_TEMP%\vcpkg" || exit /b 1
+          rem A full clone: vcpkg's own git calls cannot fetch missing blobs here.
+          git clone https://github.com/microsoft/vcpkg "%RUNNER_TEMP%\vcpkg" || exit /b 1
           call "%RUNNER_TEMP%\vcpkg\bootstrap-vcpkg.bat" -disableMetrics || exit /b 1
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           set "VCPKG_ROOT=%RUNNER_TEMP%\vcpkg"
