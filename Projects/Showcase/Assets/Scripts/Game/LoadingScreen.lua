@@ -45,7 +45,8 @@ function LoadingScreen:update_state()
     if not waiting then
         waiting = forming_grid(self) ~= nil
         local actor = Session.actor()
-        if actor and not Session.car() and self.ready_at and fox.time.real_time - self.ready_at < k_carTimeout then
+        if actor and not Session.car() and not actor:load_error() and self.ready_at and
+            fox.time.real_time - self.ready_at < k_carTimeout then
             waiting = true
         end
     end

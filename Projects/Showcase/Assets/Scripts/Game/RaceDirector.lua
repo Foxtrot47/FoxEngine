@@ -54,6 +54,16 @@ function RaceDirector:add(info)
     return entrant
 end
 
+-- Before the start: a car that will not take part.
+function RaceDirector:remove(entrant)
+    for _, list in ipairs { self.entrants, self.order } do
+        for i = #list, 1, -1 do
+            if list[i] == entrant then table.remove(list, i) end
+        end
+    end
+    for i, other in ipairs(self.order) do other.position = i end
+end
+
 function RaceDirector:start(time)
     self.phase, self.started, self.time, self.elapsed = "racing", time, time, 0
     for _, entrant in ipairs(self.entrants) do
@@ -256,11 +266,12 @@ function RaceDirector:update(time, samples)
             end
         end
     end
-    -- Once every car has moved, in the order they reached the line.
+    -- Once every car has moved, in the order they reached the line: a lapped car just
+    -- ahead of the winner has another lap to go.
     table.sort(crossings, function(a, b)
-        local p, q = a.entrant.timer, b.entrant.timer
-        if p.laps ~= q.laps then return p.laps > q.laps end
-        return p.crossed < q.crossed
+        local p, q = a.entrant.timer.crossed, b.entrant.timer.crossed
+        if p ~= q then return p < q end
+        return a.entrant.grid < b.entrant.grid
     end)
     for _, crossing in ipairs(crossings) do crossed_line(self, crossing.entrant, crossing.timed) end
     rank(self)

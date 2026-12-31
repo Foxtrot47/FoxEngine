@@ -132,7 +132,13 @@ function CarSpawn:on_start()
     self.camera = CarCamera.new()
     self.lights_manual = false
     if self.own_camera and Session.launch and Session.launch.vehicle then self.vehicle = Session.launch.vehicle end
-    self.car = fox.vehicle.spawn(self.vehicle, self.spawn_position, self.spawn_yaw)
+    local ok, car = pcall(fox.vehicle.spawn, self.vehicle, self.spawn_position, self.spawn_yaw)
+    if ok then self.car = car else self.spawn_error = tostring(car) end -- the engine logs it
+end
+
+-- Why there will never be a car, or nil.
+function CarSpawn:load_error()
+    return self.spawn_error or self.car and self.car.error
 end
 
 -- Puts the car on its spawn. `resets` counts these jumps for the lap timers.

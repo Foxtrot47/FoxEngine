@@ -48,6 +48,7 @@ function Showroom:on_update()
         self.car, self.failed = ok and car or nil, not ok
         if not ok then fox.log.error(tostring(car)) end
     end
+    if self.car and self.car.error then self.failed = true end
     if self.car and self.car.ready then self.car:set_input(0, 1, 0, 1) end
 end
 

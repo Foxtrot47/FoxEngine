@@ -108,6 +108,35 @@ test.case("cars crossing in one frame finish in the order they reached the line"
     test.expect_eq(names(director), { "B", "A" })
 end)
 
+test.case("a lapped car crossing just before the winner has another lap to go", function()
+    local director = RaceDirector.new { length = LENGTH, laps = 2 }
+    local leader, lapped = director:add { name = "A", number = 1 }, director:add { name = "B", number = 2 }
+    local function at(time, a, b)
+        director:update(time, { [leader] = { s = a, speed = 50 }, [lapped] = { s = b, speed = 25 } })
+    end
+    at(0, 990, 980)
+    director:start(0)
+    at(1, 20, 5)
+    for quarter = 1, 3 do at(1 + 5 * quarter, 250 * quarter, 125 * quarter) end
+    at(20, 980, 480)
+    at(21, 30, 505)
+    for quarter = 1, 3 do at(21 + 5 * quarter, 250 * quarter, 505 + 120 * quarter) end
+    at(40, 960, 995)
+    at(41, 10, 30) -- the lapped car reached the line first
+    test.expect_eq(director.winner, leader)
+    test.expect_eq(lapped.timer.laps, 1)
+    test.expect_eq(lapped.status, "running")
+end)
+
+test.case("a car taken off the grid leaves the order", function()
+    local director = RaceDirector.new { length = LENGTH, laps = 2 }
+    local gone, stays = director:add { name = "A" }, director:add { name = "B" }
+    director:remove(gone)
+    test.expect_eq(names(director), { "B" })
+    test.expect_eq(#director.entrants, 1)
+    test.expect_eq(stays.position, 1)
+end)
+
 test.case("a race everyone retires from is over", function()
     local director, cars, run = race({ 50, 40 }, { laps = 3 })
     run(5)

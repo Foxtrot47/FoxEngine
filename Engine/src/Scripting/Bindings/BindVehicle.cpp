@@ -279,6 +279,14 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
             [&ctx](const ScriptVehicle& self) {
                 return IsReady(ctx, self, "fox.Vehicle.ready");
             })
+        .ReadOnly("error", "string?", "Why the car will never be ready (a mesh that does not load), else nil.",
+            [&ctx](const ScriptVehicle& self) -> sol::optional<std::string> {
+                SceneRuntime& scene = RequireRuntime(ctx, "fox.Vehicle.error");
+                if (self.generation != ctx.sceneGeneration ||
+                    scene.GetVehicleSpawnState(self.id) != SceneRuntime::VehicleSpawnState::Failed)
+                    return sol::nullopt;
+                return scene.GetVehicleSpawnError(self.id);
+            })
         .ReadOnly("position", "fox.Vec3", "Chassis origin in world space.",
             [&ctx](const ScriptVehicle& self) {
                 const auto& vehicle = RequireVehicle(ctx, self, "fox.Vehicle.position");
@@ -680,6 +688,8 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                     ground = ToFloat3(*position);
                 const float heading = static_cast<float>(yaw.value_or(instance.transform->eulerDeg.y));
                 instance.vehicle->Reset(ground, heading);
+                instance.lapClock.Teleport();
+                instance.trackHint = -1;
             })
         .Method("remove", "() -> nil",
             "Removes the car from the scene (or cancels its spawn). The handle is of no use\n"

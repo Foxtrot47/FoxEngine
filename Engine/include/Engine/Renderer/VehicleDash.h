@@ -15,6 +15,8 @@ class LapClock
 public:
     // `s` is the distance from the start line, `length` the lap's; dt in seconds of game time.
     void Update(float s, float length, float dt);
+    // The car was put somewhere else: the lap under way does not count.
+    void Teleport();
 
     int   Laps() const { return m_laps; }
     float Current() const { return m_running ? m_time : -1.0f; } // s, < 0: no timed lap yet

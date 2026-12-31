@@ -72,6 +72,14 @@ void TestLapClock()
     back.Update(995.0f, 1000.0f, 0.01f);
     back.Update(5.0f, 1000.0f, 0.01f);
     Require(back.Laps() == 0, "reversing over the line and crossing it again counts no lap");
+
+    // Put back from the end of the lap to beyond the line.
+    LapClock reset;
+    Drive(reset, 900.0f, 50.0f);
+    Drive(reset, 0.0f, 50.0f);
+    reset.Teleport();
+    reset.Update(5.0f, 1000.0f, 0.01f);
+    Require(reset.Laps() == 0 && reset.Current() < 0.0f, "a reset over the line counts no lap and stops the clock");
 }
 
 void TestGauges()

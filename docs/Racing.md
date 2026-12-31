@@ -26,7 +26,7 @@ Spawning a car on such a level plans its lines on a worker thread:
 2. Every kind of kerb on the track is crossed once, and classed as ride, touch or avoid.
 3. `RacingLine` solves three lines, `optimal`, `geometric` and `tight`, each with a speed profile and driving phases.
 
-This takes seconds and is cached in `Cache/AI`, keyed by the car's files, the probed track and the solver's constants. `publish` ships the cache. `fox.track.racing_lines(vehicle_json)` starts or polls it; `racing_line(vehicle, name, s)` reads it.
+Up to half the cores plan at once; further cars wait. This takes seconds and is cached in `Cache/AI`, keyed by the car's files, the probed track and the solver's constants. `publish` ships the cache. `fox.track.racing_lines(vehicle_json)` starts or polls it; `racing_line(vehicle, name, s)` reads it.
 
 `fox.Vehicle.line_assist` paints chevrons along the optimal line: green with speed to spare, yellow at the limit, red too fast.
 
@@ -46,7 +46,7 @@ This takes seconds and is cached in `Cache/AI`, keyed by the car's files, the pr
 - After a slide or a spin they recover on their own. A car that cannot move is `stuck` and out; it is never teleported.
 - Results repeat for one `seed` and the same physics steps.
 
-`Actors/RaceControl.lua` runs a race: grid, start, order, flags and results. `Actors/CarSpawn.lua` has `ai_driver` and the racecraft options as properties; the pause menu's Debug pages change them live.
+`Actors/RaceControl.lua` runs a race: grid, start, order, flags and results. An AI car that does not load or gets no racing line is taken off the grid. `Actors/CarSpawn.lua` has `ai_driver` and the racecraft options as properties; the pause menu's Debug pages change them live.
 
 ## Tests
 

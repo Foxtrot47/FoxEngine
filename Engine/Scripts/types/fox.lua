@@ -936,12 +936,14 @@ function fox.character.jump() end
 ---@field fixed_dt number Seconds per physics step (the dt of on_fixed_update).
 fox.physics = {}
 
----Closest hit along the ray (ignores the character), or nil.
+---Closest hit along the ray (ignores the character), or nil. ignore_vehicles looks
+---through cars, to find the ground under them.
 ---@param origin fox.Vec3
 ---@param direction fox.Vec3
 ---@param max_distance? number
+---@param ignore_vehicles? boolean
 ---@return fox.RaycastHit?
-function fox.physics.raycast(origin, direction, max_distance) end
+function fox.physics.raycast(origin, direction, max_distance, ignore_vehicles) end
 
 ---Spawns a simulated sphere (default radius 0.5 m) that lives until remove_balls
 ---or the next scene load. Returns nil when the physics world is full.
@@ -1112,6 +1114,7 @@ fox.lighting = {}
 ---and are removed by the next scene load.
 ---@class fox.Vehicle
 ---@field ready boolean True once the meshes are loaded and the chassis exists.
+---@field error string? Why the car will never be ready (a mesh that does not load), else nil.
 ---@field position fox.Vec3 Chassis origin in world space.
 ---@field forward fox.Vec3 Unit forward direction on the ground plane.
 ---@field yaw number Heading in degrees (yaw turns +Z toward +X).

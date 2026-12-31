@@ -133,6 +133,7 @@ end
 
 local function start_button(self)
     return ui.button { id = "start", class = "primary", text = "Start", width = "100%", height = 56, font_size = 22,
+        disabled = function() return showroom_status() == "Not available" end,
         on_click = function() self:start() end }
 end
 

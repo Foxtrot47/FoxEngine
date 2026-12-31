@@ -1126,17 +1126,18 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
     };
 
     api.Module("physics", "Rigid-body world (Jolt). Simulation runs at a fixed rate; scripts get on_fixed_update per step.")
-        .Function("raycast", "(origin: fox.Vec3, direction: fox.Vec3, max_distance?: number) -> fox.RaycastHit?",
-            "Closest hit along the ray (ignores the character), or nil.",
+        .Function("raycast", "(origin: fox.Vec3, direction: fox.Vec3, max_distance?: number, ignore_vehicles?: boolean) -> fox.RaycastHit?",
+            "Closest hit along the ray (ignores the character), or nil. ignore_vehicles looks\n"
+            "through cars, to find the ground under them.",
             [&ctx](const ScriptVec3& origin, const ScriptVec3& direction, sol::optional<double> maxDistance,
-                   sol::this_state s) -> sol::object {
+                   sol::optional<bool> ignoreVehicles, sol::this_state s) -> sol::object {
                 SceneRuntime& scene = RequireScene(ctx, "fox.physics.raycast");
                 Ray ray;
                 ray.origin = ToFloat3(origin);
                 ray.direction = Normalized(ToFloat3(direction), "fox.physics.raycast");
                 PhysicsWorld::RaycastHit result;
                 const float distance = Clamped(maxDistance.value_or(10000.0), 0.0, 1e7, "max_distance");
-                if (!scene.physicsWorld.Raycast(ray, result, distance))
+                if (!scene.physicsWorld.Raycast(ray, result, distance, k_invalidBody, ignoreVehicles.value_or(false)))
                     return sol::lua_nil;
                 sol::state_view lua(s);
                 sol::table table = lua.create_table();

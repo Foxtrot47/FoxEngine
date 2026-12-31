@@ -138,7 +138,8 @@ function RaceControl:grid_slot(slot)
     local s = (self.pole_s - back) % length
     local lateral = self.pole_lateral + offset
     local point = fox.track.point(s, lateral)
-    local hit = fox.physics.raycast(point + vec3(0, 3, 0), vec3(0, -1, 0), 8)
+    -- On a restart the cars of the last race still stand there.
+    local hit = fox.physics.raycast(point + vec3(0, 3, 0), vec3(0, -1, 0), 8, true)
     return hit and hit.position or point, RaceControl.yaw_of(fox.track.direction(s))
 end
 
@@ -279,18 +280,40 @@ function RaceControl:begin_race()
     fox.log.info(string.format("Race control: %d cars, %d laps", #grid, self.director.laps))
 end
 
--- Cars ready, and the AI ones with their lines planned (or failed).
+-- Cars there is nothing left to wait for: loaded, the AI ones with their lines planned,
+-- or failed.
 function RaceControl:ready_count()
     local ready = 0
     for _, entrant in ipairs(self.director and self.director.entrants or {}) do
         local actor = entrant.actor
         local car = actor.car
-        if car and car.ready and not actor.placement_due and
+        if actor:load_error() or car and car.ready and not actor.placement_due and
             (not actor.ai_driver or fox.track.racing_lines(actor.vehicle) ~= "computing") then
             ready = ready + 1
         end
     end
     return ready
+end
+
+-- Takes AI cars that can never race off the grid: one whose files do not load, or one
+-- without a racing line, which would stand on its brakes in everybody's way.
+local function withdraw_failed(self)
+    local entrants = self.director.entrants
+    for i = #entrants, 1, -1 do
+        local entrant = entrants[i]
+        local actor = entrant.actor
+        if actor.race_entry then
+            local reason = actor:load_error()
+            if not reason and fox.track.racing_lines(actor.vehicle) == "failed" then reason = "no racing line" end
+            if reason then
+                fox.log.warn(string.format("Race control: %s does not start: %s", entrant.name, reason))
+                self.director:remove(entrant)
+                self.samples[entrant] = nil
+                self.field[actor.race_entry] = nil
+                actor:destroy()
+            end
+        end
+    end
 end
 
 -- Model names and start numbers from the loaded cars. Repeated cars get free numbers.
@@ -314,7 +337,10 @@ function RaceControl:lights_on()
 end
 
 function RaceControl:release()
-    for _, entrant in ipairs(self.director.entrants) do entrant.actor.held = false end
+    for _, entrant in ipairs(self.director.entrants) do
+        entrant.actor.held = false
+        if entrant.actor:load_error() then self.director:retire(entrant, "did not start") end
+    end
     self.phase, self.timer = "racing", 0
     self.director:start(fox.time.time)
     self:on_race_start()
@@ -401,7 +427,7 @@ local function recover_retired(self, now)
             entrant.out_at = entrant.out_at or now
             entrant.actor.held = true
             if not entrant.player and not entrant.actor.own_camera and now - entrant.out_at > k_recoverDelay then
-                self.field[entrant.actor.race_entry] = nil
+                if entrant.actor.race_entry then self.field[entrant.actor.race_entry] = nil end
                 entrant.actor:destroy()
                 entrant.actor = nil
             end
@@ -429,6 +455,7 @@ function RaceControl:on_update(dt)
     for _, entrant in ipairs(self.director.entrants) do current[entrant] = sample_car(self, entrant, now) end
     self.director:update(now, current)
     if self.phase == "loading" then
+        withdraw_failed(self)
         if self:ready_count() == #self.director.entrants or self.timer > k_loadTimeout then
             self:name_entrants()
             self.phase, self.timer = "lights", 0

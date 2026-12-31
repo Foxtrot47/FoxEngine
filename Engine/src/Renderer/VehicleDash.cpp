@@ -86,6 +86,13 @@ void LapClock::Update(float s, float length, float dt)
             m_current.push_back(m_time);
 }
 
+void LapClock::Teleport()
+{
+    m_previous = -1.0f;
+    m_running = false;
+    m_current.clear();
+}
+
 bool LapClock::Delta(float& seconds) const
 {
     const float at = m_s / k_station;
