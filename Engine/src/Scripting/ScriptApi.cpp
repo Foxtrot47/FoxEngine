@@ -143,7 +143,7 @@ std::string ApiDocs::Emit() const
         "---@meta\n"
         "-- FoxEngine Lua API reference.\n"
         "-- GENERATED from Engine/src/Scripting/Bindings by `FoxProject api`; do not edit.\n"
-        "-- Script components, lifecycle and conventions: see AGENTS.md (Scripting).\n\n";
+        "-- Script components, lifecycle and conventions: see docs/Scripting.md.\n\n";
 
     for (const Block& block : blocks)
     {

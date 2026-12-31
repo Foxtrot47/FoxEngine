@@ -1,7 +1,7 @@
 ---@meta
 -- FoxEngine Lua API reference.
 -- GENERATED from Engine/src/Scripting/Bindings by `FoxProject api`; do not edit.
--- Script components, lifecycle and conventions: see AGENTS.md (Scripting).
+-- Script components, lifecycle and conventions: see docs/Scripting.md.
 
 ---Root of the FoxEngine scripting API. Module tables are strict: reading or
 ---writing an unknown field raises an error instead of returning nil.
