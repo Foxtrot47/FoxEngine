@@ -1,0 +1,30 @@
+// What is heard around the car: tyres, kerbs, grass, gravel, wind and brakes.
+// "volume" and "pitch" multiply the base's own curves. To use a better
+// recording, put the WAV in this directory and name it in "samples":
+//   "GT3_EXT_SKID_HARD.WAV": "my_squeal.wav"
+// Squeal: GT3_SKID_IN, GT3_SCRUB_IN (inside), GT3_EXT_SKID_HARD, GT3_EXT_SKID_SOFT (outside).
+{
+  "format": "FoxSoundSet",
+  "version": 1,
+  "base": "base/environment.json",
+  "inside": {
+    "volume": 1.0,
+    "events": {
+      "skid": { "volume": 0.12, "pitch": 1.0 },
+      "scrub": { "volume": 0.12, "pitch": 1.0 },
+      "road": { "volume": 1.0 },
+      "windNoise": { "volume": 1.6 }
+    }
+  },
+  "outside": {
+    "volume": 1.0,
+    "events": {
+      "skid": { "volume": 29.0, "pitch": 1.0 },
+      "scrub": { "volume": 29.0, "pitch": 1.0 },
+      "road": { "volume": 1.0 },
+      "windNoise": { "volume": 3.0 },
+      "brakes": { "volume": 1.0 }
+    }
+  },
+  "samples": {}
+}

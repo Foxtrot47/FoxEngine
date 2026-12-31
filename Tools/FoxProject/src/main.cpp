@@ -37,6 +37,10 @@ void PrintUsage()
         "                         check, then copy a standalone build to\n"
         "                         out/Publish/<ProjectName>/ (incremental unless --clean);\n"
         "                         --archive: from scratch, and packed as a zip or tar.gz\n"
+        "  audio-render <vehicle.json> --trace <csv> --out <wav> [--view <view>]\n"
+        "                         render a vehicle's sound along recorded driving data (columns\n"
+        "                         time,rpm,throttle and optional brake,gear,speed_kmh) as heard\n"
+        "                         from cockpit (default), bonnet, bumper, chase, trackside or free\n"
         "  help                   show this text\n",
         SE::ScriptSystem::k_apiStubPath);
 }
@@ -84,6 +88,7 @@ int main(int argc, char** argv)
     };
     static const Command k_commands[] = {
         { "api", &FoxProject::CommandApi },
+        { "audio-render", &FoxProject::CommandAudioRender },
         { "test", &FoxProject::CommandTest },
         { "check", &FoxProject::CommandCheck },
         { "compare", &FoxProject::CommandCompare },

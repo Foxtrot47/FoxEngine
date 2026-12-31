@@ -129,6 +129,7 @@ struct CheckReport
 CheckReport RunCheck(ToolContext& context);
 
 int CommandApi(ToolContext& context, const std::vector<std::string>& args);
+int CommandAudioRender(ToolContext& context, const std::vector<std::string>& args);
 int CommandTest(ToolContext& context, const std::vector<std::string>& args);
 int CommandCheck(ToolContext& context, const std::vector<std::string>& args);
 int CommandCompare(ToolContext& context, const std::vector<std::string>& args);

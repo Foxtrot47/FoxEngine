@@ -1,289 +1,237 @@
 #include "Engine/Audio/AudioDevice.h"
 
 #include <algorithm>
-#include <map>
-#include <utility>
-#include <vector>
-#include <fmod.hpp>
+#include <filesystem>
+#include <unordered_map>
 #include <fmod_errors.h>
+#include "Audio/FmodUtil.h"
+#include "Engine/Audio/AudioClip.h"
 #include "Engine/Core/Logger.h"
 
-// FMOD mixes, resamples and outputs; AudioPlacement does the 3D part, so every
-// sound is 2D to FMOD and carries its own speaker matrix.
 namespace SE {
+
+using namespace DirectX;
 
 namespace {
 
-constexpr int   k_maxVoices        = 4095; // FMOD's limit; voices beyond the mixed ones run silently
-constexpr int   k_mixedVoices      = 256;
-constexpr float k_minPitch         = 1.0f / 1024.0f;
-constexpr float k_limiterReleaseMs = 100.0f; // longer than an idling engine's firing period
-constexpr float k_limiterCeilingDb = -0.3f;
+constexpr int   k_maxChannels      = 2048;
+constexpr int   k_softwareChannels = 256;
+constexpr float k_virtualVolume    = 0.0005f; // quieter channels stop mixing
+
+constexpr int          k_offlineRate  = 48000;
+constexpr unsigned int k_offlineBlock = 512; // frames per Update
+
+bool Fail(std::string* error, const std::string& message)
+{
+    if (error)
+        *error = message;
+    return false;
+}
+
+std::string CacheKey(const std::string& path)
+{
+    std::error_code ec;
+    const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, ec);
+    return ec ? path : canonical.generic_string();
+}
 
 } // namespace
 
+bool FmodOk(FMOD_RESULT result, const char* what)
+{
+    if (result == FMOD_OK)
+        return true;
+    SE_LOG_WARN("Audio: %s: %s", what, FMOD_ErrorString(result));
+    return false;
+}
+
 struct AudioDevice::Impl
 {
-    FMOD::System*                   system   = nullptr;
-    FMOD::ChannelGroup*             master   = nullptr;
-    FMOD::DSP*                      limiter  = nullptr;
-    uint32_t                        speakers = 2;
-    float                           masterVolume = 1.0f;
-    std::vector<AudioVoice::State*> voices;
-    // Shared by the voices that play the same clip from the same loop start (-1 = once).
-    std::map<std::pair<const AudioClip*, int64_t>, std::weak_ptr<FMOD::Sound>> sounds;
-
-    std::shared_ptr<FMOD::Sound> GetSound(const AudioClip& clip, int64_t loopStart, FMOD_RESULT& result);
+    FMOD::System* core    = nullptr;
+    FMOD::DSP*    limiter = nullptr;
+    // By canonical path, mono and stereo.
+    std::unordered_map<std::string, std::weak_ptr<FMOD::Sound>> samples[2];
 
     ~Impl()
     {
         if (limiter)
         {
-            master->removeDSP(limiter);
+            FMOD::ChannelGroup* master = nullptr;
+            if (core->getMasterChannelGroup(&master) == FMOD_OK)
+                master->removeDSP(limiter);
             limiter->release();
         }
-        if (system)
-            system->release();
+        if (core)
+            core->release();
     }
 };
-
-std::shared_ptr<FMOD::Sound> AudioDevice::Impl::GetSound(const AudioClip& clip, int64_t loopStart, FMOD_RESULT& result)
-{
-    std::weak_ptr<FMOD::Sound>& cached = sounds[{ &clip, loopStart }];
-    if (auto sound = cached.lock())
-    {
-        result = FMOD_OK;
-        return sound;
-    }
-    FMOD_CREATESOUNDEXINFO info = {};
-    info.cbsize           = sizeof(info);
-    info.length           = static_cast<unsigned>(clip.samples.size() * sizeof(int16_t));
-    info.numchannels      = clip.channels;
-    info.defaultfrequency = static_cast<int>(clip.sampleRate);
-    info.format           = FMOD_SOUND_FORMAT_PCM16;
-    // FMOD copies the samples: its resampler accesses memory past the last one, so FMOD_OPENMEMORY_POINT
-    // on the clip's own buffer corrupts the heap.
-    const FMOD_MODE mode = FMOD_OPENMEMORY | FMOD_OPENRAW | FMOD_CREATESAMPLE | FMOD_2D |
-                           (loopStart >= 0 ? FMOD_LOOP_NORMAL : FMOD_LOOP_OFF);
-    FMOD::Sound* created = nullptr;
-    result = system->createSound(reinterpret_cast<const char*>(clip.samples.data()), mode, &info, &created);
-    if (result != FMOD_OK)
-    {
-        sounds.erase({ &clip, loopStart });
-        return nullptr;
-    }
-    std::shared_ptr<FMOD::Sound> sound(created, [this, key = std::make_pair(&clip, loopStart)](FMOD::Sound* s) {
-        s->release();
-        sounds.erase(key);
-    });
-    const int64_t lastFrame = static_cast<int64_t>(clip.FrameCount()) - 1;
-    if (loopStart > 0 && lastFrame > 0)
-        result = sound->setLoopPoints(static_cast<unsigned>((std::min)(loopStart, lastFrame - 1)), FMOD_TIMEUNIT_PCM,
-                                      static_cast<unsigned>(lastFrame), FMOD_TIMEUNIT_PCM);
-    cached = sound;
-    return sound;
-}
-
-struct AudioVoice::State
-{
-    AudioDevice*                     device = nullptr;
-    std::shared_ptr<const AudioClip> clip; // outlives `sound`, which is cached by its address
-    std::shared_ptr<FMOD::Sound>     sound;
-    FMOD::Channel*                   channel = nullptr;
-    float matrix[k_maxSpeakers * 2] = {};  // speakers (rows) x clip channels
-    float volume  = 0.0f;
-    float pitch   = 1.0f;
-    bool  running = false;
-    bool  changed = false;
-
-    ~State()
-    {
-        if (channel)
-            channel->stop(); // fails harmlessly on a one-shot that has ended
-        auto& voices = device->m_impl->voices;
-        voices.erase(std::find(voices.begin(), voices.end(), this));
-    }
-
-    void Commit()
-    {
-        const int speakers = static_cast<int>(device->m_impl->speakers);
-        channel->setMixMatrix(matrix, speakers, clip->channels, clip->channels);
-        channel->setFrequency(static_cast<float>(clip->sampleRate) * std::clamp(pitch, k_minPitch, AudioDevice::k_maxPitch));
-        channel->setVolume((std::max)(volume, 0.0f));
-        channel->setPaused(!running);
-        changed = false;
-    }
-};
-
-// --- AudioVoice ----------------------------------------------------------------
-
-AudioVoice::AudioVoice() = default;
-AudioVoice::~AudioVoice() = default;
-AudioVoice::AudioVoice(AudioVoice&&) noexcept = default;
-AudioVoice& AudioVoice::operator=(AudioVoice&&) noexcept = default;
-
-void AudioVoice::Update(const AudioEmitter& emitter, float volume, float pitch)
-{
-    if (!m_state)
-        return;
-    const AudioPlacement placement = PlaceEmitter(m_state->device->m_listener, emitter);
-    float gains[k_maxSpeakers];
-    const uint32_t speakers = m_state->device->m_impl->speakers;
-    PanToSpeakers(placement.azimuth, speakers, gains);
-    const uint32_t channels = m_state->clip->channels;
-    for (uint32_t s = 0; s < speakers; ++s)
-        for (uint32_t c = 0; c < channels; ++c)
-            m_state->matrix[s * channels + c] = gains[s];
-    m_state->volume  = volume * placement.gain;
-    m_state->pitch   = pitch * placement.doppler;
-    m_state->changed = true;
-}
-
-void AudioVoice::UpdateHeadLocked(float volume, float pitch)
-{
-    if (!m_state)
-        return;
-    // Mono feeds both front speakers at constant power; stereo maps left/right straight through.
-    const uint32_t speakers = m_state->device->m_impl->speakers;
-    const uint32_t channels = m_state->clip->channels;
-    std::fill(std::begin(m_state->matrix), std::end(m_state->matrix), 0.0f);
-    if (speakers == 1)
-        std::fill_n(m_state->matrix, channels, 1.0f / static_cast<float>(channels));
-    else if (channels == 1)
-        m_state->matrix[0] = m_state->matrix[1] = 0.70710678f;
-    else
-        m_state->matrix[0] = m_state->matrix[channels + 1] = 1.0f;
-    m_state->volume  = volume;
-    m_state->pitch   = pitch;
-    m_state->changed = true;
-}
-
-void AudioVoice::SetRunning(bool running)
-{
-    if (!m_state || running == m_state->running)
-        return;
-    m_state->running = running;
-    m_state->changed = true;
-}
-
-bool AudioVoice::IsFinished() const
-{
-    bool playing = false; // a paused channel still counts as playing
-    return !m_state || m_state->channel->isPlaying(&playing) != FMOD_OK || !playing;
-}
-
-// --- AudioDevice ---------------------------------------------------------------
 
 AudioDevice::AudioDevice() = default;
 AudioDevice::~AudioDevice() { Shutdown(); }
 
-bool AudioDevice::Init()
+bool AudioDevice::Init(const AudioDeviceDesc& desc)
 {
     auto impl = std::make_unique<Impl>();
-    int drivers = 0;
-    FMOD_RESULT result = FMOD::System_Create(&impl->system);
+    if (!FmodOk(FMOD::System_Create(&impl->core), "create the FMOD system"))
+        return false;
+
+    FMOD_ADVANCEDSETTINGS coreSettings = {};
+    coreSettings.cbSize         = sizeof(coreSettings);
+    coreSettings.vol0virtualvol = k_virtualVolume;
+    impl->core->setAdvancedSettings(&coreSettings);
+    impl->core->setSoftwareChannels(k_softwareChannels);
+
+    void* driverData = nullptr;
+    if (!desc.offlineWav.empty())
+    {
+        impl->core->setOutput(FMOD_OUTPUTTYPE_WAVWRITER_NRT);
+        impl->core->setSoftwareFormat(k_offlineRate, FMOD_SPEAKERMODE_STEREO, 0);
+        impl->core->setDSPBufferSize(k_offlineBlock, 4);
+        driverData = const_cast<char*>(desc.offlineWav.c_str());
+    }
+    FMOD_RESULT result = FMOD_OK;
+    if (desc.offlineWav.empty())
+    {
+        int drivers = 0;
+        FMOD_SPEAKERMODE deviceMode = FMOD_SPEAKERMODE_DEFAULT;
+        result = impl->core->getNumDrivers(&drivers);
+        if (result == FMOD_OK && drivers == 0) // FMOD would run on without output
+            result = FMOD_ERR_OUTPUT_NODRIVERS;
+        if (result == FMOD_OK)
+            result = impl->core->getDriverInfo(0, nullptr, 0, nullptr, nullptr, &deviceMode, nullptr);
+        // Audio interfaces may report raw channels without speaker positions; mix those in stereo.
+        if (result == FMOD_OK && (deviceMode == FMOD_SPEAKERMODE_RAW || deviceMode > FMOD_SPEAKERMODE_7POINT1POINT4))
+            result = impl->core->setSoftwareFormat(0, FMOD_SPEAKERMODE_STEREO, 0);
+    }
     if (result == FMOD_OK)
-        result = impl->system->getNumDrivers(&drivers);
-    if (result == FMOD_OK && drivers == 0) // FMOD would run on without output
-        result = FMOD_ERR_OUTPUT_NODRIVERS;
-    if (result == FMOD_OK)
-        result = impl->system->setSoftwareChannels(k_mixedVoices);
-    // Audio interfaces may report raw channels without speaker positions; mix those in stereo.
-    FMOD_SPEAKERMODE deviceMode = FMOD_SPEAKERMODE_DEFAULT;
-    if (result == FMOD_OK)
-        result = impl->system->getDriverInfo(0, nullptr, 0, nullptr, nullptr, &deviceMode, nullptr);
-    if (result == FMOD_OK && (deviceMode == FMOD_SPEAKERMODE_RAW || deviceMode > FMOD_SPEAKERMODE_7POINT1POINT4))
-        result = impl->system->setSoftwareFormat(0, FMOD_SPEAKERMODE_STEREO, 0);
-    if (result == FMOD_OK)
-        result = impl->system->init(k_maxVoices, FMOD_INIT_NORMAL, nullptr);
-    if (result == FMOD_OK)
-        result = impl->system->getMasterChannelGroup(&impl->master);
-    int sampleRate = 0, speakers = 0;
-    FMOD_SPEAKERMODE mode = FMOD_SPEAKERMODE_DEFAULT;
-    if (result == FMOD_OK)
-        result = impl->system->getSoftwareFormat(&sampleRate, &mode, nullptr);
-    if (result == FMOD_OK)
-        result = impl->system->getSpeakerModeChannels(mode, &speakers);
-    if (result == FMOD_OK && (speakers < 1 || speakers > static_cast<int>(k_maxSpeakers)))
-        result = FMOD_ERR_OUTPUT_FORMAT;
+        result = impl->core->init(k_maxChannels, FMOD_INIT_VOL0_BECOMES_VIRTUAL, driverData);
     if (result != FMOD_OK)
     {
-        SE_LOG_WARN("Audio unavailable (FMOD: %s); continuing without sound", FMOD_ErrorString(result));
+        SE_LOG_WARN("Audio unavailable (%s); continuing without sound", FMOD_ErrorString(result));
         return false;
     }
-    impl->speakers = static_cast<uint32_t>(speakers);
 
-    // Layered engine loops sum well above full scale; the limiter keeps the mix from clipping. It sits
-    // before the master fader, so the master volume does not change how hard it works.
-    if (impl->system->createDSPByType(FMOD_DSP_TYPE_LIMITER, &impl->limiter) != FMOD_OK ||
-        impl->limiter->setParameterFloat(FMOD_DSP_LIMITER_RELEASETIME, k_limiterReleaseMs) != FMOD_OK ||
-        impl->limiter->setParameterFloat(FMOD_DSP_LIMITER_CEILING, k_limiterCeilingDb) != FMOD_OK ||
-        impl->limiter->setParameterBool(FMOD_DSP_LIMITER_MODE, true) != FMOD_OK ||
-        impl->master->addDSP(FMOD_CHANNELCONTROL_DSP_TAIL, impl->limiter) != FMOD_OK)
-    {
-        SE_LOG_WARN("Audio: limiter unavailable");
-        if (impl->limiter)
-            impl->limiter->release();
-        impl->limiter = nullptr;
-    }
-
+    int rate = 0;
+    FMOD_SPEAKERMODE mode = FMOD_SPEAKERMODE_DEFAULT;
+    int channels = 0;
+    impl->core->getSoftwareFormat(&rate, &mode, nullptr);
+    impl->core->getSpeakerModeChannels(mode, &channels);
+    SE_LOG_INFO("Audio: FMOD %x.%02x.%02x, %d output channels at %d Hz", FMOD_VERSION >> 16,
+                (FMOD_VERSION >> 8) & 0xFF, FMOD_VERSION & 0xFF, channels, rate);
     m_impl = std::move(impl);
-    SE_LOG_INFO("Audio: FMOD, %d output channels at %d Hz", speakers, sampleRate);
     return true;
 }
 
-void AudioDevice::Shutdown()
+void AudioDevice::Shutdown() { m_impl.reset(); }
+
+FMOD::System* AudioDevice::GetCore() const { return m_impl ? m_impl->core : nullptr; }
+
+void AudioDevice::SetListener(const AudioListener& listener)
 {
-    m_clips.clear();
-    m_impl.reset();
+    m_listener = listener;
+    if (!m_impl)
+        return;
+    // FMOD needs an orthonormal pair.
+    const XMVECTOR forward = XMVector3Normalize(XMLoadFloat3(&listener.forward));
+    XMVECTOR up = XMLoadFloat3(&listener.up);
+    up = XMVectorSubtract(up, XMVectorMultiply(forward, XMVector3Dot(up, forward)));
+    if (XMVectorGetX(XMVector3LengthSq(up)) < 1e-8f)
+        up = XMVector3Orthogonal(forward);
+    XMStoreFloat3(&m_listener.forward, forward);
+    XMStoreFloat3(&m_listener.up, XMVector3Normalize(up));
+
+    const FMOD_3D_ATTRIBUTES attributes = { ToFmod(m_listener.position), ToFmod(m_listener.velocity),
+                                            ToFmod(m_listener.forward), ToFmod(m_listener.up) };
+    m_impl->core->set3DListenerAttributes(0, &attributes.position, &attributes.velocity, &attributes.forward,
+                                          &attributes.up);
 }
 
-AudioVoice AudioDevice::CreateVoice(std::shared_ptr<const AudioClip> clip, bool loop, uint32_t loopStart)
+void AudioDevice::EnableLimiter()
 {
-    AudioVoice voice;
-    if (!m_impl || !clip || clip->samples.empty())
-        return voice;
+    FMOD::ChannelGroup* master = nullptr;
+    if (!m_impl || m_impl->limiter || m_impl->core->getMasterChannelGroup(&master) != FMOD_OK)
+        return;
+    if (!FmodOk(m_impl->core->createDSPByType(FMOD_DSP_TYPE_LIMITER, &m_impl->limiter), "create the limiter"))
+        return;
+    m_impl->limiter->setParameterFloat(FMOD_DSP_LIMITER_CEILING, 0.0f);
+    m_impl->limiter->setParameterFloat(FMOD_DSP_LIMITER_RELEASETIME, 10.0f);
+    master->addDSP(FMOD_CHANNELCONTROL_DSP_HEAD, m_impl->limiter);
+}
 
-    auto state = std::make_unique<AudioVoice::State>();
-    state->device = this;
-    state->clip   = std::move(clip);
-    m_impl->voices.push_back(state.get());
+void AudioDevice::Update()
+{
+    if (m_impl)
+        m_impl->core->update();
+}
 
-    FMOD_RESULT result = FMOD_OK;
-    state->sound = m_impl->GetSound(*state->clip, loop ? static_cast<int64_t>(loopStart) : -1, result);
-    if (result == FMOD_OK)
-        result = m_impl->system->playSound(state->sound.get(), nullptr, true, &state->channel);
+float AudioDevice::OfflineBlockSeconds() const
+{
+    return static_cast<float>(k_offlineBlock) / static_cast<float>(k_offlineRate);
+}
+
+uint64_t AudioDevice::OfflineFrames() const
+{
+    FMOD::ChannelGroup* master = nullptr;
+    unsigned long long clock = 0;
+    if (m_impl && m_impl->core->getMasterChannelGroup(&master) == FMOD_OK)
+        master->getDSPClock(&clock, nullptr);
+    return clock;
+}
+
+std::shared_ptr<FMOD::Sound> AudioDevice::LoadSample(const std::string& path, bool stereo, std::string* error)
+{
+    if (!m_impl)
+        return nullptr;
+    const std::string key = CacheKey(path);
+    auto& cache = m_impl->samples[stereo ? 1 : 0];
+    if (auto cached = cache[key].lock())
+        return cached;
+
+    AudioClip clip;
+    if (!LoadWav(path, clip, error))
+        return nullptr;
+    if (clip.samples.empty())
+    {
+        Fail(error, path + ": no samples");
+        return nullptr;
+    }
+    if (clip.channels == 2 && !stereo)
+    {
+        const size_t frames = clip.samples.size() / 2;
+        for (size_t i = 0; i < frames; ++i)
+            clip.samples[i] = static_cast<int16_t>((clip.samples[2 * i] + clip.samples[2 * i + 1]) / 2);
+        clip.samples.resize(frames);
+        clip.channels = 1;
+    }
+
+    FMOD_CREATESOUNDEXINFO info = {};
+    info.cbsize           = sizeof(info);
+    info.length           = static_cast<unsigned int>(clip.samples.size() * sizeof(int16_t));
+    info.numchannels      = clip.channels;
+    info.defaultfrequency = static_cast<int>(clip.sampleRate);
+    info.format           = FMOD_SOUND_FORMAT_PCM16;
+    FMOD::Sound* sound = nullptr;
+    const FMOD_RESULT result = m_impl->core->createSound(
+        reinterpret_cast<const char*>(clip.samples.data()),
+        FMOD_OPENMEMORY | FMOD_OPENRAW | FMOD_CREATESAMPLE | FMOD_LOOP_NORMAL |
+            (stereo ? FMOD_2D : FMOD_3D | FMOD_3D_CUSTOMROLLOFF),
+        &info, &sound);
     if (result != FMOD_OK)
     {
-        SE_LOG_WARN("Audio: could not create a voice (%s)", FMOD_ErrorString(result));
-        return voice;
+        Fail(error, path + ": " + FMOD_ErrorString(result));
+        return nullptr;
     }
-    state->channel->setVolume(0.0f);
-    voice.m_state = std::move(state);
-    return voice;
+    std::shared_ptr<FMOD::Sound> shared(sound, [](FMOD::Sound* s) { s->release(); });
+    cache[key] = shared;
+    return shared;
 }
 
 void AudioDevice::SetMasterVolume(float volume)
 {
-    if (m_impl)
-        m_impl->masterVolume = (std::max)(volume, 0.0f);
-}
-
-void AudioDevice::CommitChanges()
-{
-    if (!m_impl)
-        return;
-    m_impl->master->setVolume(m_impl->masterVolume);
-    const auto changed = [](const AudioVoice::State* voice) { return voice->changed; };
-    if (std::any_of(m_impl->voices.begin(), m_impl->voices.end(), changed))
-    {
-        m_impl->system->lockDSP(); // one mixer block takes all changes, so layered loops start in phase
-        for (AudioVoice::State* voice : m_impl->voices)
-            if (voice->changed)
-                voice->Commit();
-        m_impl->system->unlockDSP();
-    }
-    m_impl->system->update();
+    m_masterVolume = (std::max)(volume, 0.0f);
+    FMOD::ChannelGroup* master = nullptr;
+    if (m_impl && m_impl->core->getMasterChannelGroup(&master) == FMOD_OK)
+        master->setVolume(m_masterVolume);
 }
 
 } // namespace SE
