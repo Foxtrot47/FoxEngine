@@ -26,9 +26,12 @@ local AA_LABELS = {
 local FPS_COLOR = fox.ui.rgba(1, 1, 1, 220 / 255)
 local FPS_SHADOW = fox.ui.rgba(0, 0, 0, 200 / 255)
 
--- fox.graphics.ray_tracing values and their menu labels, in menu order.
-local RAY_PRESETS = { "default", "off", "low", "medium", "high" } -- default: what the level or project asks for
-local RAY_LABELS = { "Default", "Off", "Low", "Medium", "High" }
+-- fox.graphics switches shown while ray tracing is on, in menu order.
+local RAY_EFFECTS = {
+    { key = "ray_traced_ambient_occlusion", label = "    Ambient Occlusion (RTAO)" },
+    { key = "ray_traced_reflections", label = "    Reflections" },
+    { key = "global_illumination", label = "    Global Illumination" },
+}
 
 local CREDITS = {
     "Made using FMOD Studio by Firelight Technologies Pty Ltd.",
@@ -65,8 +68,8 @@ function PauseMenu:on_scene_loaded(scene)
     fox.time.scale = 1
     fox.window.set_title(fox.app.project_name() .. " - " .. scene.name)
     if self.frame_generation ~= nil then fox.graphics.frame_generation = self.frame_generation end
-    self.default_ray_tracing = fox.graphics.ray_tracing
-    if self.ray_tracing then fox.graphics.ray_tracing = self.ray_tracing end -- scene loads reset it
+    -- Scene loads reset them; what the player never touched stays as the project asks.
+    for key, value in pairs(self.ray_tracing or {}) do fox.graphics[key] = value end
 end
 
 function PauseMenu:on_disable()
@@ -165,6 +168,15 @@ function PauseMenu:draw_menu()
     fox.ui.end_window()
 end
 
+function PauseMenu:draw_ray_switch(label, key)
+    local value, changed = fox.ui.checkbox(label .. "##" .. key, fox.graphics[key])
+    if changed then
+        fox.graphics[key] = value
+        self.ray_tracing = self.ray_tracing or {}
+        self.ray_tracing[key] = value
+    end
+end
+
 function PauseMenu:draw_graphics_settings()
     local graphics = fox.graphics
     local mode = graphics.aa_mode
@@ -191,10 +203,9 @@ function PauseMenu:draw_graphics_settings()
         graphics.frame_generation = generate
     end
 
-    local preset, preset_changed = fox.ui.combo("Ray Tracing", index_of(RAY_PRESETS, self.ray_tracing), RAY_LABELS)
-    if preset_changed then
-        self.ray_tracing = preset > 1 and RAY_PRESETS[preset] or nil
-        graphics.ray_tracing = self.ray_tracing or self.default_ray_tracing
+    self:draw_ray_switch("Ray Tracing", "ray_tracing")
+    if graphics.ray_tracing then
+        for _, effect in ipairs(RAY_EFFECTS) do self:draw_ray_switch(effect.label, effect.key) end
     end
 
     local bloom, bloom_changed = fox.ui.checkbox("Bloom", graphics.bloom)

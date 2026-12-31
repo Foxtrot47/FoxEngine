@@ -181,18 +181,21 @@ void CaptureSession::BeforeRender(SE::SceneRuntime& scene)
             if (scene.rayView != SE::SceneRuntime::RayView::Off && !scene.RayTracingSupported())
                 Fail(m_scenes[m_scene].name + " shows rays, which this GPU cannot trace");
             const std::string& technique = m_scenes[m_scene].ambientOcclusion;
-            using Technique = SE::SceneRuntime::AOTechnique;
-            if (!technique.empty())
-                scene.aoTechnique = technique == "SSAO" ? Technique::SSAO : technique == "GTAO" ? Technique::GTAO : Technique::RTAO;
             const bool reference = technique == "reference";
+            if (technique == "SSAO" || technique == "GTAO")
+                scene.aoTechnique = technique == "SSAO" ? SE::SceneRuntime::AOTechnique::SSAO : SE::SceneRuntime::AOTechnique::GTAO;
+            if (!technique.empty())
+                scene.rayTracing.ambientOcclusion = reference || technique == "RTAO";
             scene.rtao.denoise = !reference;
             if (reference)
                 scene.rtao.samples = 256;
             const std::string& reflections = m_scenes[m_scene].reflections;
             if (!reflections.empty())
-                scene.rayReflectionsEnabled = true;
+                scene.rayTracing.reflections = true;
             if (m_scenes[m_scene].globalIllumination)
-                scene.globalIlluminationEnabled = *m_scenes[m_scene].globalIllumination;
+                scene.rayTracing.globalIllumination = *m_scenes[m_scene].globalIllumination;
+            if (reference || technique == "RTAO" || !reflections.empty() || m_scenes[m_scene].globalIllumination.value_or(false))
+                scene.rayTracing.enabled = true;
             if (m_scenes[m_scene].globalIllumination.value_or(false) && !scene.globalIllumination.IsSupported())
                 Fail(m_scenes[m_scene].name + " needs ray-traced global illumination, which this GPU lacks");
             scene.rayReflections.denoise = reflections != "reference";

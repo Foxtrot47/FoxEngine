@@ -5,7 +5,6 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
-#include <optional>
 
 namespace Editor {
 
@@ -26,7 +25,6 @@ struct EntityState
     float iblIntensity = 0.0f, diffuseIBLSaturation = 0.0f, pointShadowBias = 0.0f;
     SE::SceneDescriptor::SkyMode skyMode = SE::SceneDescriptor::SkyMode::Panorama;
     float skyIntensity = 1.0f, skyRotation = 0.0f, skyTurbidity = 1.0f;
-    std::optional<SE::GraphicsSettings::RayTracing> rayTracing;
 
     // Spot light
     SE::SceneRuntime::DetachedSpotLight spot;
@@ -114,7 +112,6 @@ std::shared_ptr<const EntityState> Capture(SE::SceneRuntime& scene, const Select
         s->skyRotation          = scene.skybox.rotationDegrees;
         s->skyTurbidity         = scene.skyTurbidity;
         s->pointShadowBias      = scene.pointShadowBias;
-        s->rayTracing           = scene.levelRayTracing;
         return s;
     }
     case Kind::SpotLight:
@@ -224,11 +221,6 @@ void Apply(SE::SceneRuntime& scene, const EntityState& s, SE::Rhi::Device& devic
         scene.skybox.rotationDegrees = s.skyRotation;
         scene.skyTurbidity           = s.skyTurbidity;
         scene.pointShadowBias  = s.pointShadowBias;
-        if (scene.levelRayTracing != s.rayTracing)
-        {
-            scene.levelRayTracing = s.rayTracing;
-            scene.SetRayTracing(s.rayTracing.value_or(scene.graphics.rayTracing));
-        }
         return;
     }
     case Kind::SpotLight:

@@ -58,7 +58,6 @@ struct LevelAsset
     nlohmann::json settings = nlohmann::json::object();
     std::vector<LevelEntityDefinition> entities;
     std::vector<std::string> dependencies;
-    bool convertedFromLegacy = false;
 };
 
 struct LevelAssetLoadResult

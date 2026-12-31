@@ -197,7 +197,7 @@ void ReadAmbientOcclusion(const Reader& r, const json& value, const std::string&
     if (!r.Object(value, where, { "enabled", "technique", "ssao", "gtao", "rtao" }))
         return;
     r.Bool(value, "enabled", where, ao.enabled);
-    r.Choice(value, "technique", where, ao.technique, { "SSAO", "GTAO", "RTAO" });
+    r.Choice(value, "technique", where, ao.technique, { "SSAO", "GTAO" });
     if (value.contains("ssao"))
     {
         const std::string path = r.Path(where, "ssao");
@@ -302,45 +302,11 @@ void ShortenFloats(ojson& value)
             ShortenFloats(child);
 }
 
-const char* const k_techniqueNames[] = { "SSAO", "GTAO", "RTAO" };
-const char* const k_rayTracingNames[] = { "custom", "off", "low", "medium", "high" };
+const char* const k_techniqueNames[] = { "SSAO", "GTAO" };
 const char* const k_methodNames[] = { "off", "fsr", "taa" };
 const char* const k_qualityNames[] = { "quality", "balanced", "performance", "native" };
 
 } // namespace
-
-const char* RayTracingName(GraphicsSettings::RayTracing value)
-{
-    return k_rayTracingNames[static_cast<int>(value)];
-}
-
-bool ParseRayTracing(const std::string& name, GraphicsSettings::RayTracing& out)
-{
-    for (int i = 0; i < static_cast<int>(std::size(k_rayTracingNames)); ++i)
-        if (name == k_rayTracingNames[i])
-        {
-            out = static_cast<GraphicsSettings::RayTracing>(i);
-            return true;
-        }
-    return false;
-}
-
-void ApplyRayTracing(GraphicsSettings& settings, GraphicsSettings::RayTracing value)
-{
-    using RayTracing = GraphicsSettings::RayTracing;
-    using Technique = GraphicsSettings::AmbientOcclusion::Technique;
-    settings.rayTracing = value;
-    if (value == RayTracing::Custom)
-        return;
-    if (value != RayTracing::Off)
-        settings.ambientOcclusion.technique = Technique::RTAO;
-    else if (settings.ambientOcclusion.technique == Technique::RTAO)
-        settings.ambientOcclusion.technique = Technique::GTAO;
-    settings.reflections.rayTraced = value >= RayTracing::Medium;
-    if (value == RayTracing::Medium)
-        settings.reflections.maxRoughness = (std::min)(settings.reflections.maxRoughness, 0.3f);
-    settings.globalIllumination.enabled = value == RayTracing::High;
-}
 
 void ParseGraphicsSettings(const json& value, const std::string& where, GraphicsSettings& out,
                            const GraphicsErrorFn& error)
@@ -351,7 +317,18 @@ void ParseGraphicsSettings(const json& value, const std::string& where, Graphics
                                        "frameGeneration" }))
         return;
     reader.Bool(value, "frameGeneration", where, out.frameGeneration);
-    reader.Choice(value, "rayTracing", where, out.rayTracing, { "custom", "off", "low", "medium", "high" });
+    if (value.contains("rayTracing"))
+    {
+        const std::string path = reader.Path(where, "rayTracing");
+        const json& r = value["rayTracing"];
+        if (reader.Object(r, path, { "enabled", "ambientOcclusion", "reflections", "globalIllumination" }))
+        {
+            reader.Bool(r, "enabled", path, out.rayTracing.enabled);
+            reader.Bool(r, "ambientOcclusion", path, out.rayTracing.ambientOcclusion);
+            reader.Bool(r, "reflections", path, out.rayTracing.reflections);
+            reader.Bool(r, "globalIllumination", path, out.rayTracing.globalIllumination);
+        }
+    }
     if (value.contains("shadows"))
         ReadShadows(reader, value["shadows"], reader.Path(where, "shadows"), out.shadows);
     if (value.contains("toneMapping"))
@@ -367,9 +344,8 @@ void ParseGraphicsSettings(const json& value, const std::string& where, Graphics
     {
         const std::string path = reader.Path(where, "reflections");
         const json& r = value["reflections"];
-        if (reader.Object(r, path, { "rayTraced", "maxRoughness", "halfRate" }))
+        if (reader.Object(r, path, { "maxRoughness", "halfRate" }))
         {
-            reader.Bool(r, "rayTraced", path, out.reflections.rayTraced);
             reader.Number(r, "maxRoughness", path, out.reflections.maxRoughness, 0.05f, 1.0f);
             reader.Bool(r, "halfRate", path, out.reflections.halfRate);
         }
@@ -378,11 +354,8 @@ void ParseGraphicsSettings(const json& value, const std::string& where, Graphics
     {
         const std::string path = reader.Path(where, "globalIllumination");
         const json& g = value["globalIllumination"];
-        if (reader.Object(g, path, { "enabled", "probeSpacing" }))
-        {
-            reader.Bool(g, "enabled", path, out.globalIllumination.enabled);
+        if (reader.Object(g, path, { "probeSpacing" }))
             reader.Number(g, "probeSpacing", path, out.globalIllumination.probeSpacing, 0.25f, 8.0f);
-        }
     }
     if (value.contains("antiAliasing"))
         ReadAntiAliasing(reader, value["antiAliasing"], reader.Path(where, "antiAliasing"), out.antiAliasing);
@@ -407,7 +380,11 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
     const auto& ao = s.ambientOcclusion;
     const auto& aa = s.antiAliasing;
     ojson result{
-        { "rayTracing", RayTracingName(s.rayTracing) },
+        { "rayTracing", {
+            { "enabled", s.rayTracing.enabled },
+            { "ambientOcclusion", s.rayTracing.ambientOcclusion },
+            { "reflections", s.rayTracing.reflections },
+            { "globalIllumination", s.rayTracing.globalIllumination } } },
         { "shadows", {
             { "distance", s.shadows.distance },
             { "contactShadows", s.shadows.contactShadows } } },
@@ -446,11 +423,9 @@ ojson GraphicsSettingsToJson(const GraphicsSettings& s)
                 { "bounceAlbedo", ao.rtao.bounceAlbedo },
                 { "halfRate", ao.rtao.halfRate } } } } },
         { "reflections", {
-            { "rayTraced", s.reflections.rayTraced },
             { "maxRoughness", s.reflections.maxRoughness },
             { "halfRate", s.reflections.halfRate } } },
         { "globalIllumination", {
-            { "enabled", s.globalIllumination.enabled },
             { "probeSpacing", s.globalIllumination.probeSpacing } } },
         { "antiAliasing", {
             { "method", k_methodNames[static_cast<int>(aa.method)] },

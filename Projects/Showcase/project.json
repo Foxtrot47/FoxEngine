@@ -63,6 +63,12 @@
     "height": 720
   },
   "graphics": {
+    "rayTracing": {
+      "enabled": true,
+      "ambientOcclusion": true,
+      "reflections": true,
+      "globalIllumination": true
+    },
     "shadows": {
       "distance": 1000.0,
       "contactShadows": true
@@ -107,12 +113,27 @@
         "temporalFrames": 24,
         "denoisePasses": 1,
         "bounceAlbedo": 0.4
+      },
+      "rtao": {
+        "radius": 2.0,
+        "power": 1.0,
+        "samples": 1,
+        "bounceAlbedo": 0.4,
+        "halfRate": true
       }
+    },
+    "reflections": {
+      "maxRoughness": 0.5,
+      "halfRate": true
+    },
+    "globalIllumination": {
+      "probeSpacing": 1.0
     },
     "antiAliasing": {
       "method": "fsr",
       "fsr": {
         "quality": "native",
+        "machineLearning": true,
         "sharpen": true,
         "sharpness": 0.4,
         "velocityFactor": 0.0
@@ -127,6 +148,7 @@
         "edgeThreshold": 0.166,
         "edgeThresholdMin": 0.0833
       }
-    }
+    },
+    "frameGeneration": true
   }
 }

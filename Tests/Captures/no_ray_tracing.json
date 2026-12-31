@@ -1,5 +1,5 @@
 {
-  // The highest ray tracing preset on a GPU that cannot trace: must look like range-gtao of lavapipe.json.
+  // Every ray-traced effect on a GPU that cannot trace: must look like range-gtao of lavapipe.json.
   "format": "FoxCapture", "version": 1,
   "width": 480, "height": 270,
   "simulateFrames": 30, "settleFrames": 16,
@@ -7,7 +7,7 @@
   "rayTracing": false,
   "scenes": [
     { "scene": "shooting_range.json", "name": "range-gtao",
-      "lua": "fox.graphics.ray_tracing = 'high'; fox.lighting.sun_elevation = 4",
+      "lua": "local g = fox.graphics; g.ray_tracing = true; g.ray_traced_ambient_occlusion = true; g.ray_traced_reflections = true; g.global_illumination = true; fox.lighting.sun_elevation = 4",
       "shots": [{ "name": "steps", "eye": [-7.4, 1.0, 8.3], "yaw": -55, "pitch": -25 }] }
   ]
 }

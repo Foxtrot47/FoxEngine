@@ -38,7 +38,7 @@ public:
     // temporalActive: true when TAA or FSR is resolving (uses 1-tap IGN-dithered cascade blend).
     void Bind(Rhi::Device& device, Rhi::Bindings& bindings, bool temporalActive = false);
 
-    // For backwards compat with LightCB (uses cascade 0 as primary)
+    // The first cascade's, for LightCB.
     DirectX::XMMATRIX GetLightViewProj() const { return m_cascadeVP[0]; }
 
     // Accessors for post-process passes (e.g. volumetric fog) that need to sample

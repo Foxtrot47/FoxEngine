@@ -5,8 +5,7 @@
 namespace SE {
 
 // Serializes a SceneDescriptor as canonical FoxLevel version 2 JSON — the
-// inverse of SceneLoader/LevelAssetLoader. Legacy scenes are rewritten in the
-// versioned entity format on their first save.
+// inverse of SceneLoader/LevelAssetLoader.
 class SceneSaver
 {
 public:

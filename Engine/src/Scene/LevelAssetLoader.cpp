@@ -1,12 +1,10 @@
 #include "Engine/Scene/LevelAssetLoader.h"
-#include "Engine/Core/GraphicsSettings.h"
 #include "Engine/Core/Logger.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <cctype>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -670,20 +668,12 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
         }
     }
 
-    GraphicsSettings::RayTracing rayTracing;
-    if (result.asset.settings.contains("rayTracing") &&
-        (!result.asset.settings["rayTracing"].is_string() ||
-         !ParseRayTracing(result.asset.settings["rayTracing"].get<std::string>(), rayTracing)))
-        AddDiagnostic(result, Severity::Error, "/settings/rayTracing",
-                      "expected 'custom', 'off', 'low', 'medium' or 'high'");
-
-    // These moved to the project's `graphics` settings; a level's copy is ignored.
-    for (const char* field : { "shadows", "toneMapping", "bloom", "motionBlur" })
-        if (result.asset.settings.contains(field))
-            AddDiagnostic(result, Severity::Warning, std::string("/settings/") + field,
-                          std::string("settings.") + field +
-                              " is ignored: it is a project-wide setting now (project.json graphics." + field +
-                              "); remove it from the level");
+    for (const auto& setting : result.asset.settings.items())
+    {
+        const std::string& key = setting.key();
+        if (key != "environment" && key != "physics" && key != "colorGrading" && key != "fog" && key != "reflectionProbes")
+            AddDiagnostic(result, Severity::Error, "/settings/" + key, "unknown setting");
+    }
     ValidateReflectionProbes(result);
 }
 
@@ -844,7 +834,7 @@ void ParseEntityDefinition(LevelAssetLoadResult& result, const json& source,
     result.asset.entities.push_back(std::move(entity));
 }
 
-void ParseVersion2(LevelAssetLoadResult& result, const json& root)
+void ParseLevel(LevelAssetLoadResult& result, const json& root)
 {
     result.asset = LevelAsset{};
 
@@ -875,106 +865,6 @@ void ParseVersion2(LevelAssetLoadResult& result, const json& root)
     result.asset.dependencies.erase(
         std::unique(result.asset.dependencies.begin(), result.asset.dependencies.end()),
         result.asset.dependencies.end());
-}
-
-void ConvertLegacy(LevelAssetLoadResult& result, const json& root)
-{
-    json settings = json::object();
-    json environment = json::object();
-    for (const char* field : { "skybox", "reflectionPanorama", "iblIntensity", "diffuseIBLSaturation",
-                               "skyIntensity", "skyRotation", "skyMode", "skyTurbidity" })
-        if (root.contains(field))
-            environment[field] = root[field];
-    if (!environment.empty())
-        settings["environment"] = std::move(environment);
-    for (const char* field : { "colorGrading", "fog", "reflectionProbes", "physics" })
-        if (root.contains(field))
-            settings[field] = root[field];
-
-    json canonical = {
-        { "format", "FoxLevel" },
-        { "version", LevelAsset::kCurrentVersion },
-        { "name", root.value("name", "Untitled") },
-        { "settings", std::move(settings) },
-        { "entities", json::array() }
-    };
-
-    LevelEntityID nextID = 1;
-    auto addEntity = [&](const std::string& name, json components) {
-        char id[17];
-        std::snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(nextID++));
-        canonical["entities"].push_back({
-            { "id", id }, { "name", name }, { "active", true },
-            { "components", std::move(components) }
-        });
-    };
-
-    if (root.contains("mesh") && root["mesh"].is_object())
-    {
-        const auto& mesh = root["mesh"];
-        json transform = mesh.value("transform", json::object());
-        if (transform.contains("rotation"))
-        {
-            transform["rotationDegrees"] = transform["rotation"];
-            transform.erase("rotation");
-        }
-        if (transform.contains("scale") && transform["scale"].is_number())
-        {
-            const float scale = transform["scale"].get<float>();
-            transform["scale"] = { scale, scale, scale };
-        }
-        json renderer = json::object();
-        if (mesh.contains("path")) renderer["mesh"] = mesh["path"];
-        if (mesh.contains("alphaCutoff")) renderer["alphaCutoff"] = mesh["alphaCutoff"];
-        addEntity("SceneMesh", {
-            { "transform", std::move(transform) },
-            { "meshRenderer", std::move(renderer) }
-        });
-    }
-
-    if (root.contains("camera"))
-        addEntity("Camera", { { "camera", root["camera"] } });
-    if (root.contains("sun"))
-        addEntity("Sun", { { "directionalLight", root["sun"] } });
-    if (root.contains("pointLights") && root["pointLights"].is_array())
-    {
-        for (size_t i = 0; i < root["pointLights"].size(); ++i)
-            addEntity("Point Light " + std::to_string(i + 1),
-                      { { "pointLight", root["pointLights"][i] } });
-    }
-    if (root.contains("objects") && root["objects"].is_array())
-    {
-        for (size_t i = 0; i < root["objects"].size(); ++i)
-        {
-            const auto& object = root["objects"][i];
-            const std::string type = object.value("type", "sphere");
-            json convertedObject = object;
-            if (convertedObject.contains("material") &&
-                convertedObject["material"].contains("metallic_map"))
-            {
-                convertedObject["material"]["metallic"] =
-                    convertedObject["material"]["metallic_map"];
-                convertedObject["material"].erase("metallic_map");
-            }
-            json components = json::object();
-            components[type == "plane" ? "planeRenderer" : "sphereRenderer"] =
-                std::move(convertedObject);
-            addEntity("Object " + std::to_string(i + 1), std::move(components));
-        }
-    }
-    if (root.contains("particles") && root["particles"].is_array())
-    {
-        for (size_t i = 0; i < root["particles"].size(); ++i)
-            addEntity("Particle Emitter " + std::to_string(i + 1),
-                      { { "particleEmitter", root["particles"][i] } });
-    }
-
-    ParseVersion2(result, canonical);
-    result.asset.convertedFromLegacy = true;
-    result.diagnostics.insert(result.diagnostics.begin(), {
-        Severity::Warning, "/",
-        "legacy unversioned scene converted in memory; save it in the editor or run 'FoxProject upgrade'"
-    });
 }
 
 } // namespace
@@ -1013,10 +903,7 @@ LevelAssetLoadResult LevelAssetLoader::Parse(const json& root, const std::string
             return result;
         }
 
-        if (root.contains("format") || root.contains("version"))
-            ParseVersion2(result, root);
-        else
-            ConvertLegacy(result, root);
+        ParseLevel(result, root);
     }
     catch (const json::exception& error)
     {

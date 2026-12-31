@@ -540,20 +540,16 @@ public:
     ContactShadows         contactShadows;
     ToneMap                toneMap;
     Bloom                  bloom;
-    // Ambient occlusion: one technique runs when aoEnabled.
-    enum class AOTechnique { SSAO, GTAO, RTAO }; // RTAO falls back to GTAO where it is not supported
+    // Ambient occlusion: RTAO when it is ray-traced, else the technique.
+    enum class AOTechnique { SSAO, GTAO };
     bool                   aoEnabled   = true;
     AOTechnique            aoTechnique = AOTechnique::GTAO;
     SSAO                   ssao;
     GTAO                   gtao;
     RTAO                   rtao;
-    // What is ray-traced now; the next scene load starts from the level's or the project's again.
-    GraphicsSettings::RayTracing RayTracing() const { return m_rayTracing; }
-    void SetRayTracing(GraphicsSettings::RayTracing value);
-    std::optional<GraphicsSettings::RayTracing> levelRayTracing; // the level's, in place of the project's
-    bool                   rayReflectionsEnabled = false; // where supported
+    // What is ray-traced now, where supported; the next scene load starts from the project's again.
+    GraphicsSettings::RayTracing rayTracing;
     RayReflections         rayReflections;
-    bool                   globalIlluminationEnabled = false; // where supported
     GlobalIllumination     globalIllumination;
     VolumetricFog          volFog;
     FXAA                   fxaa;
@@ -726,7 +722,6 @@ private:
     void RenderMirrorViews();
     // Ambient occlusion and contact shadows for the lit pass, from the prepass.
     void ComputeScreenOcclusion();
-    GraphicsSettings::RayTracing m_rayTracing = GraphicsSettings::RayTracing::Custom;
     bool UsesGlobalIllumination() const;
     void UpdateGlobalIllumination();
     DirectX::XMFLOAT3 m_giSunDirection = {}; // at the last update, to notice jumps

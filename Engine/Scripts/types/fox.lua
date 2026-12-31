@@ -924,14 +924,6 @@ function fox.physics.remove_balls() end
 ---| "fsr_balanced"
 ---| "fsr_performance"
 
----What is ray-traced, where the GPU can trace rays; each includes the one before.
----@alias fox.RayTracing
----| "off"
----| "low" # ambient occlusion
----| "medium" # and reflections
----| "high" # and global illumination
----| "custom" # the project's individual settings
-
 ---Rendering settings of the scene runtime (readable and writable).
 ---@class fox.graphics
 ---@field aa_mode fox.AAMode Anti-aliasing / upscaling mode.
@@ -941,10 +933,11 @@ function fox.physics.remove_balls() end
 ---@field fsr_sharpness number FSR sharpening strength (0..1).
 ---@field bloom boolean Bloom (reset by scene loads).
 ---@field motion_blur boolean Camera and per-object motion blur (reset by scene loads).
----@field ambient_occlusion boolean Ambient occlusion (RTAO, GTAO or SSAO, chosen in the project settings).
----@field global_illumination boolean Ray-traced indirect light, where the GPU can trace rays (reset by scene loads).
----@field ray_tracing fox.RayTracing The ray tracing preset last chosen; the switches of single effects still work after it (reset by scene loads to the level's or the project's).
----@field ray_traced_reflections boolean Ray-traced reflections on smooth surfaces, where the GPU can trace rays (reset by scene loads).
+---@field ambient_occlusion boolean Ambient occlusion: ray-traced with ray_traced_ambient_occlusion, else GTAO or SSAO as the project settings choose.
+---@field ray_tracing boolean Master switch of ray tracing: false turns off ray_traced_ambient_occlusion, ray_traced_reflections and global_illumination, which keep their values. GPUs that cannot trace rays ignore all four (reset by scene loads).
+---@field ray_traced_ambient_occlusion boolean Ray-traced ambient occlusion, while ray_tracing and ambient_occlusion are on (reset by scene loads).
+---@field ray_traced_reflections boolean Ray-traced reflections on smooth surfaces, while ray_tracing is on (reset by scene loads).
+---@field global_illumination boolean Ray-traced indirect light, while ray_tracing is on (reset by scene loads).
 ---@field contact_shadows boolean Screen-space contact shadows (reset by scene loads).
 ---@field volumetric_fog boolean Volumetric fog and light shafts (reset by scene loads).
 ---@field fog_density number Volumetric fog density (reset by scene loads).

@@ -1153,10 +1153,6 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
         { "\"off\"", "\"fxaa\"", "\"taa\"", "\"fsr_native\" # FSR 3.1 native-resolution AA",
           "\"fsr_quality\"", "\"fsr_balanced\"", "\"fsr_performance\"" });
 
-    api.DocAlias("fox.RayTracing", "What is ray-traced, where the GPU can trace rays; each includes the one before.",
-        { "\"off\"", "\"low\" # ambient occlusion", "\"medium\" # and reflections", "\"high\" # and global illumination",
-          "\"custom\" # the project's individual settings" });
-
     api.Module("graphics", "Rendering settings of the scene runtime (readable and writable).")
         .Property("aa_mode", "fox.AAMode", "Anti-aliasing / upscaling mode.",
             [&ctx] { return std::string(CurrentAAMode(RequireRuntime(ctx, "fox.graphics"))); },
@@ -1184,25 +1180,27 @@ void BindScene(ScriptApi& api, ScriptContext& ctx)
         .Property("motion_blur", "boolean", "Camera and per-object motion blur (reset by scene loads).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").motionBlur.enabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").motionBlur.enabled = value; })
-        .Property("ambient_occlusion", "boolean", "Ambient occlusion (RTAO, GTAO or SSAO, chosen in the project settings).",
+        .Property("ambient_occlusion", "boolean",
+            "Ambient occlusion: ray-traced with ray_traced_ambient_occlusion, else GTAO or SSAO as the project settings choose.",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").aoEnabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").aoEnabled = value; })
-        .Property("global_illumination", "boolean",
-            "Ray-traced indirect light, where the GPU can trace rays (reset by scene loads).",
-            [&ctx] { return RequireRuntime(ctx, "fox.graphics").globalIlluminationEnabled; },
-            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").globalIlluminationEnabled = value; })
-        .Property("ray_tracing", "fox.RayTracing", "The ray tracing preset last chosen; the switches of single effects still work after it (reset by scene loads to the level's or the project's).",
-            [&ctx] { return std::string(RayTracingName(RequireRuntime(ctx, "fox.graphics").RayTracing())); },
-            [&ctx](const std::string& value) {
-                GraphicsSettings::RayTracing preset;
-                if (!ParseRayTracing(value, preset))
-                    Raise("unknown ray tracing preset '%s' (off, low, medium, high, custom)", value.c_str());
-                RequireRuntime(ctx, "fox.graphics").SetRayTracing(preset);
-            })
+        .Property("ray_tracing", "boolean",
+            "Master switch of ray tracing: false turns off ray_traced_ambient_occlusion, ray_traced_reflections and\n"
+            "global_illumination, which keep their values. GPUs that cannot trace rays ignore all four (reset by scene loads).",
+            [&ctx] { return RequireRuntime(ctx, "fox.graphics").rayTracing.enabled; },
+            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").rayTracing.enabled = value; })
+        .Property("ray_traced_ambient_occlusion", "boolean",
+            "Ray-traced ambient occlusion, while ray_tracing and ambient_occlusion are on (reset by scene loads).",
+            [&ctx] { return RequireRuntime(ctx, "fox.graphics").rayTracing.ambientOcclusion; },
+            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").rayTracing.ambientOcclusion = value; })
         .Property("ray_traced_reflections", "boolean",
-            "Ray-traced reflections on smooth surfaces, where the GPU can trace rays (reset by scene loads).",
-            [&ctx] { return RequireRuntime(ctx, "fox.graphics").rayReflectionsEnabled; },
-            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").rayReflectionsEnabled = value; })
+            "Ray-traced reflections on smooth surfaces, while ray_tracing is on (reset by scene loads).",
+            [&ctx] { return RequireRuntime(ctx, "fox.graphics").rayTracing.reflections; },
+            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").rayTracing.reflections = value; })
+        .Property("global_illumination", "boolean",
+            "Ray-traced indirect light, while ray_tracing is on (reset by scene loads).",
+            [&ctx] { return RequireRuntime(ctx, "fox.graphics").rayTracing.globalIllumination; },
+            [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").rayTracing.globalIllumination = value; })
         .Property("contact_shadows", "boolean", "Screen-space contact shadows (reset by scene loads).",
             [&ctx] { return RequireRuntime(ctx, "fox.graphics").contactShadows.enabled; },
             [&ctx](bool value) { RequireRuntime(ctx, "fox.graphics").contactShadows.enabled = value; })

@@ -27,7 +27,7 @@ public:
     bool DrawWindow(bool& open, SE::SceneRuntime& scene, uint32_t outWidth, uint32_t outHeight);
 
 private:
-    enum class Section { Shadows, PostProcessing, RayTracing, AntiAliasing };
+    enum class Section { Shadows, AmbientOcclusion, Reflections, GlobalIllumination, RayTracing, PostProcessing, AntiAliasing };
 
     // Save / Revert / Reset bar; true when it changed graphics.
     bool DrawHeader(SE::GraphicsSettings& graphics, bool sceneActive);

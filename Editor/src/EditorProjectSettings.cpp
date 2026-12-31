@@ -188,30 +188,37 @@ bool DrawMotionBlurCategory(Graphics::MotionBlur& mb)
     return changed;
 }
 
-bool DrawRayTracingCategory(SE::GraphicsSettings::RayTracing& rayTracing)
+bool DrawRayTracingCategory(Graphics::RayTracing& rayTracing)
 {
     bool changed = false;
-    if (PG::BeginCategory("Ray Tracing", { ICON_MD_BLUR_ON, "Ray tracing preset quality" }))
-    {
-        const char* presets[] = { "Custom", "Off", "Low", "Medium", "High" };
-        int preset = static_cast<int>(rayTracing);
-        changed = PG::Combo("Preset", preset, static_cast<int>(Defaults().rayTracing), presets, IM_ARRAYSIZE(presets),
-                            "Low: ambient occlusion. Medium: also reflections. High: also global illumination.\n"
-                            "Custom: the switches below and the ambient occlusion technique. Levels can name another preset.");
-        rayTracing = static_cast<SE::GraphicsSettings::RayTracing>(preset);
-    }
+    if (PG::BeginCategory("Ray Tracing", { ICON_MD_BLUR_ON }))
+        changed = PG::Bool("Enabled", rayTracing.enabled, Defaults().rayTracing.enabled,
+                           "Off: nothing is ray-traced. On: the effects whose own page says so.\n"
+                           "GPUs that cannot trace rays ignore it.");
     PG::EndCategory();
     return changed;
 }
 
-bool DrawReflectionsCategory(Graphics::Reflections& reflections)
+// An effect's own switch, on its page; `master` is the one on the Ray Tracing page.
+bool DrawRayTracedSwitch(bool& traced, bool def, bool master, const char* tooltip)
 {
+    ImGui::BeginDisabled(!master);
+    const bool changed = PG::Bool("Ray Traced", traced, def, master ? tooltip : "Ray tracing is off, see the Ray Tracing page.");
+    ImGui::EndDisabled();
+    return changed;
+}
+
+bool DrawReflectionsCategory(Graphics& graphics)
+{
+    auto& reflections = graphics.reflections;
+    auto& rayTracing = graphics.rayTracing;
     const auto& d = Defaults().reflections;
     bool changed = false;
-    if (PG::BeginCategory("Reflections", { ICON_MD_BLUR_ON, "Ray-traced reflections" }))
+    if (PG::BeginCategory("Reflections", { ICON_MD_PANORAMA_FISH_EYE, "RTR" }))
     {
-        changed |= PG::Bool("Ray Traced", reflections.rayTraced, d.rayTraced);
-        ImGui::BeginDisabled(!reflections.rayTraced);
+        changed |= DrawRayTracedSwitch(rayTracing.reflections, Defaults().rayTracing.reflections, rayTracing.enabled,
+                                       "On smooth surfaces, in place of the reflection probes and the planar mirror.");
+        ImGui::BeginDisabled(!rayTracing.enabled || !rayTracing.reflections);
         changed |= PG::Slider("Max Roughness", reflections.maxRoughness, d.maxRoughness, 0.05f, 1.0f, "%.2f");
         changed |= PG::Bool("Half Rate", reflections.halfRate, d.halfRate, "Traces half the pixels each frame.");
         ImGui::EndDisabled();
@@ -220,14 +227,17 @@ bool DrawReflectionsCategory(Graphics::Reflections& reflections)
     return changed;
 }
 
-bool DrawGlobalIlluminationCategory(Graphics::GlobalIllumination& gi)
+bool DrawGlobalIlluminationCategory(Graphics& graphics)
 {
+    auto& gi = graphics.globalIllumination;
+    auto& rayTracing = graphics.rayTracing;
     const auto& d = Defaults().globalIllumination;
     bool changed = false;
-    if (PG::BeginCategory("Global Illumination", { ICON_MD_BLUR_ON, "Ray-traced indirect light" }))
+    if (PG::BeginCategory("Global Illumination", { ICON_MD_BRIGHTNESS_7, "RTGI indirect light" }))
     {
-        changed |= PG::Bool("Enabled", gi.enabled, d.enabled);
-        ImGui::BeginDisabled(!gi.enabled);
+        changed |= DrawRayTracedSwitch(rayTracing.globalIllumination, Defaults().rayTracing.globalIllumination,
+                                       rayTracing.enabled, "Light that bounces off surfaces, in place of the sky's alone.");
+        ImGui::BeginDisabled(!rayTracing.enabled || !rayTracing.globalIllumination);
         changed |= PG::Slider("Probe Spacing", gi.probeSpacing, d.probeSpacing, 0.25f, 8.0f, "%.2f m");
         ImGui::EndDisabled();
     }
@@ -235,40 +245,47 @@ bool DrawGlobalIlluminationCategory(Graphics::GlobalIllumination& gi)
     return changed;
 }
 
-bool DrawAoCategory(Graphics::AmbientOcclusion& ao)
+bool DrawAoCategory(Graphics& graphics)
 {
+    auto& ao = graphics.ambientOcclusion;
+    auto& rayTracing = graphics.rayTracing;
     const auto& d = Defaults().ambientOcclusion;
     using Technique = Graphics::AmbientOcclusion::Technique;
     bool changed = false;
-    if (PG::BeginCategory("Ambient Occlusion", { ICON_MD_BLUR_ON, "RTAO / GTAO / SSAO" }))
+    if (PG::BeginCategory("Ambient Occlusion", { ICON_MD_GRADIENT, "RTAO / GTAO / SSAO" }))
     {
         changed |= PG::Bool("Enabled", ao.enabled, d.enabled);
         ImGui::BeginDisabled(!ao.enabled);
+        changed |= DrawRayTracedSwitch(rayTracing.ambientOcclusion, Defaults().rayTracing.ambientOcclusion, rayTracing.enabled,
+                                       "RTAO in place of the technique, which GPUs without ray tracing keep using.");
+        const bool traced = rayTracing.enabled && rayTracing.ambientOcclusion;
+        ImGui::BeginDisabled(traced);
         int technique = static_cast<int>(ao.technique);
-        const char* techniques[] = { "SSAO", "GTAO", "RTAO (ray traced)" };
+        const char* techniques[] = { "SSAO", "GTAO" };
         if (PG::Combo("Technique", technique, static_cast<int>(d.technique), techniques,
-                      IM_ARRAYSIZE(techniques)))
+                      IM_ARRAYSIZE(techniques), "Used while ambient occlusion is not ray-traced."))
         {
             ao.technique = static_cast<Technique>(technique);
             changed = true;
         }
-        if (ao.technique == Technique::SSAO)
+        ImGui::EndDisabled();
+        if (traced)
+        {
+            auto& rtao = ao.rtao;
+            const auto& dr = d.rtao;
+            changed |= PG::Slider("Radius", rtao.radius, dr.radius, 0.05f, 10.0f, "%.2f m");
+            changed |= PG::Slider("Power", rtao.power, dr.power, 0.5f, 4.0f, "%.2f");
+            changed |= PG::SliderInt("Samples", rtao.samples, dr.samples, 1, 16, "Rays per pixel.");
+            changed |= PG::Slider("Bounce Albedo", rtao.bounceAlbedo, dr.bounceAlbedo, 0.0f, 0.95f, "%.2f");
+            changed |= PG::Bool("Half Rate", rtao.halfRate, dr.halfRate, "Traces half the pixels each frame.");
+        }
+        else if (ao.technique == Technique::SSAO)
         {
             auto& ssao = ao.ssao;
             const auto& ds = d.ssao;
             changed |= PG::Slider("Radius", ssao.radius, ds.radius, 0.01f, 5.0f, "%.2f");
             changed |= PG::Slider("Bias", ssao.bias, ds.bias, 0.001f, 0.1f, "%.3f");
             changed |= PG::Slider("Power", ssao.power, ds.power, 0.5f, 8.0f, "%.1f");
-        }
-        else if (ao.technique == Technique::RTAO)
-        {
-            auto& rtao = ao.rtao;
-            const auto& dr = d.rtao;
-            changed |= PG::Slider("Radius", rtao.radius, dr.radius, 0.05f, 10.0f, "%.2f m");
-            changed |= PG::Slider("Power", rtao.power, dr.power, 0.5f, 4.0f, "%.2f");
-            changed |= PG::SliderInt("Samples", rtao.samples, dr.samples, 1, 16, "Rays per pixel. GPUs without ray tracing use GTAO.");
-            changed |= PG::Slider("Bounce Albedo", rtao.bounceAlbedo, dr.bounceAlbedo, 0.0f, 0.95f, "%.2f");
-            changed |= PG::Bool("Half Rate", rtao.halfRate, dr.halfRate, "Traces half the pixels each frame.");
         }
         else
         {
@@ -390,16 +407,25 @@ void ProjectSettingsWindow::ResetSection(SE::GraphicsSettings& graphics) const
     case Section::Shadows:
         graphics.shadows = d.shadows;
         break;
-    case Section::PostProcessing:
-        graphics.toneMapping      = d.toneMapping;
-        graphics.bloom            = d.bloom;
-        graphics.motionBlur       = d.motionBlur;
+    case Section::AmbientOcclusion:
         graphics.ambientOcclusion = d.ambientOcclusion;
+        graphics.rayTracing.ambientOcclusion = d.rayTracing.ambientOcclusion;
+        break;
+    case Section::Reflections:
+        graphics.reflections = d.reflections;
+        graphics.rayTracing.reflections = d.rayTracing.reflections;
+        break;
+    case Section::GlobalIllumination:
+        graphics.globalIllumination = d.globalIllumination;
+        graphics.rayTracing.globalIllumination = d.rayTracing.globalIllumination;
         break;
     case Section::RayTracing:
-        graphics.rayTracing = d.rayTracing;
-        graphics.reflections = d.reflections;
-        graphics.globalIllumination = d.globalIllumination;
+        graphics.rayTracing.enabled = d.rayTracing.enabled;
+        break;
+    case Section::PostProcessing:
+        graphics.toneMapping = d.toneMapping;
+        graphics.bloom       = d.bloom;
+        graphics.motionBlur  = d.motionBlur;
         break;
     case Section::AntiAliasing:
         graphics.antiAliasing = d.antiAliasing;
@@ -459,10 +485,13 @@ void ProjectSettingsWindow::DrawSectionList()
 {
     struct Entry { Section section; const char* label; };
     static constexpr Entry k_rendering[] = {
-        { Section::Shadows,        ICON_MD_TONALITY "  Shadows" },
-        { Section::PostProcessing, ICON_MD_HDR_STRONG "  Post Processing" },
-        { Section::RayTracing,     ICON_MD_BLUR_ON "  Ray Tracing" },
-        { Section::AntiAliasing,   ICON_MD_ASPECT_RATIO "  Anti-Aliasing" },
+        { Section::Shadows,            ICON_MD_TONALITY "  Shadows" },
+        { Section::AmbientOcclusion,   ICON_MD_GRADIENT "  Ambient Occlusion" },
+        { Section::Reflections,        ICON_MD_PANORAMA_FISH_EYE "  Reflections" },
+        { Section::GlobalIllumination, ICON_MD_BRIGHTNESS_7 "  Global Illumination" },
+        { Section::RayTracing,         ICON_MD_BLUR_ON "  Ray Tracing" },
+        { Section::PostProcessing,     ICON_MD_HDR_STRONG "  Post Processing" },
+        { Section::AntiAliasing,       ICON_MD_ASPECT_RATIO "  Anti-Aliasing" },
     };
     ImGui::SeparatorText("Rendering");
     ImGui::Indent();
@@ -505,17 +534,23 @@ bool ProjectSettingsWindow::DrawWindow(bool& open, SE::SceneRuntime& scene, uint
     case Section::Shadows:
         changed |= DrawShadowsCategory(graphics.shadows);
         break;
+    case Section::AmbientOcclusion:
+        changed |= DrawAoCategory(graphics);
+        break;
+    case Section::Reflections:
+        changed |= DrawReflectionsCategory(graphics);
+        break;
+    case Section::GlobalIllumination:
+        changed |= DrawGlobalIlluminationCategory(graphics);
+        break;
+    case Section::RayTracing:
+        changed |= DrawRayTracingCategory(graphics.rayTracing);
+        break;
     case Section::PostProcessing:
         changed |= DrawToneMapCategory(graphics.toneMapping,
                                        sceneActive ? &scene.toneMap.GetExposureStats() : nullptr);
         changed |= DrawBloomCategory(graphics.bloom);
         changed |= DrawMotionBlurCategory(graphics.motionBlur);
-        changed |= DrawAoCategory(graphics.ambientOcclusion);
-        break;
-    case Section::RayTracing:
-        changed |= DrawRayTracingCategory(graphics.rayTracing);
-        changed |= DrawReflectionsCategory(graphics.reflections);
-        changed |= DrawGlobalIlluminationCategory(graphics.globalIllumination);
         break;
     case Section::AntiAliasing:
         changed |= DrawTemporalAACategory(graphics.antiAliasing, sceneActive ? &scene : nullptr,

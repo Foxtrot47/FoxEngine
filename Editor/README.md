@@ -86,10 +86,12 @@ navigation or during a gizmo or marquee drag.
   same grid.
 - **Project Settings** (Edit > Project Settings...): project-wide rendering
   settings saved in `project.json` under `graphics`, used by every scene:
-  Rendering > Shadows, Post Processing (tone mapping and exposure, bloom,
-  motion blur, ambient occlusion) and Anti-Aliasing (temporal AA / FSR
-  upscaling, FXAA). Edits apply live (also while playing); Save writes
-  `project.json`, Revert restores it, and the window marks unsaved changes.
+  Rendering > Shadows, Ambient Occlusion, Reflections, Global Illumination
+  (each with its own Ray Traced switch), Ray Tracing (the master switch), Post
+  Processing (tone mapping and exposure, bloom, motion blur) and Anti-Aliasing
+  (temporal AA / FSR upscaling, FXAA). Edits apply live (also while playing);
+  Save writes `project.json`, Revert restores it, and the window marks unsaved
+  changes.
 - **Content Browser**: drag a tile into the viewport to place it where the
   cursor ray lands: meshes import asynchronously, particle presets become an
   emitter, scenes open (behind the unsaved-changes prompt).

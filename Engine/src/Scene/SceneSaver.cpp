@@ -62,8 +62,6 @@ ojson WriteSettings(const SceneDescriptor& desc)
 {
     ojson settings = ojson::object();
     settings["environment"] = WriteEnvironment(desc);
-    if (desc.rayTracing)
-        settings["rayTracing"] = RayTracingName(*desc.rayTracing);
     settings["physics"] = {
         { "floor", {
             { "min", desc.physics.floor.min },

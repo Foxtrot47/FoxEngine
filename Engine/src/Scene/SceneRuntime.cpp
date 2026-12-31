@@ -486,7 +486,6 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
     lights.lightColor[2] = desc.sun.color[2];
     lights.iblIntensity = desc.iblIntensity;
     lights.diffuseIBLSaturation = desc.diffuseIBLSaturation;
-    levelRayTracing = desc.rayTracing;
     skyMode = desc.skyMode;
     skyTurbidity = desc.skyTurbidity;
     skybox.intensity = desc.skyIntensity;
@@ -540,17 +539,6 @@ void SceneRuntime::ApplySceneSettings(const SceneDescriptor& desc)
     m_reflectionProbeDescs = desc.reflectionProbes;
 }
 
-void SceneRuntime::SetRayTracing(GraphicsSettings::RayTracing value)
-{
-    GraphicsSettings g = graphics;
-    ApplyRayTracing(g, value);
-    m_rayTracing = value;
-    aoTechnique = static_cast<AOTechnique>(g.ambientOcclusion.technique);
-    rayReflectionsEnabled = g.reflections.rayTraced;
-    rayReflections.maxRoughness = g.reflections.maxRoughness;
-    globalIlluminationEnabled = g.globalIllumination.enabled;
-}
-
 void SceneRuntime::ApplyGraphicsSettings()
 {
     const GraphicsSettings& g = graphics;
@@ -581,6 +569,7 @@ void SceneRuntime::ApplyGraphicsSettings()
 
     const auto& ao = g.ambientOcclusion;
     aoEnabled = ao.enabled;
+    aoTechnique = static_cast<AOTechnique>(ao.technique);
     ssao.radius = ao.ssao.radius;
     ssao.bias = ao.ssao.bias;
     ssao.power = ao.ssao.power;
@@ -598,8 +587,9 @@ void SceneRuntime::ApplyGraphicsSettings()
     rtao.samples = ao.rtao.samples;
     rtao.bounceAlbedo = ao.rtao.bounceAlbedo;
     rtao.halfRate = ao.rtao.halfRate;
+    rayTracing = g.rayTracing;
+    rayReflections.maxRoughness = g.reflections.maxRoughness;
     rayReflections.halfRate = g.reflections.halfRate;
-    SetRayTracing(levelRayTracing.value_or(g.rayTracing));
     globalIllumination.spacing = g.globalIllumination.probeSpacing;
 
     using Method = GraphicsSettings::AntiAliasing::Method;
@@ -914,7 +904,6 @@ void SceneRuntime::SyncDescriptorFromRuntime()
     desc.sun.color = { lights.lightColor[0], lights.lightColor[1], lights.lightColor[2] };
     desc.iblIntensity = lights.iblIntensity;
     desc.diffuseIBLSaturation = lights.diffuseIBLSaturation;
-    desc.rayTracing = levelRayTracing;
     desc.skyMode = skyMode;
     desc.skyTurbidity = skyTurbidity;
     desc.skyIntensity = skybox.intensity;
@@ -2362,7 +2351,7 @@ void SceneRuntime::RenderForwardPass()
 
 bool SceneRuntime::UsesGlobalIllumination() const
 {
-    return globalIlluminationEnabled && globalIllumination.IsSupported() &&
+    return rayTracing.enabled && rayTracing.globalIllumination && globalIllumination.IsSupported() &&
            pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
 }
 
@@ -2394,7 +2383,7 @@ void SceneRuntime::UpdateGlobalIllumination()
 
 bool SceneRuntime::UsesRayReflections() const
 {
-    return rayReflectionsEnabled && rayReflections.IsSupported() && !camera->orthographic &&
+    return rayTracing.enabled && rayTracing.reflections && rayReflections.IsSupported() && !camera->orthographic &&
            pipeline.viewShading == ForwardPipeline::ViewShading::Lit;
 }
 
@@ -2438,7 +2427,7 @@ void SceneRuntime::ComputeScreenOcclusion()
                                          m_cutoutFrameIndex);
     }
     const bool ambientOcclusion = aoEnabled && !camera->orthographic;
-    const bool traced = ambientOcclusion && aoTechnique == AOTechnique::RTAO && rtao.IsSupported();
+    const bool traced = ambientOcclusion && rayTracing.enabled && rayTracing.ambientOcclusion && rtao.IsSupported();
     if (!traced)
         rtao.Release();
     if (ambientOcclusion)

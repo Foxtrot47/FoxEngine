@@ -3,8 +3,6 @@
 #include <vector>
 #include <array>
 #include <cstdint>
-#include <optional>
-#include "Engine/Core/GraphicsSettings.h"
 #include "Engine/Scene/ActorTypes.h"
 #include "Engine/Scene/LevelTypes.h"
 
@@ -53,7 +51,6 @@ struct SceneDescriptor
     float skyIntensity = 1.0f;
     float skyRotation  = 0.0f;
     float skyTurbidity = 1.0f;
-    std::optional<GraphicsSettings::RayTracing> rayTracing; // in place of the project's
 
     // Point lights
     using PointLightDesc = LevelPointLightDefinition;

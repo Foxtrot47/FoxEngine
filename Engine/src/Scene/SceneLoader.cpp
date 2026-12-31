@@ -70,7 +70,7 @@ static json BuildSettingsJson(const LevelAsset& asset)
             if (environment.contains(field))
                 root[field] = environment[field];
     }
-    for (const char* field : { "physics", "colorGrading", "fog", "reflectionProbes", "rayTracing" })
+    for (const char* field : { "physics", "colorGrading", "fog", "reflectionProbes" })
         if (asset.settings.contains(field))
             root[field] = asset.settings[field];
 
@@ -245,8 +245,6 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
     if (root.contains("reflectionPanorama")) out.reflectionPanorama = root["reflectionPanorama"].get<std::string>();
 
     // IBL
-    if (root.contains("rayTracing"))
-        ParseRayTracing(root["rayTracing"].get<std::string>(), out.rayTracing.emplace());
     if (root.contains("iblIntensity")) out.iblIntensity = root["iblIntensity"].get<float>();
     if (root.contains("diffuseIBLSaturation"))
         out.diffuseIBLSaturation = root["diffuseIBLSaturation"].get<float>();

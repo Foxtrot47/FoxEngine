@@ -94,7 +94,6 @@ static void TestValidV2()
     Require(result.Succeeded(), "valid v2 level should parse");
     Require(result.asset.entities.size() == 2, "v2 entity count mismatch");
     Require(result.asset.dependencies.size() == 3, "v2 dependency count mismatch");
-    Require(!result.asset.convertedFromLegacy, "v2 level marked as legacy");
     Require(result.asset.entities[0].transform.has_value(), "typed transform missing");
     Require(result.asset.entities[0].meshRenderer.has_value(), "typed mesh renderer missing");
     Require(result.asset.entities[0].transform->scale[1] == 2.0f,
@@ -247,11 +246,11 @@ static void TestValidationFailures()
     Require(HasErrorContaining(result, "unknown component"), "unknown component not diagnosed");
     Require(HasErrorContaining(result, "parent cycle"), "parent cycle not diagnosed");
 
-    // A legacy "rotation" key in a v2 transform is silently a no-op without this.
-    const json legacyKey = {
+    // A "rotation" key in a transform (the Lua spelling) is silently a no-op without this.
+    const json rotationKey = {
         { "format", "FoxLevel" },
         { "version", 2 },
-        { "name", "LegacyKey" },
+        { "name", "RotationKey" },
         { "entities", json::array({
             {
                 { "id", "0000000000000001" },
@@ -259,65 +258,22 @@ static void TestValidationFailures()
             }
         }) }
     };
-    const auto legacy = LevelAssetLoader::Parse(legacyKey, "legacyKey");
+    const auto rotation = LevelAssetLoader::Parse(rotationKey, "rotationKey");
     bool warned = false;
-    for (const auto& d : legacy.diagnostics)
+    for (const auto& d : rotation.diagnostics)
         warned |= d.severity == LevelDiagnosticSeverity::Warning &&
                   d.path.find("transform/rotation") != std::string::npos &&
                   d.message.find("rotationDegrees") != std::string::npos;
-    Require(legacy.Succeeded() && warned, "an unknown transform key should warn and name rotationDegrees");
+    Require(rotation.Succeeded() && warned, "an unknown transform key should warn and name rotationDegrees");
 
-    // Tone mapping, bloom, motion blur and shadows are project settings now: a level that
-    // still carries them loads, with a warning per ignored key.
-    const json stale = {
-        { "format", "FoxLevel" },
-        { "version", 2 },
-        { "name", "StaleSettings" },
-        { "settings", {
-            { "shadows", { { "distance", 950.0f } } },
-            { "toneMapping", { { "exposure", 2.0f } } },
-            { "bloom", { { "enabled", false } } },
-            { "motionBlur", { { "samples", 64 } } }
-        } },
-        { "entities", json::array() }
+    const json unknownSetting = {
+        { "format", "FoxLevel" }, { "version", 2 }, { "name", "UnknownSetting" },
+        { "settings", { { "rayTracing", json::object() } } }, { "entities", json::array() }
     };
-    const auto staleResult = LevelAssetLoader::Parse(stale, "stale");
-    int ignoredWarnings = 0;
-    for (const auto& d : staleResult.diagnostics)
-        ignoredWarnings += d.severity == LevelDiagnosticSeverity::Warning &&
-                           d.message.find("is ignored") != std::string::npos &&
-                           d.message.find("project.json graphics.") != std::string::npos;
-    Require(staleResult.Succeeded() && ignoredWarnings == 4,
-            "level settings that moved to the project must load with one warning each");
-}
-
-static void TestLegacyConversion()
-{
-    const json legacy = {
-        { "name", "Legacy" },
-        { "mesh", {
-            { "path", "Assets/Bistro/BistroExterior.fbx" },
-            { "transform", {
-                { "position", { 1.0f, 2.0f, 3.0f } },
-                { "rotation", { 90.0f, 0.0f, 0.0f } },
-                { "scale", 0.5f }
-            } }
-        } },
-        { "skybox", "Assets/Bistro/san_giuseppe_bridge_4k.dds" },
-        { "pointLights", json::array({
-            { { "position", { 1.0f, 2.0f, 3.0f } } },
-            { { "position", { 4.0f, 5.0f, 6.0f } } }
-        }) },
-        { "particles", json::array({
-            { { "texture", "Assets/Particles/muzzle_flash.dds" } }
-        }) }
-    };
-
-    const auto result = LevelAssetLoader::Parse(legacy, "legacy");
-    Require(result.Succeeded(), "legacy conversion failed");
-    Require(result.asset.convertedFromLegacy, "legacy conversion flag missing");
-    Require(result.asset.entities.size() == 4, "legacy entity count mismatch");
-    Require(result.asset.dependencies.size() == 3, "legacy dependency count mismatch");
+    Require(HasErrorContaining(LevelAssetLoader::Parse(unknownSetting, "unknownSetting"), "unknown setting"),
+            "an unknown level setting must be an error");
+    Require(HasErrorContaining(LevelAssetLoader::Parse({ { "name", "Unversioned" } }, "unversioned"), "expected 'FoxLevel'"),
+            "a level without a format must be an error");
 }
 
 static void TestRepositoryScenes()
@@ -495,9 +451,9 @@ static void TestGraphicsSettingsRoundTrip()
             { "ssao", { { "radius", 0.8f }, { "bias", 0.03f }, { "power", 3.0f } } },
             { "gtao", { { "radius", 1.5f }, { "slices", 3 }, { "steps", 6 }, { "temporalFrames", 8 } } },
             { "rtao", { { "radius", 3.5f }, { "samples", 2 }, { "halfRate", false } } } } },
-        { "rayTracing", "medium" },
-        { "reflections", { { "rayTraced", true }, { "maxRoughness", 0.35f }, { "halfRate", false } } },
-        { "globalIllumination", { { "enabled", true }, { "probeSpacing", 1.5f } } },
+        { "rayTracing", { { "enabled", false }, { "reflections", true }, { "globalIllumination", true } } },
+        { "reflections", { { "maxRoughness", 0.35f }, { "halfRate", false } } },
+        { "globalIllumination", { { "probeSpacing", 1.5f } } },
         { "antiAliasing", {
             { "method", "taa" },
             { "fsr", { { "quality", "balanced" }, { "machineLearning", false }, { "sharpen", false }, { "sharpness", 0.6f }, { "velocityFactor", 0.5f } } },
@@ -529,10 +485,11 @@ static void TestGraphicsSettingsRoundTrip()
             parsed.ambientOcclusion.rtao.radius == 3.5f && parsed.ambientOcclusion.rtao.samples == 2 && !parsed.ambientOcclusion.rtao.halfRate &&
             parsed.ambientOcclusion.rtao.power == GraphicsSettings{}.ambientOcclusion.rtao.power,
             "graphics: ambient occlusion (an omitted key must keep its default)");
-    Require(parsed.rayTracing == GraphicsSettings::RayTracing::Medium, "graphics: ray tracing preset");
+    Require(!parsed.rayTracing.enabled && !parsed.rayTracing.ambientOcclusion && parsed.rayTracing.reflections &&
+            parsed.rayTracing.globalIllumination, "graphics: the ray tracing switches are independent");
     Require(parsed.frameGeneration && !GraphicsSettings{}.frameGeneration, "graphics: frame generation (off unless asked for)");
-    Require(parsed.reflections.rayTraced && parsed.reflections.maxRoughness == 0.35f && !parsed.reflections.halfRate, "graphics: reflections");
-    Require(parsed.globalIllumination.enabled && parsed.globalIllumination.probeSpacing == 1.5f, "graphics: global illumination");
+    Require(parsed.reflections.maxRoughness == 0.35f && !parsed.reflections.halfRate, "graphics: reflections");
+    Require(parsed.globalIllumination.probeSpacing == 1.5f, "graphics: global illumination");
     Require(parsed.antiAliasing.method == GraphicsSettings::AntiAliasing::Method::TAA &&
             parsed.antiAliasing.fsr.quality == GraphicsSettings::AntiAliasing::FSR::Quality::Balanced &&
             !parsed.antiAliasing.fsr.sharpen && !parsed.antiAliasing.fsr.machineLearning && parsed.antiAliasing.taa.clampGamma == 1.5f &&
@@ -552,44 +509,6 @@ static void TestGraphicsSettingsRoundTrip()
     Require(SE::GraphicsSettingsToJson(GraphicsSettings{}).dump(2) ==
             SE::GraphicsSettingsToJson(reparsed = GraphicsSettings{}).dump(2),
             "default graphics settings serialize differently");
-}
-
-static void TestRayTracingPresets()
-{
-    using SE::GraphicsSettings;
-    using Preset = GraphicsSettings::RayTracing;
-    using Technique = GraphicsSettings::AmbientOcclusion::Technique;
-    const auto with = [](Preset preset, Technique technique) {
-        GraphicsSettings settings;
-        settings.ambientOcclusion.technique = technique;
-        settings.reflections.rayTraced = true;
-        SE::ApplyRayTracing(settings, preset);
-        return settings;
-    };
-    const auto traces = [&](Preset preset, bool occlusion, bool reflections, bool global) {
-        const GraphicsSettings s = with(preset, Technique::GTAO);
-        return (s.ambientOcclusion.technique == Technique::RTAO) == occlusion && s.reflections.rayTraced == reflections &&
-               s.globalIllumination.enabled == global;
-    };
-    Require(traces(Preset::Custom, false, true, false), "custom must keep the project's switches");
-    Require(traces(Preset::Off, false, false, false) && traces(Preset::Low, true, false, false) &&
-            traces(Preset::Medium, true, true, false) && traces(Preset::High, true, true, true),
-            "ray tracing presets: each adds an effect");
-    Require(with(Preset::Off, Technique::RTAO).ambientOcclusion.technique == Technique::GTAO &&
-            with(Preset::Off, Technique::SSAO).ambientOcclusion.technique == Technique::SSAO,
-            "the off preset replaces only ray-traced ambient occlusion");
-
-    const auto level = [](const json& value) {
-        return LevelAssetLoader::Parse({ { "format", "FoxLevel" }, { "version", 2 }, { "name", "Rays" },
-                                         { "settings", { { "rayTracing", value } } }, { "entities", json::array() } }, "rays");
-    };
-    SE::SceneDescriptor desc, reloaded;
-    Require(SE::SceneLoader::BuildDescriptor(level("high").asset, desc) && desc.rayTracing == Preset::High,
-            "a level's ray tracing preset did not load");
-    Require(SE::SceneLoader::BuildDescriptor(LevelAssetLoader::Parse(json::parse(SE::SceneSaver::ToJson(desc)), "rays").asset, reloaded) &&
-            reloaded.rayTracing == Preset::High, "a level's ray tracing preset did not survive saving");
-    Require(SE::SceneSaver::ToJson({}).find("rayTracing") == std::string::npos, "a level without a preset must not save one");
-    Require(!level("ultra").Succeeded() && !level(2).Succeeded(), "unknown ray tracing presets must be rejected");
 }
 
 // Bad `graphics` values are reported with the project.json location and never applied.
@@ -667,12 +586,9 @@ static void TestGraphicsSettingsErrors()
     Require(has(errorsOf({ { "ambientOcclusion", { { "gtao", { { "slices", 9 } } } } } }),
                 "graphics.ambientOcclusion.gtao.slices"),
             "out-of-range GTAO slices were not diagnosed");
-    using SE::GraphicsSettings;
-    GraphicsSettings traced;
-    SE::ParseGraphicsSettings({ { "ambientOcclusion", { { "technique", "RTAO" } } } }, "graphics", traced,
-                              [](const std::string&, const std::string&) { Require(false, "RTAO was rejected"); });
-    Require(traced.ambientOcclusion.technique == GraphicsSettings::AmbientOcclusion::Technique::RTAO &&
-            SE::GraphicsSettingsToJson(traced)["ambientOcclusion"]["technique"] == "RTAO", "RTAO does not round-trip");
+    Require(has(errorsOf({ { "rayTracing", "high" } }), "graphics.rayTracing: expected an object") &&
+            has(errorsOf({ { "rayTracing", { { "shadows", true } } } }), "graphics.rayTracing.shadows: unknown key"),
+            "wrong ray tracing settings were not diagnosed");
     Require(has(errorsOf({ { "bloom", { { "glow", 1 } } } }), "graphics.bloom.glow: unknown key"),
             "unknown graphics key was not diagnosed");
     Require(has(errorsOf({ { "colorGrading", json::object() } }), "graphics.colorGrading: unknown key"),
@@ -2532,12 +2448,10 @@ static void RunTests()
     TestTypedFieldValidation();
     TestPlanarReflectionMaterial();
     TestAtmosphereSchema();
-    TestLegacyConversion();
     TestRepositoryScenes();
     TestSaveRoundTrip();
     TestSaverFloatPrecision();
     TestGraphicsSettingsRoundTrip();
-    TestRayTracingPresets();
     TestInputActionParsing();
     TestGraphicsSettingsErrors();
     TestSaveGraphicsKeepsProjectFile();
