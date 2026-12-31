@@ -11,6 +11,8 @@ A Vulkan game engine for Windows and Linux, written in C++17. A game is a `proje
 - **GPU particles**: simulated and drawn without CPU readback
 - **Physics**: Jolt rigid bodies, triggers, raycasts and a character controller
 - **Vehicles**: tire, aero, drivetrain and suspension simulation, with working mirrors, lights and engine sound
+- **Racing AI**: racing lines planned from each car's own limits, and drivers that follow, pass, defend and make mistakes
+- **Game UI**: HUDs and menus as declarative Lua trees with bindings, themes, transitions and gamepad navigation
 - **Lua 5.4 scripting**: actors, coroutines, hot reload, headless unit tests, generated API reference
 - **Editor**: Unreal-style level editor with Play mode, undo and an MCP server for coding agents
 
@@ -93,6 +95,8 @@ Publish from a Release build to distribute a game.
 | [docs/Rendering.md](docs/Rendering.md) | Frame, ray tracing, exposure, shader slots, captures |
 | [docs/Assets.md](docs/Assets.md) | Levels, meshes, materials, textures |
 | [docs/Vehicles.md](docs/Vehicles.md) | Cars, tracks and their importers |
+| [docs/Racing.md](docs/Racing.md) | AI tracks, racing lines, AI drivers |
+| [docs/UI.md](docs/UI.md) | HUDs and menus |
 | [AGENTS.md](AGENTS.md) | Rules and code map for contributors and coding agents |
 
 ## Licence

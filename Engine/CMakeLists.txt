@@ -7,11 +7,14 @@ find_package(Jolt CONFIG REQUIRED)
 # FoxCore: everything that needs neither a window nor a GPU (project files, levels,
 # physics, vehicles). Builds on Windows and Linux; must not include FoxEngine headers.
 file(GLOB_RECURSE PHYSICS_SOURCES "src/Physics/*.cpp")
+file(GLOB AI_SOURCES "src/AI/*.cpp")
 set(CORE_SOURCES
     ${PHYSICS_SOURCES}
+    ${AI_SOURCES}
     src/Assets/ImageFile.cpp
     src/Audio/AudioClip.cpp
-    src/Audio/AudioPlacement.cpp
+    src/Audio/SoundTree.cpp
+    src/Audio/VehicleSoundDesc.cpp
     src/Core/Clock.cpp
     src/Core/GraphicsSettings.cpp
     src/Core/Logger.cpp
@@ -160,9 +163,11 @@ if(_fox_audio STREQUAL "fmod")
         IMPORTED_LOCATION_RELEASE "${FOX_FMOD_ROOT}/api/core/lib/x64/fmod.dll"
         IMPORTED_IMPLIB_RELEASE "${FOX_FMOD_ROOT}/api/core/lib/x64/fmod_vc.lib"
         INTERFACE_INCLUDE_DIRECTORIES "${FOX_FMOD_ROOT}/api/core/inc")
-    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Audio/AudioDeviceNull.cpp")
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Audio/AudioDeviceNull.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Audio/VehicleSoundNull.cpp")
 elseif(_fox_audio STREQUAL "null")
-    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Audio/AudioDeviceFmod.cpp")
+    list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Audio/AudioDeviceFmod.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Audio/VehicleSoundFmod.cpp")
 else()
     message(FATAL_ERROR "FOX_AUDIO must be auto, fmod or null, not '${FOX_AUDIO}'")
 endif()
@@ -195,11 +200,8 @@ target_include_directories(FoxEngine PRIVATE src)
 target_include_directories(FoxEngine SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/ThirdParty/fsr)
 
 find_package(assimp CONFIG REQUIRED)
+find_package(Freetype REQUIRED)
 find_package(imgui CONFIG REQUIRED)
-find_package(Vulkan REQUIRED)
-# Every configuration maps to Release imports, which FindVulkan does not declare.
-set_target_properties(Vulkan::Vulkan PROPERTIES
-    IMPORTED_CONFIGURATIONS RELEASE IMPORTED_LOCATION_RELEASE "${Vulkan_LIBRARIES}")
 find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 find_package(directxtex CONFIG REQUIRED)
 find_package(zstd CONFIG REQUIRED)
@@ -213,12 +215,15 @@ find_path(CGLTF_INCLUDE_DIR cgltf.h REQUIRED)
 target_link_libraries(FoxEngine PUBLIC
     FoxCore
     assimp::assimp
-    imgui::imgui
     SDL3::SDL3
     Microsoft::DirectXTex
 )
 
 target_link_libraries(FoxEngine PRIVATE zstd::libzstd)
+# Dear ImGui draws the editor only: RHI/Vulkan carries its backend, games use Engine/UI.
+target_link_libraries(FoxEngine PRIVATE imgui::imgui)
+# FreeType stays private to UI/UiFont.cpp.
+target_link_libraries(FoxEngine PRIVATE Freetype::Freetype)
 if(TARGET FMOD::fmod)
     target_link_libraries(FoxEngine PRIVATE FMOD::fmod)
 endif()

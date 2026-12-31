@@ -8,6 +8,7 @@
     "directxmath",
     "imguizmo",
     "directxtex",
+    "freetype",
     "joltphysics",
     "lua",
     "mikktspace",

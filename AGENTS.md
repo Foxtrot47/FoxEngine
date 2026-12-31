@@ -10,6 +10,8 @@ Read the document for the area you change, and update it when behaviour changes:
 | Lua, bindings, input, `project.json`, publishing | `docs/Scripting.md` |
 | Levels, meshes, materials, textures, colliders | `docs/Assets.md` |
 | Cars, tracks, their importers, vehicle sound | `docs/Vehicles.md` |
+| AI tracks, racing lines, AI drivers, races | `docs/Racing.md` |
+| HUDs and menus (`fox.ui`) | `docs/UI.md` |
 | Editor and its MCP server | `Editor/README.md` |
 
 ## Build and Test
@@ -38,7 +40,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 |---|---|---|
 | `FOX_DEFAULT_PROJECT` | `Projects/Showcase` | Project opened without `--project` |
 | `FOX_NRD` | `ON` | Downloads NVIDIA's NRD denoiser. `OFF`: no ray-traced AO or reflections |
-| `FOX_AUDIO`, `FOX_FMOD_ROOT` | `auto` | `fmod` when the SDK is found (tested with 2.04), else `null`, which is silent |
+| `FOX_AUDIO`, `FOX_FMOD_ROOT` | `auto` | `fmod` when the SDK is found (Windows, tested with 2.04), else `null`, which is silent |
 | `FOX_STEAMWORKS_ROOT` | empty | Steamworks SDK (tested with 1.65); builds Steam Input in |
 | `FOX_FSR_SOURCE` | `OFF` on Windows | FSR 3.1 from source instead of AMD's signed libraries; always so on Linux |
 
@@ -49,13 +51,13 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 | Path | Contents |
 |---|---|
 | `Engine/` | Two static libraries, all in `namespace SE` |
-| – `FoxCore` | Project files, levels, physics (Jolt), vehicles, logging. No window or GPU; must not include `FoxEngine` headers |
-| – `FoxEngine` | Renderer, window, input, audio, scripting, `SceneRuntime`. Links `FoxCore` |
+| – `FoxCore` | Project files, levels, physics (Jolt), vehicles, AI drivers, logging. No window or GPU; must not include `FoxEngine` headers |
+| – `FoxEngine` | Renderer, window, input, audio, game UI, scripting, `SceneRuntime`. Links `FoxCore` |
 | `Engine/include/Engine/RHI/Rhi.h` | Rendering interface; Vulkan 1.3 is its only backend |
 | `Engine/Shaders/` | HLSL, compiled at run time by Slang |
-| `Engine/Scripts/` | Lua prelude `fox/runtime.lua`, generated API reference `types/fox.lua` |
+| `Engine/Scripts/` | Lua prelude `fox/runtime.lua`, UI elements `fox/ui.lua`, generated API reference `types/fox.lua` |
 | `Player/` | `FoxPlayer`: no game logic |
-| `Editor/` | `FoxEditor` |
+| `Editor/` | `FoxEditor`, the only user of Dear ImGui |
 | `Tools/` | `FoxProject` (project CLI), `FoxCook` (meshes, textures), `content.py` (cars and tracks on Google Drive), `External/` (importers) |
 | `Projects/Showcase/` | Sample game and integration target |
 | `Tests/` | C++ tests, capture specs, `Fixtures/` kept apart from game content |

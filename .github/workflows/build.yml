@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Images and meshes are in Git LFS; fetch only what the tests read.
-      - run: git lfs pull --include "Engine/Textures/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds"
+      - run: git lfs pull --include "Engine/Textures/**,ThirdParty/fonts/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds"
       - uses: actions/cache/restore@v4
         id: libraries
         with:
@@ -63,7 +63,7 @@ jobs:
         shell: cmd
     steps:
       - uses: actions/checkout@v4
-      - run: git lfs pull --include "Engine/Textures/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds"
+      - run: git lfs pull --include "Engine/Textures/**,ThirdParty/fonts/**,Tests/Captures/**,Tests/Fixtures/**,Projects/Showcase/Assets/Particles/**,Projects/Showcase/Assets/TestAssets/**,Projects/Showcase/Assets/Showcase/marble_*.dds"
       - uses: actions/cache/restore@v4
         id: libraries
         with:
