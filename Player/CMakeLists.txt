@@ -12,14 +12,14 @@ set_target_properties(Player PROPERTIES
     OUTPUT_NAME "FoxPlayer"
     VS_DEBUGGER_WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}"
 )
-fox_deploy_dlls(Player)
 if(NOT WIN32)
     set(_steam "")
     if(TARGET Steam::api)
         set(_steam "$<TARGET_FILE:Steam::api>")
     endif()
     add_custom_command(TARGET Player POST_BUILD
-        COMMAND ${CMAKE_COMMAND} "-DPLAYER=$<TARGET_FILE:Player>" "-DOUTPUT=$<TARGET_FILE_DIR:Player>/publish"
+        COMMAND ${CMAKE_COMMAND} "-DPLAYER=$<TARGET_FILE:Player>" "-DENGINE=$<TARGET_FILE:FoxEngine>"
+            "-DCORE=$<TARGET_FILE:FoxCore>" "-DOUTPUT=$<TARGET_FILE_DIR:Player>/publish"
             "-DSTEAM=${_steam}" "-DLIBRARIES=${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib" -P "${CMAKE_CURRENT_SOURCE_DIR}/StageLinux.cmake"
         VERBATIM)
 endif()

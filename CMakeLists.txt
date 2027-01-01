@@ -21,6 +21,15 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# FoxCore and FoxEngine are shared libraries that export every symbol. Keep the default symbol
+# visibility on Linux: hidden symbols would be missing from the engine's interface.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
+# Every program and library of a configuration in one directory, bin/<Config>/, so that they find each
+# other. `FoxProject publish` ships the DLLs in it: one that games must not ship needs another directory.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
 set(FOX_DEFAULT_PROJECT "${CMAKE_SOURCE_DIR}/Projects/Showcase" CACHE PATH "Default game project directory")
 get_filename_component(FOX_DEFAULT_PROJECT "${FOX_DEFAULT_PROJECT}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
 # AMD's signed FSR libraries (ThirdParty/fsr/README.md), too large for the repository.
@@ -159,10 +168,6 @@ if(BUILD_TESTING)
     target_link_libraries(EditorMcpTests PRIVATE FoxCore Threads::Threads $<$<PLATFORM_ID:Windows>:ws2_32>)
     fox_compile_options(EditorMcpTests)
     add_test(NAME EditorMcpTests COMMAND EditorMcpTests)
-
-    foreach(_test_tgt IN ITEMS PhysicsWorldTests VehicleTests TrackNavTests RacingLineTests)
-        fox_deploy_dlls(${_test_tgt})
-    endforeach()
 endif()
 
 if(BUILD_TESTING)
@@ -271,10 +276,4 @@ if(BUILD_TESTING)
         fox_add_render_test(RenderNoRayTracing "${FOX_DEFAULT_PROJECT}" no_ray_tracing.json
             "${CMAKE_SOURCE_DIR}/Tests/Captures/no_ray_tracing" "*lvp*")
     endif()
-    foreach(_test_tgt IN ITEMS LevelAssetTests EditorCameraTests EditorUndoTests VehicleSoundTests InputManagerTests RhiTests ShaderSpirvTests
-                               MirrorTests OcclusionCullerTests MeshInstancingTests VehicleDashTests UiTests)
-        if(TARGET ${_test_tgt})
-            fox_deploy_dlls(${_test_tgt})
-        endif()
-    endforeach()
 endif()

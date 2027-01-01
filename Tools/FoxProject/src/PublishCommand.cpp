@@ -690,6 +690,8 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
     {
         // For the system it runs on: Windows and Linux games are each published there.
         set.Add(player.generic_string(), name + player.extension().string());
+        // Windows: every DLL in the build's bin/<Config>/, which is for DLLs that games ship
+        // (CMAKE_RUNTIME_OUTPUT_DIRECTORY in the root CMakeLists.txt).
         for (fs::directory_iterator it(player.parent_path(), ec), end; !ec && it != end; it.increment(ec))
         {
             std::error_code entryError;

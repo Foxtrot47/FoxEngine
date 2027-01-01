@@ -23,7 +23,7 @@ bool ImGuiLayer::Init(SDL_Window* window, Rhi::Device& device)
         ImGui::DestroyContext();
         return false;
     }
-    if (!device.InitImGui())
+    if (!device.InitImGui(ImGui::GetCurrentContext()))
     {
         SE_LOG_ERROR("ImGui renderer init failed");
         ImGui_ImplSDL3_Shutdown();

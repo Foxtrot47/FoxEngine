@@ -3,14 +3,16 @@
 # finds the validation layer.
 file(REMOVE_RECURSE "${OUTPUT}")
 file(MAKE_DIRECTORY "${OUTPUT}")
-file(COPY "${PLAYER}" DESTINATION "${OUTPUT}")
-get_filename_component(name "${PLAYER}" NAME)
-file(RPATH_SET FILE "${OUTPUT}/${name}" NEW_RPATH "$ORIGIN")
+foreach(binary IN ITEMS "${PLAYER}" "${ENGINE}" "${CORE}")
+    file(COPY "${binary}" DESTINATION "${OUTPUT}")
+    get_filename_component(name "${binary}" NAME)
+    file(RPATH_SET FILE "${OUTPUT}/${name}" NEW_RPATH "$ORIGIN")
+endforeach()
 if(STEAM)
     file(COPY "${STEAM}" DESTINATION "${OUTPUT}")
 endif()
 # DirectXTex uses the compiler's OpenMP runtime, which other machines rarely have.
-file(GET_RUNTIME_DEPENDENCIES EXECUTABLES "${PLAYER}" RESOLVED_DEPENDENCIES_VAR openmp UNRESOLVED_DEPENDENCIES_VAR missing
+file(GET_RUNTIME_DEPENDENCIES LIBRARIES "${ENGINE}" RESOLVED_DEPENDENCIES_VAR openmp UNRESOLVED_DEPENDENCIES_VAR missing
     PRE_INCLUDE_REGEXES "^libomp\\.so" PRE_EXCLUDE_REGEXES ".*")
 if(missing)
     message(FATAL_ERROR "not found: ${missing}")

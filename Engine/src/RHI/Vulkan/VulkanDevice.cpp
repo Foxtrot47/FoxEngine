@@ -559,7 +559,7 @@ public:
     float       GpuFrameMs() const override { return m_frameMs; }
     std::string AdapterName() const override { return m_adapterName; }
     uint64_t    AdapterLuid() const override { return m_adapterLuid; }
-    bool        InitImGui() override;
+    bool        InitImGui(ImGuiContext* context) override;
     void        ShutdownImGui() override;
     void        BeginImGuiFrame() override { ImGui_ImplVulkan_NewFrame(); }
     void        DrawImGui() override;
@@ -3024,8 +3024,9 @@ void VulkanDevice::CollectTimings(Frame& frame)
 
 // --- Device: Dear ImGui ----------------------------------------------------------
 
-bool VulkanDevice::InitImGui()
+bool VulkanDevice::InitImGui(ImGuiContext* context)
 {
+    ImGui::SetCurrentContext(context);
     ImGui_ImplVulkan_InitInfo info = {};
     info.ApiVersion = VK_API_VERSION_1_3;
     info.Instance = m_instance;

@@ -21,9 +21,9 @@ Read the document for the area you change, and update it when behaviour changes:
 cmake --preset windows              # --fresh after a Visual Studio update or a generator change
 cmake --build --preset windows      # --config RelWithDebInfo for profiling
 ctest --preset windows              # -R <name> for one test
-# build/Player/Debug/FoxPlayer.exe [--project <dir>] [--scene bistro.json]
-# build/Editor/Debug/FoxEditor.exe [--project <dir>]
-# build/Tools/FoxProject/Debug/FoxProject.exe [--project <dir>] help
+# build/bin/Debug/FoxPlayer.exe [--project <dir>] [--scene bistro.json]
+# build/bin/Debug/FoxEditor.exe [--project <dir>]
+# build/bin/Debug/FoxProject.exe [--project <dir>] help
 ```
 
 ```sh
@@ -31,6 +31,7 @@ ctest --preset windows              # -R <name> for one test
 cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 ```
 
+- `FoxCore` and `FoxEngine` are shared libraries that export every symbol: never compile with hidden visibility. `build/bin/<Config>/` holds only DLLs that games ship; `publish` copies them all.
 - Clang on both systems; `cl.exe` is rejected. Windows still needs the Visual Studio headers, libraries and linker.
 - New `.cpp` files in `Engine/src/` need a CMake configure. Those that need neither a window nor a GPU go in `CORE_SOURCES` in `Engine/CMakeLists.txt` (`src/Physics/` is included whole).
 - Shaders, `.hlsli` files and Lua scripts reload while the player or editor runs (scripts only in Play mode). Other assets need a restart.
@@ -50,7 +51,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 
 | Path | Contents |
 |---|---|
-| `Engine/` | Two static libraries, all in `namespace SE` |
+|`Engine/`|Two shared libraries, all in `namespace SE`|
 | – `FoxCore` | Project files, levels, physics (Jolt), vehicles, AI drivers, logging. No window or GPU; must not include `FoxEngine` headers |
 | – `FoxEngine` | Renderer, window, input, audio, game UI, scripting, `SceneRuntime`. Links `FoxCore` |
 | `Engine/include/Engine/RHI/Rhi.h` | Rendering interface; Vulkan 1.3 is its only backend |

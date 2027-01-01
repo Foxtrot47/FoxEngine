@@ -14,4 +14,3 @@ set_target_properties(Editor PROPERTIES
     OUTPUT_NAME "FoxEditor"
     VS_DEBUGGER_WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}"
 )
-fox_deploy_dlls(Editor)

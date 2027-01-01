@@ -1,6 +1,16 @@
 #include "Engine/RHI/Rhi.h"
 
+#include <atomic>
+
 namespace SE::Rhi {
+
+namespace {
+std::atomic<int> g_live { 0 };
+} // namespace
+
+int Counted::Live() { return g_live; }
+Counted::Counted() { ++g_live; }
+Counted::~Counted() { --g_live; }
 
 FormatInfo GetFormatInfo(Format format)
 {

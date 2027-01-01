@@ -26,7 +26,7 @@ def find_foxcook():
     """The built FoxCook, preferring optimized configurations (BC7 is slow in Debug)."""
     name = "FoxCook.exe" if os.name == "nt" else "FoxCook"
     for config in ("Release", "RelWithDebInfo", "Debug"):
-        found = sorted(REPO_ROOT.glob(f"build*/Tools/FoxCook/{config}/{name}"), key=lambda p: p.stat().st_mtime)
+        found = sorted(REPO_ROOT.glob(f"build*/bin/{config}/{name}"), key=lambda p: p.stat().st_mtime)
         if found:
             return found[-1]
     raise FileNotFoundError("FoxCook is not built (cmake --build build --config RelWithDebInfo --target FoxCook)")

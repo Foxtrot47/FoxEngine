@@ -477,7 +477,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scenes", nargs="*", help="scene names; default: every scene of the project with an AI track")
     parser.add_argument("--project", type=Path, default=ROOT / "Projects" / "Showcase")
-    parser.add_argument("--editor", type=Path, default=ROOT / "build" / "Editor" / "Release" / "FoxEditor.exe")
+    parser.add_argument("--editor", type=Path, default=ROOT / "build" / "bin" / "Release" / "FoxEditor.exe")
     parser.add_argument("--only", choices=("photo", "map"))
     args = parser.parse_args()
 

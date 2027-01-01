@@ -15,6 +15,7 @@ set(CORE_SOURCES
     src/Audio/AudioClip.cpp
     src/Audio/SoundTree.cpp
     src/Audio/VehicleSoundDesc.cpp
+    src/Core/CacheFile.cpp
     src/Core/Clock.cpp
     src/Core/GraphicsSettings.cpp
     src/Core/Logger.cpp
@@ -37,7 +38,7 @@ set(CORE_SOURCES
 )
 list(TRANSFORM CORE_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" REGEX "^src/")
 
-add_library(FoxCore STATIC ${CORE_SOURCES})
+add_library(FoxCore SHARED ${CORE_SOURCES})
 target_include_directories(FoxCore PUBLIC include PRIVATE src)
 target_link_libraries(FoxCore PUBLIC nlohmann_json::nlohmann_json Microsoft::DirectXMath)
 # Jolt stays private: only Physics/PhysicsWorld.cpp includes its headers.
@@ -194,7 +195,11 @@ if(FOX_STEAMWORKS_ROOT)
     endif()
 endif()
 
-add_library(FoxEngine STATIC ${ENGINE_SOURCES})
+add_library(FoxEngine SHARED ${ENGINE_SOURCES})
+if(NOT WIN32)
+    # The staged player rewrites this entry (Player/StageLinux.cmake), so it must exist.
+    set_target_properties(FoxCore FoxEngine PROPERTIES BUILD_RPATH "$ORIGIN")
+endif()
 
 target_include_directories(FoxEngine PRIVATE src)
 target_include_directories(FoxEngine SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/ThirdParty/fsr)
@@ -254,10 +259,24 @@ target_compile_definitions(FoxEngine PRIVATE
     FOX_VULKAN_LAYER_PATH="${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/${_fox_vulkan_layers}")
 # Lua and sol2 stay private as well: only Engine/src/Scripting includes them.
 target_include_directories(FoxEngine PRIVATE ${LUA_INCLUDE_DIR})
-target_link_libraries(FoxEngine PRIVATE ${LUA_LIBRARIES} sol2::sol2)
+target_link_libraries(FoxEngine PRIVATE sol2::sol2)
+# One Lua for FoxEngine and every game module that shares its lua_State.
+get_target_property(_lua_type lua TYPE)
+if(WIN32 AND NOT _lua_type STREQUAL "SHARED_LIBRARY")
+    message(FATAL_ERROR "Lua must be a DLL: FoxEngine and game modules share one lua_State")
+elseif(NOT WIN32 AND NOT _lua_type STREQUAL "STATIC_LIBRARY")
+    message(FATAL_ERROR "Lua must be a static library: FoxEngine exports it whole to game modules")
+endif()
+if(WIN32)
+    target_link_libraries(FoxEngine PRIVATE lua)
+else()
+    target_link_libraries(FoxEngine PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,lua>")
+endif()
 target_compile_definitions(FoxEngine PRIVATE SOL_ALL_SAFETIES_ON=1)
 
 fox_compile_options(FoxEngine)
 if(MSVC)
     target_compile_options(FoxEngine PRIVATE /bigobj) # sol2 binding units exceed the default COFF section limit
 endif()
+# Once, for every program: they all run from this directory. Last, when the SDK targets exist.
+fox_deploy_dlls(FoxEngine)

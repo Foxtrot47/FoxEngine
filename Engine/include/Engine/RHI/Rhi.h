@@ -1,5 +1,4 @@
 #pragma once
-#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +15,7 @@
 // each draw names every resource it reads, and barriers are explicit. Owners hold
 // resources by shared_ptr, everything else by plain pointer: destroying a resource is
 // safe at any time, because the backend frees it only once the GPU is done with it.
+struct ImGuiContext;
 struct SDL_Window;
 
 namespace SE::Rhi {
@@ -87,14 +87,13 @@ enum class State : uint8_t
 class Counted
 {
 public:
-    static int Live() { return s_live; }
+    static int Live();
 protected:
-    Counted() { ++s_live; }
-    ~Counted() { --s_live; }
+    // Out of line: the count must be one for all shared libraries.
+    Counted();
+    ~Counted();
     Counted(const Counted&) = delete;
     Counted& operator=(const Counted&) = delete;
-private:
-    static inline std::atomic<int> s_live{ 0 };
 };
 
 // --- Resources -------------------------------------------------------------------
@@ -627,7 +626,8 @@ public:
 
     // Dear ImGui's renderer. DrawImGui draws ImGui::GetDrawData inside a render pass on a
     // target of BackBufferFormat; the pipeline and bindings must then be set again.
-    virtual bool InitImGui() = 0;
+    // Draws the caller's context: a shared library has its own copy of Dear ImGui, with its own current one.
+    virtual bool InitImGui(ImGuiContext* context) = 0;
     virtual void ShutdownImGui() = 0;
     virtual void BeginImGuiFrame() = 0;
     virtual void DrawImGui() = 0;

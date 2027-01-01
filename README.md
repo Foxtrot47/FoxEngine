@@ -46,10 +46,10 @@ Presets build Debug. Add `--config Release` to the build command for full speed.
 
 | Program | Purpose |
 |---|---|
-| `build/Player/Debug/FoxPlayer` | Runs the game (`--scene bistro.json` picks a scene) |
-| `build/Editor/Debug/FoxEditor` | Edits levels; F5 plays the open one ([manual](Editor/README.md)) |
-| `build/Tools/FoxProject/Debug/FoxProject` | Checks, tests, scaffolds and publishes a project |
-| `build/Tools/FoxCook/Debug/FoxCook` | Cooks meshes and compresses textures |
+| `build/bin/Debug/FoxPlayer` | Runs the game (`--scene bistro.json` picks a scene) |
+| `build/bin/Debug/FoxEditor` | Edits levels; F5 plays the open one ([manual](Editor/README.md)) |
+| `build/bin/Debug/FoxProject` | Checks, tests, scaffolds and publishes a project |
+| `build/bin/Debug/FoxCook` | Cooks meshes and compresses textures |
 
 All of them open the sample game, `Projects/Showcase`, unless `--project <directory>` names another. Shaders and Lua scripts reload while the game runs; other assets need a restart, and only C++ changes need a build.
 
