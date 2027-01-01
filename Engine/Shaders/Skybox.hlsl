@@ -1,6 +1,6 @@
 // Visible sky cube: samples the (possibly low-resolution) equirect sky/panorama
 // for the background, then composites the night starfield / Milky Way and the
-// sun and moon as screen-space discs (Sun.jpg, Moon.jpg, StarsMilkyWay.jpg,
+// sun and moon as screen-space discs (Sun.jpg, Moon.jpg, StarsMilkyWay.dds,
 // Solar System Scope, CC BY 4.0; see Engine/Textures/Sky/ATTRIBUTION.md).
 // Stars and discs are drawn here, not baked into the 1024x512 equirect sky,
 // because that texture has only a few texels per degree — far too coarse for
@@ -105,7 +105,7 @@ float4 SampleDisc(float3 d, float3 n, float cosRadius, Texture2D<float4> tex,
     return float4(albedo * tint * limb, alpha);
 }
 
-// Samples the 16K equirectangular Stars + Milky Way map tilted into a galactic
+// Samples the 8K equirectangular Stars + Milky Way map tilted into a galactic
 // arch across the sky, with seam-free mip selection and atmospheric extinction
 // near the horizon.
 float3 SampleStars(float3 d, float starScale, float turbidity)

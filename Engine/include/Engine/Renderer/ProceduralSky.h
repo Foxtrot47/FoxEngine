@@ -11,7 +11,7 @@ namespace SE {
 // SkyboxRenderer and EnvironmentLighting. Sun/moon discs and the starfield /
 // Milky Way are not baked into this texture (too low-resolution for crisp
 // sub-degree discs or pinpoint stars); SkyboxRenderer composites them directly in
-// Skybox.hlsl from Engine/Textures/Sky/{Sun,Moon,StarsMilkyWay}.jpg.
+// Skybox.hlsl from Engine/Textures/Sky.
 class ProceduralSky
 {
 public:

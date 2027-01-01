@@ -59,7 +59,7 @@ bool SkyboxRenderer::Init(Rhi::Device& device)
     };
     if (!loadSkyTexture("Engine/Textures/Sky/Sun.jpg", m_sunTexture) ||
         !loadSkyTexture("Engine/Textures/Sky/Moon.jpg", m_moonTexture) ||
-        !loadSkyTexture("Engine/Textures/Sky/StarsMilkyWay.jpg", m_starsTexture))
+        !loadSkyTexture("Engine/Textures/Sky/StarsMilkyWay.dds", m_starsTexture))
         return false;
 
     return true;

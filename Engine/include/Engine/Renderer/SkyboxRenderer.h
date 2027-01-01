@@ -27,7 +27,7 @@ public:
     bool  useRotation     = true; // false in procedural mode (orientation comes from sun azimuth)
 
     // Sun/moon discs and night starfield/Milky Way: composited over the panorama
-    // (procedural sky only), textured from Engine/Textures/Sky/{Sun,Moon,StarsMilkyWay}.jpg.
+    // (procedural sky only), textured from Engine/Textures/Sky.
     // Set once per frame by SceneRuntime::UpdateSkyDiscs from the current sun position.
     bool  showDiscs           = false;
     DirectX::XMFLOAT3 sunDir  = { 0.0f, 1.0f, 0.0f };
@@ -36,7 +36,7 @@ public:
     DirectX::XMFLOAT3 moonDir  = { 0.0f, 1.0f, 0.0f };
     DirectX::XMFLOAT3 moonColor = { 0.0f, 0.0f, 0.0f };
     float moonAngularRadiusDeg = 1.0f; // enlarged for wide-FOV readability and visible maria
-    float starScale            = 0.0f; // linear radiance scale for StarsMilkyWay.jpg
+    float starScale            = 0.0f; // linear radiance scale for StarsMilkyWay.dds
     float skyTurbidity         = 1.0f; // aerosol multiplier for horizon star extinction
     // Set per frame: the panorama's radiance -> pre-exposed HDR multiplier
     // (pre-exposure / its storage scale), the sun and moon discs'
