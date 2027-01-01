@@ -128,7 +128,7 @@ if(BUILD_TESTING)
     target_link_libraries(VehicleTests PRIVATE FoxCore)
     fox_compile_options(VehicleTests)
     add_test(NAME VehicleTests COMMAND VehicleTests)
-    set_tests_properties(VehicleTests PROPERTIES WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}")
+    set_tests_properties(VehicleTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/Tests/Fixtures")
 
     add_executable(TrackNavTests Tests/TrackNavTests.cpp)
     target_link_libraries(TrackNavTests PRIVATE FoxCore)
@@ -140,7 +140,7 @@ if(BUILD_TESTING)
     fox_compile_options(RacingLineTests)
     target_compile_definitions(RacingLineTests PRIVATE FOX_TEST_FIXTURE_ROOT="${CMAKE_SOURCE_DIR}/Tests/Fixtures")
     add_test(NAME RacingLineTests COMMAND RacingLineTests)
-    set_tests_properties(RacingLineTests PROPERTIES WORKING_DIRECTORY "${FOX_DEFAULT_PROJECT}")
+    set_tests_properties(RacingLineTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/Projects/Sector4")
 
     add_executable(RenderGraphTests Tests/RenderGraphTests.cpp)
     target_link_libraries(RenderGraphTests PRIVATE FoxCore)
@@ -253,6 +253,8 @@ if(BUILD_TESTING)
     add_test(NAME LuaApiStubs COMMAND FoxProject api --check)
     add_test(NAME ShowcaseProject COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" check)
     add_test(NAME ShowcaseScriptTests COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" test)
+    add_test(NAME Sector4Project COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Projects/Sector4" check)
+    add_test(NAME Sector4ScriptTests COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Projects/Sector4" test)
     # Each broken placement and script path in the fixture must surface as exactly one error.
     add_test(NAME ActorPlacementCheck
         COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ActorCheckProject" check)
@@ -261,7 +263,7 @@ if(BUILD_TESTING)
     function(fox_add_render_test _name _project _spec _goldens _driver)
         add_test(NAME ${_name} COMMAND ${CMAKE_COMMAND}
             -DPLAYER=$<TARGET_FILE:Player> -DFOXPROJECT=$<TARGET_FILE:FoxProject>
-            -DPROJECT=${_project} -DSPEC=${CMAKE_SOURCE_DIR}/Tests/Captures/${_spec} -DGOLDENS=${_goldens}
+            -DPROJECT=${_project} -DSPEC=${_spec} -DGOLDENS=${_goldens}
             -DOUTPUT=${CMAKE_BINARY_DIR}/${_name} -DDRIVER=${_driver}
             -P ${CMAKE_SOURCE_DIR}/Tests/RenderParity.cmake)
         set_tests_properties(${_name} PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
@@ -269,11 +271,16 @@ if(BUILD_TESTING)
     endfunction()
     if(WIN32)
         # Every feature; needs a GPU, all sample assets and references recorded on this machine.
-        fox_add_render_test(RenderParity "${FOX_DEFAULT_PROJECT}" parity.json "${FOX_DEFAULT_PROJECT}/Cache/Goldens/vulkan" "")
+        fox_add_render_test(RenderParity "${FOX_DEFAULT_PROJECT}" "${CMAKE_SOURCE_DIR}/Tests/Captures/parity.json"
+            "${FOX_DEFAULT_PROJECT}/Cache/Goldens/vulkan" "")
+        set(_sector4 "${CMAKE_SOURCE_DIR}/Projects/Sector4")
+        fox_add_render_test(RenderParitySector4 "${_sector4}" "${_sector4}/Tests/Captures/parity.json"
+            "${_sector4}/Cache/Goldens/vulkan" "")
     else()
         # Scenes with few assets, on Mesa's CPU driver, with references in the repository.
-        fox_add_render_test(RenderLavapipe "${FOX_DEFAULT_PROJECT}" lavapipe.json "${CMAKE_SOURCE_DIR}/Tests/Captures/lavapipe" "*lvp*")
-        fox_add_render_test(RenderNoRayTracing "${FOX_DEFAULT_PROJECT}" no_ray_tracing.json
+        fox_add_render_test(RenderLavapipe "${FOX_DEFAULT_PROJECT}" "${CMAKE_SOURCE_DIR}/Tests/Captures/lavapipe.json"
+            "${CMAKE_SOURCE_DIR}/Tests/Captures/lavapipe" "*lvp*")
+        fox_add_render_test(RenderNoRayTracing "${FOX_DEFAULT_PROJECT}" "${CMAKE_SOURCE_DIR}/Tests/Captures/no_ray_tracing.json"
             "${CMAKE_SOURCE_DIR}/Tests/Captures/no_ray_tracing" "*lvp*")
     endif()
 endif()

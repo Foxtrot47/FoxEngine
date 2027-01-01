@@ -1,7 +1,6 @@
 -- Day/night cycle for whatever scene is loaded.
 --
--- A session from the menu starts it at the time of day chosen there
--- (Session.launch.hour); elsewhere the day_night action (N) starts it, with a clock:
+-- The day_night action (N) starts it, with a clock:
 -- the sky switches to the procedural atmosphere (tone mapping, auto-exposure and
 -- Purkinje stay as the project's `graphics.toneMapping` sets them), and the sun
 -- follows its real path for `latitude` and `day_of_year` at a constant `time_scale`
@@ -13,8 +12,6 @@
 -- holds while the game is paused (it advances with scaled time).
 
 require("UI.Theme")
-local Layout = require("UI.Hud.Layout")
-local Session = require("Game.Session")
 local SolarPosition = require("Game.SolarPosition")
 
 local DayNightCycle = fox.script {
@@ -30,7 +27,7 @@ local DayNightCycle = fox.script {
         { name = "north_azimuth", type = "number", default = 0, min = -180, max = 180, step = 1,
           tooltip = "Scene sun_azimuth that points north (0 = +Z is north, east is +X)." },
         { name = "show_clock", type = "boolean", default = true,
-          tooltip = "Draw the time of day while a cycle started with day_night runs." },
+          tooltip = "Draw the time of day while the cycle runs." },
     },
 }
 
@@ -42,8 +39,6 @@ function DayNightCycle:on_scene_loaded()
     -- A scene load re-applies the level's own lighting and exposure.
     self.running = false
     self.saved = nil
-    local hour = Session.launch and Session.launch.hour
-    if hour then self:start(hour) end
 end
 
 function DayNightCycle:on_disable()
@@ -52,8 +47,7 @@ function DayNightCycle:on_disable()
     end
 end
 
--- hour: solar time of day; nil starts at start_hour and shows the clock.
-function DayNightCycle:start(hour)
+function DayNightCycle:start()
     local lighting = fox.lighting
     self.saved = {
         sky_mode = lighting.sky_mode,
@@ -70,7 +64,7 @@ function DayNightCycle:start(hour)
     lighting.sky_intensity = 1
     lighting.sky_turbidity = 1
     lighting.ambient_intensity = 1
-    self.hour, self.clock = hour or self.start_hour, hour == nil
+    self.hour = self.start_hour
     self.applied_elevation = nil
     self.running = true
     self:apply_sun()
@@ -107,7 +101,7 @@ function DayNightCycle:on_update(dt)
     if fox.scene.is_loading() then
         return
     end
-    if not Session.input_blocked() and fox.input.action_pressed("day_night") then
+    if not fox.ui.wants_keyboard() and fox.input.action_pressed("day_night") then
         if self.running then self:stop() else self:start() end
     end
     if self.running and dt > 0 then
@@ -119,11 +113,8 @@ end
 function DayNightCycle:on_ui()
     local ui = fox.ui
     return ui.row { class = "widget", anchor = "top_right", y = 20,
-        x = function()
-            local _, height = ui.screen_size()
-            return Layout.clock(height)
-        end, height = 34, padding = { 0, 12 }, gap = 8,
-        update_rate = 4, visible = function() return self.running and self.clock and self.show_clock end,
+        x = -20, height = 34, padding = { 0, 12 }, gap = 8,
+        update_rate = 4, visible = function() return self.running and self.show_clock end,
         ui.text { font = "icons", font_size = 18, color = "$text_dim",
             text = function() return ui.icons[(self.applied_elevation or 0) > 0 and "sun" or "moon"] end },
         ui.text { class = "number", text = function() return SolarPosition.format_clock(self.hour or 0) end },

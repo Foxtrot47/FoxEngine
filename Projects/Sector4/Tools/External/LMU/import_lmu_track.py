@@ -10,8 +10,8 @@ directories searched after it: the game's shared Core/Locations/Commonmaps.mas
 (parked vehicles, crowds, flags, tents, pit equipment), which lmu_mas.py cannot
 decrypt, dumped from the running game by lmu-gamerip tools/dump_mas_entries.py.
 
-Outputs (default Projects/Showcase/Assets/Tracks/RoadAtlanta/ and
-Projects/Showcase/Assets/Scenes/roadatlanta.json; --out/--scene/--name select
+Outputs (default Projects/Sector4/Assets/Tracks/RoadAtlanta/ and
+Projects/Sector4/Assets/Scenes/roadatlanta.json; --out/--scene/--name select
 another track, e.g. Sebring):
     <kind>_<x>_<z>.gltf/.bin   rendered geometry, binned by triangle centroid
                                into --cell-size grid cells so each file is
@@ -118,7 +118,7 @@ from lmu_assets import (REPO_ROOT, LmuMaterialDefinition, MaterialBuilder, Primi
                         TextureWriter, UV_SET_INDEX, adjust, load_rgba, material_slug, rounded,
                         srgb_to_linear, strip_comment, write_gltf)
 
-PROJECT_ASSETS = REPO_ROOT / "Projects" / "Showcase" / "Assets"
+PROJECT_ASSETS = REPO_ROOT / "Projects" / "Sector4" / "Assets"
 DEFAULT_OUT = PROJECT_ASSETS / "Tracks" / "RoadAtlanta"
 DEFAULT_SCENE = PROJECT_ASSETS / "Scenes" / "roadatlanta.json"
 GMT_TO_GLTF = np.array([1.0, 1.0, -1.0])  # see "Frames" above
@@ -963,7 +963,7 @@ def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, flo
 # --------------------------------------------------------------------------- main
 
 def project_path(path):
-    """Project-relative "Assets/..." path of a file under the Showcase project."""
+    """Project-relative "Assets/..." path of a file under the Sector4 project."""
     return path.resolve().relative_to(PROJECT_ASSETS.parent).as_posix()
 
 

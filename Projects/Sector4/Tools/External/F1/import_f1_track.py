@@ -15,7 +15,7 @@ The counterpart of Tools/External/LMU/import_lmu_track.py, whose material, textu
 glTF and scene writers it uses; the EGO formats are read by ego_assets.py. --layout names
 a module of this directory that rebuilds part of the track before it is baked, e.g.
 zandvoort_plus (see rework.py); its result goes to its own directory and scene. Outputs
-(default Projects/Showcase/Assets/Tracks/<Name>/ and Assets/Scenes/<name>.json):
+(default Projects/Sector4/Assets/Tracks/<Name>/ and Assets/Scenes/<name>.json):
     scenery_<x>_<z>.gltf   placed models that cast shadows, and trees
     ground_<x>_<z>.gltf    the ground, and models that cast no shadow
     <kind>_props.gltf      models placed at least --instance-from times or with several levels

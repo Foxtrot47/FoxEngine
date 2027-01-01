@@ -25,8 +25,7 @@ import soundfile as sf
 from PIL import Image, ImageDraw
 from scipy import signal
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO_ROOT / "Tools" / "External" / "LMU"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "LMU"))
 from compare_vehicle_audio import BANDS, band_levels, load_mono, rms_db, spectrogram_image  # noqa: E402
 
 

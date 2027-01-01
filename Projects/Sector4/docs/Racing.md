@@ -15,7 +15,7 @@ Everything here works on a level whose `settings.ai.track` names a FoxTrack file
 
 `TrackNav` turns it into stations every 2 m with a frame: `s` along the lap, lateral positive to the right. At load it probes the level's colliders and surface table at every station for the legal, kerb, drivable and wall edges, then finds and classifies the corners.
 
-- `Tools/track_from_blocks.py <scene> <track.json>` writes the file for a level built from road blocks. The track importers write it too.
+- `Projects/Sector4/Tools/track_from_blocks.py <scene> <track.json>` writes the file for a level built from road blocks. The track importers write it too.
 - Show > Physics > AI Track (MCP `show_track`) draws the corridor and the planned lines, also in play.
 
 ## Racing lines

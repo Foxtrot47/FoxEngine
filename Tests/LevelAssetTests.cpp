@@ -303,16 +303,12 @@ static void TestSaveRoundTrip()
         "Assets/Scenes/bistro.json",
         "Assets/Scenes/showcase.json",
         "Assets/Scenes/sponza.json",
-        "Assets/Scenes/suntemple.json",
-        "Assets/Scenes/monza.json"
+        "Assets/Scenes/suntemple.json"
     })
     {
         SE::SceneDescriptor original;
         Require(SE::SceneLoader::LoadFromFile(path, original),
                 "round trip: scene failed to load");
-        if (std::string(path) == "Assets/Scenes/monza.json")
-            Require(!original.ai.track.empty() && !original.physics.surfaces.empty(),
-                    "monza names its AI track and surface table");
 
         const std::string text = SE::SceneSaver::ToJson(original);
         const auto reparsed = LevelAssetLoader::Parse(json::parse(text), path);
@@ -2539,9 +2535,6 @@ static void RunTests()
     TestMeshAddWithLatin1TextureName();
     TestCpuTextureDecode();
     TestGltfImporterParity({ "Assets/TestAssets/SpecGlossVsMetalRough/SpecGlossVsMetalRough.gltf" });
-    // A large real mesh, where Tools/content.py has pulled it.
-    if (const char* car = "Assets/Vehicles/Porsche911GT3R/body.gltf"; std::filesystem::exists(car))
-        TestGltfImporterParity({ car });
     std::filesystem::current_path(FOX_TEST_FIXTURE_ROOT);
     TestOperationFailuresAndCancellation();
     TestCachedMeshSkipsImport();

@@ -31,11 +31,11 @@ from pathlib import Path
 
 import numpy as np
 
-from ac_assets import (REPO_ROOT, AcTextureStore, Kn5, Material, Primitive,
+from ac_assets import (AcTextureStore, Kn5, Material, Primitive,
                        TextureSlot, TextureWriter, material_slug, rounded,
                        write_gltf)
 
-sys.path.insert(0, str(REPO_ROOT / "Tools" / "External" / "LMU"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "LMU"))
 from lmu_assets import COOK_FORMATS, dds_info  # noqa: E402
 from lmu_cockpit import components as tri_components, fit_plane  # noqa: E402
 

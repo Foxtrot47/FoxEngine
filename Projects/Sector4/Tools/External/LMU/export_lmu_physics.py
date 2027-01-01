@@ -36,8 +36,8 @@ import math
 import re
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_OUT = REPO_ROOT / "Projects" / "Showcase" / "Assets" / "Vehicles" / "Porsche911GT3R"
+REPO_ROOT = Path(__file__).resolve().parents[5]
+DEFAULT_OUT = REPO_ROOT / "Projects" / "Sector4" / "Assets" / "Vehicles" / "Porsche911GT3R"
 SPEEDS_KMH = (200.0, 250.0)
 TIRE_LOADS = (2000.0, 4000.0, 6000.0)
 AIR_DENSITY = 1.225

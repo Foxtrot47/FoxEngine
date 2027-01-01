@@ -1,0 +1,30 @@
+{
+  // Reference views for comparing renderers and catching unintended image changes.
+  // Needs the pulled tracks and cars.
+  "format": "FoxCapture", "version": 1,
+  "width": 1280, "height": 720,
+  "simulateFrames": 120, "settleFrames": 64,
+  // Runs of one build are normally bit-identical.
+  "maxFlip": 0.0005,
+  "scenes": [
+    { "scene": "monza.json", "shots": [{ "name": "chase" }] },
+    // Driver camera: working mirrors.
+    { "scene": "monza.json", "name": "monza-driver", "lua": "local c = fox.world.actors(\"Assets/Scripts/Actors/CarSpawn.lua\")[1]; local view = c:ensure_camera(); view:cycle(c.car); view:cycle(c.car)",
+      "shots": [{ "name": "mirrors" }] },
+    // Full throttle and lock: smoke and skid marks. Smoke blends in the order the GPU's atomic
+    // counters handed out, which changes per run (FLIP 0.003-0.004).
+    { "scene": "monza.json", "name": "monza-slide", "simulateFrames": 300, "maxFlip": 0.01,
+      "lua": "local c = fox.world.actors(\"Assets/Scripts/Actors/CarSpawn.lua\")[1]; c.on_fixed_update = function(self) self.car:set_input(1, 0, 1, 0) end; c.car.traction_control_level = 0",
+      "shots": [{ "name": "chase" }] },
+    // Motion blur needs a moving car and camera.
+    { "scene": "daytona.json", "name": "daytona-driving", "simulateFrames": 120, "freeze": false,
+      "lua": "local c = fox.world.actors(\"Assets/Scripts/Actors/CarSpawn.lua\")[1]; c.on_fixed_update = function(self) self.car:set_input(1, 0, 0, 0) end; fox.graphics.motion_blur = true",
+      "shots": [{ "name": "chase" }] },
+    { "scene": "daytona.json", "name": "daytona-night", "lua": "fox.lighting.sun_elevation = -20",
+      "shots": [{ "name": "chase" }] },
+    { "scene": "daytona.json", "shots": [{ "name": "chase" }] },
+    { "scene": "monza.json", "name": "monza-rtao", "ambientOcclusion": "RTAO", "shots": [{ "name": "chase" }] },
+    { "scene": "monza.json", "name": "monza-reflections", "reflections": "rays", "shots": [{ "name": "chase" }] },
+    { "scene": "daytona.json", "name": "daytona-gi", "globalIllumination": true, "shots": [{ "name": "chase" }] }
+  ]
+}

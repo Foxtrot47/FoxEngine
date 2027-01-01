@@ -26,7 +26,7 @@ Levels load asynchronously: `LevelLoadOperation` prepares files on worker thread
 
 - `settings` takes `environment`, `physics`, `ai`, `colorGrading`, `fog`, `reflectionProbes` and `farSunShadow`; anything else is an error. Other rendering settings are the project's.
 - `farSunShadow`: `{ "texelSize": 0.5, "maxResolution": 4096 }`, both optional, adds sun shadows past the cascades for large levels (see [Rendering.md](Rendering.md)).
-- `ai.track`: the level's racing circuit (see [Racing.md](Racing.md)).
+- `ai.track`: the level's racing circuit (see [Racing.md](../Projects/Sector4/docs/Racing.md)).
 - `reflectionProbes`: `[{ "position", "extents", "blendDistance" }]`, extents being half sizes; the first 8 are used.
 - Transforms use `rotationDegrees` (Lua spells it `rotation`).
 - `meshRenderer` options: `collision` (static collider from the opaque parts), `visible: false` (collider only), `emissiveIntensity`, and `emissiveExposureWeight` (0–1, how far emission follows exposure).
@@ -72,7 +72,7 @@ Engine features sit in the material's `extras.fox`:
   "gravel": { "type": "gravel", "grip": 0.6, "bump": [0.01, 0.4], "rollingResistance": 0.22, "sink": 0.05, "legal": false } } }
 ```
 
-`type` is `road`, `runoff`, `kerb`, `grass`, `gravel`, `dirt` or `other`; `bump` is amplitude and wavelength in metres; `sound` overrides which tire sound plays; `legal` marks the track limits. `Assets/Physics/surfaces.json` holds generic ones.
+`type` is `road`, `runoff`, `kerb`, `grass`, `gravel`, `dirt` or `other`; `bump` is amplitude and wavelength in metres; `sound` overrides which tire sound plays; `legal` marks the track limits. `Projects/Sector4/Assets/Physics/surfaces.json` holds generic ones.
 
 **Repeated props.** Meshes placed several times, by nodes or `EXT_mesh_gpu_instancing`, are stored once and drawn instanced.
 
@@ -86,12 +86,13 @@ FoxCook texture --out <dir> <image-or-directory>...   # --help lists formats, re
 
 ## Content storage
 
-Cars and tracks extracted from other games never go into Git. `Tools/content.py` keeps them on Google Drive as packs, one directory each, such as `Assets/Tracks/Daytona`. `Projects/Showcase/content.json` names the version of every pack and is committed, so each branch gets its own files.
+Cars and tracks extracted from other games never go into Git. `Tools/content.py` keeps them on Google Drive as packs, one directory each, such as `Assets/Tracks/Daytona`. `content.json` beside `project.json` names the version of every pack and is committed, so each branch gets its own files; only `Projects/Sector4` has one. The script uses the project at or above the current directory, or `--project`.
 
 ```powershell
-python Tools/content.py status                                     # what is missing, outdated or changed
-python Tools/content.py pull [Assets/Tracks/Daytona]               # download; without a name, everything
-python Tools/content.py push Assets/Vehicles/Porsche911GT3R        # upload a new or changed pack
+cd Projects/Sector4
+python ../../Tools/content.py status                               # what is missing, outdated or changed
+python ../../Tools/content.py pull [Assets/Tracks/Daytona]         # download; without a name, everything
+python ../../Tools/content.py push Assets/Vehicles/Porsche911GT3R  # upload a new or changed pack
 ```
 
 - After a push, commit `content.json`. After switching branches, pull.

@@ -9,8 +9,10 @@ Read the document for the area you change, and update it when behaviour changes:
 | Renderer, shaders, RHI, ray tracing, captures | `docs/Rendering.md` |
 | Lua, bindings, input, `project.json`, publishing | `docs/Scripting.md` |
 | Levels, meshes, materials, textures, colliders | `docs/Assets.md` |
-| Cars, tracks, their importers, vehicle sound | `docs/Vehicles.md` |
-| AI tracks, racing lines, AI drivers, races | `docs/Racing.md` |
+| Cars, vehicle sound | `docs/Vehicles.md` |
+| Sector4: AI tracks, racing lines, AI drivers, races | `Projects/Sector4/docs/Racing.md` |
+| Sector4: importers of cars and tracks | `Projects/Sector4/docs/Importing.md` |
+| Sector4: running it, menus | `Projects/Sector4/README.md` |
 | HUDs and menus (`fox.ui`) | `docs/UI.md` |
 | Editor and its MCP server | `Editor/README.md` |
 
@@ -51,7 +53,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 
 | Path | Contents |
 |---|---|
-|`Engine/`|Two shared libraries, all in `namespace SE`|
+| `Engine/` | Two shared libraries, all in `namespace SE` |
 | – `FoxCore` | Project files, levels, physics (Jolt), vehicles, AI drivers, logging. No window or GPU; must not include `FoxEngine` headers |
 | – `FoxEngine` | Renderer, window, input, audio, game UI, scripting, `SceneRuntime`. Links `FoxCore` |
 | `Engine/include/Engine/RHI/Rhi.h` | Rendering interface; Vulkan 1.3 is its only backend |
@@ -59,8 +61,9 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 | `Engine/Scripts/` | Lua prelude `fox/runtime.lua`, UI elements `fox/ui.lua`, generated API reference `types/fox.lua` |
 | `Player/` | `FoxPlayer`: no game logic |
 | `Editor/` | `FoxEditor`, the only user of Dear ImGui |
-| `Tools/` | `FoxProject` (project CLI), `FoxCook` (meshes, textures), `content.py` (cars and tracks on Google Drive), `External/` (importers) |
-| `Projects/Showcase/` | Sample game and integration target |
+| `Tools/` | `FoxProject` (project CLI), `FoxCook` (meshes, textures), `content.py` (cars and tracks on Google Drive) |
+| `Projects/Showcase/` | Engine samples and a shooting range; integration target |
+| `Projects/Sector4/` | The racing game, with its own tools, docs and capture specs |
 | `Tests/` | C++ tests, capture specs, `Fixtures/` kept apart from game content |
 
 **Paths.** The project is chosen by `--project`, else the one beside the executable, else the nearest `project.json` above the cwd, else the default. It becomes the cwd, so `Assets/...` and `Cache/...` are project-relative. Engine files resolve through `SE::EnginePath("Engine/...")`.
@@ -81,7 +84,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 ## Working Rules
 
 1. **One milestone at a time.** Compile, run in a scene, commit, then start the next.
-2. **The Showcase project is canonical.** Wire features into it; gameplay belongs in Lua, not in `Player/`.
+2. **The Showcase project is canonical** for engine features, Sector4 for racing. Wire features into them; gameplay belongs in Lua, not in `Player/`.
 3. **No backwards compatibility.** Change formats and APIs cleanly: update every file in the repository, reject the old form, write no converters or shims.
 4. **No premature abstraction.** Refactor when duplication hurts (three or more uses).
 5. **Dependencies** come from vcpkg or `ThirdParty/`. Never paste library source.

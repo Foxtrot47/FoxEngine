@@ -1,7 +1,7 @@
 -- The player's preferences, saved with fox.storage.
 --
 -- Settings.values reads and writes them as plain fields and suits the widgets'
--- bind: ui.toggle { bind = { Settings.values, "hud_map" } }. Reading or writing
+-- bind: ui.toggle { bind = { Settings.values, "show_fps" } }. Reading or writing
 -- a name that is not in DEFAULTS is an error.
 --
 -- Settings.graphics does the same for fox.graphics, whose project and level
@@ -10,25 +10,7 @@
 
 local Settings = {}
 
-Settings.DEFAULTS = {
-    -- Display and sound
-    ui_scale = 1.0, show_fps = false, units = "kmh", master_volume = 1.0,
-    -- HUD widgets
-    hud = true, hud_opacity = 1.0, hud_standings = true, hud_timing = true, hud_delta = true, hud_flags = true,
-    hud_mfd = true, hud_mfd_page = "relative", hud_map = true, hud_gauge = true, hud_gaps = "interval",
-    -- Pedals widget
-    pedals = true, pedals_trace = true, pedals_steering = true, pedals_window = 5,
-    -- Telemetry
-    telemetry = false, telemetry_opacity = 1.0, telemetry_window = 12, telemetry_speed = true, telemetry_rpm = true,
-    telemetry_gear = false, telemetry_compare = true, telemetry_tires = true, telemetry_gforce = true,
-    telemetry_aero = false,
-    -- Debug readouts
-    debug_duel = true,
-    -- The session chosen in the menu
-    session_track = "", session_vehicle = "", session_kind = "race", session_hour = 14.0,
-    race_laps = 5, race_opponents = 9, race_level = 0.9, race_spread = 0.04, race_aggression = 0.55,
-    race_field = "mixed", race_start = "pole",
-}
+Settings.DEFAULTS = { ui_scale = 1.0, show_fps = false, master_volume = 1.0 }
 
 local cache
 
@@ -64,10 +46,10 @@ function Settings.reset(prefix)
     fox.storage.set("settings", cache)
 end
 
--- Interface size and volume. The menu scene is silent: its car idles.
-function Settings.apply_display(silent)
+-- Interface size and volume.
+function Settings.apply_display()
     fox.ui.scale = Settings.values.ui_scale
-    fox.audio.master_volume = silent and 0 or Settings.values.master_volume
+    fox.audio.master_volume = Settings.values.master_volume
 end
 
 -- Graphics -------------------------------------------------------------------

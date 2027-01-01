@@ -51,9 +51,9 @@ Presets build Debug. Add `--config Release` to the build command for full speed.
 | `build/bin/Debug/FoxProject` | Checks, tests, scaffolds and publishes a project |
 | `build/bin/Debug/FoxCook` | Cooks meshes and compresses textures |
 
-All of them open the sample game, `Projects/Showcase`, unless `--project <directory>` names another. Shaders and Lua scripts reload while the game runs; other assets need a restart, and only C++ changes need a build.
+All of them open `Projects/Showcase`, the engine's samples and a shooting range, unless `--project <directory>` names another. [`Projects/Sector4`](Projects/Sector4/README.md) is a racing game. Shaders and Lua scripts reload while the game runs; other assets need a restart, and only C++ changes need a build.
 
-The cars and tracks are not in the repository. With access to the project's Google Drive, `python Tools/content.py pull` downloads them ([setup](docs/Assets.md#content-storage)).
+Sector4's cars and tracks are not in the repository. With access to the project's Google Drive, `python Tools/content.py --project Projects/Sector4 pull` downloads them ([setup](docs/Assets.md#content-storage)).
 
 ## Making a game
 
@@ -94,9 +94,9 @@ Publish from a Release build to distribute a game.
 | [docs/Scripting.md](docs/Scripting.md) | Lua, `project.json`, `FoxProject`, publishing |
 | [docs/Rendering.md](docs/Rendering.md) | Frame, ray tracing, exposure, shader slots, captures |
 | [docs/Assets.md](docs/Assets.md) | Levels, meshes, materials, textures |
-| [docs/Vehicles.md](docs/Vehicles.md) | Cars, tracks and their importers |
-| [docs/Racing.md](docs/Racing.md) | AI tracks, racing lines, AI drivers |
+| [docs/Vehicles.md](docs/Vehicles.md) | Cars: definition, physics, sound |
 | [docs/UI.md](docs/UI.md) | HUDs and menus |
+| [Projects/Sector4/README.md](Projects/Sector4/README.md) | The racing game: its AI, tracks and importers |
 | [AGENTS.md](AGENTS.md) | Rules and code map for contributors and coding agents |
 
 ## Licence

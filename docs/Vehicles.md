@@ -1,8 +1,8 @@
-# Vehicles and tracks
+# Vehicles
 
-Cars are run-time objects, not level entities: `fox.vehicle.spawn(path, position, yaw)` queues one and returns a handle to drive once `ready` is true. Spawns load in order, so a grid of one car imports its meshes once. The next scene load removes every car. `Assets/Scripts/Actors/CarSpawn.lua` is the reference for input, `Actors/CarCamera.lua` for cameras.
+Cars are run-time objects, not level entities: `fox.vehicle.spawn(path, position, yaw)` queues one and returns a handle to drive once `ready` is true. Spawns load in order, so a grid of one car imports its meshes once. The next scene load removes every car. In `Projects/Sector4`, `Assets/Scripts/Actors/CarSpawn.lua` is the reference for input, `Actors/CarCamera.lua` for cameras.
 
-`fox.vehicle.definitions()` lists the installed cars. Their meshes and sounds are proprietary.
+`fox.vehicle.definitions()` lists the installed cars. Sector4's meshes and sounds are proprietary; [its importers](../Projects/Sector4/docs/Importing.md) make a car's directory from source files.
 
 ## vehicle.json
 
@@ -47,30 +47,4 @@ Each wheel is an unsprung mass on a radial tire spring, and reads the ground thr
 
 **FoxSound** has `inside` and `outside` event trees. Nodes are `multi`, `random`, `switch` and `crossfade`; leaves are `loop` and `burst` with a `sample`. `volume` and `pitch` multiply down the tree, each a number or a curve over an input such as `engineRpm`. `Engine/Audio/SoundTree.h` lists every input and key; unknown ones are errors. A **FoxSoundSet** adjusts another file: view and event volumes, pitches and replacement samples.
 
-To compare with the original, record it with its telemetry (`capture_*_audio.py`), render the same drive with `FoxProject audio-render`, then run `compare_ac_audio.py` or `compare_vehicle_audio.py`.
-
-## Importing cars
-
-The importers in `Tools/External/` turn extracted source files into a car's directory. Run one with `--help` for its inputs. Build `FoxCook` first: it compresses the textures.
-
-- `LMU/import_lmu_all.py` imports every car the project uses; `import_lmu_car.py` one. They read a setup file for springs, wings and fuel, and write `vehicle.json` too.
-- Cars in its `HAND_TUNED` table keep their `vehicle.json`: only meshes and sounds are refreshed.
-- `AC/`: `import_ac_vehicle.py`, `export_ac_physics.py`, then `import_ac_audio.py`, which needs the FMOD Studio SDK.
-- The source's aero coefficients are per ρv², ours per ½ρv²: `export_lmu_physics.py` doubles them.
-
-## Tracks
-
-`LMU/import_lmu_track.py` and `F1/import_f1_track.py` write a track, its scene, its surface table and its AI corridor ([Racing.md](Racing.md)). Geometry is split into 250 m cells by kind:
-
-| Meshes | Contents |
-|---|---|
-| `surface_*` | Asphalt, kerbs, grass and gravel; these collide |
-| `ground_*` | Terrain, painted lines and skid marks (mesh decals) |
-| `scenery_*` | Shadow casters |
-| `*_props` | Models placed more than once, stored once for the whole track |
-| `*_wide` | Meshes over 1 km across, kept whole |
-| `collision.gltf` | Invisible walls and barriers; for F1 tracks the ground cars drive on |
-
-Grass becomes a terrain material and trees become billboards. Puddles, marshals, birds and timing triggers are left out. `F1/zandvoort_plus.py` rebuilds part of a track before it is baked: use its approach instead of editing the baked files.
-
-**The files are proprietary**, so they are not in the repository: `python Tools/content.py pull` downloads them (see Content storage in [Assets.md](Assets.md)). JSON files stay in Git, so physics tests and `check` pass without them, but there are no cars or tracks to see and `publish` fails. After an import, push the pack.
+To compare with the original, render a recorded drive with `FoxProject audio-render`; Sector4's importers hold the recording and comparison scripts.

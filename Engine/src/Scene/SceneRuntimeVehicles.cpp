@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include "Engine/Audio/AudioDevice.h"
 #include "Engine/Core/Logger.h"
+#include "Engine/Core/ProjectRoot.h"
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
@@ -396,7 +397,7 @@ std::unique_ptr<VehicleSound> CreateVehicleSound(AudioDevice& audio, const Vehic
     std::error_code ec;
     if (!std::filesystem::is_regular_file(sound.sound, ec))
     {
-        SE_LOG_WARN("Vehicle %s has no sound: %s is missing (run its importer in Tools/External)",
+        SE_LOG_WARN("Vehicle %s has no sound: %s is missing (pull or import its content)",
                     vehicle.name.c_str(), sound.sound.c_str());
         return nullptr;
     }
@@ -409,12 +410,13 @@ std::unique_ptr<VehicleSound> CreateVehicleSound(AudioDevice& audio, const Vehic
 
 constexpr float k_listenerVelocitySeconds = 0.1f; // camera velocity smoothing
 constexpr float k_cameraCutSpeed          = 200.0f; // m/s; faster camera moves are cuts
-constexpr const char* k_tireSmokeTexture         = "Assets/Particles/tire_smoke.dds";
-constexpr const char* k_tireSkidTexture          = "Assets/Particles/tire_skid.dds";
+constexpr const char* k_tireSmokeTexture         = "Engine/Textures/Vehicle/tire_smoke.dds";
+constexpr const char* k_tireSkidTexture          = "Engine/Textures/Vehicle/tire_skid.dds";
 
+// path: relative to the engine.
 AssetHandle<Texture2D> LoadTextureByPath(AssetManager& assets, Rhi::Device& device, const char* path)
 {
-    const std::string normalized = LevelDependencyPlan::NormalizePath(path);
+    const std::string normalized = LevelDependencyPlan::NormalizePath(EnginePath(path).generic_string());
     if (auto cached = assets.FindTexture(normalized))
         return cached;
     TextureSourceData source;

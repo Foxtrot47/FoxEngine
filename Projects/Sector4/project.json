@@ -1,0 +1,168 @@
+{
+  "name": "Sector4",
+  "startupScene": "Assets/Scenes/menu.json",
+  "scenes": [
+    "Assets/Scenes/menu.json",
+    "Assets/Scenes/monza.json",
+    "Assets/Scenes/delhi.json",
+    "Assets/Scenes/hockenheim.json",
+    "Assets/Scenes/imola.json",
+    "Assets/Scenes/istanbulpark.json",
+    "Assets/Scenes/roadamerica.json",
+    "Assets/Scenes/zandvoort_plus.json"
+  ],
+  "autoload": [
+    "Assets/Scripts/Game/PlayerController.lua",
+    "Assets/Scripts/Game/LoadingScreen.lua",
+    "Assets/Scripts/Game/MainMenu.lua",
+    "Assets/Scripts/Game/PauseMenu.lua",
+    "Assets/Scripts/Game/CarHud.lua",
+    "Assets/Scripts/Game/Telemetry.lua",
+    {
+      "script": "Assets/Scripts/Game/DayNightCycle.lua",
+      // Day/night clock speed: 4 = a 6 hour day, 1 = real time.
+      "properties": { "time_scale": 4 }
+    }
+  ],
+  "input": {
+    "move": {
+      "x": { "positive": ["D", "Right", "Gamepad.LeftX"], "negative": ["A", "Left"] },
+      "y": { "positive": ["W", "Up", "Gamepad.LeftY"], "negative": ["S", "Down"] }
+    },
+    "move_vertical": { "positive": ["E"], "negative": ["Q"] },
+    "look_stick": { "x": ["Gamepad.RightX"], "y": ["Gamepad.RightY"] },
+    "sprint": ["Shift", "Gamepad.LeftThumb"],
+    "jump": ["Space", "Gamepad.A"],
+    "look": ["MouseRight"],
+    "toggle_walk": ["Tab", "Gamepad.Y"],
+    "pause": ["Escape", "Gamepad.Start"],
+    "day_night": ["N"],
+    "reset": ["R", "Gamepad.Back"],
+    "drive_throttle": ["W", "Gamepad.RightTrigger"],
+    "drive_brake": ["S", "Gamepad.LeftTrigger"],
+    "drive_steer": { "positive": ["D", "Gamepad.LeftX"], "negative": ["A"] },
+    "drive_orbit": { "x": ["Gamepad.RightX"], "y": ["Gamepad.RightY"] },
+    "drive_handbrake": ["Space", "Gamepad.A"],
+    "drive_toggle_auto": ["M", "Gamepad.X"],
+    "drive_shift_up": ["E", "Gamepad.RightShoulder"],
+    "drive_shift_down": ["Q", "Gamepad.LeftShoulder"],
+    "drive_headlights": ["L"],
+    "drive_camera": ["C", "Gamepad.RightThumb"],
+    "next_car": ["Tab"],
+    "telemetry": ["T"],
+    "mfd_page": ["B", "Gamepad.B"],
+    "mfd_up": ["Up", "Gamepad.DpadUp"],
+    "mfd_down": ["Down", "Gamepad.DpadDown"],
+    "mfd_left": ["Left", "Gamepad.DpadLeft"],
+    "mfd_right": ["Right", "Gamepad.DpadRight"],
+    "ui_up": ["Gamepad.DpadUp"],
+    "ui_down": ["Gamepad.DpadDown"],
+    "ui_left": ["Gamepad.DpadLeft"],
+    "ui_right": ["Gamepad.DpadRight"],
+    "ui_accept": ["Gamepad.A"],
+    "ui_cancel": ["Gamepad.B"]
+  },
+  "inputSets": {
+    "on_foot": ["move", "move_vertical", "look_stick", "sprint", "jump", "look", "toggle_walk"],
+    "driving": ["drive_throttle", "drive_brake", "drive_steer", "drive_orbit", "drive_handbrake", "drive_toggle_auto",
+                "drive_shift_up", "drive_shift_down", "drive_headlights", "drive_camera",
+                "telemetry", "mfd_page", "mfd_up", "mfd_down", "mfd_left", "mfd_right"],
+    "menu": []
+  },
+  // Valve's sample game (Spacewar), for Steam Input in builds with the Steamworks SDK.
+  // A released game needs its own app ID.
+  "steam": { "appId": 480 },
+  "window": {
+    "width": 1280,
+    "height": 720
+  },
+  "graphics": {
+    "rayTracing": {
+      "enabled": true,
+      "ambientOcclusion": true,
+      "reflections": true,
+      "globalIllumination": true
+    },
+    "shadows": {
+      "distance": 1000.0,
+      "contactShadows": true
+    },
+    "toneMapping": {
+      "operator": "ACES",
+      "exposure": 1.0,
+      "autoExposure": true,
+      "minEV100": -2.5,
+      "maxEV100": 14.0,
+      "adaptSpeedUp": 3.0,
+      "adaptSpeedDown": 1.5,
+      "purkinje": 0.6
+    },
+    "bloom": {
+      "enabled": false,
+      "threshold": 1.0,
+      "intensity": 0.01,
+      "scatter": 0.9
+    },
+    "motionBlur": {
+      "enabled": false,
+      "shutterAngle": 180.0,
+      "maxBlurPixels": 32.0,
+      "samples": 12
+    },
+    "ambientOcclusion": {
+      "enabled": true,
+      "technique": "GTAO",
+      "ssao": {
+        "radius": 0.5,
+        "bias": 0.025,
+        "power": 2.0
+      },
+      "gtao": {
+        "radius": 0.75,
+        "falloff": 0.6,
+        "power": 1.5,
+        "slices": 2,
+        "steps": 4,
+        "thinOccluder": 0.0,
+        "temporalFrames": 24,
+        "denoisePasses": 1,
+        "bounceAlbedo": 0.4
+      },
+      "rtao": {
+        "radius": 2.0,
+        "power": 1.0,
+        "samples": 1,
+        "bounceAlbedo": 0.4,
+        "halfRate": true
+      }
+    },
+    "reflections": {
+      "maxRoughness": 0.5,
+      "halfRate": true
+    },
+    "globalIllumination": {
+      "probeSpacing": 1.0
+    },
+    "antiAliasing": {
+      "method": "fsr",
+      "fsr": {
+        "quality": "native",
+        "machineLearning": true,
+        "sharpen": true,
+        "sharpness": 0.4,
+        "velocityFactor": 1.0
+      },
+      "taa": {
+        "blendFactor": 0.93,
+        "clampGamma": 1.25
+      },
+      "fxaa": {
+        "enabled": false,
+        "subpixQuality": 0.75,
+        "edgeThreshold": 0.166,
+        "edgeThresholdMin": 0.0833
+      }
+    },
+    "frameGeneration": true
+  }
+}

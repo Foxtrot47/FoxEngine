@@ -14,8 +14,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO_ROOT / "Tools" / "External" / "LMU"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "LMU"))
 
 from lmu_assets import (Material, Primitive, TextureSlot, TextureWriter,  # noqa: E402
                         load_rgba, material_slug, rounded, write_gltf)

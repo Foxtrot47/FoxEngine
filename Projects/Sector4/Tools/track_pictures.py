@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 PORT = 47823
 SIZE = (1920, 1080)
 FOV = 30.0          # vertical, degrees
@@ -476,7 +476,7 @@ def write_paths(path, paths):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scenes", nargs="*", help="scene names; default: every scene of the project with an AI track")
-    parser.add_argument("--project", type=Path, default=ROOT / "Projects" / "Showcase")
+    parser.add_argument("--project", type=Path, default=ROOT / "Projects" / "Sector4")
     parser.add_argument("--editor", type=Path, default=ROOT / "build" / "bin" / "Release" / "FoxEditor.exe")
     parser.add_argument("--only", choices=("photo", "map"))
     args = parser.parse_args()

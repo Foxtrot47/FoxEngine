@@ -8,7 +8,7 @@ Usage:
 (GMT meshes, .gen, .veh, material .json, DDS textures); --textures adds the
 game's decrypted shared textures (Core/Vehicles/Cmaps.mas).
 
-Outputs (default Projects/Showcase/Assets/Vehicles/Porsche911GT3R/):
+Outputs (default Projects/Sector4/Assets/Vehicles/Porsche911GT3R/):
     body.gltf/.bin                 chassis, bodywork, exterior lights
     cockpit.gltf/.bin              what the driver's camera sees (the .gen's COCKPIT instance)
     cockpit_outside.gltf/.bin      what every other camera sees instead: the simpler interior,
@@ -90,7 +90,7 @@ import lmu_cockpit
 from lmu_assets import (REPO_ROOT, Material, MaterialBuilder, Primitive, RawDir, Gmt, TextureSlot,
                         TextureWriter, linear_to_srgb, load_rgba, material_slug, rounded, strip_comment, write_gltf)
 
-DEFAULT_OUT = REPO_ROOT / "Projects" / "Showcase" / "Assets" / "Vehicles" / "Porsche911GT3R"
+DEFAULT_OUT = REPO_ROOT / "Projects" / "Sector4" / "Assets" / "Vehicles" / "Porsche911GT3R"
 
 WHEELS = ("fl", "fr", "rl", "rr")
 WHEEL_PREFIX = {"LF": "fl", "RF": "fr", "LR": "rl", "RR": "rr"}

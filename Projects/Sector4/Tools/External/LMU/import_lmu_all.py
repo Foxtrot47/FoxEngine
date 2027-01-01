@@ -21,7 +21,7 @@ from pathlib import Path
 from import_lmu_car import Car
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_VEHICLES = HERE.parents[2] / "Projects" / "Showcase" / "Assets" / "Vehicles"
+DEFAULT_VEHICLES = HERE.parents[2] / "Assets" / "Vehicles"
 
 # LMU directory -> (vehicle directory, car name). Left out on purpose: the LMP3s, both Oreca
 # 07s, the Vanwall Vandervell 680, the Glickenhaus SCG 007, the safety car, the Garage 56

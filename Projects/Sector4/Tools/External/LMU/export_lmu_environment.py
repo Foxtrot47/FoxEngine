@@ -2,7 +2,7 @@
 
 Usage:
     python Tools/External/LMU/export_lmu_environment.py <vehicle dir>
-        [--out Projects/Showcase/Assets/Audio/Environment/base]
+        [--out Projects/Sector4/Assets/Audio/Environment/base]
 
 Use a prototype such as Porsche963: they play the shared recordings only, while
 most GT3 cars have brakes of their own. Writes <out>/environment.json (a
@@ -17,14 +17,14 @@ from pathlib import Path
 
 from export_lmu_audio import used_names, write_sound
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[5]
 EVENTS = {"road", "windNoise", "brakes", "skid", "scrub"}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("vehicle", type=Path, help="an imported car's directory")
-    ap.add_argument("--out", type=Path, default=REPO_ROOT / "Projects/Showcase/Assets/Audio/Environment/base")
+    ap.add_argument("--out", type=Path, default=REPO_ROOT / "Projects/Sector4/Assets/Audio/Environment/base")
     args = ap.parse_args()
 
     source = args.vehicle / "Audio"

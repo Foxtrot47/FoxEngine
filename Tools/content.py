@@ -31,11 +31,17 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-DEFAULT_PROJECT = Path(__file__).resolve().parents[1] / "Projects" / "Showcase"
-
 
 class ContentError(Exception):
     pass
+
+
+def find_project():
+    """The project at or above the working directory."""
+    for directory in (Path.cwd(), *Path.cwd().parents):
+        if (directory / "project.json").is_file():
+            return directory
+    raise ContentError("no project.json here or above; use --project DIR")
 
 
 def hash_file(path):
@@ -212,7 +218,7 @@ class Content:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--project", type=Path, default=DEFAULT_PROJECT, help="project directory (default: Showcase)")
+    parser.add_argument("--project", type=Path, help="project directory (default: the one at or above this directory)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="compare the packs here with content.json")
     pull = commands.add_parser("pull", help="download packs that are missing or outdated")
@@ -224,7 +230,7 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)  # in order with rclone's output
 
     try:
-        content = Content(args.project)
+        content = Content(args.project or find_project())
         if args.command == "status":
             content.status()
             return 0

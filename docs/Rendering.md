@@ -139,13 +139,15 @@ Shared includes: `Frame.hlsli` (per-frame constants), `Material.hlsli` (tables, 
 | Test | Runs on | References |
 |---|---|---|
 | `RenderParity` | Windows, your GPU | `Projects/Showcase/Cache/Goldens/vulkan`, local only |
+| `RenderParitySector4` | the same; needs its cars and tracks | `Projects/Sector4/Cache/Goldens/vulkan`, local only |
 | `RenderLavapipe` | Linux, Mesa's CPU driver | `Tests/Captures/lavapipe` |
 | `RenderNoRayTracing` | the same, as a device without ray tracing | `Tests/Captures/no_ray_tracing` |
 
-Record `RenderParity`'s references before a renderer change, from the same build configuration and GPU:
+Record the references of both parity tests before a renderer change, from the same build configuration and GPU:
 
 ```powershell
 FoxPlayer --capture Tests/Captures/parity.json --capture-out Projects/Showcase/Cache/Goldens/vulkan
+FoxPlayer --project Projects/Sector4 --capture Projects/Sector4/Tests/Captures/parity.json --capture-out Projects/Sector4/Cache/Goldens/vulkan
 ```
 
 After an intended change, record the Linux ones too, with `VK_LOADER_DRIVERS_SELECT="*lvp*"`; commit only the PNGs and `capture.json`. Captures use FSR 3.1 whatever the project says, because FSR 4 keeps state between runs.
