@@ -89,6 +89,10 @@ constexpr Binding k_play[] = {
     { "Shift+F1", "Release game input focus" },
 };
 
+constexpr Binding k_tools[] = {
+    { "Ctrl+Alt+F11", "Build and reload C++" },
+};
+
 constexpr Category k_categories[] = {
     { "File", k_file, IM_ARRAYSIZE(k_file) },
     { "Edit", k_edit, IM_ARRAYSIZE(k_edit) },
@@ -97,6 +101,7 @@ constexpr Category k_categories[] = {
     { "Viewport", k_viewport, IM_ARRAYSIZE(k_viewport) },
     { "Camera Navigation", k_navigation, IM_ARRAYSIZE(k_navigation) },
     { "Play", k_play, IM_ARRAYSIZE(k_play) },
+    { "Tools", k_tools, IM_ARRAYSIZE(k_tools) },
 };
 
 } // namespace

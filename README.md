@@ -51,7 +51,7 @@ Presets build Debug. Add `--config Release` to the build command for full speed.
 | `build/bin/Debug/FoxProject` | Checks, tests, scaffolds and publishes a project |
 | `build/bin/Debug/FoxCook` | Cooks meshes and compresses textures |
 
-All of them open `Projects/Showcase`, the engine's samples and a shooting range, unless `--project <directory>` names another. [`Projects/Sector4`](Projects/Sector4/README.md) is a racing game. Shaders and Lua scripts reload while the game runs; other assets need a restart, and only C++ changes need a build.
+All of them open `Projects/Showcase`, the engine's samples and a shooting range, unless `--project <directory>` names another. [`Projects/Sector4`](Projects/Sector4/README.md) is a racing game. Shaders and Lua scripts reload while the game runs, and the editor rebuilds and reloads a game's C++ module; other assets need a restart.
 
 Sector4's cars and tracks are not in the repository. With access to the project's Google Drive, `python Tools/content.py --project Projects/Sector4 pull` downloads them ([setup](docs/Assets.md#content-storage)).
 

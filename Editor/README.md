@@ -43,6 +43,7 @@ Help > Keyboard Shortcuts lists every binding (with a filter). The main ones:
 - `Alt+G`, `Alt+J`/`H`/`K` (`Shift`: opposite side): perspective, top, front, left views
 - `G` game view (hide editor helpers), `Ctrl+R` realtime preview, `F11` immersive viewport
 - `F5`: Play / Stop; `Shift+F1`: release game focus while playing
+- `Ctrl+Alt+F11`: build and reload the game's C++
 
 Shortcuts do not fire while typing, in a popup or menu, during camera
 navigation or during a gizmo or marquee drag.
@@ -179,6 +180,22 @@ Each tool describes its own parameters. Worth knowing:
   cursor.
 - `editor_status` includes frame statistics: draw calls, GPU time per pass and
   exposure. The viewport's statistics panel shows the same.
+
+## Game modules
+
+A project whose `project.json` names a `module` has C++ of its own (Game modules
+in [docs/Scripting.md](../docs/Scripting.md)). The editor loads a new build of it
+without a restart, whether from a terminal or from Tools > Build and Reload C++,
+which stops Play, builds the editor's configuration and writes the compiler's
+output to the Console.
+
+- The open scene loads again with its unsaved edits, and the camera stays. Undo
+  history, selection and the module's Show > Game views are reset.
+- During Play, a new build waits until Play stops. A failed build changes nothing.
+- Restart the editor after a change to the engine. On Windows, close it first: the
+  linker cannot replace libraries in use.
+- MCP accepts a new module's view options at once, but lists them in `tools/list`
+  only after a restart.
 
 ## Limits
 

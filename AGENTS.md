@@ -36,7 +36,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 - `FoxCore` and `FoxEngine` are shared libraries that export every symbol: never compile with hidden visibility. `build/bin/<Config>/` holds only DLLs that games ship; `publish` copies them all.
 - Clang on both systems; `cl.exe` is rejected. Windows still needs the Visual Studio headers, libraries and linker.
 - New `.cpp` files in `Engine/src/` need a CMake configure. Those that need neither a window nor a GPU go in `CORE_SOURCES` in `Engine/CMakeLists.txt` (`src/Physics/` is included whole).
-- Shaders, `.hlsli` files and Lua scripts reload while the player or editor runs (scripts only in Play mode). Other assets need a restart.
+- Shaders, `.hlsli` files and Lua scripts reload while the player or editor runs (scripts only in Play mode), and so does a game's C++ module in the editor (Tools > Build and Reload C++). Other assets and engine C++ need a restart.
 - `RenderParity` compares with local reference images and is skipped until they exist: see Captures in `docs/Rendering.md`.
 
 | CMake option | Default | Effect |

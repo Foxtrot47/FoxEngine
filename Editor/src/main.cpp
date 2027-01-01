@@ -14,7 +14,6 @@
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/Project.h"
 #include "Engine/Core/ProjectRoot.h"
-#include "Engine/Game/GameModuleLoader.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Scene/SceneLoader.h"
 #include "Engine/Scene/SceneRuntime.h"
@@ -34,6 +33,7 @@
 #include "EditorContentBrowser.h"
 #include "EditorConsole.h"
 #include "EditorScripts.h"
+#include "EditorGameModule.h"
 #include "EditorMcpTools.h"
 #include "EditorIcons.h"
 #include "EditorWidgets.h"
@@ -95,20 +95,16 @@ public:
         // Before the first scene load, which applies them.
         m_scene.graphics = project.graphics;
         m_projectSettings.SetSaved(project.graphics);
-        m_moduleName = project.module;
-        if (!m_moduleName.empty())
+        m_moduleReloader.Start(project.module);
+        if (!project.module.empty())
         {
-            std::string error;
-            m_module = SE::LoadGameModule(SE::GameModulePath(m_moduleName), error);
-            if (m_module)
-                m_scene.SetGameModule(m_module.get());
-            else
-                SE_LOG_ERROR("The editor runs without the game's C++: %s", error.c_str());
+            m_module = m_moduleReloader.Load(); // without it the editor runs on, and takes it once built
+            m_scene.SetGameModule(m_module.get());
         }
         // A failure (logged) only disables the editor viewport helpers.
         m_viewportRenderer.Init(GetRenderer().GetRhi());
         // Script schemas for Details; a failure only disables property editing.
-        m_scriptCatalog.Start(m_module.get(), m_moduleName);
+        m_scriptCatalog.Start(m_module.get(), m_moduleReloader.Name());
         // Edit mode previews placed actors from their class files; the play
         // session installs its own resolver while it runs.
         m_scene.actorClassResolver = [this](const std::string& path) {
@@ -181,6 +177,7 @@ protected:
         m_preferences.Update();
         if (std::exchange(m_togglePlayRequested, false))
             TogglePlay();
+        UpdateModule();
         if (m_scene.HasScene() && !m_scene.IsLoading() && m_viewportRT.IsValid())
             UpdateSceneViewport();
         else if (m_playState == PlayState::Playing && m_scene.IsLoading() && m_viewportRT.IsValid())
@@ -296,6 +293,27 @@ private:
         float orthoHeight = 20.0f;
     };
 
+    // The editor's view of a scene, for when the same scene loads again.
+    struct EditView
+    {
+        Editor::EditorCamera editorCam;
+        CameraPose           camera;
+        float                previewTime = 0.0f;
+    };
+
+    void KeepView()
+    {
+        m_keptView = { m_editorCam, CapturePose(*m_scene.camera), m_previewTime };
+    }
+
+    void RestoreView()
+    {
+        m_editorCam = m_keptView.editorCam;
+        ApplyPose(m_keptView.camera, *m_scene.camera);
+        m_previewTime = m_keptView.previewTime;
+        m_scene.ResetTemporalHistory();
+    }
+
     bool IsPlaySession() const { return m_playState != PlayState::Edit; }
 
     void UpdateSceneViewport()
@@ -401,10 +419,13 @@ private:
         m_editorCam.SyncFromCamera(*m_scene.camera);
         m_selection.Clear();
         m_undo.Clear(); // undo entries point into the previous scene
-        // An agent's apply_scene_json loads unsaved edits: compare them
+        // apply_scene_json and a module reload load unsaved edits: compare them
         // against the last save instead of treating them as clean.
+        const bool restoreView = std::exchange(m_restoreView, false);
         if (!m_editedSceneJson.empty() && m_scene.lastRequestedSceneJson == m_editedSceneJson)
         {
+            if (restoreView)
+                RestoreView();
             m_scene.SyncDescriptorFromRuntime();
             m_sceneDirty = SE::SceneSaver::ToJson(m_scene.currentDesc) != m_savedSceneJson;
             m_dirtyCheckFrames = 0;
@@ -414,6 +435,60 @@ private:
             TakeSavedSnapshot();
         m_editedSceneJson.clear();
         Editor::AddRecentScene(m_recentScenes, m_scene.currentScenePath);
+    }
+
+    // --- The game's C++ module ---------------------------------------------
+
+    void UpdateModule()
+    {
+        if (std::exchange(m_buildModuleRequested, false))
+        {
+            StopPlay();
+            m_moduleReloader.Build();
+        }
+        m_moduleReloader.Update();
+        if (!m_moduleReloader.HasNewBuild())
+        {
+            m_moduleWaits = false;
+            return;
+        }
+        if (m_playState == PlayState::Starting || m_playState == PlayState::Playing)
+        {
+            if (!std::exchange(m_moduleWaits, true))
+                SE_LOG_INFO("%s changed: it reloads when Play stops", m_moduleReloader.Name().c_str());
+        }
+        else if (m_playState == PlayState::Edit && !m_scene.IsLoading() && m_pendingAction == SceneAction::None)
+            ReloadModule();
+    }
+
+    // Swaps in the new build. The open scene loads again from its unsaved state, so nothing of the old
+    // module stays in use.
+    void ReloadModule()
+    {
+        std::unique_ptr<SE::GameModule> module = m_moduleReloader.Load();
+        if (!module)
+            return;
+        std::string json;
+        if (m_scene.HasScene())
+        {
+            m_editorCam.CancelDrag();
+            m_scene.SyncDescriptorFromRuntime();
+            json = SE::SceneSaver::ToJson(m_scene.currentDesc);
+            KeepView();
+        }
+        m_scriptCatalog.Stop();
+        m_scene.SetGameModule(module.get());
+        m_module = std::move(module);
+        m_scriptCatalog.Start(m_module.get(), m_moduleReloader.Name());
+        SE_LOG_INFO("Reloaded %s: undo history, selection and its debug views are reset", m_moduleReloader.Name().c_str());
+        if (json.empty())
+            return;
+        m_undo.Clear();
+        m_selection.Clear();
+        CancelViewportGestures();
+        m_restoreView = true;
+        m_editedSceneJson = json;
+        m_scene.RequestSceneLoad(m_scene.currentScenePath, json);
     }
 
     // --- Play mode ---------------------------------------------------------
@@ -459,9 +534,7 @@ private:
         m_playEditDesc       = m_scene.currentDesc;
         m_playEditJson       = SE::SceneSaver::ToJson(m_playEditDesc);
         m_playScenePath      = m_scene.currentScenePath;
-        m_playSavedEditorCam = m_editorCam;
-        m_playSavedCamera    = CapturePose(*m_scene.camera);
-        m_playSavedPreviewTime = m_previewTime;
+        KeepView();
 
         SE::ProjectLoadResult loaded = SE::Project::Load();
         for (const std::string& error : loaded.errors)
@@ -473,7 +546,7 @@ private:
         host.window       = &GetWindow();
         host.scene        = &m_scene;
         host.module       = m_module.get();
-        host.moduleName   = m_moduleName;
+        host.moduleName   = m_moduleReloader.Name();
         host.projectName  = project.name;
         host.editor       = true;
         host.published    = false;
@@ -525,10 +598,7 @@ private:
     void FinishStop()
     {
         m_playState = PlayState::Edit;
-        m_editorCam = m_playSavedEditorCam;
-        ApplyPose(m_playSavedCamera, *m_scene.camera);
-        m_previewTime = m_playSavedPreviewTime;
-        m_scene.ResetTemporalHistory();
+        RestoreView();
         m_selection.Clear();
         m_undo.Clear();
         m_sceneDirty       = m_playEditJson != m_savedSceneJson;
@@ -1047,6 +1117,9 @@ private:
         if (MenuItem(ICON_MD_CACHED, "Recapture Reflection Probes", nullptr,
                      hasScene && !m_scene.ReflectionProbeDescs().empty()))
             m_scene.RecaptureReflectionProbes();
+        ImGui::Separator();
+        if (MenuItem(ICON_MD_BUILD, "Build and Reload C++", "Ctrl+Alt+F11", CanBuildModule()))
+            m_buildModuleRequested = true;
         Editor::Widgets::EndMenu();
     }
 
@@ -1422,6 +1495,8 @@ private:
 
     // UE bindings. Nothing fires while typing, in a popup or menu, while the
     // camera navigates or during a gizmo or marquee drag.
+    bool CanBuildModule() const { return !m_moduleReloader.Name().empty() && !m_moduleReloader.IsBuilding(); }
+
     bool CanUseEditorShortcuts()
     {
         return m_scene.HasScene() && !m_scene.IsLoading() &&
@@ -1433,7 +1508,7 @@ private:
 
     void HandleHotkeys()
     {
-        // F5 and Shift+F1 work even while the game has focus.
+        // F5, Shift+F1 and Ctrl+Alt+F11 work even while the game has focus.
         HandlePlayKeys();
         if (m_gameFocused) return;
         if (!CanUseEditorShortcuts()) return;
@@ -1472,6 +1547,8 @@ private:
             ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         if (input.IsKeyPressed(SE::Key::F5) && (m_gameFocused || !editorBusy))
             m_togglePlayRequested = true;
+        if (io.KeyCtrl && io.KeyAlt && input.IsKeyPressed(SE::Key::F11) && (m_gameFocused || !editorBusy) && CanBuildModule())
+            m_buildModuleRequested = true;
     }
 
     void HandleControlKeys(SE::InputManager& input)
@@ -1883,7 +1960,7 @@ private:
 
     // Declared first so it is destroyed last: everything else may still log.
     Editor::Console       m_console;
-    std::string           m_moduleName; // project.json "module"
+    Editor::GameModuleReloader m_moduleReloader;
     std::unique_ptr<SE::GameModule> m_module; // used by m_scene and the script sessions; null without one
     SE::SceneRuntime      m_scene;
     Editor::PropertyUndoTracker m_propertyUndo;
@@ -1943,9 +2020,6 @@ private:
     std::string          m_playEditJson;      // the unsaved edit state, reloaded on Stop
     SE::SceneDescriptor  m_playEditDesc;      // same state, for saving on exit while playing
     std::string          m_playScenePath;
-    Editor::EditorCamera m_playSavedEditorCam;
-    CameraPose           m_playSavedCamera;
-    float                m_playSavedPreviewTime = 0.0f;
     std::string          m_playTitle;         // fox.window.set_title, shown in the toolbar
     bool                 m_togglePlayRequested = false;
     bool                 m_quitRequested = false; // fox.app.quit, handled next frame
@@ -1954,7 +2028,11 @@ private:
     Editor::ImGuiLayer   m_imgui;
     bool                 m_imguiReady = false;
 
-    std::string          m_editedSceneJson;   // apply_scene_json text being loaded
+    std::string          m_editedSceneJson;   // unsaved scene text being loaded (apply_scene_json, module reload)
+    EditView             m_keptView;          // during Play, or while a reloaded module's scene loads
+    bool                 m_restoreView = false;
+    bool                 m_buildModuleRequested = false;
+    bool                 m_moduleWaits = false; // a new build waits for Play to stop
     uint64_t             m_sceneReadyCount = 0; // scene loads handled by OnSceneLoadReady
     // Declared last: destroyed first, while everything it references exists.
     std::unique_ptr<Editor::McpTools> m_mcp;

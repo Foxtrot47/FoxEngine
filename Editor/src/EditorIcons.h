@@ -87,6 +87,7 @@
 #define ICON_MD_PERSON                  "\xEE\x9F\xBD" // U+E7FD person
 #define ICON_MD_HDR_STRONG              "\xEE\x8F\xB1" // U+E3F1 hdr
 #define ICON_MD_TIMELINE                "\xEE\xA4\xA2" // U+E922 timeline
+#define ICON_MD_BUILD                   "\xEE\xA1\xA9" // U+E869 build
 #define ICON_MD_CACHED                  "\xEE\xA1\xAA" // U+E86A recapture
 
 namespace Editor {

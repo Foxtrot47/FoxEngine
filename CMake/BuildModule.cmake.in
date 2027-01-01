@@ -1,0 +1,11 @@
+# cmake -DCONFIG=<Config> -DTARGET=<Name> -P BuildModule.cmake
+# Builds a game's module for the editor, which need not run in a compiler prompt: this holds the
+# environment that CMake was configured in.
+set(ENV{INCLUDE} [==[@_fox_include@]==])
+set(ENV{LIB} [==[@_fox_lib@]==])
+set(ENV{PATH} [==[@_fox_path@]==])
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "@CMAKE_BINARY_DIR@" --config "${CONFIG}" --target "${TARGET}"
+    RESULT_VARIABLE _result)
+if(NOT _result EQUAL 0)
+    message(FATAL_ERROR "Building ${TARGET} failed. After a Visual Studio update, configure again with --fresh.")
+endif()

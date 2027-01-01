@@ -119,6 +119,13 @@ add_subdirectory(Tools/FoxProject)
 # Games with C++ modules (docs/Scripting.md). Empty builds the engine alone.
 include(CMake/FoxGameModule.cmake)
 set(FOX_GAMES "${CMAKE_SOURCE_DIR}/Projects/Sector4" CACHE STRING "Directories of games with C++ modules")
+# Configured outside a compiler prompt, keep the script of one that was inside.
+if(NOT WIN32 OR NOT "$ENV{INCLUDE}" STREQUAL "" OR NOT EXISTS "${CMAKE_BINARY_DIR}/BuildModule.cmake")
+    set(_fox_include "$ENV{INCLUDE}")
+    set(_fox_lib "$ENV{LIB}")
+    set(_fox_path "$ENV{PATH}")
+    configure_file(CMake/BuildModule.cmake.in "${CMAKE_BINARY_DIR}/BuildModule.cmake" @ONLY)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
