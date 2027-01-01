@@ -3,14 +3,18 @@
 #include <array>
 #include <memory>
 #include <vector>
-#include "Engine/AI/RacingLine.h"
+#include "Sector4.h"
+#include "AI/RacingLine.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Renderer/ForwardPipeline.h"
 #include "Engine/Renderer/Mesh.h"
 
 namespace SE {
-
 class PhysicsWorld;
+}
+
+namespace Sector4 {
+
 class TrackPath;
 
 // Driving line assist: chevrons painted on the ground along a racing line ahead
@@ -72,4 +76,4 @@ private:
     float m_lapLength = 0.0f; // of the main loop the arrows were built on
 };
 
-} // namespace SE
+} // namespace Sector4

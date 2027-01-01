@@ -328,7 +328,8 @@ void CheckEntityBehaviour(const SceneCheck& scene, ScriptChecker& checker, Check
 
 // Paths that work on Windows only: wrong case anywhere, backslashes in scripts (the
 // level loader normalizes them in scenes).
-void CheckPathSpelling(const SE::ProjectSettings& project, const std::vector<SceneCheck>& scenes, CheckReport& report)
+void CheckPathSpelling(const SE::ProjectSettings& project, const std::vector<SceneCheck>& scenes,
+                       const SE::GameModule* module, CheckReport& report)
 {
     const auto check = [&report](const std::string& owner, const std::string& path) {
         const std::string error = PathCaseError(NormalizePath(path));
@@ -344,6 +345,11 @@ void CheckPathSpelling(const SE::ProjectSettings& project, const std::vector<Sce
         check(SE::Project::k_fileName, scene.path);
         for (const SE::LevelDependency& dependency : SE::LevelDependencyPlan::Build(scene.result.asset).dependencies)
             check(scene.path, dependency.path);
+        std::vector<SE::GameFile> gameFiles;
+        if (module)
+            module->LevelFiles(scene.result.asset.settings.value("game", json::object()), gameFiles);
+        for (const SE::GameFile& file : gameFiles)
+            check(scene.path, file.path);
         std::set<std::string> scripts;
         for (const SE::LevelEntityDefinition& entity : scene.result.asset.entities)
         {
@@ -483,7 +489,16 @@ CheckReport RunCheck(ToolContext& context)
             ++report.errors;
             continue;
         }
-        for (const SE::LevelDiagnostic& diagnostic : scene.result.diagnostics)
+        std::vector<SE::LevelDiagnostic> diagnostics = scene.result.diagnostics;
+        if (const json game = scene.result.asset.settings.value("game", json::object()); scene.result.Succeeded())
+        {
+            if (context.module)
+                context.module->CheckLevel(game, diagnostics);
+            else if (project.project.module.empty() && !game.empty())
+                diagnostics.push_back({ SE::LevelDiagnosticSeverity::Error, "/settings/game",
+                                        "project.json names no \"module\" to read it" });
+        }
+        for (const SE::LevelDiagnostic& diagnostic : diagnostics)
         {
             const bool isError = diagnostic.severity == SE::LevelDiagnosticSeverity::Error;
             PrintDiagnostic(isError ? Severity::Error : Severity::Warning, scene.path,
@@ -511,17 +526,17 @@ CheckReport RunCheck(ToolContext& context)
     scripts.Stop();
 
     // (d) paths that would only work on Windows
-    CheckPathSpelling(project.project, scenes, report);
+    CheckPathSpelling(project.project, scenes, context.module.get(), report);
 
     // (e) generated API reference
-    const ApiStubState stubs = CheckApiStubs();
-    if (stubs != ApiStubState::UpToDate)
-    {
-        PrintDiagnostic(Severity::Warning, SE::EnginePath(SE::ScriptSystem::k_apiStubPath).generic_string(),
-                        stubs == ApiStubState::Missing ? "API stubs are missing; run 'FoxProject api'"
-                                                       : "API stubs are stale; run 'FoxProject api'");
-        ++report.warnings;
-    }
+    for (const ApiStubs& stubs : CheckApiStubs(context, project.project))
+        if (stubs.state != ApiStubState::UpToDate)
+        {
+            PrintDiagnostic(Severity::Warning, stubs.path,
+                            stubs.state == ApiStubState::Missing ? "API stubs are missing; run 'FoxProject api'"
+                                                                 : "API stubs are stale; run 'FoxProject api'");
+            ++report.warnings;
+        }
 
     std::printf("check: %zu error(s), %zu warning(s)\n", report.errors, report.warnings);
     return report;

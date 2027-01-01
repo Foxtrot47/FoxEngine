@@ -1,4 +1,4 @@
-#include "Engine/AI/TrackNav.h"
+#include "AI/TrackNav.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -8,7 +8,7 @@
 
 using namespace DirectX;
 
-namespace SE {
+namespace Sector4 {
 
 namespace {
 
@@ -1051,4 +1051,4 @@ const TrackReferenceLine* TrackNav::Line(const std::string& name) const
     return nullptr;
 }
 
-} // namespace SE
+} // namespace Sector4

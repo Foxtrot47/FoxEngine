@@ -55,7 +55,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 | Path | Contents |
 |---|---|
 | `Engine/` | Two shared libraries, all in `namespace SE` |
-| – `FoxCore` | Project files, levels, physics (Jolt), vehicles, AI drivers, logging. No window or GPU; must not include `FoxEngine` headers |
+| – `FoxCore` | Project files, levels, physics (Jolt), vehicles, logging. No window or GPU; must not include `FoxEngine` headers |
 | – `FoxEngine` | Renderer, window, input, audio, game UI, scripting, `SceneRuntime`. Links `FoxCore` |
 | `Engine/include/Engine/RHI/Rhi.h` | Rendering interface; Vulkan 1.3 is its only backend |
 | `Engine/Shaders/` | HLSL, compiled at run time by Slang |

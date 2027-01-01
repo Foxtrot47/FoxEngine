@@ -1,10 +1,12 @@
-#include "Engine/Renderer/VehicleDash.h"
+#include "Dash/VehicleDash.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
+#include "Engine/Renderer/SpirvCompiler.h"
 
-using namespace SE;
+using namespace Sector4;
 
 namespace {
 
@@ -116,6 +118,11 @@ void TestGauges()
 
 int main()
 {
+    SE::SpirvCompiler compiler;
+    SE::SpirvShader shader;
+    Require(compiler.Compile(std::filesystem::absolute("Assets/Shaders/Dash.hlsl"), "VS_Main", SE::ShaderStage::Vertex, {}, shader) &&
+            compiler.Compile(std::filesystem::absolute("Assets/Shaders/Dash.hlsl"), "PS_Main", SE::ShaderStage::Pixel, {}, shader),
+            "Dash.hlsl compiles");
     TestLapClock();
     TestGauges();
     std::puts("VehicleDashTests passed");

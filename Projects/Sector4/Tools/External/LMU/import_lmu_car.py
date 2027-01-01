@@ -360,10 +360,11 @@ def apply_cockpit(vehicle, cockpit):
     if not cockpit:
         return
     vehicle["cameras"]["driver"] = cockpit["camera"]
-    for part in ("steeringWheel", "driver", "cockpit", "dash"):
+    for part in ("steeringWheel", "driver", "cockpit"):
         vehicle["visual"].pop(part, None)
     vehicle["visual"].update(cockpit["visual"])
     vehicle["mirrors"] = cockpit["mirrors"]
+    vehicle["game"] = cockpit["game"]
 
 
 # --------------------------------------------------------------------------- vehicle.json

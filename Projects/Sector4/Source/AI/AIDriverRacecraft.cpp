@@ -1,11 +1,11 @@
-#include "Engine/AI/AIDriver.h"
-#include "Engine/AI/RacingLine.h"
-#include "Engine/AI/TrackNav.h"
-#include "Engine/AI/Traffic.h"
+#include "AI/AIDriver.h"
+#include "AI/RacingLine.h"
+#include "AI/TrackNav.h"
+#include "AI/Traffic.h"
 #include <algorithm>
 #include <cmath>
 
-namespace SE {
+namespace Sector4 {
 namespace {
 
 // Seconds of road after a corner's exit before the next braking zone that a
@@ -1446,4 +1446,4 @@ float AIDriver::LaneSpeed(float s, float from, float lateral, float speed, float
     return cap;
 }
 
-} // namespace SE
+} // namespace Sector4

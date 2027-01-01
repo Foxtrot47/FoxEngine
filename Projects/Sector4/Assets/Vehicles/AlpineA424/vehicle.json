@@ -138,7 +138,9 @@
         "size": [1.2, 1.2, 1.9],
         "range": 1.0
       }
-    },
+    }
+  },
+  "game": {
     "dash": "dash.json"
   },
   "cameras": {

@@ -109,8 +109,8 @@ function CarSpawn:ensure_camera()
     return self.camera
 end
 
--- set_ai_driver options: the racecraft properties, overlaid by self.ai_profile
--- (a fox.AIDriverOptions table a race director such as Actors/RaceControl sets).
+-- sector4.ai.set_driver options: the racecraft properties, overlaid by self.ai_profile
+-- (a sector4.AIDriverOptions table a race director such as Actors/RaceControl sets).
 function CarSpawn:ai_options()
     local options = { grip = 1, braking = 1, aggression = self.aggression, adherence = self.adherence, defence = self.defence,
                       divebomb = self.divebomb, late_block = self.late_block, squeeze = self.squeeze }
@@ -168,12 +168,12 @@ function CarSpawn:on_update(dt)
             self:reset_car()
         end
         -- Applied while paused too, so the pause menu toggles show at once.
-        car.line_assist = self.own_camera and self.line_assist
-        local ai = self.ai_driver and fox.track.available and not self.held
-        if ai and not car.ai_driving then
-            car:set_ai_driver(self:ai_options())
-        elseif not ai and car.ai_driving then
-            car:clear_ai_driver()
+        sector4.line_assist.set(car, self.own_camera and self.line_assist)
+        local ai = self.ai_driver and sector4.track.available and not self.held
+        if ai and not sector4.ai.is_driving(car) then
+            sector4.ai.set_driver(car, self:ai_options())
+        elseif not ai and sector4.ai.is_driving(car) then
+            sector4.ai.clear_driver(car)
             self.steer = 0
         end
     end
@@ -186,7 +186,7 @@ function CarSpawn:on_update(dt)
         end
         if self.held then
             car:set_input(0, 1, 0, 0)
-        elseif not car.ai_driving then
+        elseif not sector4.ai.is_driving(car) then
             self:release_controls(car)
         end
         return
@@ -197,10 +197,10 @@ function CarSpawn:on_update(dt)
         -- its key press is spent.
     elseif fox.input.action_pressed("next_car") and #Session.cars() > 1 then
         Session.view()
-        if not car.ai_driving and not self.held then self:release_controls(car) end
+        if not sector4.ai.is_driving(car) and not self.held then self:release_controls(car) end
         return
     end
-    if car.ai_driving then
+    if sector4.ai.is_driving(car) then
         if not self.lights_manual then
             car.headlights = fox.lighting.sun_elevation < k_headlights_sun_elevation
         end

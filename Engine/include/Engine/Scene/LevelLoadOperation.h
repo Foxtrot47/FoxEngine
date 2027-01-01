@@ -11,7 +11,6 @@
 #include <vector>
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Assets/MeshCache.h"
-#include "Engine/AI/TrackNav.h"
 #include "Engine/Game/GameModule.h"
 #include "Engine/Physics/Surface.h"
 #include "Engine/Renderer/ForwardPipeline.h"
@@ -61,8 +60,6 @@ struct PreparedLevel
     std::vector<AssetHandle<Texture2D>> textures;
     // settings.physics.surfaces (empty table when the level names none).
     std::shared_ptr<const SurfaceTable> surfaces;
-    // settings.ai.track, resampled but not probed (null when the level names none).
-    std::shared_ptr<TrackNav> track;
     std::unique_ptr<GameModule::LevelData> game; // what the project's C++ module prepared
     std::vector<LevelDiagnostic> diagnostics;
     std::vector<LevelStageTiming> timings;

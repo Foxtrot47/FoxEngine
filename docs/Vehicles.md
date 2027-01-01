@@ -13,18 +13,18 @@ Vehicle space is +X right, +Y up, +Z forward, in metres.
 | `chassis`, `front`, `rear`, `engine`, `gearbox`, `differential` | Physics, from the car's data |
 | `layout` | File with wheel positions and the collision hull |
 | `tires`, `aero` | Slip-curve tire and ride-height/rake/yaw aero map |
-| `visual` | Body, four `wheels`, optional `spindles` (steer, do not spin), `steeringWheel`, `driver`, `cockpit` and `dash` |
+| `visual` | Body, four `wheels`, optional `spindles` (steer, do not spin), `steeringWheel`, `driver` and `cockpit` |
 | `cameras` | Eye points `driver` and `bumper`: `[x, y, z]` or `{ "position", "pitch", "fov" }`; read with `car:camera_mount(name)` |
 | `mirrors` | Flat working mirrors |
 | `headlights`, `taillights` | Spot lights that follow the chassis |
 | `lamps` | Up to 4 emissive meshes: `role` is `head`, `tail` or `brake` |
 | `audio` | See Sound |
+| `game` | Object for the game's C++ module, such as Sector4's live dash |
 
 - **Mirrors**: `position`, `normal` (towards the driver), `size`, `resolution`, optional `outline` (the glass's shape), `aim` (the plane reflected on, when adjusted away from the glass) and `hideCar` (for a camera's screen). Each is a scene render, so they work only from the driver's eye and while in view.
 - **Lights**: irradiance has no inverse-square term, so headlight intensities are tiny (about 0.01) while `volumetricIntensity` is large (60). All spot lights in a scene share a limit of 8, and only the first lights the fog. `fox.Vehicle.headlights` switches the set.
 - **Cockpit**: `visual.cockpit.mesh` is drawn only from the driver's eye and loads when the car is first focused; every other camera sees `outside`. `always` draws `mesh` for both. `occlusion` is a distance field of the cabin with open windows, so the interior reflects the sky only through them.
 - **Driver**: `visual.driver` has a `mesh` and a `rig` that poses the arms on the wheel.
-- **Dash**: `visual.dash` names a FoxDash file of texts and bars. `VehicleDash` draws them into the texture that materials with the emissive texture `dash_readout.dds` show. What the simulation lacks (temperatures, fuel) keeps its default text.
 
 ## Physics
 

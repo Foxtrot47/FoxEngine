@@ -1,6 +1,7 @@
 #include "EditorShowMenu.h"
 #include "EditorViewportToolbar.h"
 #include "EditorWidgets.h"
+#include "Engine/Scene/SceneExtension.h"
 #include "Engine/Scene/SceneRuntime.h"
 #include <imgui.h>
 
@@ -37,9 +38,15 @@ void DrawShowFlagMenuItems(ViewportOptions& options, SE::SceneRuntime& scene)
     ImGui::MenuItem("Empties", nullptr, &show.empties);
     Widgets::MenuSection("Physics");
     ImGui::MenuItem("Collision", nullptr, &scene.showColliders);
-    ImGui::MenuItem("AI Track", nullptr, &scene.showTrack);
     ImGui::MenuItem("Physics Floor", nullptr, &show.physicsFloor);
     ImGui::MenuItem("Character Spawn", nullptr, &show.characterSpawn);
+    if (SE::SceneExtension* game = scene.GetExtension())
+        if (const std::vector<SE::ViewToggle> toggles = game->ViewToggles(); !toggles.empty())
+        {
+            Widgets::MenuSection("Game");
+            for (const SE::ViewToggle& toggle : toggles)
+                ImGui::MenuItem(toggle.label, nullptr, toggle.value);
+        }
     Widgets::MenuSeparator();
     ImGui::MenuItem("Game View", "G", &options.gameView);
     ImGui::MenuItem("Realtime", "Ctrl+R", &options.realtime);

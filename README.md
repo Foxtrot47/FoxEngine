@@ -11,7 +11,7 @@ A Vulkan game engine for Windows and Linux, written in C++17. A game is a `proje
 - **GPU particles**: simulated and drawn without CPU readback
 - **Physics**: Jolt rigid bodies, triggers, raycasts and a character controller
 - **Vehicles**: tire, aero, drivetrain and suspension simulation, with working mirrors, lights and engine sound
-- **Racing AI**: racing lines planned from each car's own limits, and drivers that follow, pass, defend and make mistakes
+- **Game modules**: a game can add its own C++; Sector4's plans racing lines from each car's limits and drives AI cars that follow, pass, defend and make mistakes
 - **Game UI**: HUDs and menus as declarative Lua trees with bindings, themes, transitions and gamepad navigation
 - **Lua 5.4 scripting**: actors, coroutines, hot reload, headless unit tests, generated API reference
 - **Editor**: Unreal-style level editor with Play mode, undo and an MCP server for coding agents

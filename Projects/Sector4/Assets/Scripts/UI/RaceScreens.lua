@@ -88,7 +88,7 @@ function RaceScreens.results(race)
                     local director = race.director
                     if not director then return "" end
                     local laps = director.laps > 0 and ", " .. Format.count(director.laps, "lap") or "" -- 0: no distance
-                    return fox.track.name .. laps
+                    return sector4.track.name .. laps
                 end },
             },
             ui.row(head),

@@ -1,6 +1,5 @@
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Core/Logger.h"
-#include "Engine/AI/TrackNav.h"
 #include "Engine/Physics/Surface.h"
 
 #include <algorithm>
@@ -655,35 +654,6 @@ void ValidatePhysicsSurfaces(LevelAssetLoadResult& result)
     result.asset.settings["physics"]["surfaces"] = path; // what the runtime opens
 }
 
-// settings.ai.track names a FoxTrack corridor.
-void ValidateAiTrack(LevelAssetLoadResult& result)
-{
-    if (!result.asset.settings.contains("ai"))
-        return;
-    const json& ai = result.asset.settings["ai"];
-    if (!ai.is_object())
-    {
-        AddDiagnostic(result, Severity::Error, "/settings/ai", "expected an object");
-        return;
-    }
-    for (const auto& item : ai.items())
-        if (item.key() != "track")
-            AddDiagnostic(result, Severity::Warning, "/settings/ai/" + item.key(), "unknown key");
-    if (!ai.contains("track"))
-        return;
-    std::string path;
-    if (!NormalizeAssetPath(ai["track"], path))
-    {
-        AddDiagnostic(result, Severity::Error, "/settings/ai/track", "expected a project-relative path below Assets/");
-        return;
-    }
-    TrackNav track;
-    std::string error;
-    if (!track.Load(path, &error))
-        AddDiagnostic(result, Severity::Error, "/settings/ai/track", error);
-    result.asset.settings["ai"]["track"] = path;
-}
-
 bool IsNumberIn(const json& value, double lo, double hi)
 {
     return value.is_number() && value.get<double>() >= lo && value.get<double>() <= hi;
@@ -783,12 +753,11 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
     {
         const std::string& key = setting.key();
         if (key != "environment" && key != "physics" && key != "colorGrading" && key != "fog" && key != "reflectionProbes" &&
-            key != "ai" && key != "farSunShadow" && key != "game")
+            key != "farSunShadow" && key != "game")
             AddDiagnostic(result, Severity::Error, "/settings/" + key, "unknown setting");
     }
     ValidateReflectionProbes(result);
     ValidatePhysicsSurfaces(result);
-    ValidateAiTrack(result);
     ValidateFarSunShadow(result);
     if (result.asset.settings.contains("game") && !result.asset.settings["game"].is_object())
         AddDiagnostic(result, Severity::Error, "/settings/game", "expected an object");

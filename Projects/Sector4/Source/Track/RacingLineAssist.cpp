@@ -1,11 +1,11 @@
-#include "Engine/Renderer/RacingLineAssist.h"
+#include "Track/RacingLineAssist.h"
 
 #include <algorithm>
 #include <cmath>
-#include "Engine/AI/TrackNav.h"
+#include "AI/TrackNav.h"
 #include "Engine/Physics/PhysicsWorld.h"
 
-namespace SE {
+namespace Sector4 {
 
 using namespace DirectX;
 
@@ -265,4 +265,4 @@ void RacingLineAssist::Submit(ForwardPipeline& pipeline) const
                                 /*transparent=*/false, nullptr, /*receiveDecals=*/false);
 }
 
-} // namespace SE
+} // namespace Sector4

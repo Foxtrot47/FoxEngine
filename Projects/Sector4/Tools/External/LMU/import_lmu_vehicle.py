@@ -730,7 +730,7 @@ def build_cockpit(out, raw, gen, parts, groups, builder, textures, keys, place, 
     entries["visual"]["cockpit"] = cockpit
 
     lmu_cockpit.write_dash(out, raw, keys, textures)
-    entries["visual"]["dash"] = "dash.json"
+    entries["game"] = {"dash": "dash.json"}
     entries["mirrors"] = lmu_cockpit.build_mirrors([parts.gmts[p] for i, p in parts.parts if i == "COCKPIT"], place, eye)
     return entries
 

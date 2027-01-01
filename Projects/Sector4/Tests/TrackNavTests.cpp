@@ -1,4 +1,4 @@
-#include "Engine/AI/TrackNav.h"
+#include "AI/TrackNav.h"
 #include "Engine/Physics/PhysicsWorld.h"
 #include <algorithm>
 #include <cmath>
@@ -72,7 +72,7 @@ bool Near(float a, float b, float tolerance) { return fabsf(a - b) <= tolerance;
 
 // A rectangle of right-hand corners (medium, slow, hairpin, slow) with a
 // left-right-left chicane on the start straight.
-SE::TrackSource TestCircuit()
+Sector4::TrackSource TestCircuit()
 {
     Turtle top;
     top.Straight(60.0f);
@@ -93,7 +93,7 @@ SE::TrackSource TestCircuit()
     t.Arc(90.0f, 45.0f);
     Require(Near(t.position.x, 0.0f, 0.05f) && Near(t.position.z, 0.0f, 0.05f), "test circuit closes");
     t.Close();
-    SE::TrackSource source;
+    Sector4::TrackSource source;
     source.name = "Test circuit";
     source.main.points = t.points;
     return source;
@@ -101,30 +101,30 @@ SE::TrackSource TestCircuit()
 
 void TestStationsAndCorners()
 {
-    SE::TrackNav nav;
+    Sector4::TrackNav nav;
     std::string error;
     Require(nav.Build(TestCircuit(), &error), error.c_str());
-    const SE::TrackPath& main = nav.Main();
+    const Sector4::TrackPath& main = nav.Main();
     std::printf("  length %.1f m, %zu stations, spacing %.3f m\n", main.Length(), main.Stations().size(), main.Spacing());
-    Require(main.Closed() && Near(main.Spacing(), SE::TrackNav::k_stationSpacing, 0.05f), "stations every ~2 m on a loop");
-    for (const SE::TrackStation& st : main.Stations())
+    Require(main.Closed() && Near(main.Spacing(), Sector4::TrackNav::k_stationSpacing, 0.05f), "stations every ~2 m on a loop");
+    for (const Sector4::TrackStation& st : main.Stations())
         Require(Near(XMVectorGetX(XMVector3Dot(XMLoadFloat3(&st.forward), XMLoadFloat3(&st.right))), 0.0f, 1.0e-4f) &&
                 st.up.y > 0.999f, "station frames are orthonormal with up = +Y on flat ground");
 
     const auto& corners = nav.Corners();
-    for (const SE::TrackCorner& c : corners)
+    for (const Sector4::TrackCorner& c : corners)
         std::printf("  T%d %-7s %-5s s %.0f..%.0f apex %.0f r %.1f angle %.0f%s\n", c.number,
-                    SE::CornerTypeName(c.type), c.direction > 0 ? "right" : "left", c.start, c.end, c.apex,
+                    Sector4::CornerTypeName(c.type), c.direction > 0 ? "right" : "left", c.start, c.end, c.apex,
                     c.radius, c.angle * 180.0f / k_pi, c.chicane ? " chicane" : "");
     Require(corners.size() == 7, "three chicane parts and four rectangle corners");
     Require(corners[0].direction < 0 && corners[1].direction > 0 && corners[2].direction < 0 &&
             corners[0].chicane && corners[1].chicane && corners[2].chicane, "chicane alternates left/right");
-    Require(corners[3].type == SE::CornerType::Medium && Near(corners[3].radius, 100.0f, 8.0f) &&
+    Require(corners[3].type == Sector4::CornerType::Medium && Near(corners[3].radius, 100.0f, 8.0f) &&
             Near(corners[3].angle, 0.5f * k_pi, 0.1f) && !corners[3].chicane, "100 m corner is medium");
-    Require(corners[4].type == SE::CornerType::Slow && Near(corners[4].radius, 45.0f, 4.0f), "45 m corner is slow");
-    Require(corners[5].type == SE::CornerType::Slow && Near(corners[5].radius, 15.0f, 2.0f),
+    Require(corners[4].type == Sector4::CornerType::Slow && Near(corners[4].radius, 45.0f, 4.0f), "45 m corner is slow");
+    Require(corners[5].type == Sector4::CornerType::Slow && Near(corners[5].radius, 15.0f, 2.0f),
             "a 90 deg corner is slow however tight");
-    Require(corners[6].type == SE::CornerType::Slow && corners[6].direction > 0, "last corner is slow and right");
+    Require(corners[6].type == Sector4::CornerType::Slow && corners[6].direction > 0, "last corner is slow and right");
     Require(main.Sample(corners[3].apex).curvature > 0.0f, "right turns have positive curvature");
 
     Require(Near(corners[5].apex, 0.5f * (corners[5].start + corners[5].end), 2.0f),
@@ -137,12 +137,12 @@ void TestStationsAndCorners()
     stadium.Straight(200.0f);
     stadium.Arc(180.0f, 20.0f);
     stadium.Close();
-    SE::TrackSource stadiumSource;
+    Sector4::TrackSource stadiumSource;
     stadiumSource.main.points = stadium.points;
-    SE::TrackNav oval;
+    Sector4::TrackNav oval;
     Require(oval.Build(stadiumSource), "stadium builds");
-    Require(oval.Corners().size() == 2 && oval.Corners()[0].type == SE::CornerType::Hairpin &&
-            oval.Corners()[1].type == SE::CornerType::Hairpin && Near(oval.Corners()[0].angle, k_pi, 0.1f) &&
+    Require(oval.Corners().size() == 2 && oval.Corners()[0].type == Sector4::CornerType::Hairpin &&
+            oval.Corners()[1].type == Sector4::CornerType::Hairpin && Near(oval.Corners()[0].angle, k_pi, 0.1f) &&
             !oval.Corners()[0].chicane, "180 deg turns are hairpins, same-direction neighbours no chicane");
     Require(nav.CornerAt(corners[4].apex) == &corners[4] && nav.CornerAt(30.0f) == nullptr, "corner lookup by s");
     Require(nav.CornerAt(2.0f) == &corners[6], "the last corner's exit wraps past the start line");
@@ -152,9 +152,9 @@ void TestStationsAndCorners()
 
 void TestProjection()
 {
-    SE::TrackNav nav;
+    Sector4::TrackNav nav;
     Require(nav.Build(TestCircuit()), "build");
-    const SE::TrackPath& main = nav.Main();
+    const Sector4::TrackPath& main = nav.Main();
     float worstS = 0.0f, worstN = 0.0f, worstH = 0.0f;
     int hinted = 0;
     for (int i = 0; i < 2000; ++i)
@@ -162,8 +162,8 @@ void TestProjection()
         const float s = main.Length() * (i + 0.37f) / 2000.0f;
         const float lateral = -8.0f + 16.0f * ((i * 7919) % 1000) / 1000.0f;
         const XMFLOAT3 p = main.Point(s, lateral, 0.3f);
-        const SE::TrackProjection global = main.Project(p);
-        const SE::TrackProjection local = main.Project(p, (main.SegmentAt(s) + (i % 7) - 3 + static_cast<int>(main.Stations().size())) %
+        const Sector4::TrackProjection global = main.Project(p);
+        const Sector4::TrackProjection local = main.Project(p, (main.SegmentAt(s) + (i % 7) - 3 + static_cast<int>(main.Stations().size())) %
                                                               static_cast<int>(main.Stations().size()));
         worstS = (std::max)(worstS, fabsf(main.Delta(s, global.s)));
         worstN = (std::max)(worstN, fabsf(global.lateral - lateral));
@@ -177,7 +177,7 @@ void TestProjection()
             "s wraps across the start line");
 }
 
-SE::TrackSource ProbeCircuit()
+Sector4::TrackSource ProbeCircuit()
 {
     Turtle t;
     t.Straight(300.0f);
@@ -189,7 +189,7 @@ SE::TrackSource ProbeCircuit()
     t.Straight(100.0f);
     t.Arc(90.0f, 50.0f);
     t.Close();
-    SE::TrackSource source;
+    Sector4::TrackSource source;
     source.main.points = t.points;
     return source;
 }
@@ -226,18 +226,18 @@ void TestProbe()
     // and grass up to the wall.
     world.AddStaticBox(SE::OBB::FromAABB({ 150.0f, -0.49f, 6.0f }, { 156.0f, 0.03f, 60.0f }), 0.8f, 0.0f, roadId);
 
-    SE::TrackNav nav;
+    Sector4::TrackNav nav;
     Require(nav.Build(ProbeCircuit()), "build");
-    const SE::TrackProbeStats stats = nav.Probe(world, table);
+    const Sector4::TrackProbeStats stats = nav.Probe(world, table);
     std::printf("  probed %d stations in %.3f s, %d without ground\n", stats.stations, stats.seconds, stats.missingGround);
     Require(nav.Probed() && stats.missingGround > 0, "stations off the strips keep their hints");
     int checked = 0;
-    for (const SE::TrackStation& st : nav.Main().Stations())
+    for (const Sector4::TrackStation& st : nav.Main().Stations())
     {
         if (st.s < 60.0f || st.s > 240.0f) // the envelope tapers toward where the strips end
             continue;
-        const SE::TrackSide& left = st.Side(SE::TrackSideIndex::Left);
-        const SE::TrackSide& right = st.Side(SE::TrackSideIndex::Right);
+        const Sector4::TrackSide& left = st.Side(Sector4::TrackSideIndex::Left);
+        const Sector4::TrackSide& right = st.Side(Sector4::TrackSideIndex::Right);
         if (st.s > 140.0f && st.s < 166.0f)
         {
             // The access road: the edges bulge a little instead of following it.
@@ -255,7 +255,7 @@ void TestProbe()
         Require(Near(left.kerb.height, 0.02f, 0.005f) && Near(right.kerb.height, 0.02f, 0.005f),
                 "kerb height above the road");
         Require(Near(left.drivable, 20.0f, 0.05f) && Near(left.wall, 20.0f, 0.05f), "left ends at the wall");
-        Require(Near(right.drivable, 25.0f, 0.05f) && right.wall >= SE::TrackSide::k_noWall,
+        Require(Near(right.drivable, 25.0f, 0.05f) && right.wall >= Sector4::TrackSide::k_noWall,
                 "right ends where the ground does, with no wall");
     }
     Require(checked > 70, "start straight stations checked");
@@ -266,7 +266,7 @@ void TestLoadAndLines()
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / "FoxTrackNavTests";
     fs::create_directories(dir);
-    const SE::TrackSource circuit = ProbeCircuit();
+    const Sector4::TrackSource circuit = ProbeCircuit();
     const auto write = [&](const std::string& name, const std::string& body) {
         std::ofstream(dir / name) << body;
         return (dir / name).string();
@@ -287,10 +287,10 @@ void TestLoadAndLines()
     const std::string good = write("good.json", R"({ "format": "FoxTrack", "version": 1, "name": "Probe", "main": { "points": )" +
                                    points + " }, " + pit + R"(, "lines": { "fastest": { "lateral": )" + lateral +
                                    R"(, "speed": )" + speed + " } } }");
-    SE::TrackNav nav;
+    Sector4::TrackNav nav;
     std::string error;
     Require(nav.Load(good, &error), error.c_str());
-    const SE::TrackReferenceLine* line = nav.Line("fastest");
+    const Sector4::TrackReferenceLine* line = nav.Line("fastest");
     Require(nav.Name() == "Probe" && line && line->lateral.size() == nav.Main().Stations().size() &&
             Near(line->lateral[10], -2.0f, 1.0e-4f) && Near(line->speed[10], 50.0f, 1.0e-4f),
             "reference line resampled per station");
@@ -299,7 +299,7 @@ void TestLoadAndLines()
             "pit lane leaves and joins the main loop where it projects");
 
     const auto expectError = [&](const std::string& body, const char* key) {
-        SE::TrackNav bad;
+        Sector4::TrackNav bad;
         std::string message;
         const bool loaded = bad.Load(write("bad.json", body), &message);
         std::printf("  %s\n", message.c_str());
@@ -326,19 +326,19 @@ void TestLoadAndLines()
 
     // 4-station closed track (shorter than the curvature window).
     {
-        SE::TrackSource tiny;
+        Sector4::TrackSource tiny;
         tiny.main.points = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 0, 1 }, { 0, 0, 1 } };
-        SE::TrackNav tinyNav;
+        Sector4::TrackNav tinyNav;
         Require(tinyNav.Build(tiny, &error) && tinyNav.Main().Stations().size() == 4, "4-station closed track builds");
     }
 
     // Build validates array lengths and pit lane directly.
     {
-        SE::TrackSource bad = circuit;
+        Sector4::TrackSource bad = circuit;
         bad.main.right = { { 1, 0, 0 } };
         Require(!nav.Build(bad, &error) && error.find("main.right") != std::string::npos, "Build rejects mismatched right");
         bad = circuit;
-        bad.pitLane = SE::TrackSourcePath { { { 0, 0, 0 } } };
+        bad.pitLane = Sector4::TrackSourcePath { { { 0, 0, 0 } } };
         Require(!nav.Build(bad, &error) && error.find("pitLane") != std::string::npos, "Build rejects 1-point pitLane");
         bad = circuit;
         bad.lines.push_back({ "x", { 0.0f }, {} });
@@ -358,9 +358,9 @@ void TestLoadAndLines()
         t.Arc(90.0f, 30.0f);
         t.Straight(12.0f);
         t.Close();
-        SE::TrackSource src;
+        Sector4::TrackSource src;
         src.main.points = t.points;
-        SE::TrackNav wrapNav;
+        Sector4::TrackNav wrapNav;
         Require(wrapNav.Build(src, &error) && wrapNav.Corners().size() == 2,
                 "same-direction corners separated by a short straight across origin wrap-merge");
     }

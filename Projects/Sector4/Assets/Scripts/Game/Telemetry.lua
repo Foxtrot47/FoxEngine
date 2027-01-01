@@ -123,7 +123,7 @@ local function compare(self)
         end
         return points
     end
-    return ui.col { gap = 2, visible = function() return values.telemetry_compare and fox.track.available end,
+    return ui.col { gap = 2, visible = function() return values.telemetry_compare and sector4.track.available end,
         heading("Lap against best", { color = "$best_text", text = function()
             local timer = lap_timer()
             return timer and timer.best and Format.lap(timer.best) or "-"

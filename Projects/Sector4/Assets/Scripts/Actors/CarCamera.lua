@@ -126,9 +126,9 @@ local function build_trackside_candidate(base_pt, min_ref_y, elev)
 end
 
 local function find_trackside_spot(car_position, car_forward, spec, side_sign)
-    if fox.track.available then
-        local len = fox.track.length
-        local proj = fox.track.project(car_position)
+    if sector4.track.available then
+        local len = sector4.track.length
+        local proj = sector4.track.project(car_position)
         local attempts = {
             { ahead = spec.ahead,        side = side_sign,  elev = spec.height },
             { ahead = spec.ahead,        side = -side_sign, elev = spec.height },
@@ -142,16 +142,16 @@ local function find_trackside_spot(car_position, car_forward, spec, side_sign)
         local first_visible = nil
         for _, c in ipairs(attempts) do
             local s = (proj.s + c.ahead) % len
-            local edges = fox.track.edges(s)
+            local edges = sector4.track.edges(s)
             local lat = CarCameraMath.trackside_lateral(edges, c.side, 4.0)
-            local base = fox.track.point(s, lat)
+            local base = sector4.track.point(s, lat)
             local spot = build_trackside_candidate(base, base.y, c.elev)
             if has_clear_sight(spot, car_position) then
                 if not first_visible then
                     first_visible = spot
                 end
-                local approach = fox.track.point((s - 35) % len, 0)
-                local pass = fox.track.point(s, 0)
+                local approach = sector4.track.point((s - 35) % len, 0)
+                local pass = sector4.track.point(s, 0)
                 if has_clear_sight(spot, approach) and has_clear_sight(spot, pass) then
                     return spot
                 end
@@ -162,9 +162,9 @@ local function find_trackside_spot(car_position, car_forward, spec, side_sign)
         end
         -- Last-resort elevated spot near the track so it stays above ground and visible.
         local s = (proj.s + 25) % len
-        local edges = fox.track.edges(s)
+        local edges = sector4.track.edges(s)
         local lat = CarCameraMath.trackside_lateral(edges, side_sign, 4.0)
-        local base = fox.track.point(s, lat)
+        local base = sector4.track.point(s, lat)
         for _, elev in ipairs({ 6, 12, 18, 26 }) do
             local spot = build_trackside_candidate(base, base.y, elev)
             if has_clear_sight(spot, car_position) then
@@ -174,7 +174,7 @@ local function find_trackside_spot(car_position, car_forward, spec, side_sign)
         return build_trackside_candidate(base, math.max(base.y, car_position.y), 12)
     end
 
-    -- Fallback for scenes without fox.track.
+    -- Fallback for scenes without sector4.track.
     local attempts = {
         { ahead = spec.ahead,        side = spec.side * side_sign,  elev = spec.height },
         { ahead = spec.ahead,        side = -spec.side * side_sign, elev = spec.height },
@@ -351,9 +351,9 @@ function CarCamera:update_drone(dt, car, owner, spec)
     -- Choose the outside of corners with hysteresis + hold time so esses do
     -- not make the drone ping-pong behind the car.
     self.drone_side_hold = math.max(self.drone_side_hold - dt, 0)
-    if fox.track.available and self.drone_side_hold <= 0 then
-        local proj = fox.track.project(car_pos)
-        local curv = fox.track.curvature(proj.s)
+    if sector4.track.available and self.drone_side_hold <= 0 then
+        local proj = sector4.track.project(car_pos)
+        local curv = sector4.track.curvature(proj.s)
         local want = self.drone_side_target
         if curv > 0.006 then
             want = -1

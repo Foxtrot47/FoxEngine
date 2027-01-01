@@ -5,9 +5,10 @@
 #include <random>
 #include <string>
 #include <vector>
+#include "Sector4.h"
 #include "Engine/Physics/Vehicle/Vehicle.h"
 
-namespace SE {
+namespace Sector4 {
 
 class TrackNav;
 class Traffic;
@@ -449,4 +450,4 @@ private:
     std::vector<float> m_curvature;     // the line's curvature (1/m, + = right), per main station
 };
 
-} // namespace SE
+} // namespace Sector4

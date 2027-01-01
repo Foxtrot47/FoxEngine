@@ -12,9 +12,9 @@
 #include "Engine/Assets/MeshCache.h"
 #include "Engine/Audio/VehicleSound.h"
 #include "Engine/Core/Project.h"
+#include "Engine/Game/GameModuleLoader.h"
 #include "Engine/Core/ProjectRoot.h"
 #include "Engine/Input/SteamInput.h"
-#include "Engine/Renderer/VehicleDash.h"
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
 #include "Engine/Scene/MeshMaterialUtil.h"
@@ -129,7 +129,7 @@ struct PublishSet
 class DependencyCollector
 {
 public:
-    explicit DependencyCollector(PublishSet& set) : m_set(set) {}
+    DependencyCollector(PublishSet& set, const SE::GameModule* module) : m_set(set), m_module(module) {}
 
     void AddScene(const std::string& rawPath, const std::string& owner)
     {
@@ -155,6 +155,13 @@ public:
                 AddMesh(dependency.path, { path, dependency.owner, dependency.required });
             else
                 m_set.AddProjectFile(dependency.path, path, dependency.owner, dependency.required);
+        }
+        if (m_module)
+        {
+            std::vector<SE::GameFile> files;
+            m_module->LevelFiles(result.asset.settings.value("game", nlohmann::json::object()), files);
+            for (const SE::GameFile& file : files)
+                m_set.AddProjectFile(file.path, path, file.where, file.required);
         }
         const auto& entities = result.asset.entities;
         for (size_t e = 0; e < entities.size(); ++e)
@@ -233,14 +240,14 @@ public:
             if (visual.contains("cockpit") && visual.at("cockpit").contains("occlusion"))
                 m_set.AddProjectFile(resolve(visual.at("cockpit").at("occlusion").at("volume").get<std::string>()), path,
                                      "/visual/cockpit/occlusion/volume", true);
-            if (visual.contains("dash"))
-                AddVehicleDash(resolve(visual.at("dash").get<std::string>()), path);
             if (root.contains("lamps"))
                 for (size_t i = 0; i < root.at("lamps").size(); ++i)
                     AddMesh(resolve(root.at("lamps").at(i).at("mesh").get<std::string>()),
                             { path, "/lamps/" + std::to_string(i) + "/mesh", true });
             if (root.contains("audio"))
                 AddVehicleSound(root.at("audio"), directory.generic_string(), path);
+            if (m_module)
+                AddModuleVehicleFiles(path, root.value("game", nlohmann::json::object()));
         }
         catch (const nlohmann::json::exception& exception)
         {
@@ -249,21 +256,16 @@ public:
         return true;
     }
 
-    // A dash definition and the fonts and images its gauges draw.
-    void AddVehicleDash(const std::string& dash, const std::string& owner)
+    void AddModuleVehicleFiles(const std::string& path, const nlohmann::json& game)
     {
-        m_set.AddProjectFile(dash, owner, "/visual/dash", true);
-        SE::VehicleDash::Definition definition;
-        std::string error;
-        if (!SE::VehicleDash::LoadDefinition(dash, definition, error))
-        {
-            m_set.Report(Severity::Error, owner, {}, error);
-            return;
-        }
-        for (const auto& [name, font] : definition.fonts)
-            m_set.AddProjectFile(NormalizePath(font.texture), dash, "/fonts/" + name, true);
-        for (const SE::VehicleDash::Bar& bar : definition.bars)
-            m_set.AddProjectFile(NormalizePath(bar.texture), dash, "/bars", true);
+        std::vector<SE::GameFile> files;
+        std::vector<SE::LevelDiagnostic> problems;
+        m_module->VehicleFiles(path, game, files, problems);
+        for (const SE::LevelDiagnostic& problem : problems)
+            m_set.Report(problem.severity == SE::LevelDiagnosticSeverity::Error ? Severity::Error : Severity::Warning,
+                         path, problem.path, problem.message);
+        for (const SE::GameFile& file : files)
+            m_set.AddProjectFile(file.path, path, file.where, file.required);
     }
 
     // Recordings are optional (not in the repository): a missing one only
@@ -456,6 +458,7 @@ public:
 
 private:
     PublishSet& m_set;
+    const SE::GameModule* m_module; // null without one
     std::set<std::string> m_scenes;
     std::map<std::string, MeshRequest> m_meshes;
 };
@@ -744,7 +747,7 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
             set.Add(path, path);
         }
 
-    DependencyCollector collector(set);
+    DependencyCollector collector(set, context.module.get());
     for (const std::string& scene : SE::Project::SceneList(project))
         collector.AddScene(scene, SE::Project::k_fileName);
     for (const std::string& scene : report.referencedScenes)
@@ -756,10 +759,17 @@ int CommandPublish(ToolContext& context, const std::vector<std::string>& args)
             collector.ScanScriptLiterals(path);
     collector.AddParticlePresets();
     collector.ResolveMeshes();
-    // Measured vehicle envelopes and planned racing lines, so the game does not
-    // recompute them on first use; entries whose key went stale are recomputed.
-    for (const std::string& path : ListFilesRecursive("Cache/AI"))
+    for (const std::string& path : ListFilesRecursive("Assets/Shaders")) // the module's own
         set.Add(path, path);
+    if (context.module)
+    {
+        for (const std::string& directory : context.module->CacheDirectories())
+            for (const std::string& path : ListFilesRecursive(directory))
+                set.Add(path, path);
+        // Beside this tool: on Linux the player it ships has a directory of its own (FOX_PLAYER_EXE).
+        const fs::path module = SE::GameModulePath(project.module);
+        set.Add(module.generic_string(), "Modules/" + module.filename().string());
+    }
 
     if (project.steamAppId)
         for (SE::SteamInputFile& file : SE::BuildSteamInputFiles(project))

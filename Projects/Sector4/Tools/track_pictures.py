@@ -2,7 +2,7 @@
 
     python Tools/track_pictures.py [scene ...] [--editor <FoxEditor.exe>] [--only photo|map]
 
-Every scene with an AI track (settings.ai.track), or the ones named, gets two aerial views
+Every scene with an AI track (settings.game.track), or the ones named, gets two aerial views
 of the whole lap from the same camera:
 
     Assets/UI/Levels/<scene>.jpg       the level as it looks in the game, the lap marked by a line
@@ -60,7 +60,7 @@ PATH_POINTS = 360
 # Track ----------------------------------------------------------------------------
 
 def lap_points(project, scene):
-    track = (scene.get("settings", {}).get("ai") or {}).get("track")
+    track = (scene.get("settings", {}).get("game") or {}).get("track")
     return np.array(json.loads((project / track).read_text(encoding="utf-8"))["main"]["points"], float) if track else None
 
 
@@ -494,7 +494,7 @@ def main():
         points = lap_points(project, scene)
         if points is None:
             if args.scenes:
-                raise SystemExit(f"{name} has no AI track (settings.ai.track)")
+                raise SystemExit(f"{name} has no AI track (settings.game.track)")
             continue
         azimuth, pitch = default_view(points, scene)
         eye, target = frame_lap(points, azimuth, pitch)

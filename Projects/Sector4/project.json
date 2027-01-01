@@ -1,5 +1,6 @@
 {
   "name": "Sector4",
+  "module": "Sector4",
   "startupScene": "Assets/Scenes/menu.json",
   "scenes": [
     "Assets/Scenes/menu.json",

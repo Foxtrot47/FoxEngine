@@ -1,4 +1,4 @@
-#include "Engine/Scene/SceneRuntime.h"
+#include "Track/RacingLinePlanner.h"
 
 #include <algorithm>
 #include <atomic>
@@ -6,13 +6,14 @@
 #include <filesystem>
 #include <functional>
 #include <thread>
-#include "Engine/AI/VehicleEnvelope.h"
+#include "AI/TrackNav.h"
+#include "AI/VehicleEnvelope.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
 
 namespace fs = std::filesystem;
 
-namespace SE {
+namespace Sector4 {
 
 struct RacingLineJob
 {
@@ -93,36 +94,45 @@ void ComputeJob(RacingLineJob& job, const TrackNav& track, const SurfaceTable& s
 
 } // namespace
 
-SceneRuntime::RacingLineState SceneRuntime::RequestRacingLines(const std::string& vehiclePath)
+RacingLinePlanner::RacingLinePlanner() = default;
+
+RacingLinePlanner::~RacingLinePlanner()
 {
-    PollRacingLines();
-    if (const auto it = m_racingLines.find(vehiclePath); it != m_racingLines.end())
-        return GetRacingLineState(vehiclePath);
-    RacingLineEntry& entry = m_racingLines[vehiclePath];
-    if (!track)
+    for (auto& [path, entry] : m_entries) // all at once: each job's destructor joins its thread
+        if (entry.job)
+            entry.job->cancel = true;
+}
+
+RacingLinePlanner::State RacingLinePlanner::Request(const std::string& vehiclePath, bool wait)
+{
+    Poll(wait);
+    if (const auto it = m_entries.find(vehiclePath); it != m_entries.end())
+        return GetState(vehiclePath);
+    Entry& entry = m_entries[vehiclePath];
+    if (!m_track)
     {
-        entry.error = "the level has no AI track (settings.ai.track)";
-        return RacingLineState::Failed;
+        entry.error = "the level has no AI track (settings.game.track)";
+        return State::Failed;
     }
     auto job = std::make_shared<RacingLineJob>();
     RacingLineJob* raw = job.get();
-    const std::string trackSlug = Slug(track->Name(), "Track");
-    job->work = [raw, track = track, surfaces = surfaces, vehiclePath, trackSlug] {
+    const std::string trackSlug = Slug(m_track->Name(), "Track");
+    job->work = [raw, track = m_track, surfaces = m_surfaces, vehiclePath, trackSlug] {
         ComputeJob(*raw, *track, *surfaces, vehiclePath, trackSlug);
     };
     entry.job = std::move(job);
-    StartRacingLineJobs();
-    return RacingLineState::Computing;
+    StartJobs();
+    return State::Computing;
 }
 
 // Each job keeps a core busy for seconds, and a grid of different cars asks for dozens.
-void SceneRuntime::StartRacingLineJobs()
+void RacingLinePlanner::StartJobs()
 {
     const unsigned limit = (std::max)(1u, std::thread::hardware_concurrency() / 2);
     unsigned running = 0;
-    for (const auto& [path, entry] : m_racingLines)
+    for (const auto& [path, entry] : m_entries)
         running += entry.job && entry.job->thread.joinable();
-    for (auto& [path, entry] : m_racingLines)
+    for (auto& [path, entry] : m_entries)
         if (running < limit && entry.job && !entry.job->thread.joinable())
         {
             entry.job->Start();
@@ -130,44 +140,44 @@ void SceneRuntime::StartRacingLineJobs()
         }
 }
 
-SceneRuntime::RacingLineState SceneRuntime::GetRacingLineState(const std::string& vehiclePath) const
+RacingLinePlanner::State RacingLinePlanner::GetState(const std::string& vehiclePath) const
 {
-    const auto it = m_racingLines.find(vehiclePath);
-    if (it == m_racingLines.end())
-        return RacingLineState::None;
+    const auto it = m_entries.find(vehiclePath);
+    if (it == m_entries.end())
+        return State::None;
     if (it->second.set)
-        return RacingLineState::Ready;
+        return State::Ready;
     if (it->second.job)
-        return RacingLineState::Computing;
-    return RacingLineState::Failed;
+        return State::Computing;
+    return State::Failed;
 }
 
-std::shared_ptr<const RacingLineSet> SceneRuntime::GetRacingLines(const std::string& vehiclePath) const
+std::shared_ptr<const RacingLineSet> RacingLinePlanner::Get(const std::string& vehiclePath) const
 {
-    const auto it = m_racingLines.find(vehiclePath);
-    return it == m_racingLines.end() ? nullptr : it->second.set;
+    const auto it = m_entries.find(vehiclePath);
+    return it == m_entries.end() ? nullptr : it->second.set;
 }
 
-std::string SceneRuntime::GetRacingLineError(const std::string& vehiclePath) const
+std::string RacingLinePlanner::GetError(const std::string& vehiclePath) const
 {
-    const auto it = m_racingLines.find(vehiclePath);
-    return it == m_racingLines.end() ? std::string() : it->second.error;
+    const auto it = m_entries.find(vehiclePath);
+    return it == m_entries.end() ? std::string() : it->second.error;
 }
 
-std::vector<std::pair<std::string, std::shared_ptr<const RacingLineSet>>> SceneRuntime::GetAllRacingLines() const
+std::vector<std::pair<std::string, std::shared_ptr<const RacingLineSet>>> RacingLinePlanner::GetAll() const
 {
     std::vector<std::pair<std::string, std::shared_ptr<const RacingLineSet>>> out;
-    for (const auto& [path, entry] : m_racingLines)
+    for (const auto& [path, entry] : m_entries)
         if (entry.set)
             out.push_back({ path, entry.set });
     return out;
 }
 
-void SceneRuntime::PollRacingLines()
+void RacingLinePlanner::Poll(bool wait)
 {
-    for (auto& [path, entry] : m_racingLines)
+    for (auto& [path, entry] : m_entries)
     {
-        if (!entry.job || (!entry.job->done && !m_deterministic)) // which waits for the thread below
+        if (!entry.job || (!entry.job->done && !wait))
             continue;
         RacingLineJob& job = *entry.job;
         if (!job.thread.joinable())
@@ -178,7 +188,7 @@ void SceneRuntime::PollRacingLines()
             entry.set = job.result;
             const RacingLine* optimal = entry.set->Optimal();
             SE_LOG_INFO("Racing lines for '%s' on '%s'%s: optimal lap %.2f s (%s envelope%s)", path.c_str(),
-                        track ? track->Name().c_str() : "?", job.linesCached ? " from Cache/AI" : "",
+                        m_track ? m_track->Name().c_str() : "?", job.linesCached ? " from Cache/AI" : "",
                         optimal ? optimal->lapTime : 0.0f, job.envelopeCached ? "cached" : "measured",
                         job.linesCached ? "" : (", solved in " + std::to_string(entry.set->computeSeconds) + " s").c_str());
             for (const KerbClass& k : entry.set->kerbs)
@@ -193,34 +203,22 @@ void SceneRuntime::PollRacingLines()
         }
         entry.job.reset();
     }
-    StartRacingLineJobs();
+    StartJobs();
 }
 
-void SceneRuntime::CancelRacingLines(bool keepReady)
+void RacingLinePlanner::SetLevel(std::shared_ptr<const TrackNav> track, std::shared_ptr<const SurfaceTable> surfaces)
 {
-    for (auto& [path, entry] : m_racingLines)
+    m_track = std::move(track);
+    m_surfaces = std::move(surfaces);
+    for (auto& [path, entry] : m_entries)
         if (entry.job)
             entry.job->cancel = true;
-    for (auto it = m_racingLines.begin(); it != m_racingLines.end();)
+    for (auto it = m_entries.begin(); it != m_entries.end();)
     {
-        if (keepReady && it->second.set)
-        {
-            it->second.job.reset();
-            ++it;
-        }
-        else
-            it = m_racingLines.erase(it); // joins the worker
+        const bool keep = m_track && it->second.set &&
+            it->second.set->key == RacingLineKey(m_track->Main(), *m_surfaces, VehicleDefinitionKey(it->first), RacingLineOptions {});
+        it = keep ? std::next(it) : m_entries.erase(it); // joins the worker
     }
 }
 
-void SceneRuntime::RevalidateRacingLines()
-{
-    for (auto it = m_racingLines.begin(); it != m_racingLines.end();)
-    {
-        const bool keep = track && it->second.set &&
-            it->second.set->key == RacingLineKey(track->Main(), *surfaces, VehicleDefinitionKey(it->first), RacingLineOptions {});
-        it = keep ? std::next(it) : m_racingLines.erase(it);
-    }
-}
-
-} // namespace SE
+} // namespace Sector4

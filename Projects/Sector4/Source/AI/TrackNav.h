@@ -6,11 +6,14 @@
 #include <string>
 #include <vector>
 #include <DirectXMath.h>
+#include "Sector4.h"
 #include "Engine/Physics/Surface.h"
 
 namespace SE {
-
 class PhysicsWorld;
+}
+
+namespace Sector4 {
 
 // Track corridor for AI drivers: the circuit as (s, n) coordinates, s metres
 // along a centreline and n metres to its right, with the band the car may use
@@ -206,4 +209,4 @@ private:
     std::vector<TrackReferenceLine> m_lines;
 };
 
-} // namespace SE
+} // namespace Sector4

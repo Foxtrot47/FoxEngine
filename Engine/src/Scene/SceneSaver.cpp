@@ -76,8 +76,6 @@ ojson WriteSettings(const SceneDescriptor& desc)
         settings["physics"]["floor"]["surface"] = desc.physics.floor.surface;
     if (!desc.physics.surfaces.empty())
         settings["physics"]["surfaces"] = desc.physics.surfaces;
-    if (!desc.ai.track.empty())
-        settings["ai"]["track"] = desc.ai.track;
     settings["colorGrading"] = {
         { "temperature", desc.colorGrading.temperature },
         { "tint", desc.colorGrading.tint },

@@ -1,4 +1,4 @@
-#include "Engine/AI/RacingLine.h"
+#include "AI/RacingLine.h"
 
 #include <algorithm>
 #include <chrono>
@@ -7,12 +7,12 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include "Engine/Core/CacheFile.h"
-#include "Engine/AI/TrackNav.h"
+#include "AI/TrackNav.h"
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
 
 using json = nlohmann::json;
 
-namespace SE {
+namespace Sector4 {
 
 namespace {
 
@@ -1480,4 +1480,4 @@ bool LoadRacingLines(const std::string& path, const std::string& key, size_t sta
     return true;
 }
 
-} // namespace SE
+} // namespace Sector4

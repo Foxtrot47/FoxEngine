@@ -41,7 +41,9 @@
         "size": [1.95, 1.55, 3.5],
         "range": 1.0
       }
-    },
+    }
+  },
+  "game": {
     "dash": "dash.json"
   },
   "chassis": {

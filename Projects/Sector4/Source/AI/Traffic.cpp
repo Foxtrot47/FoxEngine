@@ -1,5 +1,5 @@
-#include "Engine/AI/Traffic.h"
-#include "Engine/AI/TrackNav.h"
+#include "AI/Traffic.h"
+#include "AI/TrackNav.h"
 #include "Engine/Physics/PhysicsWorld.h"
 #include "Engine/Physics/Vehicle/Vehicle.h"
 #include <algorithm>
@@ -7,7 +7,7 @@
 
 using namespace DirectX;
 
-namespace SE {
+namespace Sector4 {
 namespace {
 
 constexpr float k_accelerationSmoothing = 0.1f; // s time constant of the acceleration estimate
@@ -117,4 +117,4 @@ const TrafficCar* Traffic::Find(const Vehicle* vehicle) const
     return nullptr;
 }
 
-} // namespace SE
+} // namespace Sector4

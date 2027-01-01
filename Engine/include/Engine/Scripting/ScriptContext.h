@@ -81,7 +81,6 @@ void BindMath(ScriptApi& api, ScriptContext& ctx);
 void BindInput(ScriptApi& api, ScriptContext& ctx);
 void BindScene(ScriptApi& api, ScriptContext& ctx);
 void BindVehicle(ScriptApi& api, ScriptContext& ctx);
-void BindTrack(ScriptApi& api, ScriptContext& ctx);
 void BindUi(ScriptApi& api, ScriptContext& ctx);
 void BindStorage(ScriptApi& api, ScriptContext& ctx);
 

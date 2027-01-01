@@ -34,7 +34,7 @@
       ],
       "gravity": true
     },
-    "ai": {
+    "game": {
       "track": "Assets/Tracks/Daytona/track.json"
     },
     "colorGrading": {

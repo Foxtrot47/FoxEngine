@@ -77,12 +77,6 @@ struct SceneDescriptor
     };
     PhysicsDesc physics;
 
-    // AI drivers
-    struct AiDesc {
-        std::string track; // FoxTrack corridor path ("" = none)
-    };
-    AiDesc ai;
-
     // settings.game, which only the project's C++ module reads; an object.
     nlohmann::json game = nlohmann::json::object();
 

@@ -91,20 +91,20 @@ function CarHud:on_late_update(dt)
     car:telemetry(self.telemetry)
     if dt <= 0 then return end
     Pedals.sample(self, actor, dt)
-    if not fox.track.available then return end
+    if not sector4.track.available then return end
     local race = Session.race()
     if race and race.director then
         self.timer, self.timed_actor = nil, nil
         return
     end
     if self.timed_actor ~= actor then
-        self.timer, self.timed_actor, self.timed_resets = LapTimer.new(fox.track.length), actor, actor.resets
+        self.timer, self.timed_actor, self.timed_resets = LapTimer.new(sector4.track.length), actor, actor.resets
     elseif self.timed_resets ~= actor.resets then
         self.timed_resets = actor.resets
         self.timer:teleport()
         return -- its new position is there from the next frame on
     end
-    self.timer:update(fox.track.project(car.position).s, fox.time.time, car.speed)
+    self.timer:update(sector4.track.project(car.position).s, fox.time.time, car.speed)
 end
 
 local function map_cars()
@@ -125,7 +125,7 @@ local function map()
     end
     return ui.stack { anchor = "top_right",
         x = function() return (place()) end, y = function() return select(2, place()) end,
-        visible = function() return values.hud_map and fox.track.available and #Session.cars() > 0 end,
+        visible = function() return values.hud_map and sector4.track.available and #Session.cars() > 0 end,
         TrackMap.build { size = Layout.MAP_SIZE, cars = map_cars, sector_flags = function()
             local race = Session.race()
             return race and race.director and race.director.sector_flags

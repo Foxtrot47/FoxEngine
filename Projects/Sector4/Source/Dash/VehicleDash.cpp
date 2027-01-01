@@ -1,4 +1,4 @@
-#include "Engine/Renderer/VehicleDash.h"
+#include "Dash/VehicleDash.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +12,7 @@
 
 using namespace DirectX;
 
-namespace SE {
+namespace Sector4 {
 
 namespace {
 
@@ -48,61 +48,6 @@ bool StartsWith(const std::string& text, const char* prefix)
 }
 
 } // namespace
-
-// ---------------------------------------------------------------- lap clock
-
-void LapClock::Update(float s, float length, float dt)
-{
-    const float previous = m_previous;
-    m_previous = s;
-    m_s = s;
-    if (m_running)
-        m_time += dt;
-    if (previous < 0.0f || length <= 0.0f)
-        return;
-    if (previous > 0.75f * length && s < 0.25f * length)
-    {
-        if (m_running)
-        {
-            ++m_laps;
-            m_last = m_time;
-            if (m_best < 0.0f || m_time < m_best)
-            {
-                m_best = m_time;
-                m_reference = m_current;
-            }
-        }
-        m_running = true;
-        m_time = 0.0f;
-        m_current.clear();
-    }
-    else if (previous < 0.25f * length && s > 0.75f * length)
-    {
-        m_running = false; // back over the line: this lap does not count
-        m_current.clear();
-    }
-    if (m_running)
-        while (static_cast<float>(m_current.size()) * k_station <= s)
-            m_current.push_back(m_time);
-}
-
-void LapClock::Teleport()
-{
-    m_previous = -1.0f;
-    m_running = false;
-    m_current.clear();
-}
-
-bool LapClock::Delta(float& seconds) const
-{
-    const float at = m_s / k_station;
-    const size_t i = static_cast<size_t>((std::max)(at, 0.0f));
-    if (!m_running || i + 1 >= m_reference.size())
-        return false;
-    const float fraction = at - static_cast<float>(i);
-    seconds = m_time - (m_reference[i] + (m_reference[i + 1] - m_reference[i]) * fraction);
-    return true;
-}
 
 // ---------------------------------------------------------------- definition
 
@@ -273,8 +218,9 @@ bool VehicleDash::Init(Rhi::Device& device, AssetManager& assets, Definition def
 {
     m_definition = std::move(definition);
     Rhi::GraphicsPipelineDesc desc;
-    desc.vertex     = { "Engine/Shaders/Dash.hlsl", "VS_Main", {} };
-    desc.pixel      = { "Engine/Shaders/Dash.hlsl", "PS_Main", {} };
+    const std::string shader = std::filesystem::absolute("Assets/Shaders/Dash.hlsl").u8string(); // or it is the engine's
+    desc.vertex     = { shader, "VS_Main", {} };
+    desc.pixel      = { shader, "PS_Main", {} };
     desc.streams    = { { sizeof(Vertex) } };
     desc.attributes = { { "POSITION", 0, Rhi::Format::RG32_Float, static_cast<uint32_t>(offsetof(Vertex, position)), 0 },
                         { "TEXCOORD", 0, Rhi::Format::RG32_Float, static_cast<uint32_t>(offsetof(Vertex, uv)), 0 },
@@ -430,4 +376,4 @@ void VehicleDash::Render(Rhi::Device& device, const DashState& state)
     commands.GenerateMips(*target, Rhi::State::RenderTarget);
 }
 
-} // namespace SE
+} // namespace Sector4

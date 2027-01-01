@@ -18,6 +18,7 @@
 #include "Engine/Renderer/RenderTarget.h"
 #include "Engine/Scene/LevelAssetLoader.h"
 #include "Engine/Scene/SceneLoader.h"
+#include "Engine/Scene/SceneExtension.h"
 #include "Engine/Scene/SceneRuntime.h"
 #include "Engine/Scene/SceneSaver.h"
 #include "Engine/Scripting/ScriptSystem.h"
@@ -177,18 +178,17 @@ struct BoolOption
 };
 
 // Boolean view options of set_view_options and editor_status: the toolbar
-// toggles, then every ShowFlags member as show_<snake_name>.
-std::array<BoolOption, 20> ViewBoolOptions(ViewportOptions& o, bool& showColliders, bool& showTrack)
+// toggles, then every ShowFlags member as show_<snake_name>, then the toggles of the game's module.
+std::vector<BoolOption> ViewBoolOptions(ViewportOptions& o, SE::SceneRuntime& scene)
 {
     ShowFlags& s = o.show;
-    return { {
+    std::vector<BoolOption> options = {
         { "realtime", &o.realtime },
         { "game_view", &o.gameView },
         { "show_axes", &o.showAxes },
         { "show_stats", &o.showStats },
         { "immersive", &o.immersive },
-        { "show_colliders", &showColliders },
-        { "show_track", &showTrack },
+        { "show_colliders", &scene.showColliders },
         { "show_grid", &s.grid },
         { "show_icons", &s.icons },
         { "show_selection_outline", &s.selectionOutline },
@@ -202,7 +202,11 @@ std::array<BoolOption, 20> ViewBoolOptions(ViewportOptions& o, bool& showCollide
         { "show_physics_floor", &s.physicsFloor },
         { "show_bounds", &s.bounds },
         { "show_pivot", &s.pivot },
-    } };
+    };
+    if (SE::SceneExtension* game = scene.GetExtension())
+        for (const SE::ViewToggle& toggle : game->ViewToggles())
+            options.push_back({ toggle.key, toggle.value });
+    return options;
 }
 
 // --- Argument readers: false + error on a present value of the wrong type ---
@@ -412,12 +416,11 @@ json SelectProperties()
     };
 }
 
-json ViewOptionsProperties()
+json ViewOptionsProperties(SE::SceneRuntime& scene)
 {
     ViewportOptions options;
-    bool colliders = false, trackOverlay = false;
     json props = json::object();
-    for (const BoolOption& option : ViewBoolOptions(options, colliders, trackOverlay))
+    for (const BoolOption& option : ViewBoolOptions(options, scene))
         props[option.key] = { { "type", "boolean" } };
     props["shading"] = { { "type", "string" },
                          { "enum", json::array({ "lit", "unlit", "wireframe" }) } };
@@ -428,7 +431,7 @@ json ViewOptionsProperties()
 
 } // namespace
 
-std::vector<Mcp::ToolSpec> McpTools::Specs()
+std::vector<Mcp::ToolSpec> McpTools::Specs(SE::SceneRuntime& scene)
 {
     return {
         Spec("editor_status", true,
@@ -535,12 +538,12 @@ std::vector<Mcp::ToolSpec> McpTools::Specs()
              { "target" }, true),
         Spec("set_view_options", false,
              "Viewport display options: toolbar toggles (realtime, game_view, show_axes, "
-             "show_stats, immersive, show_colliders, show_track), show flags (show_grid, show_icons, "
+             "show_stats, immersive, show_colliders), show flags (show_grid, show_icons, "
              "show_selection_outline, show_light_radius, show_light_cones, show_reflection_probes, "
              "show_particle_shapes, show_actor_components, show_empties, show_character_spawn, "
-             "show_physics_floor, show_bounds, show_pivot), shading mode and gizmo tool. Returns "
+             "show_physics_floor, show_bounds, show_pivot), the project module's own, shading mode and gizmo tool. Returns "
              "every option.",
-             ViewOptionsProperties()),
+             ViewOptionsProperties(scene)),
         Spec("play", false,
              "Start or stop Play mode. Play runs the project's scripts on a copy of the unsaved "
              "edit state; Stop restores it.",
@@ -583,7 +586,7 @@ bool McpTools::Start(uint16_t port)
 {
     m_projectName = SE::Project::Load().project.name;
     m_protocol = std::make_unique<Mcp::Protocol>(
-        Specs(), [this](const std::string& name, const json& args) { return Call(name, args); });
+        Specs(*m_access.scene), [this](const std::string& name, const json& args) { return Call(name, args); });
     m_server = std::make_unique<Mcp::HttpServer>();
     std::string error;
     const Mcp::Protocol* protocol = m_protocol.get();
@@ -763,7 +766,8 @@ McpTools::Outcome McpTools::Run(const CallPtr& call)
     const std::string& name = call->name;
     const json& args = call->arguments;
 
-    static const std::vector<Mcp::ToolSpec> specs = Specs();
+    // For each call: the view toggles of the game's module are part of it.
+    const std::vector<Mcp::ToolSpec> specs = Specs(*m_access.scene);
     const auto spec = std::find_if(specs.begin(), specs.end(),
                                    [&](const Mcp::ToolSpec& s) { return s.name == name; });
     if (spec == specs.end())
@@ -1148,7 +1152,7 @@ json McpTools::ViewOptionsJson() const
     default: break;
     }
     json options = { { "shading", shading }, { "gizmo", gizmo } };
-    for (const BoolOption& option : ViewBoolOptions(*m_access.viewOptions, m_access.scene->showColliders, m_access.scene->showTrack))
+    for (const BoolOption& option : ViewBoolOptions(*m_access.viewOptions, *m_access.scene))
         options[option.key] = *option.field;
     return options;
 }
@@ -1912,9 +1916,9 @@ McpTools::Outcome McpTools::FrameEntity(const json& args)
 McpTools::Outcome McpTools::SetViewOptions(const json& args)
 {
     std::string error;
-    const auto options = ViewBoolOptions(*m_access.viewOptions, m_access.scene->showColliders, m_access.scene->showTrack);
-    std::optional<bool> values[std::tuple_size_v<decltype(options)>];
-    for (size_t i = 0; i < std::size(options); ++i)
+    const auto options = ViewBoolOptions(*m_access.viewOptions, *m_access.scene);
+    std::vector<std::optional<bool>> values(options.size());
+    for (size_t i = 0; i < options.size(); ++i)
         if (!ReadBool(args, options[i].key, values[i], error))
             return Fail(error);
     std::optional<std::string> shading, gizmo;
@@ -1939,7 +1943,7 @@ McpTools::Outcome McpTools::SetViewOptions(const json& args)
         else if (*gizmo == "scale") gizmoValue = GizmoOp::Scale;
         else return Fail("gizmo must be select, translate, rotate or scale");
     }
-    for (size_t i = 0; i < std::size(options); ++i)
+    for (size_t i = 0; i < options.size(); ++i)
         if (values[i])
             *options[i].field = *values[i];
     m_access.scene->pipeline.viewShading = shadingValue;

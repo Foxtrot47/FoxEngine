@@ -7,10 +7,8 @@ find_package(Jolt CONFIG REQUIRED)
 # FoxCore: everything that needs neither a window nor a GPU (project files, levels,
 # physics, vehicles). Builds on Windows and Linux; must not include FoxEngine headers.
 file(GLOB_RECURSE PHYSICS_SOURCES "src/Physics/*.cpp")
-file(GLOB AI_SOURCES "src/AI/*.cpp")
 set(CORE_SOURCES
     ${PHYSICS_SOURCES}
-    ${AI_SOURCES}
     src/Assets/ImageFile.cpp
     src/Audio/AudioClip.cpp
     src/Audio/SoundTree.cpp

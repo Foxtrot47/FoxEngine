@@ -22,10 +22,10 @@ end
 -- Outline of the lap scaled into size x size points, north (+Z) up, and the
 -- function mapping a world position into it.
 local function outline(size, margin)
-    local length = fox.track.length
+    local length = sector4.track.length
     local world, min_x, max_x, min_z, max_z = {}, math.huge, -math.huge, math.huge, -math.huge
     for i = 1, k_points do
-        local p = fox.track.point((i - 1) / k_points * length)
+        local p = sector4.track.point((i - 1) / k_points * length)
         world[i] = p
         min_x, max_x = math.min(min_x, p.x), math.max(max_x, p.x)
         min_z, max_z = math.min(min_z, p.z), math.max(max_z, p.z)
@@ -48,12 +48,12 @@ function TrackMap.build(props)
     local size = props.size or 230
     return ui.dynamic {
         width = size, height = size,
-        key = function() return fox.track.available and fox.scene.path() or nil end,
+        key = function() return sector4.track.available and fox.scene.path() or nil end,
         render = function(path)
             if not path then return nil end
             local points, map = outline(size, 16)
-            local start_x, start_y = map(fox.track.point(0))
-            local side = fox.track.right(0)
+            local start_x, start_y = map(sector4.track.point(0))
+            local side = sector4.track.right(0)
             local shown_flags = 0
             local function flags_key()
                 local flags, key = props.sector_flags and props.sector_flags() or {}, 0

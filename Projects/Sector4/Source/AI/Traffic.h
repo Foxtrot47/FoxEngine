@@ -2,12 +2,16 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+#include "Sector4.h"
 
 namespace SE {
-
 class PhysicsWorld;
-class TrackNav;
 class Vehicle;
+}
+
+namespace Sector4 {
+
+class TrackNav;
 
 // One car on the track as the other drivers see it, in the main loop's (s, n)
 // coordinates. Footprint extents are relative to the car's s and lateral and
@@ -61,4 +65,4 @@ private:
     uint64_t m_step = ~0ull;
 };
 
-} // namespace SE
+} // namespace Sector4

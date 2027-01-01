@@ -23,7 +23,7 @@ local function lane_slot_name(count, index)
 end
 
 -- { title, now, plan, detail } of a car racing another, or nil in clear air.
--- ai: fox.AIDriverState. units: the player's speed unit.
+-- ai: sector4.AIDriverState. units: the player's speed unit.
 function Duel.describe(ai, car, units)
     if not ai or ai.status ~= "driving" then return nil end
     local move = ai.move or "none"
@@ -120,7 +120,7 @@ function Duel.build()
     local function current()
         if frame ~= fox.time.frame then
             local car = Session.car()
-            local ai = values.debug_duel and car and car:ai_state()
+            local ai = values.debug_duel and car and sector4.ai.state(car)
             frame, info = fox.time.frame, ai and Duel.describe(ai, car, values.units) or nil
         end
         return info

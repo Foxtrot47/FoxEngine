@@ -171,8 +171,8 @@ Each tool describes its own parameters. Worth knowing:
 - What no tool edits, such as a decal's textures, goes through
   `apply_scene_json`.
 - Screenshots work while the window is minimized or covered.
-- `show_track` (Show > Physics > AI Track) draws the AI track corridor and the
-  planned racing lines, also in play.
+- `set_view_options` also takes the debug views of the project's C++ module,
+  listed under Show > Game.
 - To click the game's UI, find elements with `eval_lua` and `fox.ui.dump()`,
   then `play_input` with `mouse_position` and `["MouseLeft"]`; `text` types.
 - `play_input` takes key names or input actions, and never touches the real

@@ -32,7 +32,7 @@
       "gravity": true,
       "surfaces": "Assets/Physics/surfaces.json"
     },
-    "ai": {
+    "game": {
       "track": "Assets/AI/monza_track.json"
     }
   },

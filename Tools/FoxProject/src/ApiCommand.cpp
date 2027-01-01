@@ -1,11 +1,10 @@
 #include <cstdio>
 #include "Common.h"
-#include "Engine/Core/ProjectRoot.h"
-#include "Engine/Scripting/ScriptSystem.h"
+#include "Engine/Core/Project.h"
 
 namespace FoxProject {
 
-int CommandApi(ToolContext& /*context*/, const std::vector<std::string>& args)
+int CommandApi(ToolContext& context, const std::vector<std::string>& args)
 {
     bool checkOnly = false;
     for (const std::string& arg : args)
@@ -16,30 +15,26 @@ int CommandApi(ToolContext& /*context*/, const std::vector<std::string>& args)
             return UsageError("api", "unexpected argument '" + arg + "'");
     }
 
-    const std::string path = SE::EnginePath(SE::ScriptSystem::k_apiStubPath).generic_string();
-    std::string stubs;
-    const ApiStubState state = CheckApiStubs(&stubs);
-    if (state == ApiStubState::UpToDate)
-    {
-        std::printf("api: %s is up to date\n", path.c_str());
-        return k_exitSuccess;
-    }
-    if (checkOnly)
-    {
-        PrintDiagnostic(Severity::Error, path,
-                        state == ApiStubState::Missing ? "API stubs are missing; run 'FoxProject api'"
-                                                       : "API stubs are stale; run 'FoxProject api'");
+    const SE::ProjectSettings project = SE::Project::Load().project;
+    if (!LoadProjectModule(context, project))
         return k_exitFailure;
-    }
-
-    std::string error;
-    if (!WriteTextFile(path, stubs, &error))
+    int result = k_exitSuccess;
+    for (const ApiStubs& stubs : CheckApiStubs(context, project))
     {
-        PrintDiagnostic(Severity::Error, path, error);
-        return k_exitFailure;
+        std::string error;
+        if (stubs.state == ApiStubState::UpToDate)
+            std::printf("api: %s is up to date\n", stubs.path.c_str());
+        else if (checkOnly)
+            error = stubs.state == ApiStubState::Missing ? "API stubs are missing; run 'FoxProject api'"
+                                                         : "API stubs are stale; run 'FoxProject api'";
+        else if (WriteTextFile(stubs.path, stubs.text, &error))
+            std::printf("api: wrote %s (%zu bytes)\n", stubs.path.c_str(), stubs.text.size());
+        if (error.empty())
+            continue;
+        PrintDiagnostic(Severity::Error, stubs.path, error);
+        result = k_exitFailure;
     }
-    std::printf("api: wrote %s (%zu bytes)\n", path.c_str(), stubs.size());
-    return k_exitSuccess;
+    return result;
 }
 
 } // namespace FoxProject

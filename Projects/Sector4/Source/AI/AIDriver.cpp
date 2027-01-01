@@ -1,17 +1,17 @@
-#include "Engine/AI/AIDriver.h"
+#include "AI/AIDriver.h"
 #include "Engine/Core/Logger.h"
 
 #include <algorithm>
 #include <cmath>
 #include <iterator>
-#include "Engine/AI/RacingLine.h"
-#include "Engine/AI/TrackNav.h"
-#include "Engine/AI/Traffic.h"
+#include "AI/RacingLine.h"
+#include "AI/TrackNav.h"
+#include "AI/Traffic.h"
 #include "Engine/Physics/PhysicsWorld.h"
 
 using namespace DirectX;
 
-namespace SE {
+namespace Sector4 {
 namespace {
 
 constexpr float k_pi = 3.14159265f;
@@ -1825,4 +1825,4 @@ void AIDriver::Drive(Vehicle& vehicle, const PhysicsWorld& world, float dt, Vehi
     m_blockedTime = m_throttle > 0.5f && forwardSpeed < 0.5f ? m_blockedTime + dt : 0.0f;
 }
 
-} // namespace SE
+} // namespace Sector4

@@ -949,7 +949,7 @@ def write_scene(path, name, mesh_entries, pole, yaw, bounds_min, bounds_max, flo
                 "characterSpawn": rounded(pole + [0.0, 1.0, 0.0], 3),
                 "gravity": True,
             },
-            "ai": {"track": track},
+            "game": {"track": track},
             "farSunShadow": {},
         },
         "entities": entities,
@@ -978,7 +978,7 @@ def main():
     ap.add_argument("--shared", type=Path, action="append", default=[],
                     help="extra directory searched for materials and textures (repeatable)")
     ap.add_argument("--track-only", action="store_true",
-                    help="only rewrite track.json from the AIW and point the existing scene's settings.ai.track at it")
+                    help="only rewrite track.json from the AIW and point the existing scene's settings.game.track at it")
     args = ap.parse_args()
 
     raw = RawDir(args.raw, args.shared)
@@ -992,7 +992,7 @@ def main():
     print(f"Track: {main_count} main and {pit_count} pit lane waypoints, lines {', '.join(line_names) or 'none'}")
     if args.track_only:
         level = json.loads(args.scene.read_text(encoding="utf-8"))
-        level["settings"].setdefault("ai", {})["track"] = track_path
+        level["settings"].setdefault("game", {})["track"] = track_path
         args.scene.write_text(json.dumps(level, indent=2, allow_nan=False) + "\n", encoding="ascii", newline="\n")
         print(f"Output: {args.out / 'track.json'}  scene: {args.scene}")
         return

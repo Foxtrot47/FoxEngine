@@ -52,7 +52,6 @@ const std::vector<Permutation> k_permutations = {
     { "DepthClear", {}, {} },
     { "ShadowCacheResolve", {}, {} },
     { "DepthMinMax", {}, { "CS_Main" } },
-    { "Dash", {}, {} },
     { "UI", {}, {} },
     { "DecalBlit", {}, {} },
     { "Mirror", {}, {} },
@@ -602,6 +601,19 @@ void TestPacking()
         Fail("the packing test has one buffer");
 }
 
+// A game's shader, outside Engine/Shaders, finds the engine's includes.
+void TestGameShader()
+{
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "fox_spirv_game.hlsl";
+    std::ofstream(file) << "#include \"Fullscreen.hlsli\"\n";
+    SpirvShader shader;
+    const bool compiled = SpirvCompiler().Compile(file, "VS_Main", ShaderStage::Vertex, {}, shader);
+    fs::remove(file);
+    if (!compiled)
+        Fail("a shader outside Engine/Shaders cannot include Fullscreen.hlsli");
+}
+
 } // namespace
 
 int main()
@@ -615,6 +627,7 @@ int main()
 
     TestCache();
     TestPacking();
+    TestGameShader();
     SpirvCompiler compiler;
     for (const Permutation& permutation : k_permutations)
         TestPermutation(compiler, permutation);

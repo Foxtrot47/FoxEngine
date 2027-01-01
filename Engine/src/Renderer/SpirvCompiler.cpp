@@ -268,6 +268,7 @@ bool SpirvCompiler::CompileSource(const std::filesystem::path& path, const std::
     std::vector<const char*> searchPaths;
     for (const std::filesystem::path& directory : options.includeDirectories)
         directories.push_back(EnginePath(directory).u8string());
+    directories.push_back(EnginePath("Engine/Shaders").u8string()); // for the shaders of games
     for (const std::string& directory : directories)
         searchPaths.push_back(directory.c_str());
 

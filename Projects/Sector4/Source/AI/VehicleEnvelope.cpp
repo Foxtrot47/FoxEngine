@@ -1,4 +1,4 @@
-#include "Engine/AI/VehicleEnvelope.h"
+#include "AI/VehicleEnvelope.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,7 +16,7 @@ using namespace DirectX;
 using json = nlohmann::json;
 namespace fs = std::filesystem;
 
-namespace SE {
+namespace Sector4 {
 
 namespace {
 
@@ -637,4 +637,4 @@ std::string VehicleDefinitionKey(const std::string& vehiclePath)
     return out;
 }
 
-} // namespace SE
+} // namespace Sector4

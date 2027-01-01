@@ -408,16 +408,21 @@ bool WriteTextFile(const std::string& path, const std::string& content, std::str
     return true;
 }
 
-ApiStubState CheckApiStubs(std::string* generated)
+std::vector<ApiStubs> CheckApiStubs(const ToolContext& context, const SE::ProjectSettings& project)
 {
-    std::string stubs = SE::ScriptSystem::GenerateApiStubs();
-    std::string existing;
-    const ApiStubState state = !ReadTextFile(SE::EnginePath(SE::ScriptSystem::k_apiStubPath).generic_string(), existing) ? ApiStubState::Missing
-                             : existing == stubs ? ApiStubState::UpToDate
-                                                 : ApiStubState::Stale;
-    if (generated)
-        *generated = std::move(stubs);
-    return state;
+    std::vector<ApiStubs> all;
+    const auto add = [&all](std::string path, std::string text) {
+        std::string existing;
+        const ApiStubState state = !ReadTextFile(path, existing) ? ApiStubState::Missing
+                                 : existing == text              ? ApiStubState::UpToDate
+                                                                 : ApiStubState::Stale;
+        all.push_back({ std::move(path), std::move(text), state });
+    };
+    add(SE::EnginePath(SE::ScriptSystem::k_apiStubPath).generic_string(), SE::ScriptSystem::GenerateApiStubs());
+    if (context.module)
+        add("Types/" + SE::ScriptSystem::ModuleRoot(project.module) + ".lua",
+            SE::ScriptSystem::GenerateApiStubs(context.module.get(), project.module));
+    return all;
 }
 
 } // namespace FoxProject

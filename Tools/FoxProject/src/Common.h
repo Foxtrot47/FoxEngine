@@ -118,7 +118,13 @@ bool WriteTextFile(const std::string& path, const std::string& content, std::str
 // --- API stubs ---------------------------------------------------------------
 
 enum class ApiStubState { UpToDate, Stale, Missing };
-ApiStubState CheckApiStubs(std::string* generated = nullptr);
+struct ApiStubs
+{
+    std::string path, text;
+    ApiStubState state;
+};
+// The generated reference of the engine and, when the context has one, of the project's module.
+std::vector<ApiStubs> CheckApiStubs(const ToolContext& context, const SE::ProjectSettings& project);
 
 // --- Commands ------------------------------------------------------------------
 

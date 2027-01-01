@@ -82,7 +82,7 @@ public:
     void OnFrameRendered();      // main thread, before Present, the back buffer in State::RenderTarget
 
     // Tool definitions (also used to validate arguments).
-    static std::vector<Mcp::ToolSpec> Specs();
+    static std::vector<Mcp::ToolSpec> Specs(SE::SceneRuntime& scene);
 
 private:
     struct PendingCall;

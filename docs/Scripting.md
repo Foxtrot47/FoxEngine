@@ -112,6 +112,8 @@ FOX_GAME_MODULE(MyGame::Module)
 
 `OnLevelLoaded`, `OnVehicleRequested`, `OnVehicleReset` and `OnVehicleRemoved` come when that happens. `ViewToggles` lists debug views for the editor.
 
+A module's shaders belong in `Assets/Shaders`. Give the device their absolute path, or they are looked up among the engine's; they can include the `.hlsli` files of `Engine/Shaders`.
+
 Lua and sol2 may be included only by a module's binding files. The libraries export every symbol, so no declaration needs a macro.
 
 ## FoxProject
@@ -125,11 +127,11 @@ Lua and sol2 may be included only by a module's binding files. The libraries exp
 | `test [filter]` | Run `*_test.lua` headless (`fox.test.case`, `expect`, `expect_eq`, `expect_near`) |
 | `eval <lua>` | Run Lua in a headless session |
 | `compare <reference> <captured> [--exact]` | Compare two capture folders |
-| `api [--check]` | Regenerate or verify `types/fox.lua` |
+| `api [--check]` | Regenerate or verify `types/fox.lua` and, with a module, the project's `Types/<module>.lua` |
 | `audio-render <vehicle.json> --trace <csv> --out <wav>` | Render a car's sound along recorded driving data |
 | `publish [--out <dir>] [--clean] [--archive]` | Check, then write the standalone game; `--archive` packs it |
 
-**Publishing** writes `out/Publish/<ProjectName>/`: the player under the project's name, engine resources, scripts without tests, and the published scenes with their assets.
+**Publishing** writes `out/Publish/<ProjectName>/`: the player under the project's name, engine resources, scripts without tests, and the published scenes with their assets. A module goes to `Modules/`, with everything in `Assets/Shaders` and the files and caches it names.
 
 - Publish from a Release build, on the system the game is for.
 - Every published scene must load: a mesh with neither a source nor a cooked file aborts it.

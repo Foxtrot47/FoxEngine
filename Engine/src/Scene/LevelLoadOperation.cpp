@@ -243,17 +243,6 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
         }
         prepared->surfaces = std::move(surfaces);
     }
-    if (!prepared->descriptor.ai.track.empty())
-    {
-        auto track = std::make_shared<TrackNav>();
-        std::string trackError;
-        if (!track->Load(prepared->descriptor.ai.track, &trackError))
-        {
-            SetTerminal(LevelLoadState::Failed, trackError);
-            return;
-        }
-        prepared->track = std::move(track);
-    }
     if (module)
     {
         std::string moduleError;
@@ -379,8 +368,7 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
     };
     const auto plannedDependencies = prepared->plan.dependencies;
     for (const auto& dependency : plannedDependencies)
-        if (dependency.kind != LevelDependencyKind::Mesh && dependency.kind != LevelDependencyKind::Surfaces &&
-            dependency.kind != LevelDependencyKind::Track)
+        if (dependency.kind != LevelDependencyKind::Mesh && dependency.kind != LevelDependencyKind::Surfaces)
             addTexture(dependency, false);
     for (const auto& mesh : cpuMeshes)
         for (const auto& subMesh : mesh.source.subMeshes)

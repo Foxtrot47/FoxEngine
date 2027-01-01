@@ -10,7 +10,7 @@ height, length] along its yaw); the centreline runs through the joints between
 consecutive blocks, which follows each block's own axis. The loop starts on
 the --start entity (the start/finish line), and widths are half each block's
 width as hints (the engine probes the real edges from the colliders and their
-surfaces). The scene's settings.ai.track is pointed at the output.
+surfaces). The scene's settings.game.track is pointed at the output.
 """
 import argparse
 import json
@@ -102,7 +102,7 @@ def main():
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(track, separators=(",", ":")) + "\n", encoding="ascii", newline="\n")
-    level["settings"].setdefault("ai", {})["track"] = project_path(args.out, args.scene)
+    level["settings"].setdefault("game", {})["track"] = project_path(args.out, args.scene)
     args.scene.write_text(json.dumps(level, indent=2) + "\n", encoding="utf-8", newline="\n")
     length = sum(math.dist(points[i], points[(i + 1) % len(points)]) for i in range(len(points)))
     print(f"{args.out}: {len(points)} points, {length:.0f} m; start line {best_d:.2f} m off the centreline")

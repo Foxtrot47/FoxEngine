@@ -24,10 +24,9 @@ Levels load asynchronously: `LevelLoadOperation` prepares files on worker thread
 }
 ```
 
-- `settings` takes `environment`, `physics`, `ai`, `colorGrading`, `fog`, `reflectionProbes`, `farSunShadow` and `game`; anything else is an error. Other rendering settings are the project's.
+- `settings` takes `environment`, `physics`, `colorGrading`, `fog`, `reflectionProbes`, `farSunShadow` and `game`; anything else is an error. Other rendering settings are the project's.
 - `farSunShadow`: `{ "texelSize": 0.5, "maxResolution": 4096 }`, both optional, adds sun shadows past the cascades for large levels (see [Rendering.md](Rendering.md)).
-- `ai.track`: the level's racing circuit (see [Racing.md](../Projects/Sector4/docs/Racing.md)).
-- `game`: an object for the game's C++ module, which the engine passes on and saves unchanged (see Game modules in [Scripting.md](Scripting.md)).
+- `game`: an object for the game's C++ module, which the engine passes on and saves unchanged (see Game modules in [Scripting.md](Scripting.md)); Sector4 reads its circuit from `game.track`.
 - `reflectionProbes`: `[{ "position", "extents", "blendDistance" }]`, extents being half sizes; the first 8 are used.
 - Transforms use `rotationDegrees` (Lua spells it `rotation`).
 - `meshRenderer` options: `collision` (static collider from the opaque parts), `visible: false` (collider only), `emissiveIntensity`, and `emissiveExposureWeight` (0–1, how far emission follows exposure).

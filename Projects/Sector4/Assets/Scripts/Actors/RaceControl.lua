@@ -114,7 +114,7 @@ function RaceControl:entries()
     return list
 end
 
--- fox.AIDriverOptions of the index-th AI car (1-based), merged over CarSpawn's
+-- sector4.AIDriverOptions of the index-th AI car (1-based), merged over CarSpawn's
 -- racecraft properties.
 function RaceControl:driver_profile(index, _entry)
     local function r(channel) return RaceControl.random(self.seed, index, channel) end
@@ -134,13 +134,13 @@ end
 -- World ground position and yaw (degrees) of a grid slot (0 = pole).
 function RaceControl:grid_slot(slot)
     local back, offset = RaceControl.grid_offset(slot, self.slot_spacing, self.column_gap, self.grid_side)
-    local length = fox.track.length
+    local length = sector4.track.length
     local s = (self.pole_s - back) % length
     local lateral = self.pole_lateral + offset
-    local point = fox.track.point(s, lateral)
+    local point = sector4.track.point(s, lateral)
     -- On a restart the cars of the last race still stand there.
     local hit = fox.physics.raycast(point + vec3(0, 3, 0), vec3(0, -1, 0), 8, true)
-    return hit and hit.position or point, RaceControl.yaw_of(fox.track.direction(s))
+    return hit and hit.position or point, RaceControl.yaw_of(sector4.track.direction(s))
 end
 
 function RaceControl:spawn_entry(index, entry, slot)
@@ -203,9 +203,9 @@ end
 -- Sessions ------------------------------------------------------------------
 
 function RaceControl:find_pole()
-    local projected = fox.track.project(self.transform.world_position)
+    local projected = sector4.track.project(self.transform.world_position)
     self.pole_s, self.pole_lateral = projected.s, projected.lateral
-    local edges = fox.track.edges(projected.s)
+    local edges = sector4.track.edges(projected.s)
     self.grid_side = edges.legal_right - projected.lateral >= edges.legal_left + projected.lateral and 1 or -1
 end
 
@@ -261,7 +261,7 @@ function RaceControl:begin_race()
 
     local values = Settings.values
     self.director = RaceDirector.new {
-        length = fox.track.length,
+        length = sector4.track.length,
         laps = self.laps > 0 and self.laps or values.race_laps,
     }
     self.samples = {}
@@ -288,7 +288,7 @@ function RaceControl:ready_count()
         local actor = entrant.actor
         local car = actor.car
         if actor:load_error() or car and car.ready and not actor.placement_due and
-            (not actor.ai_driver or fox.track.racing_lines(actor.vehicle) ~= "computing") then
+            (not actor.ai_driver or sector4.track.racing_lines(actor.vehicle) ~= "computing") then
             ready = ready + 1
         end
     end
@@ -304,7 +304,7 @@ local function withdraw_failed(self)
         local actor = entrant.actor
         if actor.race_entry then
             local reason = actor:load_error()
-            if not reason and fox.track.racing_lines(actor.vehicle) == "failed" then reason = "no racing line" end
+            if not reason and sector4.track.racing_lines(actor.vehicle) == "failed" then reason = "no racing line" end
             if reason then
                 fox.log.warn(string.format("Race control: %s does not start: %s", entrant.name, reason))
                 self.director:remove(entrant)
@@ -390,11 +390,11 @@ local function sample_car(self, entrant, now)
         entrant.timer:teleport()
         return nil
     end
-    local place = fox.track.project(car.position)
+    local place = sector4.track.project(car.position)
     sample.s, sample.speed = place.s, car.speed
-    if car.ai_driving and now >= entrant.stuck_at then
+    if sector4.ai.is_driving(car) and now >= entrant.stuck_at then
         entrant.stuck_at = now + k_stuckPeriod
-        sample.stuck = car:ai_state().status == "stuck"
+        sample.stuck = sector4.ai.state(car).status == "stuck"
     end
     return sample
 end
@@ -407,7 +407,7 @@ function RaceControl:apply_caution()
         local slow = director.control ~= "green" or entrant.status == "finished"
         local actor = entrant.actor
         local car = actor and actor.car
-        if car and car.ready and car.ai_driving and (entrant.slowed or false) ~= slow then
+        if car and car.ready and sector4.ai.is_driving(car) and (entrant.slowed or false) ~= slow then
             entrant.slowed = slow
             local options = actor:ai_options()
             if slow then
@@ -415,7 +415,7 @@ function RaceControl:apply_caution()
                 options.grip = math.max(0.5, options.grip * k_cautionPace)
                 options.braking = math.max(0.5, options.braking * k_cautionPace)
             end
-            car:set_ai_driver(options)
+            sector4.ai.set_driver(car, options)
         end
     end
 end
@@ -437,7 +437,7 @@ end
 
 function RaceControl:on_update(dt)
     if self.phase == "track" then
-        if fox.track.available then
+        if sector4.track.available then
             self:find_pole()
             local launch = Session.launch
             if launch and launch.kind == "race" or not launch and self.auto_start then

@@ -130,7 +130,7 @@ local function ai_driver(state)
     state.mistake_severity = state.mistake_severity or 0.5
     local page = {
         ui.toggle { label = "AI drives this car", bind = { actor, "ai_driver" },
-            disabled = function() return not fox.track.available end },
+            disabled = function() return not sector4.track.available end },
         ui.toggle { label = "Duel readout", bind = { values, "debug_duel" } },
     }
     local racecraft = { visible = function() return actor.ai_driver end }
@@ -139,7 +139,7 @@ local function ai_driver(state)
         racecraft[i] = ui.slider { label = setting[2], min = 0, max = 1, step = 0.05, format = percent, bind = { actor, key },
             on_change = function(value)
                 local car = Session.car()
-                if car and car.ai_driving then car:set_ai_driver({ [key] = value }) end
+                if car and sector4.ai.is_driving(car) then sector4.ai.set_driver(car, { [key] = value }) end
             end }
     end
     page[#page + 1] = ui.col(racecraft)
@@ -148,8 +148,8 @@ local function ai_driver(state)
     for i, mistake in ipairs(MISTAKES) do
         buttons[i] = ui.button { class = "small", text = mistake[2], on_click = function()
             for _, spawn in ipairs(Session.cars()) do
-                if spawn.car and spawn.car.ready and spawn.car.ai_driving then
-                    spawn.car:ai_mistake(mistake[1], state.mistake_severity)
+                if spawn.car and spawn.car.ready and sector4.ai.is_driving(spawn.car) then
+                    sector4.ai.mistake(spawn.car, mistake[1], state.mistake_severity)
                 end
             end
         end }

@@ -1,12 +1,12 @@
-#include "Engine/AI/AIDriver.h"
-#include "Engine/AI/RacingLine.h"
-#include "Engine/AI/TrackNav.h"
-#include "Engine/AI/Traffic.h"
-#include "Engine/AI/VehicleEnvelope.h"
+#include "AI/AIDriver.h"
+#include "AI/RacingLine.h"
+#include "AI/TrackNav.h"
+#include "AI/Traffic.h"
+#include "AI/VehicleEnvelope.h"
 #include "Engine/Physics/PhysicsWorld.h"
 #include "Engine/Physics/Vehicle/Vehicle.h"
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
-#include "Engine/Renderer/RacingLineAssist.h"
+#include "Track/RacingLineAssist.h"
 #include <algorithm>
 #include <memory>
 #include <chrono>
@@ -46,9 +46,9 @@ float Seconds(std::chrono::steady_clock::time_point since)
 
 // Stadium: two straights of `straight` m joined by half circles of `radius`,
 // driven clockwise seen from above (right-hand corners), legal half width w.
-SE::TrackNav Stadium(float straight, float radius, float halfWidth)
+Sector4::TrackNav Stadium(float straight, float radius, float halfWidth)
 {
-    SE::TrackSource source;
+    Sector4::TrackSource source;
     source.name = "stadium";
     auto& points = source.main.points;
     const float step = 4.0f;
@@ -64,7 +64,7 @@ SE::TrackNav Stadium(float straight, float radius, float halfWidth)
     for (float z = -straight * 0.5f; z < 0.0f; z += step)
         points.push_back({ -radius, 0.0f, z });
     source.main.widths.assign(points.size(), { halfWidth, halfWidth, halfWidth + 3.0f, halfWidth + 3.0f, 1.0e4f, 1.0e4f });
-    SE::TrackNav nav;
+    Sector4::TrackNav nav;
     std::string error;
     Require(nav.Build(source, &error), error.c_str());
     return nav;
@@ -78,9 +78,9 @@ struct Segment
 };
 
 // A closed circuit from straights and arcs, driven from (x0, 0, 0) heading +Z.
-SE::TrackNav Circuit(const char* name, const std::vector<Segment>& segments, float x0, float halfWidth)
+Sector4::TrackNav Circuit(const char* name, const std::vector<Segment>& segments, float x0, float halfWidth)
 {
-    SE::TrackSource source;
+    Sector4::TrackSource source;
     source.name = name;
     auto& points = source.main.points;
     float x = x0, z = 0.0f, heading = 0.0f;
@@ -102,7 +102,7 @@ SE::TrackNav Circuit(const char* name, const std::vector<Segment>& segments, flo
     }
     Require(fabsf(x - x0) < 0.5f && fabsf(z) < 0.5f, "the circuit closes");
     source.main.widths.assign(points.size(), { halfWidth, halfWidth, halfWidth + 3.0f, halfWidth + 3.0f, 1.0e4f, 1.0e4f });
-    SE::TrackNav nav;
+    Sector4::TrackNav nav;
     std::string error;
     Require(nav.Build(source, &error), error.c_str());
     return nav;
@@ -111,7 +111,7 @@ SE::TrackNav Circuit(const char* name, const std::vector<Segment>& segments, flo
 // The 300 x 80 m stadium with an S-bend in its back straight (left 35, right
 // 70, left 35 degrees on R 30: the road steps 11 m sideways and back, more
 // than its width).
-SE::TrackNav ChicaneCircuit(float halfWidth)
+Sector4::TrackNav ChicaneCircuit(float halfWidth)
 {
     const float chicane = 4.0f * 30.0f * sinf(35.0f * k_pi / 180.0f); // forward extent of the S
     return Circuit("chicane",
@@ -124,7 +124,7 @@ SE::TrackNav ChicaneCircuit(float halfWidth)
 // Fast esses on the front straight: two S-bends of 25 degree arcs on R 120
 // (left-right-left, then right-left-right; the road swings 22 m sideways and
 // back) at the cornering limit around 190 km/h, between two R 80 hairpins.
-SE::TrackNav EssesCircuit(float halfWidth)
+Sector4::TrackNav EssesCircuit(float halfWidth)
 {
     const float s = 4.0f * 120.0f * sinf(25.0f * k_pi / 180.0f); // forward extent of one S
     const float back = 300.0f + 2.0f * s + 200.0f;
@@ -136,15 +136,15 @@ SE::TrackNav EssesCircuit(float halfWidth)
                    -80.0f, halfWidth);
 }
 
-const SE::VehicleEnvelope& Envelope()
+const Sector4::VehicleEnvelope& Envelope()
 {
-    static SE::VehicleEnvelope envelope;
+    static Sector4::VehicleEnvelope envelope;
     static bool measured = false;
     if (!measured)
     {
         std::string error;
         const auto start = std::chrono::steady_clock::now();
-        Require(SE::MeasureVehicleEnvelope(LoadPorsche(), envelope, &error), error.c_str());
+        Require(Sector4::MeasureVehicleEnvelope(LoadPorsche(), envelope, &error), error.c_str());
         std::printf("  measured in %.1f s: top %.1f km/h, half track %.2f, half width %.2f, load exponent %.2f\n",
                     Seconds(start), envelope.topSpeed * 3.6f, envelope.halfTrack, envelope.halfWidth,
                     envelope.loadExponent);
@@ -159,11 +159,11 @@ const SE::VehicleEnvelope& Envelope()
 void TestEnvelope()
 {
     const std::atomic<bool> cancel{ true };
-    SE::VehicleEnvelope none;
+    Sector4::VehicleEnvelope none;
     const auto cancelled = std::chrono::steady_clock::now();
-    Require(!SE::MeasureVehicleEnvelope(LoadPorsche(), none, nullptr, &cancel) && Seconds(cancelled) < 1.0f,
+    Require(!Sector4::MeasureVehicleEnvelope(LoadPorsche(), none, nullptr, &cancel) && Seconds(cancelled) < 1.0f,
             "a cancelled measurement ends at once");
-    const SE::VehicleEnvelope& e = Envelope();
+    const Sector4::VehicleEnvelope& e = Envelope();
     for (float kmh : { 30.0f, 60.0f, 100.0f, 150.0f, 200.0f, 250.0f })
         std::printf("  %3.0f km/h: lateral %.2f g, accel %.2f g, brake %.2f g\n", kmh, e.Lateral(kmh / 3.6f) / 9.81f,
                     e.Accel(kmh / 3.6f) / 9.81f, e.Brake(kmh / 3.6f) / 9.81f);
@@ -183,8 +183,8 @@ void TestEnvelope()
 // Constant-radius corner: the speed limit is sqrt(lateral(v) R).
 void TestSpeedProfileOnCircle()
 {
-    const SE::VehicleEnvelope& e = Envelope();
-    SE::TrackSource source;
+    const Sector4::VehicleEnvelope& e = Envelope();
+    Sector4::TrackSource source;
     source.name = "circle";
     const float radius = 100.0f;
     for (int i = 0; i < 200; ++i)
@@ -192,14 +192,14 @@ void TestSpeedProfileOnCircle()
         const float a = 2.0f * k_pi * i / 200.0f;
         source.main.points.push_back({ -radius * cosf(a), 0.0f, radius * sinf(a) });
     }
-    SE::TrackNav nav;
+    Sector4::TrackNav nav;
     Require(nav.Build(source), "circle builds");
     std::vector<float> speed;
-    std::vector<SE::LinePhase> phase;
+    std::vector<Sector4::LinePhase> phase;
     const std::vector<float> centre(nav.Main().Stations().size(), 0.0f);
-    const float lap = SE::ComputeSpeedProfile(nav.Main(), centre, e, &speed, &phase);
-    for (SE::LinePhase p : phase)
-        Require(p == SE::LinePhase::Partial, "a circle holds the corner's speed on partial throttle all the way round");
+    const float lap = Sector4::ComputeSpeedProfile(nav.Main(), centre, e, &speed, &phase);
+    for (Sector4::LinePhase p : phase)
+        Require(p == Sector4::LinePhase::Partial, "a circle holds the corner's speed on partial throttle all the way round");
     float v = 30.0f;
     for (int i = 0; i < 20; ++i)
         v = sqrtf(e.Lateral(v) * radius);
@@ -225,16 +225,16 @@ void TestKerbClassification()
     SE::SurfaceProperties ridge = flat;
     ridge.bumpAmplitude = 0.04f;
     ridge.bumpWavelength = 0.2f;
-    struct Case { const char* name; SE::SurfaceProperties surface; float height; SE::KerbUse expected; };
-    const Case cases[] = { { "painted", flat, 0.01f, SE::KerbUse::Ride },
-                           { "ridged", ridge, 0.04f, SE::KerbUse::Ride },
-                           { "tall", ridge, 0.08f, SE::KerbUse::Touch },
-                           { "sausage", flat, 0.12f, SE::KerbUse::Avoid } };
+    struct Case { const char* name; SE::SurfaceProperties surface; float height; Sector4::KerbUse expected; };
+    const Case cases[] = { { "painted", flat, 0.01f, Sector4::KerbUse::Ride },
+                           { "ridged", ridge, 0.04f, Sector4::KerbUse::Ride },
+                           { "tall", ridge, 0.08f, Sector4::KerbUse::Touch },
+                           { "sausage", flat, 0.12f, Sector4::KerbUse::Avoid } };
     for (const Case& c : cases)
     {
-        const SE::KerbResponse r = SE::AssessKerb(desc, c.surface, c.height, 0.8f);
+        const Sector4::KerbResponse r = Sector4::AssessKerb(desc, c.surface, c.height, 0.8f);
         std::printf("  %-8s load x%.2f, shake %.0f N, airborne %.3f s, yaw %.3f rad/s, grip x%.2f -> %s\n", c.name, r.maxLoadRatio,
-                    r.loadShake, r.airborne, r.maxYawRate, r.gripRatio, SE::KerbUseName(r.use));
+                    r.loadShake, r.airborne, r.maxYawRate, r.gripRatio, Sector4::KerbUseName(r.use));
         Require(r.use == c.expected, "kerb classified as expected");
     }
 }
@@ -243,22 +243,22 @@ void TestKerbClassification()
 // the optimal line is the fastest of the three and the tight line the shortest.
 void TestStadiumLines()
 {
-    const SE::VehicleEnvelope& e = Envelope();
-    const SE::TrackNav nav = Stadium(300.0f, 40.0f, 6.0f);
-    const SE::TrackPath& main = nav.Main();
+    const Sector4::VehicleEnvelope& e = Envelope();
+    const Sector4::TrackNav nav = Stadium(300.0f, 40.0f, 6.0f);
+    const Sector4::TrackPath& main = nav.Main();
     SE::SurfaceTable surfaces;
-    SE::RacingLineSet set;
+    Sector4::RacingLineSet set;
     std::string error;
     const auto start = std::chrono::steady_clock::now();
-    Require(SE::ComputeRacingLines(nav, surfaces, LoadPorsche(), e, {}, set, &error), error.c_str());
+    Require(Sector4::ComputeRacingLines(nav, surfaces, LoadPorsche(), e, {}, set, &error), error.c_str());
     std::printf("  solved in %.1f s\n", Seconds(start));
     const std::vector<float> centre(main.Stations().size(), 0.0f);
-    const float centreLap = SE::ComputeSpeedProfile(main, centre, e);
-    const SE::RacingLine* optimal = set.Find("optimal");
-    const SE::RacingLine* geometric = set.Find("geometric");
-    const SE::RacingLine* tight = set.Find("tight");
+    const float centreLap = Sector4::ComputeSpeedProfile(main, centre, e);
+    const Sector4::RacingLine* optimal = set.Find("optimal");
+    const Sector4::RacingLine* geometric = set.Find("geometric");
+    const Sector4::RacingLine* tight = set.Find("tight");
     Require(optimal && geometric && tight, "three lines");
-    const auto length = [&](const SE::RacingLine& line) {
+    const auto length = [&](const Sector4::RacingLine& line) {
         float total = 0.0f;
         const auto& st = main.Stations();
         for (size_t i = 0; i < st.size(); ++i)
@@ -303,29 +303,29 @@ void TestStadiumLines()
     // speed on partial throttle mid-corner, full throttle down the next straight.
     const auto phaseAt = [&](float s) { return optimal->phase[main.SegmentAt(s)]; };
     std::printf("  phases: straight end %s, mid-corner %s, exit %s, mid-straight %s\n",
-                SE::LinePhaseName(phaseAt(cornerStart - 10.0f)), SE::LinePhaseName(phaseAt(apexS)),
-                SE::LinePhaseName(phaseAt(cornerStart + cornerLength + 20.0f)),
-                SE::LinePhaseName(phaseAt(cornerStart + cornerLength + 75.0f)));
-    Require(phaseAt(cornerStart - 10.0f) == SE::LinePhase::Brake, "brakes at the end of the straight");
-    Require(phaseAt(apexS) == SE::LinePhase::Partial, "holds the corner's speed on partial throttle at the apex");
-    Require(phaseAt(cornerStart + cornerLength + 20.0f) == SE::LinePhase::Throttle, "accelerates out of the corner");
-    Require(phaseAt(cornerStart + cornerLength + 75.0f) == SE::LinePhase::Throttle, "accelerates down the straight");
+                Sector4::LinePhaseName(phaseAt(cornerStart - 10.0f)), Sector4::LinePhaseName(phaseAt(apexS)),
+                Sector4::LinePhaseName(phaseAt(cornerStart + cornerLength + 20.0f)),
+                Sector4::LinePhaseName(phaseAt(cornerStart + cornerLength + 75.0f)));
+    Require(phaseAt(cornerStart - 10.0f) == Sector4::LinePhase::Brake, "brakes at the end of the straight");
+    Require(phaseAt(apexS) == Sector4::LinePhase::Partial, "holds the corner's speed on partial throttle at the apex");
+    Require(phaseAt(cornerStart + cornerLength + 20.0f) == Sector4::LinePhase::Throttle, "accelerates out of the corner");
+    Require(phaseAt(cornerStart + cornerLength + 75.0f) == Sector4::LinePhase::Throttle, "accelerates down the straight");
 
     // Side-by-side lanes: neighbours a car's width plus clearance apart at
     // every station (where k cars fit), each fastest within its band.
     const auto& st = main.Stations();
-    const float slot = 2.0f * e.halfWidth + SE::RacingLineOptions{}.laneClearance;
+    const float slot = 2.0f * e.halfWidth + Sector4::RacingLineOptions{}.laneClearance;
     for (int k = 2; k <= 3; ++k)
     {
         std::printf("  %d wide:", k);
         for (int lane = 0; lane < k; ++lane)
         {
-            const SE::RacingLine* line = set.Lane(k, lane);
+            const Sector4::RacingLine* line = set.Lane(k, lane);
             Require(line != nullptr, "every lane is planned");
             std::printf(" lane %d %.2f s", lane, line->lapTime);
             if (lane == 0)
                 continue;
-            const SE::RacingLine* left = set.Lane(k, lane - 1);
+            const Sector4::RacingLine* left = set.Lane(k, lane - 1);
             float closest = 1e9f;
             for (size_t i = 0; i < st.size(); ++i)
                 closest = (std::min)(closest, line->lateral[i] - left->lateral[i]);
@@ -340,7 +340,7 @@ void TestStadiumLines()
     // to the opposite edge).
     for (int lane = 0; lane < 2; ++lane)
     {
-        const SE::RacingLine* line = set.Lane(2, lane);
+        const Sector4::RacingLine* line = set.Lane(2, lane);
         float avgDelta = 0.0f;
         for (size_t i = 0; i < st.size(); ++i)
             avgDelta += fabsf(line->lateral[i] - optimal->lateral[i]) / static_cast<float>(st.size());
@@ -353,7 +353,7 @@ void TestStadiumLines()
     // a car's width from the inside bound, costing little over the optimal line.
     for (int number = 1; number <= 2; ++number)
     {
-        const SE::RacingLine* cover = set.Cover(number);
+        const Sector4::RacingLine* cover = set.Cover(number);
         Require(cover != nullptr, "each braked corner has a cover line");
         const float brakeS = number == 1 ? cornerStart - 10.0f : cornerStart + cornerLength + 300.0f - 10.0f;
         const float lateral = cover->LateralAt(main, brakeS);
@@ -361,22 +361,22 @@ void TestStadiumLines()
         std::printf("  cover T%d: %.2f s (+%.2f), lateral %.2f at the braking point (inside bound %.2f), apex %.2f\n",
                     number, cover->lapTime, cover->lapTime - optimal->lapTime, lateral, bound,
                     cover->LateralAt(main, brakeS + 10.0f + 0.6f * cornerLength));
-        Require(lateral > bound - 2.0f * e.halfWidth - SE::RacingLineOptions{}.laneClearance - 0.05f, "covers the inside under braking");
+        Require(lateral > bound - 2.0f * e.halfWidth - Sector4::RacingLineOptions{}.laneClearance - 0.05f, "covers the inside under braking");
         Require(cover->lapTime < optimal->lapTime + 0.4f, "a cover costs little");
     }
 
     const std::string path = (std::filesystem::temp_directory_path() / "FoxRacingLineTests" / "lines.json").string();
     set.key = "test-key";
-    SE::SaveRacingLines(path, set);
-    SE::RacingLineSet loaded;
-    Require(SE::LoadRacingLines(path, "test-key", main.Stations().size(), loaded), "lines load");
+    Sector4::SaveRacingLines(path, set);
+    Sector4::RacingLineSet loaded;
+    Require(Sector4::LoadRacingLines(path, "test-key", main.Stations().size(), loaded), "lines load");
     Require(loaded.lines.size() == set.lines.size() && fabsf(loaded.Find("optimal")->lapTime - optimal->lapTime) < 1e-4f &&
                 loaded.Find("optimal")->phase == optimal->phase,
             "lines round-trip");
     for (size_t i = 0; i < set.lines.size(); ++i)
         Require(loaded.lines[i].lateral == set.lines[i].lateral && loaded.lines[i].speed == set.lines[i].speed,
                 "a cached line drives like the one just solved");
-    Require(!SE::LoadRacingLines(path, "other-key", main.Stations().size(), loaded), "a stale key is rejected");
+    Require(!Sector4::LoadRacingLines(path, "other-key", main.Stations().size(), loaded), "a stale key is rejected");
 }
 
 // The AI driver takes the car round a circuit from a standing start on its
@@ -395,17 +395,17 @@ struct DriveResult
 };
 
 // `mistake` is queued as the first timed lap starts (optional explicit `corner` number).
-DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile,
-                      SE::DriverMistake mistake = SE::DriverMistake::None, float severity = 0.0f,
+DriveResult DriveLaps(Sector4::TrackNav circuit, const Sector4::DriverProfile& profile,
+                      Sector4::DriverMistake mistake = Sector4::DriverMistake::None, float severity = 0.0f,
                       int corner = 0, int* armedCornerOut = nullptr)
 {
-    const SE::VehicleEnvelope& e = Envelope();
-    auto nav = std::make_shared<SE::TrackNav>(std::move(circuit));
-    const SE::TrackPath& main = nav->Main();
-    auto set = std::make_shared<SE::RacingLineSet>();
+    const Sector4::VehicleEnvelope& e = Envelope();
+    auto nav = std::make_shared<Sector4::TrackNav>(std::move(circuit));
+    const Sector4::TrackPath& main = nav->Main();
+    auto set = std::make_shared<Sector4::RacingLineSet>();
     std::string error;
-    Require(SE::ComputeRacingLines(*nav, SE::SurfaceTable(), LoadPorsche(), e, {}, *set, &error), error.c_str());
-    const SE::RacingLine* optimal = set->Optimal();
+    Require(Sector4::ComputeRacingLines(*nav, SE::SurfaceTable(), LoadPorsche(), e, {}, *set, &error), error.c_str());
+    const Sector4::RacingLine* optimal = set->Optimal();
     Require(optimal != nullptr, "an optimal line");
 
     SE::PhysicsWorld world;
@@ -414,11 +414,11 @@ DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile,
     SE::RigidBodyComponent body;
     SE::Vehicle car;
     const float startS = 5.0f;
-    const SE::TrackStation start = main.Sample(startS);
+    const Sector4::TrackStation start = main.Sample(startS);
     transform.position = main.Point(startS, optimal->LateralAt(main, startS));
     transform.eulerDeg = { 0.0f, atan2f(start.forward.x, start.forward.z) * 180.0f / k_pi, 0.0f };
     Require(car.Init(world, LoadPorsche(), &transform, &body, &error), error.c_str());
-    SE::AIDriver driver(nav, profile);
+    Sector4::AIDriver driver(nav, profile);
     driver.SetLines(set);
     car.SetController(&driver);
 
@@ -431,13 +431,13 @@ DriveResult DriveLaps(SE::TrackNav circuit, const SE::DriverProfile& profile,
     {
         world.Step(k_dt);
         time += k_dt;
-        const SE::DriverState& state = driver.State();
-        Require(state.status == SE::DriverStatus::Driving || state.status == SE::DriverStatus::Recovering,
+        const Sector4::DriverState& state = driver.State();
+        Require(state.status == Sector4::DriverStatus::Driving || state.status == Sector4::DriverStatus::Recovering,
                 "keeps driving");
-        result.recovered = result.recovered || state.status == SE::DriverStatus::Recovering;
+        result.recovered = result.recovered || state.status == Sector4::DriverStatus::Recovering;
         if (state.timing)
         {
-            if (!queued && mistake != SE::DriverMistake::None)
+            if (!queued && mistake != Sector4::DriverMistake::None)
                 Require(driver.QueueMistake(mistake, severity, corner), "the mistake is queued");
             queued = true;
             if (armedCornerOut && *armedCornerOut == 0 && state.mistakeCorner > 0)
@@ -498,23 +498,23 @@ void TestPersonality()
     std::printf("  default:\n");
     const DriveResult base = DriveLaps(ChicaneCircuit(k_halfWidth), {});
     std::printf("  weak in slow corners:\n");
-    SE::DriverProfile weak;
+    Sector4::DriverProfile weak;
     weak.corners.slow = 0.85f;
     const DriveResult slow = DriveLaps(ChicaneCircuit(k_halfWidth), weak);
     Require(slow.laps.size() == 3 && !slow.recovered && slow.maxLineError < 1.0f, "a weaker driver stays clean");
     Require(slow.laps.back() > base.laps.back() * 1.01f, "weak in slow corners: slower");
     std::printf("  aggressive:\n");
-    SE::DriverProfile aggressive;
+    Sector4::DriverProfile aggressive;
     aggressive.smoothness = 0.0f;
     const DriveResult quick = DriveLaps(ChicaneCircuit(k_halfWidth), aggressive);
     RequireClean(quick, k_halfWidth);
     std::printf("  smooth:\n");
-    SE::DriverProfile smooth;
+    Sector4::DriverProfile smooth;
     smooth.smoothness = 1.0f;
     const DriveResult calm = DriveLaps(ChicaneCircuit(k_halfWidth), smooth);
     RequireClean(calm, k_halfWidth);
     std::printf("  inconsistent:\n");
-    SE::DriverProfile varied;
+    Sector4::DriverProfile varied;
     varied.consistency = 0.0f;
     varied.seed = 7;
     const DriveResult laps = DriveLaps(ChicaneCircuit(k_halfWidth), varied);
@@ -532,15 +532,15 @@ void TestMistakes()
     constexpr float k_halfWidth = 6.0f;
 
     // 1. Everyday time-loss mistakes: cost lap time cleanly, never crash or leave track.
-    const struct { SE::DriverMistake kind; int corner; } subtle[] = {
-        { SE::DriverMistake::EarlyBrake,   0 }, // picks T1 automatically
-        { SE::DriverMistake::MissedApex,   0 }, // picks T1 automatically
-        { SE::DriverMistake::HesitantExit, 2 }, // exit of chicane onto straight
+    const struct { Sector4::DriverMistake kind; int corner; } subtle[] = {
+        { Sector4::DriverMistake::EarlyBrake,   0 }, // picks T1 automatically
+        { Sector4::DriverMistake::MissedApex,   0 }, // picks T1 automatically
+        { Sector4::DriverMistake::HesitantExit, 2 }, // exit of chicane onto straight
     };
     for (const auto& s : subtle)
     {
         int armed = 0;
-        std::printf("  %s (sev 0.50, req T%d, clean time loss):\n", SE::DriverMistakeName(s.kind), s.corner);
+        std::printf("  %s (sev 0.50, req T%d, clean time loss):\n", Sector4::DriverMistakeName(s.kind), s.corner);
         const DriveResult result = DriveLaps(ChicaneCircuit(k_halfWidth), {}, s.kind, 0.50f, s.corner, &armed);
         Require(result.laps.size() == 3, "drives on after subtle mistake");
         Require(result.mistakes == 1, "subtle mistake made once");
@@ -554,7 +554,7 @@ void TestMistakes()
     // 2. Limit-handling mistakes: moderate severity stays recoverable, high severity + low/no TC spins.
     struct MistakeCase
     {
-        SE::DriverMistake kind;
+        Sector4::DriverMistake kind;
         float severity;
         float minOffLine;
         float maxOffLine;
@@ -564,21 +564,21 @@ void TestMistakes()
         bool expectRecover;
     };
     const MistakeCase cases[] = {
-        { SE::DriverMistake::LateBrake,      0.50f, 1.0f,  7.0f, -1, 0,  0.0f, false },
-        { SE::DriverMistake::Wide,           0.50f, 1.0f,  7.0f, -1, 0,  0.0f, false },
-        { SE::DriverMistake::OverTrailBrake, 0.50f, 0.0f,  7.0f, -1, 0,  0.0f, false },
-        { SE::DriverMistake::LiftOff,        0.50f, 0.6f,  8.5f, -1, 0,  3.0f, false },
-        { SE::DriverMistake::PowerOversteer, 0.60f, 0.8f,  8.0f,  1, 0,  6.0f, false },
-        { SE::DriverMistake::PowerOversteer, 0.95f, 2.0f, 20.0f,  0, 0, 35.0f, true  },
-        { SE::DriverMistake::OffLine,        0.50f, 0.8f,  6.0f, -1, 0,  0.0f, false },
-        { SE::DriverMistake::LateBrake,      0.50f, 1.0f,  7.0f, -1, 5,  0.0f, false },
+        { Sector4::DriverMistake::LateBrake,      0.50f, 1.0f,  7.0f, -1, 0,  0.0f, false },
+        { Sector4::DriverMistake::Wide,           0.50f, 1.0f,  7.0f, -1, 0,  0.0f, false },
+        { Sector4::DriverMistake::OverTrailBrake, 0.50f, 0.0f,  7.0f, -1, 0,  0.0f, false },
+        { Sector4::DriverMistake::LiftOff,        0.50f, 0.6f,  8.5f, -1, 0,  3.0f, false },
+        { Sector4::DriverMistake::PowerOversteer, 0.60f, 0.8f,  8.0f,  1, 0,  6.0f, false },
+        { Sector4::DriverMistake::PowerOversteer, 0.95f, 2.0f, 20.0f,  0, 0, 35.0f, true  },
+        { Sector4::DriverMistake::OffLine,        0.50f, 0.8f,  6.0f, -1, 0,  0.0f, false },
+        { Sector4::DriverMistake::LateBrake,      0.50f, 1.0f,  7.0f, -1, 5,  0.0f, false },
     };
     float tc1CleanLap = 0.0f;
     for (const auto& c : cases)
     {
         int armed = 0;
-        std::printf("  %s (sev %.2f, tc %d, req T%d):\n", SE::DriverMistakeName(c.kind), c.severity, c.tcLevel, c.corner);
-        SE::DriverProfile profile;
+        std::printf("  %s (sev %.2f, tc %d, req T%d):\n", Sector4::DriverMistakeName(c.kind), c.severity, c.tcLevel, c.corner);
+        Sector4::DriverProfile profile;
         profile.tractionControl = c.tcLevel;
         const DriveResult result = DriveLaps(ChicaneCircuit(k_halfWidth), profile, c.kind, c.severity, c.corner, &armed);
         Require(result.laps.size() == 3, "drives on after mistake");
@@ -590,15 +590,15 @@ void TestMistakes()
         Require(result.lineErrors[2] < 1.0f, "clean again afterwards");
         Require(result.maxBetaDeg >= c.minBetaDeg, "slip angle reaches expected floor");
         Require(!c.expectRecover || result.recovered, "high-severity spin needs recovering");
-        if (c.kind == SE::DriverMistake::PowerOversteer && c.tcLevel == 1)
+        if (c.kind == Sector4::DriverMistake::PowerOversteer && c.tcLevel == 1)
             tc1CleanLap = result.laps[2];
     }
 
     // 3. Difficulty trade-off: high TC prevents power-on slide at the cost of clean-lap pace.
     std::printf("  power_oversteer with max TC (10):\n");
-    SE::DriverProfile safeProfile;
+    Sector4::DriverProfile safeProfile;
     safeProfile.tractionControl = 10;
-    const DriveResult safe = DriveLaps(ChicaneCircuit(k_halfWidth), safeProfile, SE::DriverMistake::PowerOversteer, 0.85f);
+    const DriveResult safe = DriveLaps(ChicaneCircuit(k_halfWidth), safeProfile, Sector4::DriverMistake::PowerOversteer, 0.85f);
     Require(safe.laps.size() == 3, "high-TC driver finishes all laps");
     Require(!safe.recovered && safe.maxBetaDeg < 5.0f && safe.lineErrors[0] < 1.5f,
             "high TC prevents a power-on exit spin");
@@ -613,7 +613,7 @@ struct TrafficCarSetup
     bool parked = false;
     float lateral = 0.0f;           // m right of the line (parked or absolute: centreline)
     bool absolute = false;
-    SE::DriverProfile profile;
+    Sector4::DriverProfile profile;
 };
 
 struct TrafficCarResult
@@ -669,33 +669,33 @@ public:
 
 // Runs until car 0 has driven `laps` timed laps (or 6 planned laps of time).
 // `contactsOut` gets the hits (rubbing is not counted).
-std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vector<TrafficCarSetup>& setups,
+std::vector<TrafficCarResult> DriveTraffic(Sector4::TrackNav circuit, const std::vector<TrafficCarSetup>& setups,
                                            int laps, int* contactsOut)
 {
-    const SE::VehicleEnvelope& e = Envelope();
-    auto nav = std::make_shared<SE::TrackNav>(std::move(circuit));
-    const SE::TrackPath& main = nav->Main();
-    auto set = std::make_shared<SE::RacingLineSet>();
+    const Sector4::VehicleEnvelope& e = Envelope();
+    auto nav = std::make_shared<Sector4::TrackNav>(std::move(circuit));
+    const Sector4::TrackPath& main = nav->Main();
+    auto set = std::make_shared<Sector4::RacingLineSet>();
     std::string error;
-    Require(SE::ComputeRacingLines(*nav, SE::SurfaceTable(), LoadPorsche(), e, {}, *set, &error), error.c_str());
-    const SE::RacingLine* optimal = set->Optimal();
+    Require(Sector4::ComputeRacingLines(*nav, SE::SurfaceTable(), LoadPorsche(), e, {}, *set, &error), error.c_str());
+    const Sector4::RacingLine* optimal = set->Optimal();
     Require(optimal != nullptr, "an optimal line");
 
     SE::PhysicsWorld world;
     world.AddStaticBox(SE::OBB::FromAABB({ -1500.0f, -1.0f, -1500.0f }, { 1500.0f, 0.0f, 1500.0f }), 1.0f, 0.0f);
-    auto traffic = std::make_shared<SE::Traffic>(nav);
+    auto traffic = std::make_shared<Sector4::Traffic>(nav);
     const size_t n = setups.size();
     std::vector<SE::TransformComponent> transforms(n);
     std::vector<SE::RigidBodyComponent> bodies(n);
     std::vector<std::unique_ptr<SE::Vehicle>> cars;
-    std::vector<std::unique_ptr<SE::AIDriver>> drivers;
+    std::vector<std::unique_ptr<Sector4::AIDriver>> drivers;
     Parked parked;
     CarContacts contacts;
     std::vector<const SE::Vehicle*> trafficCars;
     for (size_t i = 0; i < n; ++i)
     {
         const TrafficCarSetup& setup = setups[i];
-        const SE::TrackStation start = main.Sample(setup.startS);
+        const Sector4::TrackStation start = main.Sample(setup.startS);
         const float line = setup.parked || setup.absolute ? 0.0f : optimal->LateralAt(main, setup.startS);
         transforms[i].position = main.Point(setup.startS, line + setup.lateral);
         transforms[i].eulerDeg = { 0.0f, atan2f(start.forward.x, start.forward.z) * 180.0f / k_pi, 0.0f };
@@ -709,7 +709,7 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
             cars.back()->SetController(&parked);
             continue;
         }
-        drivers.push_back(std::make_unique<SE::AIDriver>(nav, setup.profile));
+        drivers.push_back(std::make_unique<Sector4::AIDriver>(nav, setup.profile));
         drivers.back()->SetLines(set);
         drivers.back()->SetTraffic(traffic);
         cars.back()->SetController(drivers.back().get());
@@ -725,8 +725,8 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
     for (size_t i = 0; i < n; ++i)
         lastS[i] = progress[i] = setups[i].startS;
     std::vector<std::vector<int>> order(n, std::vector<int>(n, 0));
-    std::vector<SE::RaceMove> lastMove(n, SE::RaceMove::None);
-    const SE::TrackCorner* first = nav->Corners().empty() ? nullptr : &nav->Corners().front();
+    std::vector<Sector4::RaceMove> lastMove(n, Sector4::RaceMove::None);
+    const Sector4::TrackCorner* first = nav->Corners().empty() ? nullptr : &nav->Corners().front();
     float time = 0.0f;
     while (time < 6.0f * optimal->lapTime && static_cast<int>(results[0].laps.size()) < laps)
     {
@@ -736,7 +736,7 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
         {
             if (!drivers[i])
                 continue;
-            const SE::DriverState& state = drivers[i]->State();
+            const Sector4::DriverState& state = drivers[i]->State();
             progress[i] += main.Delta(lastS[i], state.s);
             lastS[i] = state.s;
         }
@@ -744,14 +744,14 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
         {
             if (!drivers[i])
                 continue;
-            const SE::DriverState& state = drivers[i]->State();
+            const Sector4::DriverState& state = drivers[i]->State();
             auto& result = results[i];
             result.wake = (std::max)(result.wake, cars[i]->GetTelemetry().wake);
-            const SE::RacePlan& race = state.race;
-            const bool attack = race.move == SE::RaceMove::Inside || race.move == SE::RaceMove::Outside ||
-                                race.move == SE::RaceMove::Cutback || race.move == SE::RaceMove::Divebomb;
-            const bool attacking = lastMove[i] == SE::RaceMove::Inside || lastMove[i] == SE::RaceMove::Outside ||
-                                   lastMove[i] == SE::RaceMove::Cutback || lastMove[i] == SE::RaceMove::Divebomb;
+            const Sector4::RacePlan& race = state.race;
+            const bool attack = race.move == Sector4::RaceMove::Inside || race.move == Sector4::RaceMove::Outside ||
+                                race.move == Sector4::RaceMove::Cutback || race.move == Sector4::RaceMove::Divebomb;
+            const bool attacking = lastMove[i] == Sector4::RaceMove::Inside || lastMove[i] == Sector4::RaceMove::Outside ||
+                                   lastMove[i] == Sector4::RaceMove::Cutback || lastMove[i] == Sector4::RaceMove::Divebomb;
             if (attack && !attacking)
                 ++result.commits;
             lastMove[i] = race.move;
@@ -772,24 +772,24 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
             // Held back (the target below the car's speed) under its lane's
             // plan, with no car ahead in its path.
             if (race.sideBySide >= 2 && state.gap < 0.0f && state.targetSpeed < cars[i]->GetTelemetry().speed)
-                if (const SE::RacingLine* lane = set->Find(race.line))
+                if (const Sector4::RacingLine* lane = set->Find(race.line))
                 {
                     result.laneShare = (std::min)(result.laneShare, state.targetSpeed / (std::max)(lane->SpeedAt(main, state.s), 1.0f));
                 }
-            const SE::TrackStation station = main.Sample(state.s);
-            result.offTrack = (std::max)({ result.offTrack, state.lateral - station.Side(SE::TrackSideIndex::Right).legal,
-                                           -state.lateral - station.Side(SE::TrackSideIndex::Left).legal });
-            result.recovered |= state.status == SE::DriverStatus::Recovering;
-            result.attacked |= race.move == SE::RaceMove::Attack && race.chance > 0.0f;
-            result.alongside |= result.attacked && state.traffic == SE::DriverTraffic::Alongside;
-            result.covered |= race.move == SE::RaceMove::Cover && race.lateral > 0.5f;
-            result.conceded |= race.move == SE::RaceMove::Concede;
-            result.blocked |= race.move == SE::RaceMove::LateBlock;
+            const Sector4::TrackStation station = main.Sample(state.s);
+            result.offTrack = (std::max)({ result.offTrack, state.lateral - station.Side(Sector4::TrackSideIndex::Right).legal,
+                                           -state.lateral - station.Side(Sector4::TrackSideIndex::Left).legal });
+            result.recovered |= state.status == Sector4::DriverStatus::Recovering;
+            result.attacked |= race.move == Sector4::RaceMove::Attack && race.chance > 0.0f;
+            result.alongside |= result.attacked && state.traffic == Sector4::DriverTraffic::Alongside;
+            result.covered |= race.move == Sector4::RaceMove::Cover && race.lateral > 0.5f;
+            result.conceded |= race.move == Sector4::RaceMove::Concede;
+            result.blocked |= race.move == Sector4::RaceMove::LateBlock;
             result.squeezed |= race.squeezing;
-            result.inside |= race.move == SE::RaceMove::Inside && race.brakeOffset > 0.0f;
-            result.outside |= race.move == SE::RaceMove::Outside && race.lateral < -0.5f;
-            result.cutback |= race.move == SE::RaceMove::Cutback && race.lateral > 0.5f;
-            if (race.move == SE::RaceMove::Divebomb)
+            result.inside |= race.move == Sector4::RaceMove::Inside && race.brakeOffset > 0.0f;
+            result.outside |= race.move == Sector4::RaceMove::Outside && race.lateral < -0.5f;
+            result.cutback |= race.move == Sector4::RaceMove::Cutback && race.lateral > 0.5f;
+            if (race.move == Sector4::RaceMove::Divebomb)
                 result.diveOffset = (std::max)(result.diveOffset, race.brakeOffset);
             if (n == 2 && i == 0 && drivers[1] && result.alongside && !result.overtook &&
                 main.Delta(drivers[1]->State().s, state.s) > 6.0f)
@@ -797,12 +797,12 @@ std::vector<TrafficCarResult> DriveTraffic(SE::TrackNav circuit, const std::vect
                 result.overtook = true;
                 result.passS = state.s;
             }
-            Require(state.status == SE::DriverStatus::Driving || state.status == SE::DriverStatus::Recovering,
+            Require(state.status == Sector4::DriverStatus::Driving || state.status == Sector4::DriverStatus::Recovering,
                     "keeps driving in traffic");
             if (state.gap >= 0.0f)
                 results[i].minGap = (std::min)(results[i].minGap, state.gap);
-            results[i].followed = results[i].followed || state.traffic == SE::DriverTraffic::Following;
-            results[i].passed = results[i].passed || state.traffic == SE::DriverTraffic::Passing;
+            results[i].followed = results[i].followed || state.traffic == Sector4::DriverTraffic::Following;
+            results[i].passed = results[i].passed || state.traffic == Sector4::DriverTraffic::Passing;
             if (state.laps > static_cast<int>(results[i].laps.size()))
                 results[i].laps.push_back(state.lastLap);
         }
@@ -837,7 +837,7 @@ void TestTraffic()
     // A full-grip car starts 40 m behind a slower one: it catches it and
     // follows without touching when it has no appetite for a pass.
     std::printf("  following a slower car:\n");
-    SE::DriverProfile slow;
+    Sector4::DriverProfile slow;
     slow.grip = 0.85f;
     slow.braking = 0.85f;
     std::vector<TrafficCarSetup> follow(2);
@@ -865,10 +865,10 @@ void TestTraffic()
     stopped[2].parked = true;
     {
         // Put the parked cars where the line runs, so they are in the way.
-        SE::TrackNav probe = ChicaneCircuit(k_halfWidth);
-        auto set = std::make_shared<SE::RacingLineSet>();
+        Sector4::TrackNav probe = ChicaneCircuit(k_halfWidth);
+        auto set = std::make_shared<Sector4::RacingLineSet>();
         std::string error;
-        Require(SE::ComputeRacingLines(probe, SE::SurfaceTable(), LoadPorsche(), Envelope(), {}, *set, &error),
+        Require(Sector4::ComputeRacingLines(probe, SE::SurfaceTable(), LoadPorsche(), Envelope(), {}, *set, &error),
                 error.c_str());
         stopped[1].lateral = set->Optimal()->LateralAt(probe.Main(), stopped[1].startS);
         stopped[2].lateral = set->Optimal()->LateralAt(probe.Main(), stopped[2].startS);
@@ -975,10 +975,10 @@ void TestRacecraft()
     // hairpin: they brake and turn in side by side, each in its lane at its
     // lane's speed (nobody lifts much for the others), and stay on the track.
     std::printf("  three wide:\n");
-    const SE::TrackNav wide = Stadium(600.0f, 40.0f, 6.0f);
-    auto lines = std::make_shared<SE::RacingLineSet>();
+    const Sector4::TrackNav wide = Stadium(600.0f, 40.0f, 6.0f);
+    auto lines = std::make_shared<Sector4::RacingLineSet>();
     std::string error;
-    Require(SE::ComputeRacingLines(wide, SE::SurfaceTable(), LoadPorsche(), Envelope(), {}, *lines, &error),
+    Require(Sector4::ComputeRacingLines(wide, SE::SurfaceTable(), LoadPorsche(), Envelope(), {}, *lines, &error),
             error.c_str());
     std::vector<TrafficCarSetup> abreast(3);
     for (int i = 0; i < 3; ++i)
@@ -1028,17 +1028,17 @@ void TestRacecraft()
 
 // Loads a real FoxTrack JSON flattened to y = 0 (keeping its exact 2D layout,
 // curvature, corners and probed widths) for physics testing on a flat plane.
-SE::TrackNav LoadFlatTrack(const char* path)
+Sector4::TrackNav LoadFlatTrack(const char* path)
 {
-    SE::TrackSource src;
+    Sector4::TrackSource src;
     std::string error;
-    Require(SE::TrackNav::ReadSource(path, src, &error), error.c_str());
+    Require(Sector4::TrackNav::ReadSource(path, src, &error), error.c_str());
     for (XMFLOAT3& p : src.main.points)
         p.y = 0.0f;
     src.main.right.clear();
     src.main.up.clear();
     src.pitLane.reset();
-    SE::TrackNav nav;
+    Sector4::TrackNav nav;
     Require(nav.Build(src, &error), error.c_str());
     return nav;
 }
@@ -1047,36 +1047,36 @@ void TestRealTracks()
 {
     constexpr const char* k_sebring = FOX_TEST_FIXTURE_ROOT "/Assets/Tracks/sebring.json";
     constexpr const char* k_roadAtlanta = FOX_TEST_FIXTURE_ROOT "/Assets/Tracks/roadatlanta.json";
-    const SE::VehicleEnvelope& e = Envelope();
+    const Sector4::VehicleEnvelope& e = Envelope();
     const SE::VehicleDesc porsche = LoadPorsche();
     const auto runTrack = [&](const char* label, const char* trackPath, const std::vector<TrafficCarSetup>& setups,
                               float maxTime, bool checkSideBySide) {
         std::printf("  %s:\n", label);
-        auto nav = std::make_shared<SE::TrackNav>(LoadFlatTrack(trackPath));
-        const SE::TrackPath& main = nav->Main();
-        auto set = std::make_shared<SE::RacingLineSet>();
+        auto nav = std::make_shared<Sector4::TrackNav>(LoadFlatTrack(trackPath));
+        const Sector4::TrackPath& main = nav->Main();
+        auto set = std::make_shared<Sector4::RacingLineSet>();
         std::string error;
-        SE::RacingLineOptions opt;
+        Sector4::RacingLineOptions opt;
         opt.maxEvaluations = 25000;
         opt.coverEvaluations = 8000;
-        Require(SE::ComputeRacingLines(*nav, SE::SurfaceTable(), porsche, e, opt, *set, &error), error.c_str());
-        const SE::RacingLine* optimal = set->Optimal();
+        Require(Sector4::ComputeRacingLines(*nav, SE::SurfaceTable(), porsche, e, opt, *set, &error), error.c_str());
+        const Sector4::RacingLine* optimal = set->Optimal();
         Require(optimal != nullptr, "real track optimal line");
 
         SE::PhysicsWorld world;
         world.AddStaticBox(SE::OBB::FromAABB({ -5000.0f, -1.0f, -5000.0f }, { 5000.0f, 0.0f, 5000.0f }), 1.0f, 0.0f);
-        auto traffic = std::make_shared<SE::Traffic>(nav);
+        auto traffic = std::make_shared<Sector4::Traffic>(nav);
         const size_t n = setups.size();
         std::vector<SE::TransformComponent> transforms(n);
         std::vector<SE::RigidBodyComponent> bodies(n);
         std::vector<std::unique_ptr<SE::Vehicle>> cars;
-        std::vector<std::unique_ptr<SE::AIDriver>> drivers;
+        std::vector<std::unique_ptr<Sector4::AIDriver>> drivers;
         CarContacts contacts;
         std::vector<const SE::Vehicle*> trafficCars;
         for (size_t i = 0; i < n; ++i)
         {
             const TrafficCarSetup& setup = setups[i];
-            const SE::TrackStation start = main.Sample(setup.startS);
+            const Sector4::TrackStation start = main.Sample(setup.startS);
             const float line = setup.absolute ? 0.0f : optimal->LateralAt(main, setup.startS);
             transforms[i].position = main.Point(setup.startS, line + setup.lateral);
             transforms[i].eulerDeg = { 0.0f, atan2f(start.forward.x, start.forward.z) * 180.0f / k_pi, 0.0f };
@@ -1084,7 +1084,7 @@ void TestRealTracks()
             Require(cars.back()->Init(world, porsche, &transforms[i], &bodies[i], &error), error.c_str());
             contacts.bodies.push_back(cars.back()->GetBody());
             trafficCars.push_back(cars.back().get());
-            drivers.push_back(std::make_unique<SE::AIDriver>(nav, setup.profile));
+            drivers.push_back(std::make_unique<Sector4::AIDriver>(nav, setup.profile));
             drivers.back()->SetLines(set);
             drivers.back()->SetTraffic(traffic);
             cars.back()->SetController(drivers.back().get());
@@ -1104,21 +1104,21 @@ void TestRealTracks()
             world.Step(k_dt);
             for (size_t i = 0; i < n; ++i)
             {
-                const SE::DriverState& st = drivers[i]->State();
+                const Sector4::DriverState& st = drivers[i]->State();
                 progress[i] += main.Delta(lastS[i], st.s);
                 lastS[i] = st.s;
                 if (st.race.sideBySide >= 2)
                     sideTime[i] += k_dt;
-                if (st.status == SE::DriverStatus::Recovering)
+                if (st.status == Sector4::DriverStatus::Recovering)
                     ++recoveries[i];
-                const SE::TrackStation station = main.Sample(st.s);
-                maxOff[i] = (std::max)({ maxOff[i], st.lateral - station.Side(SE::TrackSideIndex::Right).legal,
-                                         -st.lateral - station.Side(SE::TrackSideIndex::Left).legal });
+                const Sector4::TrackStation station = main.Sample(st.s);
+                maxOff[i] = (std::max)({ maxOff[i], st.lateral - station.Side(Sector4::TrackSideIndex::Right).legal,
+                                         -st.lateral - station.Side(Sector4::TrackSideIndex::Left).legal });
                 if (st.race.sideBySide >= 2 && st.gap < 0.0f && st.targetSpeed < cars[i]->GetTelemetry().speed)
-                    if (const SE::RacingLine* lane = set->Find(st.race.line))
+                    if (const Sector4::RacingLine* lane = set->Find(st.race.line))
                         minLaneShare[i] = (std::min)(minLaneShare[i],
                                                      st.targetSpeed / (std::max)(lane->SpeedAt(main, st.s), 1.0f));
-                Require(st.status == SE::DriverStatus::Driving || st.status == SE::DriverStatus::Recovering,
+                Require(st.status == Sector4::DriverStatus::Driving || st.status == Sector4::DriverStatus::Recovering,
                         "keeps driving on real track");
             }
             for (size_t i = 0; i < n; ++i)
@@ -1204,18 +1204,18 @@ void TestRealTracks()
 // chevron at the car turns yellow where full braking still makes the corner.
 void TestAssist()
 {
-    const SE::VehicleEnvelope& e = Envelope();
-    const SE::TrackNav nav = Stadium(600.0f, 40.0f, 6.0f);
+    const Sector4::VehicleEnvelope& e = Envelope();
+    const Sector4::TrackNav nav = Stadium(600.0f, 40.0f, 6.0f);
     const int n = static_cast<int>(nav.Main().Stations().size());
     const float ds = nav.Main().Spacing();
-    SE::SpeedProfileScale scale;
+    Sector4::SpeedProfileScale scale;
     scale.braking = 0.92f;
     const std::vector<float> centre(n, 0.0f);
     std::vector<float> speed;
-    SE::ComputeSpeedProfile(nav.Main(), centre, e, &speed, nullptr, scale);
-    const std::vector<float> ceiling = SE::ComputeSpeedCeiling(nav.Main(), centre, e, scale);
+    Sector4::ComputeSpeedProfile(nav.Main(), centre, e, &speed, nullptr, scale);
+    const std::vector<float> ceiling = Sector4::ComputeSpeedCeiling(nav.Main(), centre, e, scale);
     for (int i = 0; i < n; ++i)
-        Require(SE::RacingLineAssist::Urgency(speed[i], ceiling[i]) <= 0.51f, "the plan's own speed is never too fast");
+        Require(Sector4::RacingLineAssist::Urgency(speed[i], ceiling[i]) <= 0.51f, "the plan's own speed is never too fast");
 
     int top = 0;
     for (int i = 1; i < n; ++i)
@@ -1225,10 +1225,10 @@ void TestAssist()
     while (speed[(corner + 1) % n] < speed[corner % n] - 1e-3f)
         ++corner;
     const float cornerSpeed = speed[corner % n];
-    Require(SE::RacingLineAssist::Urgency(speed[top], cornerSpeed) == 1.0f, "from the straight the corner is red");
-    Require(fabsf(SE::RacingLineAssist::Urgency(cornerSpeed, ceiling[corner % n]) - 0.5f) < 0.1f,
+    Require(Sector4::RacingLineAssist::Urgency(speed[top], cornerSpeed) == 1.0f, "from the straight the corner is red");
+    Require(fabsf(Sector4::RacingLineAssist::Urgency(cornerSpeed, ceiling[corner % n]) - 0.5f) < 0.1f,
             "yellow once slowed to its speed");
-    Require(SE::RacingLineAssist::Urgency(0.9f * cornerSpeed, ceiling[corner % n]) == 0.0f, "green when slower");
+    Require(Sector4::RacingLineAssist::Urgency(0.9f * cornerSpeed, ceiling[corner % n]) == 0.0f, "green when slower");
 
     const int from = top - static_cast<int>(150.0f / ds);
     float brakeAt[3] = {};
@@ -1237,7 +1237,7 @@ void TestAssist()
     {
         int i = from;
         float v = speed[(from + n) % n] + offset[c];
-        for (; SE::RacingLineAssist::Urgency(v, ceiling[(i + n) % n]) < 0.5f; ++i)
+        for (; Sector4::RacingLineAssist::Urgency(v, ceiling[(i + n) % n]) < 0.5f; ++i)
             v = sqrtf(v * v + 2.0f * ds * e.Accel(v));
         brakeAt[c] = (corner - i) * ds;
         float needed = 0.0f;

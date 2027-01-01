@@ -1,5 +1,4 @@
 #include "Engine/Scene/SceneRuntime.h"
-#include "Engine/AI/Traffic.h"
 
 #include <algorithm>
 #include <chrono>
@@ -34,7 +33,6 @@ struct VehicleVisual
     std::string                                      cockpitOutsideMesh; // optional, with cockpitMesh
     bool                                             cockpitAlways = false;
     CabinOcclusion::Desc                             cabin;             // optional, with cockpitMesh
-    std::unique_ptr<VehicleDash::Definition>         dash;              // optional
     std::array<std::string, VehicleDesc::WheelCount> wheelMeshes;   // modelled around the wheel center
     std::array<std::string, VehicleDesc::WheelCount> spindleMeshes; // same origin; empty when absent
     VehicleSoundDesc                                 sound;         // optional "audio" block
@@ -138,16 +136,6 @@ void MarkCabin(SceneRuntime::VehiclePart& part)
         material.cabin = true;
 }
 
-// Puts the live readout on the part's display materials.
-void ShowReadout(SceneRuntime::VehiclePart& part, const VehicleDash& dash)
-{
-    if (!part.mesh)
-        return;
-    for (uint32_t i = 0; i < part.materials.size() && i < part.mesh->GetSubMeshCount(); ++i)
-        if (FileName(part.mesh->GetSubMeshInfo(i).emissive.path) == VehicleDash::k_readoutTexture)
-            part.materials[i].albedo = part.materials[i].emissive = dash.GetTexture();
-}
-
 bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string& error)
 {
     namespace fs = std::filesystem;
@@ -205,9 +193,8 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
         }
         if (visual.contains("dash"))
         {
-            out.dash = std::make_unique<VehicleDash::Definition>();
-            if (!VehicleDash::LoadDefinition(resolve(visual.at("dash")), *out.dash, error))
-                return false;
+            error = path + ": \"visual\"/\"dash\" is not read; a game's module reads \"game\"/\"dash\"";
+            return false;
         }
         if (j.contains("game"))
         {
@@ -501,7 +488,6 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
     pending->sound = std::move(visual.sound);
 
     pending->driverRig = std::move(visual.driverRig);
-    pending->dash = std::move(visual.dash);
     pending->cockpitAlways = visual.cockpitAlways;
     pending->cabin = std::move(visual.cabin);
 
@@ -522,9 +508,6 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
         pending->cockpitPath = visual.cockpitMesh;
     const uint32_t id = pending->id;
     m_pendingVehicles.push_back(std::move(pending));
-    // Plan this car's racing lines on the level's track (cached in Cache/AI; a no-op once requested).
-    if (track)
-        RequestRacingLines(vehiclePath);
     return id;
 }
 
@@ -597,7 +580,6 @@ void SceneRuntime::RemoveVehicles()
     vehicles.clear();
     focusedVehicle = 0;
     m_cabinVehicle = 0;
-    m_traffic.reset();
     tireMarks.Clear();
     m_pendingVehicles.clear();
     m_failedVehicleSpawns.clear();
@@ -619,7 +601,6 @@ void SceneRuntime::RemoveVehicle(uint32_t id)
     vehicles.erase(found);
     if (focusedVehicle == id)
         focusedVehicle = 0;
-    SyncTraffic();
     removed->vehicle->Shutdown();
     world.GetScene().DestroyEntity(removed->entity);
 }
@@ -627,8 +608,6 @@ void SceneRuntime::RemoveVehicle(uint32_t id)
 void SceneRuntime::ResetVehicle(VehicleInstance& vehicle, const DirectX::XMFLOAT3& groundPosition, float yawDeg)
 {
     vehicle.vehicle->Reset(groundPosition, yawDeg);
-    vehicle.lapClock.Teleport();
-    vehicle.trackHint = -1;
     if (m_extension)
         m_extension->OnVehicleReset(vehicle.id);
 }
@@ -734,7 +713,6 @@ void SceneRuntime::PumpVehicleSpawn()
         for (VehiclePart* part : { &instance->steeringWheel, &instance->driverFigure, &instance->cockpit,
                                    &instance->cockpitOutside })
             MarkCabin(*part);
-    instance->dashDefinition = std::move(pending.dash);
     if (pending.driverRig && instance->driverFigure.mesh)
     {
         if (auto posable = pending.driverRig->CreateMesh(m_renderer->GetRhi(), *instance->driverFigure.mesh))
@@ -788,36 +766,12 @@ void SceneRuntime::PumpVehicleSpawn()
         if (tireMarks.GetSegmentCount() == 0 && vehicles.empty())
             tireMarks.Init(m_renderer->GetRhi(),
                            LoadTextureByPath(*m_assets, m_renderer->GetRhi(), k_tireSkidTexture));
-        if (!m_lineAssistReady)
-            m_lineAssistReady = lineAssist.Init(m_renderer->GetRhi(), *m_assets);
     }
     SE_LOG_INFO("Vehicle spawned: %s", pending.desc.name.c_str());
     vehicles.push_back(std::move(instance));
     if (m_extension)
         m_extension->OnVehicleSpawned(*vehicles.back());
     m_pendingVehicles.pop_front();
-    SyncTraffic();
-}
-
-std::shared_ptr<Traffic> SceneRuntime::GetTraffic()
-{
-    if (!m_traffic && track)
-    {
-        m_traffic = std::make_shared<Traffic>(track);
-        SyncTraffic();
-    }
-    return m_traffic;
-}
-
-void SceneRuntime::SyncTraffic()
-{
-    if (!m_traffic)
-        return;
-    std::vector<const Vehicle*> cars;
-    cars.reserve(vehicles.size());
-    for (const auto& instance : vehicles)
-        cars.push_back(instance->vehicle.get());
-    m_traffic->SetVehicles(cars);
 }
 
 void SceneRuntime::UpdateVehicleLamps()
@@ -840,20 +794,6 @@ void SceneRuntime::UpdateVehicleLamps()
             for (ForwardPipeline::SubMat& material : lamp.part.materials)
                 material.emissiveIntensity = lamp.desc.intensity * level;
         }
-    }
-}
-
-void SceneRuntime::UpdateLapClocks(float dt)
-{
-    if (!track)
-        return;
-    for (const auto& instance : vehicles)
-    {
-        if (!instance->dash && !instance->dashDefinition)
-            continue;
-        const TrackProjection p = track->Main().Project(instance->transform->position, instance->trackHint);
-        instance->trackHint = p.segment;
-        instance->lapClock.Update(p.s, track->Main().Length(), dt);
     }
 }
 
@@ -892,8 +832,6 @@ void SceneRuntime::UpdateVehicleCockpits()
                 TakeVehiclePart(load, instance->cockpit);
                 if (!instance->cabin.volume.empty())
                     MarkCabin(instance->cockpit);
-                if (instance->dash)
-                    ShowReadout(instance->cockpit, *instance->dash);
                 instance->cockpitLoad.reset();
                 instance->cockpitPath.clear();
             }
@@ -902,38 +840,6 @@ void SceneRuntime::UpdateVehicleCockpits()
         if (instance->driverRig && distance < k_armsDistance)
             instance->driverRig->SetAngle(device, instance->vehicle->GetSteeringWheel() *
                                                       instance->vehicle->GetDesc().steeringWheel.maxAngleDeg);
-
-        if (!instance->insideView)
-            continue;
-        if (instance->dashDefinition)
-        {
-            auto dash = std::make_unique<VehicleDash>();
-            if (dash->Init(device, *m_assets, std::move(*instance->dashDefinition)))
-            {
-                for (VehiclePart* part : { &instance->cockpit, &instance->steeringWheel })
-                    ShowReadout(*part, *dash);
-                instance->dash = std::move(dash);
-            }
-            else
-                SE_LOG_ERROR("Vehicle %s: the dash display could not be created", instance->definitionPath.c_str());
-            instance->dashDefinition.reset();
-        }
-        if (instance->dash)
-        {
-            const Vehicle& vehicle = *instance->vehicle;
-            const VehicleTelemetry& telemetry = vehicle.GetTelemetry();
-            DashState state;
-            state.gear                  = telemetry.gear;
-            state.speedKmh              = telemetry.speed * 3.6f;
-            state.rpm                   = telemetry.engineRpm;
-            state.rpmLimit              = vehicle.GetDesc().engine.limiterRpm;
-            state.tractionControlLevel  = vehicle.GetTractionControlLevel();
-            state.tractionControlActive = telemetry.tractionControlActive;
-            state.absActive             = telemetry.absActive;
-            state.headlightsOn          = instance->headlightsOn;
-            state.clock                 = track ? &instance->lapClock : nullptr;
-            instance->dash->Render(device, state);
-        }
     }
 
     if (!inView || inView->cabin.volume.empty())
@@ -1011,38 +917,6 @@ void SceneRuntime::UpdateVehicleTireMarks()
             tireMarks.UpdateWheel(instance->tireMarkTrails[w], tm.wheels[w], desc.wheels[w].radius * 0.95f);
     }
     tireMarks.Flush(m_renderer->GetRhi());
-}
-
-void SceneRuntime::UpdateDrivers()
-{
-    for (auto& instance : vehicles)
-        if (instance->driver && !instance->driver->HasLines())
-            if (std::shared_ptr<const RacingLineSet> set = GetRacingLines(instance->definitionPath))
-                instance->driver->SetLines(std::move(set));
-}
-
-void SceneRuntime::UpdateLineAssist()
-{
-    if (!m_lineAssistReady)
-        return;
-    lineAssist.Hide();
-    if (track)
-    {
-        for (auto& instance : vehicles)
-        {
-            if (!instance->lineAssist)
-                continue;
-            const std::shared_ptr<const RacingLineSet> set = GetRacingLines(instance->definitionPath);
-            if (!set)
-                break;
-            lineAssist.Build(track->Main(), set, physicsWorld);
-            const TrackProjection p = track->Main().Project(instance->transform->position, instance->trackHint);
-            instance->trackHint = p.segment;
-            lineAssist.Show(p.s, instance->vehicle->GetTelemetry().speed);
-            break;
-        }
-    }
-    lineAssist.Upload(m_renderer->GetRhi());
 }
 
 void SceneRuntime::UpdateAudio(float frameDt)

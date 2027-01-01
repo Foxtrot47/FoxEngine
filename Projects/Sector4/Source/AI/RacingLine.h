@@ -3,15 +3,19 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-#include "Engine/AI/VehicleEnvelope.h"
+#include "Sector4.h"
+#include "AI/VehicleEnvelope.h"
 #include "Engine/Physics/Surface.h"
 
 namespace SE {
+struct VehicleDesc;
+}
+
+namespace Sector4 {
 
 class TrackNav;
 class TrackPath;
 struct TrackCorner;
-struct VehicleDesc;
 
 // What the driver's pedals do at a station of a line's speed profile: full
 // throttle (the engine is the limit, or top speed), partial throttle (holding
@@ -133,4 +137,4 @@ void SaveRacingLines(const std::string& path, const RacingLineSet& set);
 // False when the file is missing, unreadable, for another key or another station count.
 bool LoadRacingLines(const std::string& path, const std::string& key, size_t stations, RacingLineSet& out);
 
-} // namespace SE
+} // namespace Sector4

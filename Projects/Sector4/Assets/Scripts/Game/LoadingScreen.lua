@@ -29,7 +29,7 @@ end
 
 local function forming_grid(self)
     local race = Session.race()
-    if not race or not fox.track.available then return nil end
+    if not race or not sector4.track.available then return nil end
     if race.phase == "track" then return race end
     return race.phase == "loading" and (self.shown or race.timer > k_restartDelay) and race or nil
 end

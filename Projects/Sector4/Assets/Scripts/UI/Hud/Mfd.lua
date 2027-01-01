@@ -90,21 +90,21 @@ local function relative_rows(hud)
     for _, entrant in ipairs(hud:field()) do
         local car = entrant.actor and entrant.actor.car
         if car and car.ready then
-            cars[#cars + 1] = { entrant = entrant, s = fox.track.project(car.position).s, speed = math.abs(car.speed),
+            cars[#cars + 1] = { entrant = entrant, s = sector4.track.project(car.position).s, speed = math.abs(car.speed),
                                 progress = race and race.director and entrant.timer:progress() or nil }
             if entrant.actor == actor then own = #cars end
         end
     end
     if not own then return {} end
     local rows = {}
-    for i, row in ipairs(Relative.around(cars, own, fox.track.length, k_rows)) do rows[i] = row or { slot = i } end
+    for i, row in ipairs(Relative.around(cars, own, sector4.track.length, k_rows)) do rows[i] = row or { slot = i } end
     return rows
 end
 
 local pages = {}
 
 function pages.relative(hud)
-    return ui.each { gap = 1, items = function() return fox.track.available and relative_rows(hud) or {} end,
+    return ui.each { gap = 1, items = function() return sector4.track.available and relative_rows(hud) or {} end,
         key = function(row) return row.car and row.car.entrant or row.slot end,
         render = function(row)
             if not row.item.car then return ui.box { class = "hud_row" } end

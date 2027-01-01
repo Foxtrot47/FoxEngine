@@ -37,7 +37,7 @@ function CarCameraMath.trackside_expired(spot, car_position, car_forward, spec)
     return offset:dot(car_forward) < -spec.pass or offset:length() > spec.max
 end
 
--- Safe lateral offset beside the track from fox.track.edges(s): sits just off
+-- Safe lateral offset beside the track from sector4.track.edges(s): sits just off
 -- the legal edge, stays inside the drivable corridor and in front of walls.
 function CarCameraMath.trackside_lateral(edges, side_sign, margin)
     local right = side_sign >= 0

@@ -31,7 +31,7 @@
       ],
       "gravity": true
     },
-    "ai": {
+    "game": {
       "track": "Assets/Tracks/Imola/track.json"
     },
     "farSunShadow": {}

@@ -2,11 +2,14 @@
 #include <atomic>
 #include <string>
 #include <vector>
+#include "Sector4.h"
 #include "Engine/Physics/Surface.h"
 
 namespace SE {
-
 struct VehicleDesc;
+}
+
+namespace Sector4 {
 
 // What a car can do, measured by driving its own physics (Vehicle on a flat
 // default-surface floor): the quasi-steady limits a racing line's speed
@@ -98,4 +101,4 @@ bool LoadVehicleEnvelope(const std::string& path, const std::string& key, Vehicl
 // aero files it names, with the envelope version.
 std::string VehicleDefinitionKey(const std::string& vehiclePath);
 
-} // namespace SE
+} // namespace Sector4
