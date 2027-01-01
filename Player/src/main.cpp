@@ -205,8 +205,10 @@ protected:
         m_scripts.SetInputFocus(!m_capture && GetWindow().HasFocus());
         if (!m_scene.HasScene() || m_scene.IsLoading())
         {
-            if (m_scene.HasScene())
-                m_scripts.UpdateUi(GetClock().GetDeltaTime()); // the game's loading screen
+            // The game's loading screen. Captures never update the UI: a game told that the
+            // screen is up would wait for it to close in every scene but the first.
+            if (m_scene.HasScene() && !m_capture)
+                m_scripts.UpdateUi(GetClock().GetDeltaTime());
             else if (!m_scene.sceneLoadError.empty())
                 UpdateStartupFailure();
             return;
