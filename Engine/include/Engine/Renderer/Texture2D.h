@@ -17,6 +17,7 @@ struct TextureSubresourceData
 
 struct TextureSourceData
 {
+    std::string name; // the file, for tools
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t mipLevels = 0;

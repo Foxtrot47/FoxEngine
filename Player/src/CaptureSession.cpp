@@ -322,13 +322,26 @@ bool CaptureSession::WriteShot(SE::Renderer& renderer, SE::SceneRuntime& scene)
     json gpu = json::object();
     for (const auto& [scope, ms] : scene.GetGpuTimings())
         gpu[scope] = ms;
+    constexpr double k_megabyte = 1024.0 * 1024.0;
+    const SE::Rhi::MemoryStats stats = device.Memory();
+    json memory = { { "used", stats.used / k_megabyte }, { "foreign", stats.foreign / k_megabyte },
+                    { "unused", stats.unused / k_megabyte }, { "system", stats.system / k_megabyte } };
+    for (size_t i = 0; i < SE::Rhi::k_memoryKinds; ++i)
+        memory[SE::Rhi::ToString(static_cast<SE::Rhi::MemoryKind>(i))] = stats.kinds[i] / k_megabyte;
+    json resources = json::array();
+    for (const SE::Rhi::MemoryUse& use : device.MemoryUses())
+        if (use.bytes > k_megabyte)
+            resources.push_back({ { "kind", SE::Rhi::ToString(use.kind) }, { "name", use.name },
+                                  { "mb", use.bytes / k_megabyte }, { "count", use.count } });
+    memory["resources"] = std::move(resources);
     const SE::CameraComponent& camera = *scene.camera;
     const auto vec = [](const DirectX::XMFLOAT3& v) { return json::array({ v.x, v.y, v.z }); };
     m_images.push_back({ { "name", name }, { "scene", current.path }, { "maxFlip", current.maxFlip },
                          { "eye", vec(camera.eye) }, { "target", vec(camera.target) },
                          { "up", vec(camera.up) }, { "fov", camera.fovDeg },
                          { "preExposure", scene.GetPreExposure() },
-                         { "gpuFrameMs", scene.GetGpuFrameMs() }, { "gpuMs", std::move(gpu) } });
+                         { "gpuFrameMs", scene.GetGpuFrameMs() }, { "gpuMs", std::move(gpu) },
+                         { "memoryMb", std::move(memory) } });
     if (m_images.size() == 1)
         m_images[0]["adapter"] = device.AdapterName();
     SE_LOG_INFO("Capture: wrote %s", name.c_str());

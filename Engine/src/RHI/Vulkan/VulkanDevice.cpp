@@ -4,6 +4,7 @@
 #include "RHI/Vulkan/VulkanNative.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <cstdio>
@@ -155,6 +156,8 @@ struct Context
     bool         imgui = false;
     std::vector<std::pair<uint64_t, std::function<void()>>> garbage;
     std::vector<uint32_t> freeTextureIndices;
+    std::map<std::pair<MemoryKind, std::string>, MemoryUse> memoryUses; // resources point into it
+    std::array<uint64_t, k_memoryKinds> memoryKinds = {};
     PFN_vkSetDebugUtilsObjectNameEXT setName = nullptr;
     struct
     {
@@ -182,6 +185,36 @@ struct Context
     {
         if (alive)
             garbage.emplace_back(submitted + 1, std::move(destroy)); // the commands being recorded may use it
+    }
+
+    // Counts a new allocation until Untrack.
+    MemoryUse* Track(MemoryKind kind, const std::string& name, VmaAllocation allocation)
+    {
+        MemoryUse& use = memoryUses[{ kind, name }];
+        use.kind = kind;
+        use.name = name;
+        const uint64_t bytes = SizeOf(allocation);
+        use.bytes += bytes;
+        ++use.count;
+        memoryKinds[static_cast<size_t>(kind)] += bytes;
+        return &use;
+    }
+
+    void Untrack(MemoryUse* use, VmaAllocation allocation)
+    {
+        if (!use)
+            return;
+        const uint64_t bytes = SizeOf(allocation);
+        use->bytes -= bytes;
+        --use->count;
+        memoryKinds[static_cast<size_t>(use->kind)] -= bytes;
+    }
+
+    uint64_t SizeOf(VmaAllocation allocation) const
+    {
+        VmaAllocationInfo info = {};
+        vmaGetAllocationInfo(allocator, allocation, &info);
+        return info.size;
     }
 
     uint64_t Completed() const
@@ -236,13 +269,17 @@ public:
     VulkanBuffer(const BufferDesc& desc, ContextPtr c) : Buffer(desc), context(std::move(c)) {}
     ~VulkanBuffer() override
     {
-        context->Retire([allocator = context->allocator, b = buffer, a = allocation] { vmaDestroyBuffer(allocator, b, a); });
+        context->Retire([c = context.get(), b = buffer, a = allocation, u = use] {
+            c->Untrack(u, a);
+            vmaDestroyBuffer(c->allocator, b, a);
+        });
     }
     void* Native() const override { return (void*)buffer; }
 
     ContextPtr    context;
     VkBuffer      buffer = VK_NULL_HANDLE;
     VmaAllocation allocation = VK_NULL_HANDLE;
+    MemoryUse*    use = nullptr;
     uint8_t*      mapped = nullptr; // host-visible buffers
 };
 
@@ -289,7 +326,7 @@ public:
     ~VulkanTexture() override
     {
         context->Retire([c = context.get(), v = std::move(views), g = std::move(imguiSets),
-                         n = std::move(indices), i = image, a = allocation] {
+                         n = std::move(indices), i = image, a = allocation, u = use] {
             for (const auto& [view, set] : g)
                 if (c->imgui)
                     ImGui_ImplVulkan_RemoveTexture(set);
@@ -298,8 +335,10 @@ public:
                     c->freeTextureIndices.push_back(index);
             for (const auto& [key, view] : v)
                 vkDestroyImageView(c->device, view, nullptr);
-            if (a) // else the swap chain owns it
-                vmaDestroyImage(c->allocator, i, a);
+            if (!a) // the swap chain owns it
+                return;
+            c->Untrack(u, a);
+            vmaDestroyImage(c->allocator, i, a);
         });
     }
     void* Native() const override { return (void*)image; }
@@ -307,6 +346,7 @@ public:
     ContextPtr    context;
     VkImage       image = VK_NULL_HANDLE;
     VmaAllocation allocation = VK_NULL_HANDLE;
+    MemoryUse*    use = nullptr;
     std::map<ViewKey, VkImageView> views;
     std::map<VkImageView, VkDescriptorSet> imguiSets;
     std::map<VkImageView, uint32_t> indices; // in the bindless set
@@ -556,7 +596,9 @@ public:
     void        WaitIdle() override;
     int         ValidationMessages() override { return m_messenger ? m_messageCount.load() : -1; }
     const std::vector<ScopeTiming>& GpuTimings() const override { return m_timings; }
-    float       GpuFrameMs() const override { return m_frameMs; }
+    float GpuFrameMs() const override { return m_frameMs; }
+    MemoryStats Memory() override;
+    std::vector<MemoryUse> MemoryUses() const override;
     std::string AdapterName() const override { return m_adapterName; }
     uint64_t    AdapterLuid() const override { return m_adapterLuid; }
     bool        InitImGui(ImGuiContext* context) override;
@@ -764,6 +806,8 @@ private:
     float                                      m_reloadTimer = 0.0f;
 
     std::vector<ScopeTiming> m_timings;
+    bool                     m_memoryBudget = false; // the driver reports what the process uses
+    uint32_t                 m_memoryQueries = 0;
     std::vector<bool>        m_sampled; // per timing
     std::vector<float>       m_sums;
     std::vector<uint64_t>    m_ticks;
@@ -1598,6 +1642,10 @@ bool VulkanDevice::CreateLogicalDevice(bool allowRayTracing)
         chain = &rayQueries;
     }
 
+    m_memoryBudget = supports(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (m_memoryBudget)
+        extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+
     const float priorities[FrameGeneration::k_queues] = { 1.0f, 1.0f, 1.0f, 1.0f };
     VkDeviceQueueCreateInfo queue = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
     queue.queueFamilyIndex = m_queueFamily;
@@ -1634,7 +1682,10 @@ bool VulkanDevice::CreateLogicalDevice(bool allowRayTracing)
     SE_LOG_INFO("RHI Vulkan: ray tracing %s", rayTracing ? "available" : "not supported");
 
     VmaAllocatorCreateInfo allocator = {};
-    allocator.flags = rayTracing ? VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT : 0;
+    allocator.flags = (rayTracing ? VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT : 0) |
+                      (m_memoryBudget ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0);
+    // The default of 256 MB strands up to a gigabyte after a level load, in blocks that are nearly empty.
+    allocator.preferredLargeHeapBlockSize = 64u << 20;
     allocator.physicalDevice = m_physical;
     allocator.device = m_context->device;
     allocator.instance = m_instance;
@@ -2195,6 +2246,7 @@ std::shared_ptr<VulkanBuffer> VulkanDevice::CreateHostBuffer(uint64_t size, bool
                "buffer", desc.name))
         return nullptr;
     buffer->mapped = static_cast<uint8_t*>(mapped.pMappedData);
+    buffer->use = m_context->Track(MemoryKind::Upload, desc.name, buffer->allocation);
     m_context->Name(VK_OBJECT_TYPE_BUFFER, Handle(buffer->buffer), desc.name);
     return buffer;
 }
@@ -2243,6 +2295,8 @@ BufferPtr VulkanDevice::CreateBuffer(const BufferDesc& desc, const void* data)
     if (!Check(vmaCreateBuffer(m_context->allocator, &info, &allocation, &buffer->buffer, &buffer->allocation, nullptr),
                "buffer", desc.name))
         return nullptr;
+    const bool geometry = Has(desc.usage, Usage::Vertex) || Has(desc.usage, Usage::Index);
+    buffer->use = m_context->Track(geometry ? MemoryKind::Geometry : MemoryKind::Other, desc.name, buffer->allocation);
     m_context->Name(VK_OBJECT_TYPE_BUFFER, Handle(buffer->buffer), desc.name);
     if (data && !FillBuffer(*buffer, 0, data, desc.size))
         return nullptr;
@@ -2300,6 +2354,9 @@ TexturePtr VulkanDevice::CreateTexture(const TextureDesc& desc, const std::vecto
     if (!Check(vmaCreateImage(m_context->allocator, &info, &allocation, &texture->image, &texture->allocation, nullptr),
                "texture", desc.name))
         return nullptr;
+    const bool written = Has(desc.usage, Usage::RenderTarget) || Has(desc.usage, Usage::DepthStencil) ||
+                         Has(desc.usage, Usage::Storage);
+    texture->use = m_context->Track(written ? MemoryKind::Targets : MemoryKind::Textures, desc.name, texture->allocation);
     m_context->Name(VK_OBJECT_TYPE_IMAGE, Handle(texture->image), desc.name);
     if (data.empty())
         return texture;
@@ -2468,6 +2525,7 @@ std::shared_ptr<VulkanBuffer> VulkanDevice::CreateScratch(uint64_t size)
     if (!Check(vmaCreateBufferWithAlignment(m_context->allocator, &info, &allocation, m_context->rays.scratchAlignment,
                                             &buffer->buffer, &buffer->allocation, nullptr), "buffer", desc.name))
         return nullptr;
+    buffer->use = m_context->Track(MemoryKind::RayTracing, desc.name, buffer->allocation);
     return buffer;
 }
 
@@ -2486,6 +2544,7 @@ bool VulkanDevice::Allocate(VulkanAccelerationStructure& structure, VkAccelerati
     if (!Check(vmaCreateBuffer(m_context->allocator, &info, &allocation, &buffer->buffer, &buffer->allocation, nullptr),
                "buffer", desc.name))
         return false;
+    buffer->use = m_context->Track(MemoryKind::RayTracing, desc.name, buffer->allocation);
     VkAccelerationStructureCreateInfoKHR create = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR };
     create.buffer = buffer->buffer;
     create.size = size;
@@ -3020,6 +3079,43 @@ void VulkanDevice::CollectTimings(Frame& frame)
         vkResetQueryPool(m_context->device, frame.queries, 0, frame.stamps);
     frame.stamps = 0;
     frame.scopes.clear();
+}
+
+MemoryStats VulkanDevice::Memory()
+{
+    MemoryStats stats;
+    stats.kinds = m_context->memoryKinds;
+    const VkPhysicalDeviceMemoryProperties* memory = nullptr;
+    vmaGetMemoryProperties(m_context->allocator, &memory);
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> heaps = {};
+    vmaSetCurrentFrameIndex(m_context->allocator, ++m_memoryQueries); // else it estimates from the last answer
+    vmaGetHeapBudgets(m_context->allocator, heaps.data());
+    for (uint32_t i = 0; i < memory->memoryHeapCount; ++i)
+    {
+        const VmaStatistics& own = heaps[i].statistics;
+        stats.unused += own.blockBytes - own.allocationBytes;
+        if (!m_memoryBudget)
+            continue;
+        if (!(memory->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+        {
+            stats.system += heaps[i].usage;
+            continue;
+        }
+        stats.used += heaps[i].usage;
+        stats.budget += heaps[i].budget;
+        stats.foreign += heaps[i].usage - (std::min)(heaps[i].usage, own.blockBytes);
+    }
+    return stats;
+}
+
+std::vector<MemoryUse> VulkanDevice::MemoryUses() const
+{
+    std::vector<MemoryUse> uses;
+    for (const auto& [key, use] : m_context->memoryUses)
+        if (use.count)
+            uses.push_back(use);
+    std::sort(uses.begin(), uses.end(), [](const MemoryUse& a, const MemoryUse& b) { return a.bytes > b.bytes; });
+    return uses;
 }
 
 // --- Device: Dear ImGui ----------------------------------------------------------

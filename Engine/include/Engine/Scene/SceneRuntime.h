@@ -205,6 +205,7 @@ public:
     const std::vector<Rhi::Device::ScopeTiming>& GetGpuTimings() const;
     // Smoothed GPU milliseconds from the start of the first scope to the end of the last.
     float GetGpuFrameMs() const;
+    Rhi::MemoryStats GetGpuMemory() const;
     // Last frame's main-view draws: sun/point/spot shadow passes and the planar
     // reflection pass (the forward pass count is pipeline.GetLastDrawCalls()).
     uint32_t GetShadowDrawCalls() const { return m_shadowDrawCalls; }

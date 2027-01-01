@@ -54,6 +54,7 @@ A forward renderer in HDR, without a deferred pass. Settings live in `project.js
 - Debug builds enable the validation layer with synchronization checks; captures and `RhiTests` fail on any message.
 - `ShaderSpirvTests` compiles every permutation and checks bindings and buffer packing.
 - `RenderGraph` derives barriers from the states passes declare. It is tested, but the frame does not use it yet.
+- `Device::Memory` splits graphics memory into textures, targets, geometry, ray tracing and uploads, plus `unused` (held by the allocator without a resource) and `foreign` (FSR, frame generation, the driver). `MemoryUses` lists it by resource name; a texture's name is its file. The editor's statistics show the split, captures both.
 
 ## Ray tracing
 
@@ -134,7 +135,7 @@ Shared includes: `Frame.hlsli` (per-frame constants), `Material.hlsli` (tables, 
 
 ## Captures
 
-`FoxPlayer --capture <spec.json> [--capture-out <dir>]` renders fixed views offscreen, without a window or display server, and writes a PNG, an HDR DDS and GPU timings. `Player/src/CaptureSession.h` documents the spec. Ray-traced effects are on only where the spec asks for them, whatever the project uses; its other settings do apply. `FoxProject compare <reference> <captured>` compares two folders with FLIP.
+`FoxPlayer --capture <spec.json> [--capture-out <dir>]` renders fixed views offscreen, without a window or display server, and writes a PNG, an HDR DDS, GPU timings and graphics memory (`capture.json`). `Player/src/CaptureSession.h` documents the spec. Ray-traced effects are on only where the spec asks for them, whatever the project uses; its other settings do apply. `FoxProject compare <reference> <captured>` compares two folders with FLIP.
 
 | Test | Runs on | References |
 |---|---|---|

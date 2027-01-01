@@ -178,7 +178,7 @@ Each tool describes its own parameters. Worth knowing:
   then `play_input` with `mouse_position` and `["MouseLeft"]`; `text` types.
 - `play_input` takes key names or input actions, and never touches the real
   cursor.
-- `editor_status` includes frame statistics: draw calls, GPU time per pass and
+- `editor_status` includes frame statistics: draw calls, GPU memory, GPU time per pass and
   exposure. The viewport's statistics panel shows the same.
 
 ## Game modules

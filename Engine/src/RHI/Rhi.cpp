@@ -4,6 +4,19 @@
 
 namespace SE::Rhi {
 
+const char* ToString(MemoryKind kind)
+{
+    switch (kind)
+    {
+    case MemoryKind::Textures:   return "textures";
+    case MemoryKind::Targets:    return "targets";
+    case MemoryKind::Geometry:   return "geometry";
+    case MemoryKind::RayTracing: return "ray_tracing";
+    case MemoryKind::Upload:     return "upload";
+    default:                     return "other";
+    }
+}
+
 namespace {
 std::atomic<int> g_live { 0 };
 } // namespace

@@ -42,10 +42,11 @@ Rhi::Format FromDxgi(DXGI_FORMAT format)
     }
 }
 
-bool CopyScratch(const DirectX::ScratchImage& image, TextureSourceData& output)
+bool CopyScratch(const DirectX::ScratchImage& image, const std::string& path, TextureSourceData& output)
 {
     const auto& meta = image.GetMetadata();
     output = {};
+    output.name = path;
     output.width = static_cast<uint32_t>(meta.width);
     output.height = static_cast<uint32_t>(meta.height);
     output.mipLevels = static_cast<uint32_t>(meta.mipLevels);
@@ -164,11 +165,11 @@ bool Texture2D::Decode(const std::string& path, TextureSourceData& output,
             return false;
         }
         image = std::move(converted);
-        if (!CopyScratch(image, output)) return false;
+        if (!CopyScratch(image, path, output)) return false;
         output.hasAlpha = hadAlpha;
         return true;
     }
-    return CopyScratch(image, output);
+    return CopyScratch(image, path, output);
 }
 
 bool Texture2D::Upload(Rhi::Device& device, const TextureSourceData& source)
@@ -181,7 +182,7 @@ bool Texture2D::Upload(Rhi::Device& device, const TextureSourceData& source)
     desc.layers    = source.arraySize;
     desc.format    = source.format;
     desc.cube      = source.cubeMap;
-    desc.name      = "texture";
+    desc.name      = source.name.empty() ? "texture" : source.name;
     std::vector<Rhi::TextureData> data;
     data.reserve(source.subresources.size());
     for (const TextureSubresourceData& subresource : source.subresources)

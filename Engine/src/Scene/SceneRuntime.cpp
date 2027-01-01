@@ -2673,7 +2673,7 @@ void SceneRuntime::UpdateSkyDiscs()
     // the night's exposure.
     constexpr float k_sunDiscBoost       = 40.0f;
     constexpr float k_moonDiscTextureGain = 2.5f;
-    // StarsMilkyWay.jpg radiance (about 1.5 cd/m2 at a texel of 1), physical like the
+    // StarsMilkyWay.dds radiance (about 1.5 cd/m2 at a texel of 1), physical like the
     // sky so both brighten together as the eye adapts and the stars fade into a
     // twilight sky. Brighter than the real ~2e-4 cd/m2 night sky so the Milky Way
     // still reads under the engine's always-full moon.
@@ -2700,7 +2700,7 @@ void SceneRuntime::UpdateSkyDiscs()
     skybox.moonColor = { 1.00f * moonT.x * moonScale, 0.96f * moonT.y * moonScale, 0.90f * moonT.z * moonScale };
 
     // Stars + Milky Way fade in smoothly after sunset; drawn in Skybox.hlsl from
-    // Engine/Textures/Sky/StarsMilkyWay.jpg so stars stay crisp at screen resolution.
+    // Engine/Textures/Sky/StarsMilkyWay.dds so stars stay crisp at screen resolution.
     const float starT = std::clamp((sunDir.y - 0.04f) / (-0.12f - 0.04f), 0.0f, 1.0f);
     const float starVis = starT * starT * (3.0f - 2.0f * starT);
     skybox.starScale    = k_starRadiance * starVis;
@@ -3136,6 +3136,11 @@ const std::vector<Rhi::Device::ScopeTiming>& SceneRuntime::GetGpuTimings() const
 float SceneRuntime::GetGpuFrameMs() const
 {
     return m_renderer->GetRhi().GpuFrameMs();
+}
+
+Rhi::MemoryStats SceneRuntime::GetGpuMemory() const
+{
+    return m_renderer->GetRhi().Memory();
 }
 
 float SceneRuntime::FsrUpscaleRatio() const

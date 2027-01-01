@@ -1208,6 +1208,13 @@ McpTools::Outcome McpTools::EditorStatus()
     for (const auto& [name, ms] : scene.GetGpuTimings())
         gpuMs[name] = ms;
     gpuMs["frame"] = scene.GetGpuFrameMs();
+    constexpr double k_megabyte = 1024.0 * 1024.0;
+    const SE::Rhi::MemoryStats memory = scene.GetGpuMemory();
+    json memoryMb = { { "used", memory.used / k_megabyte }, { "budget", memory.budget / k_megabyte },
+                      { "foreign", memory.foreign / k_megabyte }, { "unused", memory.unused / k_megabyte },
+                      { "system", memory.system / k_megabyte } };
+    for (size_t i = 0; i < SE::Rhi::k_memoryKinds; ++i)
+        memoryMb[SE::Rhi::ToString(static_cast<SE::Rhi::MemoryKind>(i))] = memory.kinds[i] / k_megabyte;
     // Auto-exposure state (null while auto-exposure is off or not yet read back).
     json exposure = nullptr;
     if (const SE::ToneMap::ExposureStats& ae = scene.toneMap.GetExposureStats(); ae.valid)
@@ -1239,6 +1246,7 @@ McpTools::Outcome McpTools::EditorStatus()
                      { "instanced_draws", scene.pipeline.GetLastInstancedDraws() },
                      { "instanced_items", scene.pipeline.GetLastInstancedItems() },
                      { "gpu_ms", gpuMs },
+                     { "gpu_memory_mb", memoryMb },
                      { "exposure", exposure },
                      { "cached_meshes", m_access.assets->CachedMeshCount() },
                      { "cached_textures", m_access.assets->CachedTextureCount() } } },

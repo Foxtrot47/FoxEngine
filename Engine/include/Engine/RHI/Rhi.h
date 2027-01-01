@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -524,6 +525,30 @@ private:
 
 class GeometryPool;
 
+// Targets are the images the GPU writes; Upload is staging and readback.
+enum class MemoryKind : uint8_t { Textures, Targets, Geometry, RayTracing, Upload, Other, Count };
+constexpr size_t k_memoryKinds = static_cast<size_t>(MemoryKind::Count);
+const char* ToString(MemoryKind kind); // "textures", "ray_tracing", ...
+
+struct MemoryUse
+{
+    MemoryKind  kind = MemoryKind::Other;
+    std::string name;
+    uint64_t    bytes = 0;
+    uint32_t    count = 0;
+};
+
+struct MemoryStats // bytes
+{
+    std::array<uint64_t, k_memoryKinds> kinds = {}; // live resources
+    uint64_t unused = 0;  // in blocks the allocator holds, without a resource
+    // Zero where the driver does not report them:
+    uint64_t foreign = 0; // graphics memory from elsewhere: FSR, frame generation, the swap chain, the driver
+    uint64_t used = 0;    // graphics memory of this process
+    uint64_t budget = 0;  // what it may use before the system moves memory out
+    uint64_t system = 0;  // system memory the GPU can reach
+};
+
 // What a frame generator needs to know of the frame being drawn.
 struct GenerateFrameDesc
 {
@@ -619,6 +644,9 @@ public:
     struct ScopeTiming { std::string name; float ms = 0.0f; };
     virtual const std::vector<ScopeTiming>& GpuTimings() const = 0;
     virtual float GpuFrameMs() const = 0;
+    virtual MemoryStats Memory() = 0;
+    // What the live resources take, largest first; resources of one kind and name count together.
+    virtual std::vector<MemoryUse> MemoryUses() const = 0;
     virtual std::string AdapterName() const = 0;
 
     // Windows' id of the adapter (a LUID), for the system's own GPU counters; 0 when unknown.

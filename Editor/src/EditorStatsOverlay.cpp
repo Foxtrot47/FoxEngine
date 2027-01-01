@@ -50,7 +50,7 @@ public:
     const Row& operator[](int i) const { return m_rows[i]; }
 
 private:
-    static constexpr int k_capacity = 40;
+    static constexpr int k_capacity = 60;
     Row m_rows[k_capacity];
     int m_count = 0;
 };
@@ -72,6 +72,17 @@ void DrawStatsOverlay(const SE::SceneRuntime& scene, const SE::AssetManager& ass
         snprintf(label, sizeof(label), "  %s", name.c_str());
         rows.Add(label, k_scopeColor, k_scopeColor, "%.2f ms", ms);
     }
+    constexpr double k_gigabyte = 1024.0 * 1024.0 * 1024.0;
+    const SE::Rhi::MemoryStats memory = scene.GetGpuMemory();
+    rows.Add("GPU memory", k_labelColor, k_valueColor, "%.2f of %.2f GB", memory.used / k_gigabyte, memory.budget / k_gigabyte);
+    for (size_t i = 0; i < SE::Rhi::k_memoryKinds; ++i)
+    {
+        char label[40];
+        snprintf(label, sizeof(label), "  %s", SE::Rhi::ToString(static_cast<SE::Rhi::MemoryKind>(i)));
+        rows.Add(label, k_scopeColor, k_scopeColor, "%.2f GB", memory.kinds[i] / k_gigabyte);
+    }
+    rows.Add("  unused", k_scopeColor, k_scopeColor, "%.2f GB", memory.unused / k_gigabyte);
+    rows.Add("  foreign", k_scopeColor, k_scopeColor, "%.2f GB", memory.foreign / k_gigabyte);
     rows.Add("Resolution", k_labelColor, k_valueColor, "%u x %u", width, height);
     const SE::ForwardPipeline& pipeline = scene.pipeline;
     rows.Add("Draw calls", k_labelColor, k_valueColor, "%u", pipeline.GetLastDrawCalls());

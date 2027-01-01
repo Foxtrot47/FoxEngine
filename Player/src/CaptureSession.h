@@ -16,7 +16,7 @@ namespace SE { class Renderer; }
 // render `settleFrames` frames and write
 //   <scene>_<shot>.png  the display image
 //   <scene>_<shot>.dds  the HDR image before tone mapping (pre-exposed, RGBA16F)
-// plus capture.json with the settings, pre-exposure and GPU timings.
+// plus capture.json with the settings, pre-exposure, GPU timings and graphics memory in MB.
 //
 // Spec: { "format": "FoxCapture", "version": 1, "width", "height", "simulateFrames",
 //   "settleFrames", "maxFlip", "rayTracing": bool, "scenes": [ { "scene": "file.json", "name", "lua",
