@@ -7,9 +7,9 @@
 #include <DirectXMath.h>
 #include "Engine/Physics/Vehicle/VehicleDesc.h"
 #include "Engine/Scene/SceneRuntime.h"
-#include "Scripting/ScriptApi.h"
-#include "Scripting/ScriptContext.h"
-#include "Scripting/ScriptTypes.h"
+#include "Engine/Scripting/ScriptApi.h"
+#include "Engine/Scripting/ScriptContext.h"
+#include "Engine/Scripting/ScriptTypes.h"
 
 using namespace DirectX;
 
@@ -18,33 +18,6 @@ namespace SE::Scripting {
 namespace {
 
 constexpr double k_radToDeg = 180.0 / 3.14159265358979323846;
-
-SceneRuntime& RequireRuntime(ScriptContext& ctx, const char* api)
-{
-    if (!ctx.host.scene)
-        Raise("%s is not available in this context (no scene runtime)", api);
-    return *ctx.host.scene;
-}
-
-SceneRuntime::VehicleInstance& RequireVehicle(ScriptContext& ctx, const ScriptVehicle& handle,
-                                              const char* api)
-{
-    SceneRuntime& scene = RequireRuntime(ctx, api);
-    if (handle.generation != ctx.sceneGeneration)
-        Raise("%s: this vehicle belongs to a scene that is no longer loaded", api);
-    SceneRuntime::VehicleInstance* vehicle = scene.FindVehicle(handle.id);
-    if (!vehicle)
-    {
-        const SceneRuntime::VehicleSpawnState state = scene.GetVehicleSpawnState(handle.id);
-        if (state == SceneRuntime::VehicleSpawnState::Loading)
-            Raise("%s: vehicle %u is still loading", api, handle.id);
-        if (state == SceneRuntime::VehicleSpawnState::Failed)
-            Raise("%s: vehicle %u is not available (%s)", api, handle.id,
-                  scene.GetVehicleSpawnError(handle.id).c_str());
-        Raise("%s: vehicle %u is not available", api, handle.id);
-    }
-    return *vehicle;
-}
 
 bool IsReady(ScriptContext& ctx, const ScriptVehicle& handle, const char* api)
 {
@@ -687,9 +660,7 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 if (position)
                     ground = ToFloat3(*position);
                 const float heading = static_cast<float>(yaw.value_or(instance.transform->eulerDeg.y));
-                instance.vehicle->Reset(ground, heading);
-                instance.lapClock.Teleport();
-                instance.trackHint = -1;
+                ctx.host.scene->ResetVehicle(instance, ground, heading);
             })
         .Method("remove", "() -> nil",
             "Removes the car from the scene (or cancels its spawn). The handle is of no use\n"

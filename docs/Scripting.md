@@ -70,10 +70,49 @@ Comments are allowed. Unknown keys, bad key names and missing files are errors.
 | `scenes` | Published scenes; empty means every scene |
 | `autoload` | Script paths, or `{ "script", "properties" }` |
 | `input`, `inputSets`, `steam` | See Input |
+| `module` | The game's C++ library, see Game modules |
 | `window` | `title`, `width`, `height`, `fullscreen` |
 | `graphics` | Rendering settings, used by every level: see [Rendering.md](Rendering.md) |
 
 The editor edits `graphics` in Edit > Project Settings. Every scene load applies it again, undoing what scripts changed through `fox.graphics`.
+
+## Game modules
+
+Most games need no C++. One that does, such as `Projects/Sector4`, builds a shared library and names it in `project.json`: `"module": "MyGame"`. `FoxEditor`, `FoxPlayer` and `FoxProject` load `Modules/MyGame.dll` (`.so` on Linux) from their own directory. Actors stay Lua classes; a module adds scene systems and Lua functions for them.
+
+```cmake
+# <game>/CMakeLists.txt; the directory is listed in the CMake option FOX_GAMES
+fox_add_game_module(MyGame SOURCES Source/Module.cpp LIBRARIES MyGameCode)
+```
+
+```cpp
+class Module : public SE::GameModule { /* ... */ };
+FOX_GAME_MODULE(MyGame::Module)
+```
+
+`GameModule` (`Engine/Game/GameModule.h`) is the library's one object:
+
+| Function | Purpose |
+|---|---|
+| `CreateSceneExtension` | The module's part of each scene runtime |
+| `BindScripts` | Lua functions and classes under the module's own table, its name in lower case (`mygame.*`), with `ScriptApi` as in Adding a binding |
+| `PrepareLevel` | Reads what a level's `settings.game` names, on the load worker. Setting `error` fails the load |
+| `CheckLevel`, `LevelFiles`, `VehicleFiles`, `CacheDirectories` | What `FoxProject check` validates and `publish` ships |
+
+`settings.game` of a level and `game` of a `vehicle.json` are objects that only the module reads.
+
+`SceneExtension` (`Engine/Scene/SceneExtension.h`) follows the scene. In the order of a frame:
+
+1. `OnUpdate`, before actors and physics
+2. `OnVehicleSpawned`, once a requested car's meshes are loaded
+3. `OnPostPhysics(dt)`, after the cars' smoke and tyre marks
+4. `OnBeforeRender`, outside render passes, when each car's cockpit is up to date
+5. `OnDrawBlended`, in every lit view after the opaque surfaces
+6. `OnDrawOverlay`, last in the main view
+
+`OnLevelLoaded`, `OnVehicleRequested`, `OnVehicleReset` and `OnVehicleRemoved` come when that happens. `ViewToggles` lists debug views for the editor.
+
+Lua and sol2 may be included only by a module's binding files. The libraries export every symbol, so no declaration needs a macro.
 
 ## FoxProject
 

@@ -8,9 +8,9 @@
 #include "Engine/Physics/Ray.h"
 #include "Engine/Scene/LevelRuntimeComponents.h"
 #include "Engine/Scene/SceneRuntime.h"
-#include "Scripting/ScriptApi.h"
-#include "Scripting/ScriptContext.h"
-#include "Scripting/ScriptTypes.h"
+#include "Engine/Scripting/ScriptApi.h"
+#include "Engine/Scripting/ScriptContext.h"
+#include "Engine/Scripting/ScriptTypes.h"
 
 using namespace DirectX;
 
@@ -25,13 +25,6 @@ constexpr double k_degToRad = k_pi / 180.0;
 constexpr double k_maxPitchDeg = 89.9;
 
 // --- Resolution ---------------------------------------------------------------
-
-SceneRuntime& RequireRuntime(ScriptContext& ctx, const char* api)
-{
-    if (!ctx.host.scene)
-        Raise("%s is not available in this context (no scene runtime)", api);
-    return *ctx.host.scene;
-}
 
 SceneRuntime& RequireScene(ScriptContext& ctx, const char* api)
 {

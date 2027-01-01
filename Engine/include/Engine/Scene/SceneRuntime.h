@@ -80,6 +80,7 @@ class InputManager;
 // (ToneMap, Bloom, ...) so tooling UI can edit it directly.
 struct RacingLineJob; // SceneRuntimeRacingLines.cpp
 class Traffic;
+class SceneExtension;
 
 class SceneRuntime
 {
@@ -137,10 +138,18 @@ public:
     };
     static constexpr size_t k_maxRuntimeDecals = 256;
 
+    SceneRuntime();
     ~SceneRuntime();
 
     bool Init(Renderer& renderer, AssetManager& assets,
               InputManager& input, AudioDevice& audio, uint32_t width, uint32_t height);
+
+    // The project's C++ module, or null: replaces the last one's extension and removes every vehicle, which
+    // extensions follow. After Init, not while a scene loads. The module must outlive its use here.
+    void SetGameModule(GameModule* module);
+    SceneExtension* GetExtension() { return m_extension.get(); }
+    Renderer& GetRenderer() { return *m_renderer; }
+    AssetManager& GetAssets() { return *m_assets; }
 
     // Joins the async load worker. Call before the D3D device is released.
     void Shutdown();
@@ -150,6 +159,7 @@ public:
     // vehicle spawns block instead of finishing some frames later, and FSR 4 starts
     // switched off. Call before loading a scene. Slow.
     void SetDeterministic(bool enabled);
+    bool IsDeterministic() const { return m_deterministic; }
     // Restarts everything that carries over between frames (temporal history, jitter,
     // dither, eye adaptation), so the frames that follow do not depend on earlier ones.
     void RestartFrameSequence();
@@ -454,6 +464,8 @@ public:
     // Removes one vehicle, or cancels its spawn. Unknown ids are ignored. Not
     // from inside a physics step.
     void RemoveVehicle(uint32_t id);
+    // Puts the car upright on the ground position, at rest.
+    void ResetVehicle(VehicleInstance& vehicle, const DirectX::XMFLOAT3& groundPosition, float yawDeg);
 
     // --- Physics balls (spawned on demand, e.g. by scripts; not saved) ---
     struct PhysicsBall
@@ -1017,6 +1029,10 @@ private:
     bool                                       m_lineAssistReady = false;
     std::string                     m_vehicleSpawnError; // last RequestVehicleSpawn rejection
     uint32_t                        m_nextVehicleId = 1;
+
+    GameModule* m_gameModule = nullptr;
+    // Last: it uses everything above.
+    std::unique_ptr<SceneExtension> m_extension;
 };
 
 } // namespace SE

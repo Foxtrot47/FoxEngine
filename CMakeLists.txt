@@ -116,6 +116,10 @@ add_subdirectory(Editor)
 add_subdirectory(Tools/FoxCook)
 add_subdirectory(Tools/FoxProject)
 
+# Games with C++ modules (docs/Scripting.md). Empty builds the engine alone.
+include(CMake/FoxGameModule.cmake)
+set(FOX_GAMES "${CMAKE_SOURCE_DIR}/Projects/Sector4" CACHE STRING "Directories of games with C++ modules")
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(PhysicsWorldTests Tests/PhysicsWorldTests.cpp)
@@ -253,8 +257,6 @@ if(BUILD_TESTING)
     add_test(NAME LuaApiStubs COMMAND FoxProject api --check)
     add_test(NAME ShowcaseProject COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" check)
     add_test(NAME ShowcaseScriptTests COMMAND FoxProject --project "${FOX_DEFAULT_PROJECT}" test)
-    add_test(NAME Sector4Project COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Projects/Sector4" check)
-    add_test(NAME Sector4ScriptTests COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Projects/Sector4" test)
     # Each broken placement and script path in the fixture must surface as exactly one error.
     add_test(NAME ActorPlacementCheck
         COMMAND FoxProject --project "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ActorCheckProject" check)
@@ -273,9 +275,6 @@ if(BUILD_TESTING)
         # Every feature; needs a GPU, all sample assets and references recorded on this machine.
         fox_add_render_test(RenderParity "${FOX_DEFAULT_PROJECT}" "${CMAKE_SOURCE_DIR}/Tests/Captures/parity.json"
             "${FOX_DEFAULT_PROJECT}/Cache/Goldens/vulkan" "")
-        set(_sector4 "${CMAKE_SOURCE_DIR}/Projects/Sector4")
-        fox_add_render_test(RenderParitySector4 "${_sector4}" "${_sector4}/Tests/Captures/parity.json"
-            "${_sector4}/Cache/Goldens/vulkan" "")
     else()
         # Scenes with few assets, on Mesa's CPU driver, with references in the repository.
         fox_add_render_test(RenderLavapipe "${FOX_DEFAULT_PROJECT}" "${CMAKE_SOURCE_DIR}/Tests/Captures/lavapipe.json"
@@ -284,3 +283,9 @@ if(BUILD_TESTING)
             "${CMAKE_SOURCE_DIR}/Tests/Captures/no_ray_tracing" "*lvp*")
     endif()
 endif()
+
+# Last: they use the test functions above.
+foreach(_game IN LISTS FOX_GAMES)
+    get_filename_component(_name "${_game}" NAME)
+    add_subdirectory("${_game}" "games/${_name}")
+endforeach()

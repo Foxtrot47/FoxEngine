@@ -8,6 +8,7 @@
 #include <system_error>
 #include "Engine/Core/Project.h"
 #include "Engine/Core/ProjectRoot.h"
+#include "Engine/Game/GameModuleLoader.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
 #include "Engine/Scripting/ScriptSystem.h"
 
@@ -222,9 +223,22 @@ size_t PrintCapturedErrors(const std::vector<CapturedLog>& captured,
     return printed;
 }
 
-bool StartHeadlessScripts(SE::ScriptSystem& scripts, const SE::ProjectSettings& project)
+bool LoadProjectModule(ToolContext& context, const SE::ProjectSettings& project)
+{
+    if (context.module || project.module.empty())
+        return true;
+    std::string error;
+    context.module = SE::LoadGameModule(SE::GameModulePath(project.module), error);
+    if (!context.module)
+        PrintDiagnostic(Severity::Error, SE::Project::k_fileName, "module: " + error);
+    return context.module != nullptr;
+}
+
+bool StartHeadlessScripts(const ToolContext& context, SE::ScriptSystem& scripts, const SE::ProjectSettings& project)
 {
     SE::ScriptHost host;
+    host.module = context.module.get();
+    host.moduleName = project.module;
     host.projectName = project.name;
     host.inputActions = project.inputActions;
     host.inputSets = project.inputSets;

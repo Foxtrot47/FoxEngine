@@ -70,7 +70,7 @@ static json BuildSettingsJson(const LevelAsset& asset)
             if (environment.contains(field))
                 root[field] = environment[field];
     }
-    for (const char* field : { "physics", "ai", "colorGrading", "fog", "reflectionProbes", "farSunShadow" })
+    for (const char* field : { "physics", "ai", "colorGrading", "fog", "reflectionProbes", "farSunShadow", "game" })
         if (asset.settings.contains(field))
             root[field] = asset.settings[field];
 
@@ -278,6 +278,8 @@ bool SceneLoader::BuildDescriptor(const LevelAsset& asset, SceneDescriptor& out)
     }
     if (root.contains("ai") && root["ai"].is_object() && root["ai"].contains("track"))
         out.ai.track = root["ai"]["track"].get<std::string>();
+    if (root.contains("game"))
+        out.game = root["game"];
     if (root.contains("farSunShadow") && root["farSunShadow"].is_object())
     {
         const auto& b = root["farSunShadow"];

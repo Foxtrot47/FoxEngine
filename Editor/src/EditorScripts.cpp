@@ -672,9 +672,12 @@ bool DrawStaleComponentOverrides(SE::SceneDescriptor::ActorEntry& actor, const n
 
 // --- ScriptCatalog --------------------------------------------------------------
 
-bool ScriptCatalog::Start()
+bool ScriptCatalog::Start(SE::GameModule* module, const std::string& moduleName)
 {
-    if (!m_session.Start(SE::ScriptHost{}))
+    SE::ScriptHost host;
+    host.module = module;
+    host.moduleName = moduleName;
+    if (!m_session.Start(host))
     {
         SE_LOG_ERROR("Editor: could not start the script schema session");
         return false;

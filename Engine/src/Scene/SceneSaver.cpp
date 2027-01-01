@@ -437,6 +437,8 @@ std::string SceneSaver::ToJson(const SceneDescriptor& desc)
     root["name"] = desc.name;
     root["settings"] = WriteSettings(desc);
     ShortenFloats(root["settings"]);
+    if (!desc.game.empty())
+        root["settings"]["game"] = desc.game;
     root["entities"] = WriteEntities(desc);
     return root.dump(2) + "\n";
 }

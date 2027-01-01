@@ -3,8 +3,8 @@
 #include <tuple>
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/Window.h"
-#include "Scripting/ScriptApi.h"
-#include "Scripting/ScriptContext.h"
+#include "Engine/Scripting/ScriptApi.h"
+#include "Engine/Scripting/ScriptContext.h"
 
 namespace SE::Scripting {
 

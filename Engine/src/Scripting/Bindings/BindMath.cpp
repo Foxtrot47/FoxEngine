@@ -1,8 +1,8 @@
 #include <cmath>
 #include <cstdio>
-#include "Scripting/ScriptApi.h"
-#include "Scripting/ScriptContext.h"
-#include "Scripting/ScriptTypes.h"
+#include "Engine/Scripting/ScriptApi.h"
+#include "Engine/Scripting/ScriptContext.h"
+#include "Engine/Scripting/ScriptTypes.h"
 
 namespace SE::Scripting {
 

@@ -119,16 +119,13 @@ void LevelLoadOperation::Join()
 }
 
 bool LevelLoadOperation::Start(const std::string& path, AssetCacheSnapshot cache,
-                               std::string levelJson, ActorClassMap actorClasses)
+                               std::string levelJson, ActorClassMap actorClasses, const GameModule* module)
 {
     Cancel();
     {
         std::lock_guard lock(m_mutex);
         m_status = {};
         m_status.state = LevelLoadState::Preparing;
-        m_prepared.reset();
-        m_cpuMeshes.clear();
-        m_cpuTextures.clear();
         m_cache = std::move(cache);
         m_readyMeshes = m_cache.meshes;
         m_readyTextures = m_cache.textures;
@@ -138,8 +135,8 @@ bool LevelLoadOperation::Start(const std::string& path, AssetCacheSnapshot cache
     }
     m_cancelled.store(false);
     m_coordinator = std::thread([this, path, levelJson = std::move(levelJson),
-                                 actorClasses = std::move(actorClasses)] {
-        try { Prepare(path, levelJson, actorClasses); }
+                                 actorClasses = std::move(actorClasses), module] {
+        try { Prepare(path, levelJson, actorClasses, module); }
         catch (const std::exception& exception) { SetTerminal(LevelLoadState::Failed, exception.what()); }
         catch (...) { SetTerminal(LevelLoadState::Failed, "Unknown CPU preparation failure"); }
     });
@@ -153,6 +150,9 @@ void LevelLoadOperation::Cancel()
     std::lock_guard lock(m_mutex);
     if (m_status.state == LevelLoadState::Preparing || m_status.state == LevelLoadState::Uploading)
         m_status.state = LevelLoadState::Cancelled;
+    m_prepared.reset();
+    m_cpuMeshes.clear();
+    m_cpuTextures.clear();
 }
 
 void LevelLoadOperation::SetTerminal(LevelLoadState state, const std::string& reason)
@@ -214,7 +214,7 @@ void LevelLoadOperation::ResolveActors(PreparedLevel& prepared, const ActorClass
 }
 
 void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
-                                 const ActorClassMap& actorClasses)
+                                 const ActorClassMap& actorClasses, const GameModule* module)
 {
     using Clock = std::chrono::steady_clock;
     const auto parseStart = Clock::now();
@@ -253,6 +253,16 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
             return;
         }
         prepared->track = std::move(track);
+    }
+    if (module)
+    {
+        std::string moduleError;
+        prepared->game = module->PrepareLevel(prepared->descriptor.game, moduleError);
+        if (!moduleError.empty())
+        {
+            SetTerminal(LevelLoadState::Failed, moduleError);
+            return;
+        }
     }
     AddTiming("Parse level", Clock::now() - parseStart);
     {

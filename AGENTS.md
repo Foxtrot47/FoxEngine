@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-FoxEngine is a C++17 Vulkan engine for Windows and Linux. A game is `project.json` + scenes + Lua scripts, run by the generic `FoxPlayer` and shipped with `FoxProject publish`; no game code is compiled.
+FoxEngine is a C++17 Vulkan engine for Windows and Linux. A game is `project.json` + scenes + Lua scripts, run by the generic `FoxPlayer` and shipped with `FoxProject publish`. A game may add a C++ module (Game modules in `docs/Scripting.md`).
 
 Read the document for the area you change, and update it when behaviour changes:
 
@@ -42,6 +42,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 | CMake option | Default | Effect |
 |---|---|---|
 | `FOX_DEFAULT_PROJECT` | `Projects/Showcase` | Project opened without `--project` |
+| `FOX_GAMES` | `Projects/Sector4` | Directories of games with a C++ module to build; empty builds the engine alone |
 | `FOX_NRD` | `ON` | Downloads NVIDIA's NRD denoiser. `OFF`: no ray-traced AO or reflections |
 | `FOX_AUDIO`, `FOX_FMOD_ROOT` | `auto` | `fmod` when the SDK is found (Windows, tested with 2.04), else `null`, which is silent |
 | `FOX_STEAMWORKS_ROOT` | empty | Steamworks SDK (tested with 1.65); builds Steam Input in |
@@ -78,7 +79,7 @@ cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 - **HLSL**: one file per shader, shared code in `.hlsli`; entry points `VS_Main`, `PS_Main`, `CS_Main`.
 - **Lua**: `snake_case` functions, fields and properties; `PascalCase` classes, one per file, tests in `<Name>_test.lua` beside it.
 - **Strings and paths**: every `std::string` is UTF-8. Asset paths use `/` and the exact case on disk.
-- **Boundaries**: the engine never includes Player, Editor or Tools headers; they include only `<Engine/...>`. Lua and sol2 stay in `Engine/src/Scripting/`, Jolt in `PhysicsWorld.cpp`.
+- **Boundaries**: the engine never includes Player, Editor or Tools headers; they include only `<Engine/...>`. Lua and sol2 stay in `Engine/src/Scripting/`, `Engine/include/Engine/Scripting/` and the binding files of game modules, Jolt in `PhysicsWorld.cpp`.
 - **Platform code**: in as few files as possible, behind `#ifdef _WIN32`. `FoxCore` includes `windows.h` only in `Logger.cpp` and `ProjectRoot.cpp`.
 
 ## Working Rules

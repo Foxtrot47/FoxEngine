@@ -35,6 +35,7 @@ struct ProjectSettings
     std::vector<InputAction> inputActions;    // for fox.input.action_*
     std::vector<InputActionSet> inputSets;    // for fox.input.set_action_set
     uint32_t steamAppId = 0;                  // 0: not a Steam game
+    std::string module;                       // the game's C++ (Engine/Game/GameModule.h); empty: none
     ProjectWindowSettings window;
     GraphicsSettings graphics;                // project-wide rendering settings (shadows, post-processing, anti-aliasing)
     bool published = false;                   // set by `FoxProject publish`

@@ -3,8 +3,8 @@
 #include <tuple>
 #include "Engine/Input/InputManager.h"
 #include "Engine/Input/KeyNames.h"
-#include "Scripting/ScriptApi.h"
-#include "Scripting/ScriptContext.h"
+#include "Engine/Scripting/ScriptApi.h"
+#include "Engine/Scripting/ScriptContext.h"
 
 namespace SE::Scripting {
 

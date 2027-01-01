@@ -19,6 +19,7 @@
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/Project.h"
 #include "Engine/Core/ProjectRoot.h"
+#include "Engine/Game/GameModuleLoader.h"
 #include "Engine/Input/SteamInput.h"
 #include "Engine/Scene/SceneRuntime.h"
 #include "Engine/Scripting/ScriptSystem.h"
@@ -123,8 +124,20 @@ public:
         if (!m_scene.Init(GetRenderer(), GetAssets(), GetInput(), GetAudio(),
                           GetWindow().GetWidth(), GetWindow().GetHeight()))
             return false;
+        if (!project.module.empty())
+        {
+            m_module = SE::LoadGameModule(SE::GameModulePath(project.module), m_setupError);
+            if (!m_module)
+            {
+                SE_LOG_ERROR("module: %s", m_setupError.c_str());
+                return false;
+            }
+            m_scene.SetGameModule(m_module.get());
+        }
 
         SE::ScriptHost host;
+        host.module       = m_module.get();
+        host.moduleName   = project.module;
         host.input        = &GetInput();
         if (project.steamAppId && !capture)
             m_steam = SE::CreateSteamInput(project);
@@ -161,6 +174,9 @@ public:
         SE_LOG_INFO("Player: running '%s' from %s", project.name.c_str(), startupScene.c_str());
         return true;
     }
+
+    // Why Setup failed, when the player can fix it.
+    const std::string& GetSetupError() const { return m_setupError; }
 
 protected:
     void OnUpdate() override
@@ -329,7 +345,9 @@ private:
         return title;
     }
 
+    std::string m_setupError;
     std::unique_ptr<SE::ControllerActions> m_steam; // used by m_scripts
+    std::unique_ptr<SE::GameModule> m_module; // used by m_scene and m_scripts
     SE::SceneRuntime  m_scene;
     SE::ScriptSystem  m_scripts;
     SE::UiDrawList    m_loadingList;
@@ -421,7 +439,8 @@ int main(int argc, char** argv)
         player.Shutdown();
         if (capturing)
             return 1;
-        ShowFatalError("Could not start the game; see FoxEngine.log.");
+        ShowFatalError(player.GetSetupError().empty() ? "Could not start the game; see FoxEngine.log."
+                                                      : "Could not start the game: " + player.GetSetupError());
         return 1;
     }
     player.Run();

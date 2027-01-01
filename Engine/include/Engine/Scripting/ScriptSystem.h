@@ -15,6 +15,7 @@ namespace SE {
 namespace Rhi { class Texture; }
 class AudioDevice;
 class ControllerActions;
+class GameModule;
 class InputManager;
 class SceneRuntime;
 class UiRenderer;
@@ -34,6 +35,9 @@ struct ScriptHost
     // Draws fox.ui. Without it the UI still builds, lays out and reacts (tests).
     UiRenderer*   ui     = nullptr;
     AudioDevice*  audio  = nullptr;
+    // The project's C++ module, which binds its functions under ModuleRoot(moduleName).
+    GameModule*   module = nullptr;
+    std::string   moduleName;
 
     // fox.storage's file (ScriptSystem::DefaultStoragePath); empty: in memory only.
     std::string storagePath;
@@ -205,8 +209,12 @@ public:
     // fox.time.scale; 0 pauses the scaled simulation.
     double TimeScale() const;
 
-    // LuaLS stubs for every binding: the contents of Engine/Scripts/types/fox.lua.
-    static std::string GenerateApiStubs();
+    // The Lua table of a module's functions: its name in lower case.
+    static std::string ModuleRoot(const std::string& moduleName);
+
+    // LuaLS stubs: of the engine, the contents of Engine/Scripts/types/fox.lua; with a module, of that
+    // module alone.
+    static std::string GenerateApiStubs(GameModule* module = nullptr, const std::string& moduleName = {});
     static constexpr const char* k_apiStubPath = "Engine/Scripts/types/fox.lua";
 
     // The project's fox.storage file in the user's profile.

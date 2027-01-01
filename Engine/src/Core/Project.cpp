@@ -271,6 +271,23 @@ struct Parser
             Error(where, message);
     }
 
+    // A library name, and in lower case the name of a Lua table.
+    void Module(const json& value)
+    {
+        std::string name;
+        if (!String(value, "module", name))
+            return;
+        const auto isLetter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+        if (name.empty() || !isLetter(name[0]) || !std::all_of(name.begin(), name.end(), [&](char c) {
+                return isLetter(c) || (c >= '0' && c <= '9') || c == '_';
+            }))
+        {
+            Error("module", "expected a name of letters, digits and '_' that starts with a letter");
+            return;
+        }
+        result.project.module = name;
+    }
+
     void Window(const json& value)
     {
         if (!value.is_object())
@@ -340,6 +357,8 @@ struct Parser
                 Input(value);
             else if (key == "inputSets" || key == "steam")
                 continue; // need every action first
+            else if (key == "module")
+                Module(value);
             else if (key == "window")
                 Window(value);
             else if (key == "graphics")
@@ -352,7 +371,7 @@ struct Parser
                     project.published = value.get<bool>();
             }
             else
-                Error(key, "unknown key (allowed: name, startupScene, scenes, autoload, input, inputSets, steam, window, graphics, published)");
+                Error(key, "unknown key (allowed: name, startupScene, scenes, autoload, input, inputSets, steam, module, window, graphics, published)");
         }
         if (root.contains("inputSets"))
             InputSets(root["inputSets"]);

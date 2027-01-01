@@ -1,8 +1,8 @@
 #include <string>
 #include "Engine/Audio/AudioDevice.h"
 #include "Scripting/LuaJson.h"
-#include "Scripting/ScriptApi.h"
-#include "Scripting/ScriptContext.h"
+#include "Engine/Scripting/ScriptApi.h"
+#include "Engine/Scripting/ScriptContext.h"
 
 namespace SE::Scripting {
 

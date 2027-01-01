@@ -4,7 +4,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "Scripting/Sol.h"
+#include "Engine/Scripting/Sol.h"
 
 namespace SE::Scripting {
 
@@ -42,7 +42,8 @@ struct ApiDocs
     };
 
     Block& Add(Kind kind, std::string name, std::string doc);
-    std::string Emit() const;
+    // title: "FoxEngine"; source: where the bindings are, for the header.
+    std::string Emit(const std::string& title, const std::string& source) const;
 
     std::deque<Block> blocks;
 };
@@ -175,20 +176,20 @@ private:
 class ScriptApi
 {
 public:
-    ScriptApi(sol::state& lua, ApiDocs& docs);
+    // root: the global table that holds every module and class. doc: its description, by default fox's.
+    ScriptApi(sol::state& lua, ApiDocs& docs, std::string root = "fox", const char* doc = nullptr);
 
     sol::state& Lua() { return m_lua; }
-    sol::table Fox() { return m_fox; }
     ApiDocs& Docs() { return m_docs; }
 
-    // fox.<name> namespace ("input", "lighting.sun"); created on first use.
+    // <root>.<name> namespace ("input", "lighting.sun"); created on first use. "" is the root itself.
     ModuleBinder Module(const std::string& name, const char* doc);
 
-    // fox.<name> usertype.
+    // <root>.<name> usertype.
     template <typename T, typename... Args>
     ClassBinder<T> Class(const std::string& name, const char* doc, Args&&... args)
     {
-        return ClassBinder<T>(m_fox, name, m_docs.Add(ApiDocs::Kind::Class, "fox." + name, doc),
+        return ClassBinder<T>(m_rootTable, name, m_docs.Add(ApiDocs::Kind::Class, m_root + "." + name, doc),
                               std::forward<Args>(args)...);
     }
 
@@ -224,7 +225,8 @@ private:
 
     sol::state& m_lua;
     ApiDocs& m_docs;
-    sol::table m_fox;
+    std::string m_root;
+    sol::table m_rootTable;
     std::deque<ModuleState> m_modules;
     ApiDocs::Block* m_globals = nullptr;
 };

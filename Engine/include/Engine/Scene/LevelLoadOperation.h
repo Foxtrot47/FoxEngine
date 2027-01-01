@@ -12,6 +12,7 @@
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Assets/MeshCache.h"
 #include "Engine/AI/TrackNav.h"
+#include "Engine/Game/GameModule.h"
 #include "Engine/Physics/Surface.h"
 #include "Engine/Renderer/ForwardPipeline.h"
 #include "Engine/Scene/LevelAsset.h"
@@ -62,6 +63,7 @@ struct PreparedLevel
     std::shared_ptr<const SurfaceTable> surfaces;
     // settings.ai.track, resampled but not probed (null when the level names none).
     std::shared_ptr<TrackNav> track;
+    std::unique_ptr<GameModule::LevelData> game; // what the project's C++ module prepared
     std::vector<LevelDiagnostic> diagnostics;
     std::vector<LevelStageTiming> timings;
 };
@@ -85,8 +87,10 @@ public:
     // script system resolves them on the main thread; see
     // SceneRuntime::actorClassResolver). Unlisted classes leave the actor
     // without components.
+    // module (optional) prepares settings.game and must outlive the operation's results.
     bool Start(const std::string& path, AssetCacheSnapshot cache, std::string levelJson = {},
-               ActorClassMap actorClasses = {});
+               ActorClassMap actorClasses = {}, const GameModule* module = nullptr);
+    // Joins the worker and frees everything prepared but not taken.
     void Cancel();
     void PumpUploads(Rhi::Device& device, AssetManager& assets);
     LevelLoadStatus GetStatus() const;
@@ -108,7 +112,8 @@ private:
     };
 
     void Join();
-    void Prepare(std::string path, const std::string& levelJson, const ActorClassMap& actorClasses);
+    void Prepare(std::string path, const std::string& levelJson, const ActorClassMap& actorClasses,
+                 const GameModule* module);
     // Applies the class components and overrides to every actor placement and
     // adds what their parts need to the dependency plan.
     void ResolveActors(PreparedLevel& prepared, const ActorClassMap& actorClasses);

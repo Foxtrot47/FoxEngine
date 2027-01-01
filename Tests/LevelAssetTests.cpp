@@ -16,6 +16,7 @@
 #include "Engine/Scene/ActorTypes.h"
 #include "Engine/Renderer/PrimitiveMesh.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -536,6 +537,9 @@ static void TestInputActionParsing()
     Require(actions[3].x.positive.size() == 2 && actions[3].x.negative.size() == 1, "signed action");
     Require(good.project.inputSets.size() == 2 && good.project.inputSets[0].actions.size() == 1, "action sets");
 
+    Require(!fails(R"({ "name": "I", "module": "My_Game2" })", "module"), "a module name");
+    Require(fails(R"({ "name": "I", "module": "2nd" })", "module") && fails(R"({ "name": "I", "module": "../x" })", "module"),
+            "a module name is not a path");
     Require(fails(R"({ "name": "I", "input": { "a": ["Spcae"] } })", "input.a[1]"), "unknown key name");
     Require(fails(R"({ "name": "I", "input": { "a": { "negative": "A" } } })", "input.a"), "missing positive");
     Require(fails(R"({ "name": "I", "input": { "a": { "x": "A" } } })", "input.a"), "missing y");
@@ -1951,6 +1955,67 @@ static void TestOperationFailuresAndCancellation()
     }
 }
 
+namespace {
+
+// Counts what it prepared and is still alive.
+struct CountingModule : SE::GameModule
+{
+    struct Data : LevelData
+    {
+        explicit Data(std::atomic<int>& counter) : count(counter) { ++count; }
+        ~Data() override { --count; }
+        std::atomic<int>& count;
+    };
+    std::unique_ptr<LevelData> PrepareLevel(const json& game, std::string& error) const override
+    {
+        if (game.contains("fail"))
+            error = game["fail"].get<std::string>();
+        return std::make_unique<Data>(alive);
+    }
+    mutable std::atomic<int> alive { 0 };
+};
+
+} // namespace
+
+static void TestModuleLevelData()
+{
+    const CountingModule module;
+    {
+        SE::LevelLoadOperation operation;
+        operation.Start("async_level.json", {}, {}, {}, &module);
+        Require(WaitForCpuPreparation(operation).state == SE::LevelLoadState::Uploading && module.alive == 1,
+                "the module did not prepare the level");
+        operation.Cancel();
+        Require(module.alive == 0, "a cancelled load keeps the module's data");
+    }
+    {
+        std::ifstream file("async_level.json", std::ios::binary);
+        json level = json::parse(file);
+        level["settings"]["game"]["fail"] = "no such track";
+        SE::LevelLoadOperation operation;
+        operation.Start("async_level.json", {}, level.dump(), {}, &module);
+        const auto status = WaitForCpuPreparation(operation);
+        Require(status.state == SE::LevelLoadState::Failed && status.failureReason == "no such track",
+                "an error of the module must fail the load");
+        Require(module.alive == 0, "a failed load keeps the module's data");
+    }
+}
+
+static void TestGameSettings()
+{
+    json level = { { "format", "FoxLevel" }, { "version", 2 }, { "name", "Game" }, { "entities", json::array() },
+                   { "settings", { { "game", { { "track", "x" }, { "extra", { 1, 0.1 } } } } } } };
+    const auto parsed = LevelAssetLoader::Parse(level, "game.json");
+    Require(parsed.Succeeded(), "settings.game should parse");
+    SE::SceneDescriptor descriptor;
+    Require(SE::SceneLoader::BuildDescriptor(parsed.asset, descriptor) && descriptor.game == level["settings"]["game"],
+            "settings.game changed in the descriptor");
+    Require(json::parse(SE::SceneSaver::ToJson(descriptor))["settings"]["game"] == level["settings"]["game"],
+            "settings.game changed when saved");
+    level["settings"]["game"] = 3;
+    Require(!LevelAssetLoader::Parse(level, "game.json").Succeeded(), "settings.game must be an object");
+}
+
 static void TestCachedMeshSkipsImport()
 {
     SE::AssetCacheSnapshot cache;
@@ -2537,6 +2602,8 @@ static void RunTests()
     TestGltfImporterParity({ "Assets/TestAssets/SpecGlossVsMetalRough/SpecGlossVsMetalRough.gltf" });
     std::filesystem::current_path(FOX_TEST_FIXTURE_ROOT);
     TestOperationFailuresAndCancellation();
+    TestModuleLevelData();
+    TestGameSettings();
     TestCachedMeshSkipsImport();
     TestInMemoryLevelLoad();
     TestCpuMeshImport();

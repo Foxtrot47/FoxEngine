@@ -1,6 +1,6 @@
 # FoxEngine
 
-A Vulkan game engine for Windows and Linux, written in C++17. A game is a `project.json`, scenes and Lua scripts, run by one generic player and published as a standalone folder: no game code is compiled.
+A Vulkan game engine for Windows and Linux, written in C++17. A game is a `project.json`, scenes and Lua scripts, run by one generic player and published as a standalone folder. A game that needs C++ adds a module, which the editor, the player and the tools load.
 
 ## Features
 

@@ -1,4 +1,4 @@
-#include "Scripting/ScriptApi.h"
+#include "Engine/Scripting/ScriptApi.h"
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -137,12 +137,12 @@ ApiDocs::Block& ApiDocs::Add(Kind kind, std::string name, std::string doc)
     return block;
 }
 
-std::string ApiDocs::Emit() const
+std::string ApiDocs::Emit(const std::string& title, const std::string& source) const
 {
     std::string out =
-        "---@meta\n"
-        "-- FoxEngine Lua API reference.\n"
-        "-- GENERATED from Engine/src/Scripting/Bindings by `FoxProject api`; do not edit.\n"
+        std::string("---@meta\n") +
+        "-- " + title + " Lua API reference.\n"
+        "-- GENERATED from " + source + " by `FoxProject api`; do not edit.\n"
         "-- Script components, lifecycle and conventions: see docs/Scripting.md.\n\n";
 
     for (const Block& block : blocks)
@@ -197,27 +197,27 @@ std::string ApiDocs::Emit() const
 
 // --- Binder -----------------------------------------------------------------
 
-ScriptApi::ScriptApi(sol::state& lua, ApiDocs& docs)
-    : m_lua(lua), m_docs(docs)
+ScriptApi::ScriptApi(sol::state& lua, ApiDocs& docs, std::string rootName, const char* doc)
+    : m_lua(lua), m_docs(docs), m_root(std::move(rootName))
 {
-    m_fox = m_lua.create_table();
+    m_rootTable = m_lua.create_table();
     // Not globals().raw_set: sol2 3.5 skips pushing the global table for a raw
     // set with a string key and writes into the registry instead.
-    m_lua.set("fox", m_fox);
+    m_lua.set(m_root, m_rootTable);
 
     ModuleState& root = m_modules.emplace_back();
-    root.name = "fox";
-    root.table = m_fox;
+    root.name = m_root;
+    root.table = m_rootTable;
     root.getters = m_lua.create_table();
     root.setters = m_lua.create_table();
-    root.doc = &m_docs.Add(ApiDocs::Kind::Module, "fox",
+    root.doc = &m_docs.Add(ApiDocs::Kind::Module, m_root, doc ? doc :
         "Root of the FoxEngine scripting API. Module tables are strict: reading or\n"
         "writing an unknown field raises an error instead of returning nil.");
 }
 
 ScriptApi::ModuleState& ScriptApi::EnsureModule(const std::string& name, const char* doc)
 {
-    const std::string fullName = name.empty() ? "fox" : "fox." + name;
+    const std::string fullName = name.empty() ? m_root : m_root + "." + name;
     for (ModuleState& module : m_modules)
     {
         if (module.name == fullName)

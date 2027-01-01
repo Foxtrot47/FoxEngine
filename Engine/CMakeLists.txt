@@ -257,22 +257,27 @@ else()
 endif()
 target_compile_definitions(FoxEngine PRIVATE
     FOX_VULKAN_LAYER_PATH="${_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/${_fox_vulkan_layers}")
-# Lua and sol2 stay private as well: only Engine/src/Scripting includes them.
-target_include_directories(FoxEngine PRIVATE ${LUA_INCLUDE_DIR})
-target_link_libraries(FoxEngine PRIVATE sol2::sol2)
-# One Lua for FoxEngine and every game module that shares its lua_State.
+# What the binding files need, in the engine and in game modules. No public header but Engine/Scripting/Sol.h,
+# ScriptApi.h and ScriptContext.h includes Lua or sol2.
+add_library(FoxScripting INTERFACE)
+target_include_directories(FoxScripting SYSTEM INTERFACE ${LUA_INCLUDE_DIR})
+target_link_libraries(FoxScripting INTERFACE sol2::sol2)
+target_compile_definitions(FoxScripting INTERFACE SOL_ALL_SAFETIES_ON=1)
+if(WIN32)
+    target_link_libraries(FoxScripting INTERFACE lua)
+endif()
+target_link_libraries(FoxEngine PRIVATE FoxScripting)
+# One Lua for FoxEngine and every game module that shares its lua_State. On Linux modules take its symbols
+# from the FoxEngine library: linking the archive again would make a second Lua.
 get_target_property(_lua_type lua TYPE)
 if(WIN32 AND NOT _lua_type STREQUAL "SHARED_LIBRARY")
     message(FATAL_ERROR "Lua must be a DLL: FoxEngine and game modules share one lua_State")
 elseif(NOT WIN32 AND NOT _lua_type STREQUAL "STATIC_LIBRARY")
     message(FATAL_ERROR "Lua must be a static library: FoxEngine exports it whole to game modules")
 endif()
-if(WIN32)
-    target_link_libraries(FoxEngine PRIVATE lua)
-else()
+if(NOT WIN32)
     target_link_libraries(FoxEngine PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,lua>")
 endif()
-target_compile_definitions(FoxEngine PRIVATE SOL_ALL_SAFETIES_ON=1)
 
 fox_compile_options(FoxEngine)
 if(MSVC)

@@ -17,6 +17,7 @@
 #include "Engine/Audio/AudioDevice.h"
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/ProjectRoot.h"
+#include "Engine/Game/GameModule.h"
 #include "Engine/Input/InputManager.h"
 #include "Engine/Input/KeyNames.h"
 #include "Engine/Physics/PhysicsWorld.h"
@@ -25,9 +26,9 @@
 #include "Engine/UI/UiContext.h"
 #include "Engine/UI/UiRenderer.h"
 #include "Scripting/LuaJson.h"
-#include "Scripting/ScriptApi.h"
-#include "Scripting/ScriptContext.h"
-#include "Scripting/ScriptTypes.h"
+#include "Engine/Scripting/ScriptApi.h"
+#include "Engine/Scripting/ScriptContext.h"
+#include "Engine/Scripting/ScriptTypes.h"
 
 namespace SE {
 
@@ -1687,10 +1688,24 @@ struct ScriptSystem::Impl final : ScriptInstances, PhysicsStepListener
         ApiDocs docs;
         ScriptApi api(*m_lua, docs);
         RegisterAllBindings(api, m_ctx);
+        std::optional<ScriptApi> moduleApi;
+        if (m_ctx.host.module)
+        {
+            const std::string root = ModuleRoot(m_ctx.host.moduleName);
+            if (m_lua->get<sol::object>(root).valid())
+            {
+                error = "the module's name '" + root + "' is taken in Lua";
+                return false;
+            }
+            moduleApi.emplace(*m_lua, docs, root, "");
+            m_ctx.host.module->BindScripts(*moduleApi, m_ctx);
+        }
         m_lua->set_function("require", [this](const std::string& name) { return RequireModule(name); });
         if (!LoadRuntime(error))
             return false;
         api.Finalize();
+        if (moduleApi)
+            moduleApi->Finalize();
         return true;
     }
 
@@ -2267,16 +2282,31 @@ std::string ScriptSystem::DefaultStoragePath(const std::string& projectName)
     return directory ? std::string(directory.get()) + "storage.json" : std::string();
 }
 
-std::string ScriptSystem::GenerateApiStubs()
+std::string ScriptSystem::ModuleRoot(const std::string& moduleName)
+{
+    std::string root = moduleName;
+    for (char& c : root)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return root;
+}
+
+std::string ScriptSystem::GenerateApiStubs(GameModule* module, const std::string& moduleName)
 {
     // Bindings capture the context, so it outlives the state.
     ScriptContext ctx;
     ctx.headless = true;
     sol::state lua;
     ApiDocs docs;
+    if (module)
+    {
+        const std::string doc = "Root of " + moduleName + "'s own scripting API. Strict, like fox.";
+        ScriptApi api(lua, docs, ModuleRoot(moduleName), doc.c_str());
+        module->BindScripts(api, ctx);
+        return docs.Emit(moduleName, "the module's bindings");
+    }
     ScriptApi api(lua, docs);
     RegisterAllBindings(api, ctx);
-    return docs.Emit();
+    return docs.Emit("FoxEngine", "Engine/src/Scripting/Bindings");
 }
 
 } // namespace SE

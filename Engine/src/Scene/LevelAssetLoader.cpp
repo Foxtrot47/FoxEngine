@@ -783,13 +783,15 @@ void ParseEnvironmentSettings(LevelAssetLoadResult& result, const json& root)
     {
         const std::string& key = setting.key();
         if (key != "environment" && key != "physics" && key != "colorGrading" && key != "fog" && key != "reflectionProbes" &&
-            key != "ai" && key != "farSunShadow")
+            key != "ai" && key != "farSunShadow" && key != "game")
             AddDiagnostic(result, Severity::Error, "/settings/" + key, "unknown setting");
     }
     ValidateReflectionProbes(result);
     ValidatePhysicsSurfaces(result);
     ValidateAiTrack(result);
     ValidateFarSunShadow(result);
+    if (result.asset.settings.contains("game") && !result.asset.settings["game"].is_object())
+        AddDiagnostic(result, Severity::Error, "/settings/game", "expected an object");
 }
 
 // Validates a project-relative .lua path, normalizing separators.

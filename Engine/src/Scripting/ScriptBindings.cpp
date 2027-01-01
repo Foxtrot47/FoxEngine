@@ -1,4 +1,4 @@
-#include "Scripting/ScriptContext.h"
+#include "Engine/Scripting/ScriptContext.h"
 
 namespace SE::Scripting {
 

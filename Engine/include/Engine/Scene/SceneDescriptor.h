@@ -3,6 +3,7 @@
 #include <vector>
 #include <array>
 #include <cstdint>
+#include <nlohmann/json.hpp>
 #include "Engine/Scene/ActorTypes.h"
 #include "Engine/Scene/LevelTypes.h"
 
@@ -81,6 +82,9 @@ struct SceneDescriptor
         std::string track; // FoxTrack corridor path ("" = none)
     };
     AiDesc ai;
+
+    // settings.game, which only the project's C++ module reads; an object.
+    nlohmann::json game = nlohmann::json::object();
 
     // Tone mapping, bloom, motion blur, shadows, ambient occlusion and anti-aliasing
     // are project-wide (GraphicsSettings in project.json), not part of a level.

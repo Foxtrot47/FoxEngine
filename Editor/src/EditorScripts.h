@@ -9,6 +9,7 @@
 #include "Engine/Scripting/ScriptSystem.h"
 
 namespace SE {
+class GameModule;
 class SceneRuntime;
 }
 
@@ -20,7 +21,8 @@ namespace Editor {
 class ScriptCatalog
 {
 public:
-    bool Start();
+    // module (optional) binds its functions, so scripts that use them load.
+    bool Start(SE::GameModule* module, const std::string& moduleName);
     void Stop();
 
     // Cached per path; refreshed every few frames so edits to the file (and

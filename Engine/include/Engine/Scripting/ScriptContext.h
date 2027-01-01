@@ -5,10 +5,11 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "Engine/Input/ActionMap.h"
+#include "Engine/Scene/SceneRuntime.h"
 #include "Engine/Scripting/ScriptSystem.h"
 #include "Engine/UI/UiContext.h"
-#include "Scripting/Sol.h"
-#include "Scripting/ScriptTypes.h"
+#include "Engine/Scripting/Sol.h"
+#include "Engine/Scripting/ScriptTypes.h"
 
 namespace SE::Scripting {
 
@@ -94,5 +95,9 @@ inline ScriptEntity MakeEntityHandle(const ScriptContext& ctx, uint32_t id)
 {
     return ScriptEntity{ id, ctx.sceneGeneration };
 }
+
+// For bindings that need the scene or a car that is ready; raise a Lua error naming `api` without it.
+SceneRuntime& RequireRuntime(ScriptContext& ctx, const char* api);
+SceneRuntime::VehicleInstance& RequireVehicle(ScriptContext& ctx, const ScriptVehicle& handle, const char* api);
 
 } // namespace SE::Scripting

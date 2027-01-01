@@ -414,7 +414,9 @@ CheckReport RunCheck(ToolContext& context)
     }
 
     SE::ScriptSystem scripts;
-    const bool scriptsRunning = StartHeadlessScripts(scripts, project.project);
+    if (!LoadProjectModule(context, project.project)) // scripts still load: they call it only while playing
+        ++report.errors;
+    const bool scriptsRunning = StartHeadlessScripts(context, scripts, project.project);
     if (!scriptsRunning)
         ++report.errors;
     ScriptChecker checker(scripts, *context.log, report);

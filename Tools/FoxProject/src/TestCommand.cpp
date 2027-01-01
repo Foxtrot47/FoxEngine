@@ -47,7 +47,7 @@ int CommandTest(ToolContext& context, const std::vector<std::string>& args)
     // whatever settings parsed.
     const SE::ProjectLoadResult project = SE::Project::Load();
     SE::ScriptSystem scripts;
-    if (!StartHeadlessScripts(scripts, project.project))
+    if (!LoadProjectModule(context, project.project) || !StartHeadlessScripts(context, scripts, project.project))
         return k_exitFailure;
 
     context.log->BeginCapture();

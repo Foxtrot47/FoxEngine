@@ -1,6 +1,6 @@
 #pragma once
 #include <nlohmann/json.hpp>
-#include "Scripting/Sol.h"
+#include "Engine/Scripting/Sol.h"
 
 namespace SE::Scripting {
 

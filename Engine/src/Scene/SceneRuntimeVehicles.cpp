@@ -15,6 +15,7 @@
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/SceneExtension.h"
 
 namespace SE {
 
@@ -42,6 +43,7 @@ struct VehicleVisual
     std::vector<SceneRuntime::VehicleLightDesc> headlights; // optional "headlights" list
     std::vector<SceneRuntime::VehicleLightDesc> taillights; // optional "taillights" list
     std::vector<SceneRuntime::VehicleLampDesc>  lamps;      // optional "lamps" list
+    nlohmann::json                              game = nlohmann::json::object(); // optional "game", for the project's module
 };
 
 // Reads one list of spot lights ("headlights" or "taillights") from the definition: each entry
@@ -206,6 +208,15 @@ bool LoadVehicleVisual(const std::string& path, VehicleVisual& out, std::string&
             out.dash = std::make_unique<VehicleDash::Definition>();
             if (!VehicleDash::LoadDefinition(resolve(visual.at("dash")), *out.dash, error))
                 return false;
+        }
+        if (j.contains("game"))
+        {
+            out.game = j.at("game");
+            if (!out.game.is_object())
+            {
+                error = path + ": \"game\" must be an object";
+                return false;
+            }
         }
         std::string soundError;
         if (j.contains("audio") && !ParseVehicleSoundDesc(j.at("audio"), dir.generic_string(), out.sound, &soundError))
@@ -474,6 +485,11 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
         return 0;
     }
     pending->id = m_nextVehicleId++;
+    if (m_extension && !m_extension->OnVehicleRequested(pending->id, vehiclePath, visual.game, m_vehicleSpawnError))
+    {
+        SE_LOG_ERROR("Vehicle spawn failed: %s", m_vehicleSpawnError.c_str());
+        return 0;
+    }
     pending->definitionPath = vehiclePath;
     pending->groundPosition = groundPosition;
     pending->yawDeg = yawDeg;
@@ -564,6 +580,15 @@ const SceneRuntime::VehicleInstance* SceneRuntime::FindVehicle(uint32_t id) cons
 
 void SceneRuntime::RemoveVehicles()
 {
+    if (m_extension)
+    {
+        for (const auto& instance : vehicles)
+            m_extension->OnVehicleRemoved(instance->id);
+        for (const auto& pending : m_pendingVehicles)
+            m_extension->OnVehicleRemoved(pending->id);
+        for (const auto& [id, reason] : m_failedVehicleSpawns)
+            m_extension->OnVehicleRemoved(id);
+    }
     for (const auto& instance : vehicles)
     {
         instance->vehicle->Shutdown();
@@ -581,6 +606,8 @@ void SceneRuntime::RemoveVehicles()
 
 void SceneRuntime::RemoveVehicle(uint32_t id)
 {
+    if (m_extension)
+        m_extension->OnVehicleRemoved(id);
     const auto matches = [id](const auto& entry) { return entry->id == id; };
     const auto pending = std::find_if(m_pendingVehicles.begin(), m_pendingVehicles.end(), matches);
     if (pending != m_pendingVehicles.end())
@@ -595,6 +622,15 @@ void SceneRuntime::RemoveVehicle(uint32_t id)
     SyncTraffic();
     removed->vehicle->Shutdown();
     world.GetScene().DestroyEntity(removed->entity);
+}
+
+void SceneRuntime::ResetVehicle(VehicleInstance& vehicle, const DirectX::XMFLOAT3& groundPosition, float yawDeg)
+{
+    vehicle.vehicle->Reset(groundPosition, yawDeg);
+    vehicle.lapClock.Teleport();
+    vehicle.trackHint = -1;
+    if (m_extension)
+        m_extension->OnVehicleReset(vehicle.id);
 }
 
 void SceneRuntime::TakeVehiclePart(MeshAddOperation& operation, VehiclePart& part)
@@ -757,6 +793,8 @@ void SceneRuntime::PumpVehicleSpawn()
     }
     SE_LOG_INFO("Vehicle spawned: %s", pending.desc.name.c_str());
     vehicles.push_back(std::move(instance));
+    if (m_extension)
+        m_extension->OnVehicleSpawned(*vehicles.back());
     m_pendingVehicles.pop_front();
     SyncTraffic();
 }

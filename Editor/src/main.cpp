@@ -14,6 +14,7 @@
 #include "Engine/Core/Logger.h"
 #include "Engine/Core/Project.h"
 #include "Engine/Core/ProjectRoot.h"
+#include "Engine/Game/GameModuleLoader.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Scene/SceneLoader.h"
 #include "Engine/Scene/SceneRuntime.h"
@@ -73,8 +74,8 @@ public:
         m_console.Detach();
     }
 
-    // mcpPort 0 disables the MCP server. graphics: project.json's settings.
-    bool Setup(const std::string& scenePath, uint16_t mcpPort, const SE::GraphicsSettings& graphics)
+    // mcpPort 0 disables the MCP server.
+    bool Setup(const std::string& scenePath, uint16_t mcpPort, const SE::ProjectSettings& project)
     {
         m_console.Attach();
         if (!m_imgui.Init(GetWindow().GetSDL(), GetRenderer().GetRhi()))
@@ -92,12 +93,22 @@ public:
                           GetWindow().GetWidth(), GetWindow().GetHeight()))
             return false;
         // Before the first scene load, which applies them.
-        m_scene.graphics = graphics;
-        m_projectSettings.SetSaved(graphics);
+        m_scene.graphics = project.graphics;
+        m_projectSettings.SetSaved(project.graphics);
+        m_moduleName = project.module;
+        if (!m_moduleName.empty())
+        {
+            std::string error;
+            m_module = SE::LoadGameModule(SE::GameModulePath(m_moduleName), error);
+            if (m_module)
+                m_scene.SetGameModule(m_module.get());
+            else
+                SE_LOG_ERROR("The editor runs without the game's C++: %s", error.c_str());
+        }
         // A failure (logged) only disables the editor viewport helpers.
         m_viewportRenderer.Init(GetRenderer().GetRhi());
         // Script schemas for Details; a failure only disables property editing.
-        m_scriptCatalog.Start();
+        m_scriptCatalog.Start(m_module.get(), m_moduleName);
         // Edit mode previews placed actors from their class files; the play
         // session installs its own resolver while it runs.
         m_scene.actorClassResolver = [this](const std::string& path) {
@@ -461,6 +472,8 @@ private:
         host.input        = &GetInput();
         host.window       = &GetWindow();
         host.scene        = &m_scene;
+        host.module       = m_module.get();
+        host.moduleName   = m_moduleName;
         host.projectName  = project.name;
         host.editor       = true;
         host.published    = false;
@@ -1870,6 +1883,8 @@ private:
 
     // Declared first so it is destroyed last: everything else may still log.
     Editor::Console       m_console;
+    std::string           m_moduleName; // project.json "module"
+    std::unique_ptr<SE::GameModule> m_module; // used by m_scene and the script sessions; null without one
     SE::SceneRuntime      m_scene;
     Editor::PropertyUndoTracker m_propertyUndo;
     // The play session references m_scene, so it is declared (and destroyed) after it.
@@ -2063,7 +2078,7 @@ int main(int argc, char** argv)
     if (!app.Initialize(desc)) return 1;
     for (const std::string& warning : options.warnings)
         SE_LOG_WARN("%s", warning.c_str());
-    if (!app.Setup(scenePath, options.mcp ? options.mcpPort : uint16_t(0), loaded.project.graphics))
+    if (!app.Setup(scenePath, options.mcp ? options.mcpPort : uint16_t(0), loaded.project))
     {
         app.Shutdown();
         return 1;

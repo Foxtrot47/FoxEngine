@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
-#include "Scripting/ScriptTypes.h"
+#include "Engine/Scripting/ScriptTypes.h"
 
 namespace SE::Scripting {
 

@@ -1,10 +1,12 @@
 #pragma once
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 #include "Engine/Core/Logger.h"
+#include "Engine/Game/GameModule.h"
 
 namespace SE {
 class ScriptSystem;
@@ -76,11 +78,16 @@ struct ToolContext
     // user-supplied output paths are relative to it.
     std::filesystem::path invocationDirectory;
     ConsoleLogSink* log = nullptr;
+    // The project's C++ module once LoadProjectModule has run; null without one.
+    std::unique_ptr<SE::GameModule> module;
 };
 
-// A headless VM for validation and tests: project name and input actions, no
+// Loads the module that project.json names into the context, once. Prints an error when it fails.
+bool LoadProjectModule(ToolContext& context, const SE::ProjectSettings& project);
+
+// A headless VM for validation and tests: project name, input actions and the loaded module, no
 // window, input or scene, no hot reload. Prints an error when it fails.
-bool StartHeadlessScripts(SE::ScriptSystem& scripts, const SE::ProjectSettings& project);
+bool StartHeadlessScripts(const ToolContext& context, SE::ScriptSystem& scripts, const SE::ProjectSettings& project);
 
 // --- Paths and files -------------------------------------------------------
 

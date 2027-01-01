@@ -1,5 +1,5 @@
 #include "Engine/Scene/SceneRuntime.h"
-#include "Core/CacheFile.h"
+#include "Engine/Core/CacheFile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +11,7 @@
 #include "Engine/Renderer/Frustum.h"
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/SceneExtension.h"
 #include "Engine/Scene/SceneLoader.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
 #include "Engine/Scene/LevelRuntimeComponents.h"
@@ -182,9 +183,12 @@ std::vector<ShadowSubMesh> SceneRuntime::BuildShadowSubMeshes(
     return shadowSubMeshes;
 }
 
+SceneRuntime::SceneRuntime() = default;
+
 SceneRuntime::~SceneRuntime()
 {
     m_levelLoad.Cancel();
+    m_extension.reset();
     CancelRacingLines();
 }
 
@@ -258,6 +262,16 @@ bool SceneRuntime::Init(Renderer& renderer, AssetManager& assets,
     return true;
 }
 
+void SceneRuntime::SetGameModule(GameModule* module)
+{
+    m_levelLoad.Cancel(); // a failed load may still hold data of the old module
+    RemoveVehicles();
+    m_extension.reset();
+    m_gameModule = module;
+    if (module)
+        m_extension = module->CreateSceneExtension(*this);
+}
+
 void SceneRuntime::Shutdown()
 {
     // The worker may still be creating D3D resources. Join it before the
@@ -290,7 +304,7 @@ void SceneRuntime::BeginAsyncSceneLoad(const std::string& scenePath)
     // What earlier scenes left behind. Not after the load: actors that spawn later need what it prepares for them.
     m_assets->ReleaseUnused();
     m_levelLoad.Start(scenePath, m_assets->CaptureSnapshot(), lastRequestedSceneJson,
-                      ResolvePlacedActorClasses(scenePath, lastRequestedSceneJson, actorClassResolver));
+                      ResolvePlacedActorClasses(scenePath, lastRequestedSceneJson, actorClassResolver), m_gameModule);
 }
 
 bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
@@ -841,6 +855,8 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     farSunShadow.Reset(); // cached from the previous level's meshes
     occlusionCuller.Reset();
     shadowMap.Reset();
+    if (m_extension)
+        m_extension->OnLevelLoaded(std::move(prepared.game));
     return true;
 }
 
@@ -1539,6 +1555,8 @@ void SceneRuntime::Update(float dt, float totalTime)
     m_lastUpdateDt = dt;
 
     world.GetScene().Update(dt);
+    if (m_extension)
+        m_extension->OnUpdate();
     PollRacingLines();
     UpdateDrivers();
     UpdateActors();
@@ -1548,6 +1566,8 @@ void SceneRuntime::Update(float dt, float totalTime)
     UpdateVehicleLamps();
     UpdateVehicleSmoke(dt);
     UpdateVehicleTireMarks();
+    if (m_extension)
+        m_extension->OnPostPhysics(simulatePhysics ? dt : 0.0f);
     UpdateLineAssist();
     UpdateLapClocks(simulatePhysics ? dt : 0.0f);
     UpdateRuntimeDecals(dt);
@@ -1698,6 +1718,8 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
         m_probesDirty = true; // stored at a pre-exposure too far from this frame's
 
     UpdateVehicleCockpits();
+    if (m_extension)
+        m_extension->OnBeforeRender();
     // Decals first: every lit pass of the frame (probes, planar, mirrors, main) shades them.
     PrepareDecals(camera->eye);
 
@@ -2401,6 +2423,8 @@ void SceneRuntime::RenderForwardPass()
     if (drawDebugHelpers) RenderDebugShapes();
     // Shown in play too: it is how driving is watched against the plan.
     if (showTrack && track) RenderTrackOverlay();
+    if (m_extension)
+        m_extension->OnDrawOverlay(pipeline);
     commands.EndRenderPass();
     pipeline.SetRayReflectionLimit(0.0f); // other views have no rays
 }
@@ -2589,6 +2613,11 @@ void SceneRuntime::RenderSceneToTarget(XMMATRIX view, XMMATRIX proj, const Rhi::
     if (stage != Stage::Prepass && tireMarks.GetSegmentCount() > 0) // blended
     {
         tireMarks.Submit(pipeline);
+        pipeline.Flush();
+    }
+    if (stage != Stage::Prepass && m_extension)
+    {
+        m_extension->OnDrawBlended(pipeline);
         pipeline.Flush();
     }
     if (stage != Stage::Prepass && m_lineAssistReady)
