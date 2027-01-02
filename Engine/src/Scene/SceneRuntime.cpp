@@ -2053,7 +2053,7 @@ Rhi::Bindings SceneRuntime::LightingBindings(XMFLOAT3 eye, bool temporalResolve,
 
 namespace {
 
-// Pass on a target with depth, both cleared (colour to black).
+// Pass on a target with depth, both cleared (colour to black, depth to the far plane).
 Rhi::RenderPassDesc ClearedPass(Rhi::CommandList& commands, RenderTarget& target, Rhi::StoreOp storeDepth)
 {
     target.To(commands, Rhi::State::RenderTarget);
@@ -2062,6 +2062,7 @@ Rhi::RenderPassDesc ClearedPass(Rhi::CommandList& commands, RenderTarget& target
     pass.colors.Add({ target.GetTexture(), Rhi::LoadOp::Clear, { 0.0f, 0.0f, 0.0f, 1.0f } });
     pass.depth.view = target.GetDepthTexture();
     pass.depth.load = Rhi::LoadOp::Clear;
+    pass.depth.clear = 0.0f;
     pass.depth.store = storeDepth;
     return pass;
 }
@@ -2824,7 +2825,7 @@ void SceneRuntime::CaptureReflectionProbes()
     constexpr float nearZ = 0.1f;
     const float farZ = camera->farZ;
     const float probeShadowFar = (std::min)(farZ, m_shadowDistance > 0.0f ? m_shadowDistance : 150.0f);
-    const XMMATRIX proj = XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, nearZ, farZ);
+    const XMMATRIX proj = XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, farZ, nearZ); // as the camera's
     XMFLOAT3 activeDir, activeColor;
     GetActiveDirectionalLight(activeDir, activeColor);
     for (uint32_t p = 0; p < count; ++p)

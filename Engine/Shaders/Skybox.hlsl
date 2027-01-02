@@ -57,7 +57,7 @@ VSOut VS_Main(VSIn input)
     VSOut o;
     o.dir = input.pos;
     float4 clip = mul(float4(input.pos, 1.0f), ViewProjNoTrans);
-    o.clipPos   = clip.xyww;   // force NDC z = 1 so sky sits at the far plane
+    o.clipPos   = float4(clip.xy, 0.0f, clip.w); // at the far plane
     o.currClip  = mul(float4(input.pos, 1.0f), CurrViewProjNoJitter);
     o.prevClip  = mul(float4(input.pos, 1.0f), PrevViewProjNoJitter);
     return o;

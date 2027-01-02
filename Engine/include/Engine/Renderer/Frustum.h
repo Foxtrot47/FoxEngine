@@ -27,7 +27,7 @@ struct Frustum
         planes[2] = { m._14 + m._12, m._24 + m._22, m._34 + m._32, m._44 + m._42 };
         // Top:    row3 - row1
         planes[3] = { m._14 - m._12, m._24 - m._22, m._34 - m._32, m._44 - m._42 };
-        // Near:   row2
+        // Near:   row2 (near and far trade places with a camera's reversed depth)
         planes[4] = { m._13, m._23, m._33, m._43 };
         // Far:    row3 - row2
         planes[5] = { m._14 - m._13, m._24 - m._23, m._34 - m._33, m._44 - m._43 };

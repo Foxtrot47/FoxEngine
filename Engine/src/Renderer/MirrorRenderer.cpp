@@ -76,12 +76,12 @@ bool MakeMirrorView(const MirrorFrame& frame, const XMFLOAT3& eyePosition, float
     }
 
     const float nearZ = distance + k_surfaceLift;
-    const float scale = nearZ / distance;
+    const float scale = farZ / distance; // the planes trade places (CameraComponent::GetProjectionMatrix)
     const float left   = (std::min)((std::min)(px[0], px[1]), (std::min)(px[2], px[3])) * scale;
     const float right  = (std::max)((std::max)(px[0], px[1]), (std::max)(px[2], px[3])) * scale;
     const float bottom = (std::min)((std::min)(py[0], py[1]), (std::min)(py[2], py[3])) * scale;
     const float top    = (std::max)((std::max)(py[0], py[1]), (std::max)(py[2], py[3])) * scale;
-    out.proj = XMMatrixPerspectiveOffCenterLH(left, right, bottom, top, nearZ, farZ);
+    out.proj = XMMatrixPerspectiveOffCenterLH(left, right, bottom, top, farZ, nearZ);
     out.viewer = eyePosition;
     return true;
 }
@@ -107,7 +107,7 @@ bool MirrorRenderer::Init(Rhi::Device& device)
     desc.pixel       = { "Engine/Shaders/Mirror.hlsl", "PS_Main", {} };
     desc.topology    = Rhi::Topology::TriangleStrip;
     desc.raster.cull = Rhi::Cull::None;
-    desc.depth       = { true, true, Rhi::Compare::Less };
+    desc.depth       = { true, true, Rhi::Compare::Greater };
     desc.name        = "mirror";
     ForwardPipeline::SetTargets(desc, /*motion=*/true);
     m_pipeline = device.CreatePipeline(desc);

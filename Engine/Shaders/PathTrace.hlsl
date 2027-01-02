@@ -217,8 +217,8 @@ float4 PS_Main(VSOutput input) : SV_TARGET
         g_random = Hash(pixel.x + Hash(pixel.y + Hash(FirstSample + i)));
         const float2 at = (float2(pixel) + Random2()) / Size;
         const float2 ndc = float2(at.x * 2.0f - 1.0f, 1.0f - at.y * 2.0f);
-        const float3 start = Unproject(ndc, 0.0f), direction = normalize(Unproject(ndc, 1.0f) - start);
-        const float3 beside = normalize(Unproject(ndc + float2(0.0f, 2.0f / Size.y), 1.0f) - start);
+        const float3 start = Unproject(ndc, 1.0f), direction = normalize(Unproject(ndc, 0.0f) - start);
+        const float3 beside = normalize(Unproject(ndc + float2(0.0f, 2.0f / Size.y), 0.0f) - start);
         bool hit;
         const float3 radiance = TracePath(MakeRay(mul(float4(start, 1.0f), InvView).xyz, mul(direction, (float3x3)InvView), 1e5f),
                                           length(beside - direction), hit);

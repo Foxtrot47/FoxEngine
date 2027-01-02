@@ -26,7 +26,7 @@ float3 ViewPosition(int2 pixel)
 {
     pixel = clamp(pixel, 0, int2(Size) - 1);
     const float depth = g_depth.Load(int3(pixel, 0));
-    const float z = depth >= 1.0f ? SkyZ : ProjD / (depth - ProjC);
+    const float z = depth <= 0.0f ? SkyZ : ProjD / (depth - ProjC);
     return float3(z * ((float2(pixel) + 0.5f) / Size * NDCToView.xy + NDCToView.zw), z);
 }
 

@@ -804,6 +804,7 @@ struct ViewportRenderer::Impl
         pass.colors.Add({ mask.GetTexture(), Rhi::LoadOp::Clear });
         pass.depth.view  = mask.GetDepthTexture();
         pass.depth.load  = Rhi::LoadOp::Clear;
+        pass.depth.clear = 0.0f; // the far plane
         pass.depth.store = Rhi::StoreOp::Discard;
         commands.BeginRenderPass(pass);
         commands.SetPipeline(maskPipeline);
@@ -865,7 +866,7 @@ bool ViewportRenderer::Init(SE::Rhi::Device& device)
     Rhi::GraphicsPipelineDesc mask;
     mask.attributes      = { { "POSITION", 0, Rhi::Format::RGB32_Float, 0, 0 } };
     mask.streams         = { { sizeof(MeshVertexPos) } };
-    mask.depth           = { true, true, Rhi::Compare::Less };
+    mask.depth           = { true, true, Rhi::Compare::Greater };
     mask.colorFormats[0] = Rhi::Format::RGBA8_UNorm;
     mask.depthFormat     = Rhi::Format::D32_Float;
     m.maskPipeline = create("Engine/Shaders/EditorOutlineMask.hlsl", mask);
@@ -1086,7 +1087,7 @@ ViewportIconHit DrawViewportIcons(SE::SceneRuntime& scene, const SelectionSet& s
         const XMVECTOR position = Load3(icon.position);
         const XMVECTOR clip = XMVector4Transform(position, view.viewProj);
         const float clipW = XMVectorGetW(clip);
-        if (clipW <= 1e-5f || XMVectorGetZ(clip) < 0.0f)
+        if (clipW <= 1e-5f || XMVectorGetZ(clip) > clipW) // nearer than the near plane
             continue;
         icon.screen = { imageMin.x + (XMVectorGetX(clip) / clipW * 0.5f + 0.5f) * width,
                         imageMin.y + (-XMVectorGetY(clip) / clipW * 0.5f + 0.5f) * height };

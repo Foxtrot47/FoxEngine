@@ -81,7 +81,7 @@ uint ColorToBin(float3 rgb)
 
 float LinearDepth(float rawDepth)
 {
-    return (DepthNearZ * DepthFarZ) / max(DepthFarZ - rawDepth * (DepthFarZ - DepthNearZ), 1e-6f);
+    return (DepthNearZ * DepthFarZ) / (DepthNearZ + rawDepth * (DepthFarZ - DepthNearZ));
 }
 
 uint MeterWeight(uint2 pixel)

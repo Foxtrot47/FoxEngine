@@ -70,6 +70,7 @@ struct FsrFrameGeneration final : FrameGeneration
         version.header = { FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_VERSION, &backend.header };
         version.version = FFX_FRAMEGENERATION_VERSION;
         desc.header = { FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION, &version.header };
+        desc.flags = FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED;
         desc.displaySize = desc.maxRenderSize = { extent.width, extent.height };
         desc.backBufferFormat = format == Format::BGRA8_UNorm ? FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM
                                                               : FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;

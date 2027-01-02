@@ -117,6 +117,26 @@ void TestFocusFitsPortraitAndLandscape()
     }
 }
 
+// The camera's depth runs from 1 on the near plane to 0 on the far one, and tells a road that lies 2 cm above
+// the grass from the grass over the whole view.
+void TestDepthIsReversedAndPrecise()
+{
+    SE::CameraComponent component;
+    component.nearZ = 0.03f;
+    component.farZ  = 2500.0f;
+    const auto depthAt = [&](float y, float z) {
+        XMFLOAT4 clip;
+        XMStoreFloat4(&clip, XMVector4Transform(XMVectorSet(0.0f, y, z, 1.0f), component.GetProjectionMatrix(1.5f)));
+        return clip.z / clip.w;
+    };
+    Require(Near(depthAt(0.0f, 0.03f), 1.0f, 1e-5f) && Near(depthAt(0.0f, 2500.0f), 0.0f, 1e-6f), "depth is not reversed");
+    for (float distance = 1.0f; distance < 2400.0f; distance *= 1.5f)
+        Require(depthAt(0.0f, distance) > depthAt(0.0f, distance + 0.02f), "depth cannot tell 2 cm apart");
+
+    component.orthographic = true;
+    Require(depthAt(0.0f, -2400.0f) > depthAt(0.0f, 2400.0f), "orthographic depth is not reversed");
+}
+
 void TestOrthoPickRaysAreParallel()
 {
     SE::CameraComponent component;
@@ -226,6 +246,7 @@ int main()
     TestExactAxisViews();
     TestPanTracksPixels();
     TestFocusFitsPortraitAndLandscape();
+    TestDepthIsReversedAndPrecise();
     TestOrthoPickRaysAreParallel();
     TestZoomClampDoesNotOvershootPivot();
     TestOrthographicShadowVolume();

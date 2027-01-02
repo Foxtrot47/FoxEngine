@@ -143,7 +143,7 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
             const DrawState drawState = static_cast<DrawState>(state);
             desc.raster      = {};
             desc.raster.cull = drawState == DrawState::Opaque ? Rhi::Cull::Back : Rhi::Cull::None;
-            desc.depth       = { true, true, Compare::Less };
+            desc.depth       = { true, true, Compare::Greater };
             for (Rhi::BlendState& blend : desc.blend)
                 blend = {};
             if (drawState == DrawState::Transparent || drawState == DrawState::Decal)
@@ -159,14 +159,13 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
             }
             if (drawState == DrawState::Decal)
             {
-                // Mesh decals lie a centimetre or so above the surface they mark: equal depth
-                // passes, and the bias pulls them in front of it where depth precision is coarser
-                // than that gap (far away, grazing angles). Kept small: the bias also lets them
-                // through geometry just above the surface (tyres). In D32_FLOAT it counts units
-                // of 2^-24 for depths in [0.5, 1).
-                desc.depth.compare               = Compare::LessEqual;
-                desc.raster.depthBias            = -4;
-                desc.raster.slopeScaledDepthBias = -1.5f;
+                // Mesh decals lie a centimetre or so above the surface they mark, or in it: equal
+                // depth passes, and the bias pulls them in front where their triangles round
+                // differently (far away, grazing angles). Kept small: the bias also lets them
+                // through geometry just above the surface (tyres).
+                desc.depth.compare               = Compare::GreaterEqual;
+                desc.raster.depthBias            = 4;
+                desc.raster.slopeScaledDepthBias = 1.5f;
             }
             for (int motion = 0; motion < 2; ++motion)
                 m_pipelines[motion][kind][state][0] = create(desc, motion != 0, "forward");
@@ -178,7 +177,7 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
                 if (std::strcmp(define, "FOX_PREPASS") == 0)
                 {
                     stage.blend[0].writeMask = 0;
-                    stage.depth.compare = Compare::LessEqual; // of coincident surfaces the last wins, as with EQUAL
+                    stage.depth.compare = Compare::GreaterEqual; // of coincident surfaces the last wins, as with EQUAL
                 }
                 else if (solid)
                 {
@@ -203,7 +202,7 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
     base.vertex      = { "Engine/Shaders/Basic.hlsl", "VS_Main", {} };
     base.pixel       = { "Engine/Shaders/Basic.hlsl", "PS_Main", {} };
     base.raster.cull = Rhi::Cull::None;
-    base.depth       = { true, true, Compare::Less };
+    base.depth       = { true, true, Compare::Greater };
     for (int motion = 0; motion < 2; ++motion)
     {
         Rhi::GraphicsPipelineDesc lines = base;
@@ -213,8 +212,8 @@ bool ForwardPipeline::Init(Rhi::Device& device, AssetManager& assets)
         // surface they lie on.
         Rhi::GraphicsPipelineDesc overlay = base;
         overlay.raster.wireframe            = true;
-        overlay.raster.depthBias            = -8;
-        overlay.raster.slopeScaledDepthBias = -1.5f;
+        overlay.raster.depthBias            = 8;
+        overlay.raster.slopeScaledDepthBias = 1.5f;
         m_wireOverlayPipelines[motion] = create(overlay, motion != 0, "wire overlay");
     }
 

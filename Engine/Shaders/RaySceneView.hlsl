@@ -22,8 +22,8 @@ float3 Unproject(float2 ndc, float depth)
 float4 PS_Main(VSOutput input) : SV_TARGET
 {
     const float2 ndc = float2(input.uv.x * 2.0f - 1.0f, 1.0f - input.uv.y * 2.0f);
-    const float3 start = Unproject(ndc, 0.0f), end = Unproject(ndc, 1.0f);
-    const float3 beside = normalize(Unproject(ndc + float2(0.0f, 2.0f / Height), 1.0f) - start);
+    const float3 start = Unproject(ndc, 1.0f), end = Unproject(ndc, 0.0f);
+    const float3 beside = normalize(Unproject(ndc + float2(0.0f, 2.0f / Height), 0.0f) - start);
     const float3 direction = normalize(end - start);
     RayDesc ray;
     ray.Origin    = mul(float4(start, 1.0f), InvView).xyz;
@@ -34,7 +34,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
 
     // Compared as distances from the camera plane, straight from the depth buffer.
     const float depth  = g_depth.Load(int3(int2(input.pos.xy), 0));
-    const float raster = depth >= 1.0f ? end.z
+    const float raster = depth <= 0.0f ? end.z
                        : Orthographic > 0.5f ? (depth - DepthOffset) / DepthScale : DepthOffset / (depth - DepthScale);
     const float traced = hit.Distance < 0.0f ? end.z : start.z + direction.z * hit.Distance;
     const float tolerance = 0.01f + raster * 0.002f + raster * raster * 1e-5f;

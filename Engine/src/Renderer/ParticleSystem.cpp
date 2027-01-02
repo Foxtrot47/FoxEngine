@@ -27,7 +27,7 @@ bool ParticleSystem::Init(Rhi::Device& device, int maxParts)
     desc.streams          = { { sizeof(QuadVert) } };
     desc.raster.cull      = Rhi::Cull::None;
     desc.raster.depthClip = false;
-    desc.depth            = { true, false, Rhi::Compare::LessEqual };
+    desc.depth            = { true, false, Rhi::Compare::GreaterEqual };
     desc.depthFormat      = Rhi::Format::D32_Float;
     desc.colorFormats[0]  = Rhi::Format::RGBA16_Float;
     desc.blend[0].enable   = true;

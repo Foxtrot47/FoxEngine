@@ -28,6 +28,8 @@ struct CameraComponent : Component
             XMLoadFloat3(&up));
     }
 
+    // Depth is reversed: 1 on the near plane, 0 on the far one. A float buffer then resolves the same share
+    // of the distance everywhere, where ordinary depth loses a road's height over the grass at 100 m.
     DirectX::XMMATRIX GetProjectionMatrix(float aspect) const
     {
         if (orthographic)
@@ -35,10 +37,10 @@ struct CameraComponent : Component
             // Symmetric near/far so geometry "behind" the eye still renders —
             // axis views act like an infinite ortho camera (Blender-style).
             return DirectX::XMMatrixOrthographicLH(
-                orthoHeight * aspect, orthoHeight, -farZ, farZ);
+                orthoHeight * aspect, orthoHeight, farZ, -farZ);
         }
         return DirectX::XMMatrixPerspectiveFovLH(
-            DirectX::XMConvertToRadians(fovDeg), aspect, nearZ, farZ);
+            DirectX::XMConvertToRadians(fovDeg), aspect, farZ, nearZ);
     }
 };
 

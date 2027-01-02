@@ -32,7 +32,7 @@ float3 ViewPosFromDepth(float2 uv, float depth)
 float4 PS_Main(VSOutput input) : SV_TARGET
 {
     float rawDepth = g_depth.SampleLevel(g_point, input.uv, 0).r;
-    if (rawDepth >= 0.99999f)
+    if (rawDepth <= 0.0f)
         return float4(1.0f, 1.0f, 1.0f, 1.0f);
 
     float3 viewPos = ViewPosFromDepth(input.uv, rawDepth);
@@ -80,7 +80,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
             break;
 
         float sampleDepth = g_depth.SampleLevel(g_point, uv, 0).r;
-        if (sampleDepth < 0.99999f)
+        if (sampleDepth > 0.0f)
         {
             float sampleZ = ViewPosFromDepth(uv, sampleDepth).z;
             float deltaZ  = curPos.z - sampleZ;

@@ -71,6 +71,7 @@ Rhi::RenderPassDesc ReflectionProbes::FacePass(Rhi::CommandList& commands, uint3
     pass.colors.Add({ view, Rhi::LoadOp::Clear, { 0.0f, 0.0f, 0.0f, 1.0f } });
     pass.depth.view  = m_depth;
     pass.depth.load  = Rhi::LoadOp::Clear;
+    pass.depth.clear = 0.0f; // the far plane
     pass.depth.store = Rhi::StoreOp::Discard;
     return pass;
 }

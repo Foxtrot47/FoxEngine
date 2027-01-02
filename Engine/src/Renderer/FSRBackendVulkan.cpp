@@ -152,7 +152,8 @@ std::unique_ptr<FSRUpscaler::Impl> FSRUpscaler::Impl::Create(Rhi::Device& device
     impl->version.header = { FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION, &impl->backend.header };
     impl->version.version = FFX_UPSCALER_VERSION;
     impl->desc.header = { FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE, &impl->version.header };
-    impl->desc.flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
+    impl->desc.flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE |
+                       FFX_UPSCALE_ENABLE_DEPTH_INVERTED;
 #ifdef SE_DEBUG
     impl->desc.flags |= FFX_UPSCALE_ENABLE_DEBUG_CHECKING;
 #endif

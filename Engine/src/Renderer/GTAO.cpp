@@ -70,7 +70,7 @@ const Rhi::TexturePtr& GTAO::Compute(Rhi::Device& device, RenderTarget& scene, R
     cb.pixelH    = 1.0f / cb.viewportH;
     cb.projC     = p._33;
     cb.projD     = p._43;
-    cb.skyZ      = p._43 / (1.0f - p._33);
+    cb.skyZ      = -p._43 / p._33;
     cb.effectRadius    = radius;
     cb.falloffRange    = falloff;
     cb.finalPower      = power;

@@ -250,13 +250,13 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     float rawDepth = FogDepth(g_depth, int2(input.pos.xy), int2(ScreenSize));
 
     // Ray from camera through this pixel.
-    float3 worldPos = WorldPosFromDepth(input.uv, min(rawDepth, 0.999999f));
+    float3 worldPos = WorldPosFromDepth(input.uv, rawDepth);
     float3 toFrag   = worldPos - CameraPos;
     float  sceneDist = length(toFrag);
     float3 rayDir    = (sceneDist > 1e-5f) ? toFrag / sceneDist : float3(0, 0, 1);
 
     // Sky pixels: march the full distance.
-    float marchDist = (rawDepth >= 1.0f) ? MaxDistance : min(sceneDist, MaxDistance);
+    float marchDist = (rawDepth <= 0.0f) ? MaxDistance : min(sceneDist, MaxDistance);
 
     int   steps    = max((int)StepCount, 1);
     float stepLen  = marchDist / (float)steps;

@@ -9,13 +9,13 @@ struct Ray
     DirectX::XMFLOAT3 direction = { 0.0f, 0.0f,  1.0f }; // must be normalised
 
     // Build a world-space ray from a normalised device coordinate [-1,1].
-    // Pass XMMatrixInverse(nullptr, viewProj) as invVP.
+    // Pass XMMatrixInverse(nullptr, viewProj) as invVP, of a camera: the near plane is at depth 1.
     static Ray FromNDC(float ndcX, float ndcY, DirectX::FXMMATRIX invVP)
     {
         using namespace DirectX;
         // Unproject near/far points and subtract to get direction.
-        XMVECTOR near_ = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 0.0f, 1.0f), invVP);
-        XMVECTOR far_  = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 1.0f, 1.0f), invVP);
+        XMVECTOR near_ = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 1.0f, 1.0f), invVP);
+        XMVECTOR far_  = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 0.0f, 1.0f), invVP);
         XMVECTOR dir   = XMVector3Normalize(XMVectorSubtract(far_, near_));
 
         Ray r;

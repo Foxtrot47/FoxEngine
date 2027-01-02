@@ -259,7 +259,7 @@ float4 PS_Main(PSInput input) : SV_TARGET
     if (SoftDistance > 0.0f)
     {
         float sceneDepthNDC = g_depthTex.Load(int3(input.pos.xy, 0)).r;
-        float sceneLinear = NearZ * FarZ / (FarZ - sceneDepthNDC * (FarZ - NearZ));
+        float sceneLinear = NearZ * FarZ / (NearZ + sceneDepthNDC * (FarZ - NearZ));
         float particleLinear = input.linearZ;
 
         float depthDiff = sceneLinear - particleLinear;

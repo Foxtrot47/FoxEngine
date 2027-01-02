@@ -28,7 +28,7 @@ cbuffer GTAOCB : register(b0)
     float2 PixelSize;
     float  ProjC;           // proj._33: view z = ProjD / (depth - ProjC)
     float  ProjD;           // proj._43
-    float  SkyZ;            // view z of depth 1.0 (no geometry)
+    float  SkyZ;            // view z of depth 0 (no geometry)
     float  EffectRadius;    // metres
     float  FalloffRange;    // fraction of the radius over which an occluder fades out
     float  FinalPower;
@@ -66,7 +66,7 @@ Texture2D<float> g_depth : register(t0);
 float PS_Main(VSOutput input) : SV_TARGET
 {
     float d = g_depth.Load(int3(int2(input.pos.xy), 0));
-    return d >= 1.0f ? SkyZ : ProjD / (d - ProjC);
+    return d <= 0.0f ? SkyZ : ProjD / (d - ProjC);
 }
 
 // ---------------------------------------------------------------------------------

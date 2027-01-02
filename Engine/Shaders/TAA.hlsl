@@ -1,7 +1,7 @@
 // Temporal Anti-Aliasing resolve.
 // Blends the current HDR frame with reprojected history, using per-pixel
 // motion vectors (velocity buffer) and a 3x3 neighborhood clip to reject
-// stale history. Sky pixels (depth == 1) reproject via camera matrices.
+// stale history. Sky pixels (depth == 0) reproject via camera matrices.
 
 Texture2D    g_scene    : register(t0);  // current HDR color
 Texture2D    g_history  : register(t1);  // accumulated HDR history
@@ -68,7 +68,7 @@ float3 SampleHistory(float2 uv)
 float2 DilatedVelocity(float2 uv, out float closestDepth)
 {
     float2 bestUV = uv;
-    closestDepth  = 1.0f;
+    closestDepth  = 0.0f;
     [unroll]
     for (int y = -1; y <= 1; ++y)
     [unroll]
@@ -76,7 +76,7 @@ float2 DilatedVelocity(float2 uv, out float closestDepth)
     {
         float2 sampleUV = uv + float2(x, y) * RcpFrame;
         float  d = g_depth.SampleLevel(g_point, sampleUV, 0).r;
-        if (d < closestDepth)
+        if (d > closestDepth)
         {
             closestDepth = d;
             bestUV = sampleUV;
@@ -89,7 +89,7 @@ float2 DilatedVelocity(float2 uv, out float closestDepth)
 float2 SkyVelocity(float2 uv)
 {
     float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
-    float4 world = mul(float4(ndc, 1.0f, 1.0f), InvViewProj);
+    float4 world = mul(float4(ndc, 0.0f, 1.0f), InvViewProj);
     float4 prev  = mul(world, PrevViewProj);
     float2 prevNDC = prev.xy / prev.w;
     return (ndc - prevNDC) * float2(0.5f, -0.5f);
@@ -102,7 +102,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
 
     float  closestDepth;
     float2 velocity = DilatedVelocity(uv, closestDepth);
-    if (closestDepth >= 0.99999f)
+    if (closestDepth <= 0.0f)
         velocity = SkyVelocity(uv);
 
     float2 prevUV = uv - velocity;

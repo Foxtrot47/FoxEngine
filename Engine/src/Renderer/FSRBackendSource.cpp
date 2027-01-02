@@ -141,7 +141,8 @@ std::unique_ptr<FSRUpscaler::Impl> FSRUpscaler::Impl::Create(Rhi::Device& device
                                           FFX_FSR3UPSCALER_CONTEXT_COUNT);
     if (code == FFX_OK)
     {
-        desc.flags = FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE | FFX_FSR3UPSCALER_ENABLE_AUTO_EXPOSURE;
+        desc.flags = FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE | FFX_FSR3UPSCALER_ENABLE_AUTO_EXPOSURE |
+                     FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED;
 #ifdef SE_DEBUG
         desc.flags |= FFX_FSR3UPSCALER_ENABLE_DEBUG_CHECKING;
 #endif

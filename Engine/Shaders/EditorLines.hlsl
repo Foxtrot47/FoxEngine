@@ -46,21 +46,23 @@ VSOutput VS_Main(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     float zB = dot(seg.b - Eye, Forward);
 
     VSOutput o = (VSOutput)0;
-    if (clipA.z < 0.0 && clipB.z < 0.0)
+    // Behind the near plane where negative: depth is 1 on it.
+    const float insideA = clipA.w - clipA.z, insideB = clipB.w - clipB.z;
+    if (insideA < 0.0 && insideB < 0.0)
     {
         o.pos = float4(0.0, 0.0, -1.0, 1.0); // entirely in front of the near plane: clipped
         return o;
     }
     // Clip to the near plane so both endpoints project with w > 0.
-    if (clipA.z < 0.0)
+    if (insideA < 0.0)
     {
-        const float t = clipA.z / (clipA.z - clipB.z);
+        const float t = insideA / (insideA - insideB);
         clipA = lerp(clipA, clipB, t);
         zA = lerp(zA, zB, t);
     }
-    else if (clipB.z < 0.0)
+    else if (insideB < 0.0)
     {
-        const float t = clipB.z / (clipB.z - clipA.z);
+        const float t = insideB / (insideB - insideA);
         clipB = lerp(clipB, clipA, t);
         zB = lerp(zB, zA, t);
     }

@@ -22,7 +22,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     float centerAO    = g_ao.SampleLevel(g_clamp, uv, 0).r;
 
     // Skip sky
-    if (centerDepth >= 1.0f) return float4(1.0f, 1.0f, 1.0f, 1.0f);
+    if (centerDepth <= 0.0f) return float4(1.0f, 1.0f, 1.0f, 1.0f);
 
     // 4-tap bilateral blur in given direction
     static const float weights[4] = { 0.324f, 0.232f, 0.0855f, 0.0205f };

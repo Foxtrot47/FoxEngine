@@ -38,7 +38,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
     float2 uv = input.uv;
 
     float rawDepth = g_depth.SampleLevel(g_clamp, uv, 0).r;
-    if (rawDepth >= 1.0f) return float4(1.0f, 1.0f, 1.0f, 1.0f);
+    if (rawDepth <= 0.0f) return float4(1.0f, 1.0f, 1.0f, 1.0f);
 
     float3 viewPos = ViewPosFromDepth(uv, rawDepth);
 
@@ -77,7 +77,7 @@ float4 PS_Main(VSOutput input) : SV_TARGET
 
         // Get depth at sample position
         float sampleDepth = g_depth.SampleLevel(g_clamp, sampleUV, 0).r;
-        if (sampleDepth >= 1.0f) continue;
+        if (sampleDepth <= 0.0f) continue;
 
         float3 sampleViewPos = ViewPosFromDepth(sampleUV, sampleDepth);
         float sampleZ = sampleViewPos.z;

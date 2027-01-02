@@ -15,7 +15,7 @@ bool SkyboxRenderer::Init(Rhi::Device& device)
     desc.attributes  = { { "POSITION", 0, Rhi::Format::RGB32_Float, 0, 0 } };
     desc.streams     = { { sizeof(DirectX::XMFLOAT3) } };
     desc.raster.cull = Rhi::Cull::None; // the camera is inside the cube
-    desc.depth       = { true, false, Rhi::Compare::LessEqual }; // at NDC z = 1, over a cleared buffer
+    desc.depth       = { true, false, Rhi::Compare::GreaterEqual }; // at depth 0, over a cleared buffer
     desc.name        = "skybox";
     for (int motion = 0; motion < 2; ++motion)
     {

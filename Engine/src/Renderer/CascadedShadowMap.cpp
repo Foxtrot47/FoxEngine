@@ -150,8 +150,8 @@ void CascadedShadowMap::Update(XMFLOAT3 lightDir,
     {
         const float depthScale = XMVectorGetZ(cameraProj.r[2]);
         const float depthOffset = XMVectorGetZ(cameraProj.r[3]);
-        cameraNear = -depthOffset / depthScale;
-        cameraFar = (1.0f - depthOffset) / depthScale;
+        cameraNear = (1.0f - depthOffset) / depthScale; // at depth 1
+        cameraFar = -depthOffset / depthScale;
     }
     else
     {

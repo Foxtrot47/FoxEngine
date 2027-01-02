@@ -584,8 +584,8 @@ PickRay BuildPickRay(SE::SceneRuntime& scene, ImVec2 imageMin, ImVec2 imageMax,
     const float ndcY = 1.0f - ((mousePos.y - imageMin.y) / h) * 2.0f;
 
     const XMMATRIX invVP = XMMatrixInverse(nullptr, ViewProj(scene, w / h));
-    XMVECTOR pNear = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 0.0f, 1.0f), invVP);
-    XMVECTOR pFar  = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 1.0f, 1.0f), invVP);
+    XMVECTOR pNear = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 1.0f, 1.0f), invVP);
+    XMVECTOR pFar  = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 0.0f, 1.0f), invVP);
     return { pNear, XMVector3Normalize(XMVectorSubtract(pFar, pNear)) };
 }
 
@@ -819,6 +819,9 @@ bool RunManipulate(SE::SceneRuntime& scene, GizmoOp op, const GizmoSettings& set
     XMFLOAT4X4 view, proj;
     XMStoreFloat4x4(&view, scene.camera->GetViewMatrix());
     XMStoreFloat4x4(&proj, scene.camera->GetProjectionMatrix(w / h));
+    // Ordinary depth: ImGuizmo tells by it what is behind the camera.
+    proj._33 = proj._34 - proj._33;
+    proj._43 = proj._44 - proj._43;
 
     const ImGuizmo::OPERATION operation =
         op == GizmoOp::Rotate ? ImGuizmo::ROTATE :

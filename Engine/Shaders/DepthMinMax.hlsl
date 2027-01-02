@@ -18,13 +18,13 @@ void CS_Main(uint3 id : SV_DispatchThreadID)
     if (any(first >= Size))
         return;
 
-    float nearest = 1.0f, farthest = 0.0f;
+    float nearest = 0.0f, farthest = 1.0f;
     [loop] for (uint y = 0; y < 8; ++y)
         [loop] for (uint x = 0; x < 8; ++x)
         {
             const float depth = g_depth.Load(int3(min(first + uint2(x, y), Size - 1), 0));
-            nearest  = min(nearest, depth);
-            farthest = max(farthest, depth);
+            nearest  = max(nearest, depth);
+            farthest = min(farthest, depth);
         }
     const uint2 texel = uint2(id.x * 2, id.y);
     g_output[texel] = DepthBias / (nearest - DepthScale);

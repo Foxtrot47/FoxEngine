@@ -31,11 +31,11 @@ cbuffer MotionBlurCB : register(b0)
 
 #include "Fullscreen.hlsli"
 
-// Camera-only reprojection for sky pixels (depth == 1), matching TAA.hlsl.
+// Camera-only reprojection for sky pixels (depth == 0), matching TAA.hlsl.
 float2 SkyVelocity(float2 uv)
 {
     float2 ndc   = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
-    float4 world = mul(float4(ndc, 1.0f, 1.0f), InvViewProj);
+    float4 world = mul(float4(ndc, 0.0f, 1.0f), InvViewProj);
     float4 prev  = mul(world, PrevViewProj);
     if (prev.w <= 1e-4f)
         return float2(0.0f, 0.0f);
@@ -61,7 +61,7 @@ Texture2D g_depth    : register(t1);
 float2 ReadVelocityPx(float2 uv)
 {
     float  depth = g_depth.SampleLevel(g_point, uv, 0).r;
-    float2 velUV = (depth >= 0.99999f)
+    float2 velUV = (depth <= 0.0f)
         ? SkyVelocity(uv)
         : g_velocity.SampleLevel(g_point, uv, 0).rg;
     return ScaleClampVelocityPx(velUV);
@@ -136,12 +136,12 @@ Texture2D g_neighborMax : register(t3);
 
 float LinearDepth(float rawDepth)
 {
-    return (NearZ * FarZ) / max(FarZ - rawDepth * (FarZ - NearZ), 1e-6f);
+    return (NearZ * FarZ) / (NearZ + rawDepth * (FarZ - NearZ));
 }
 
 float2 ReadVelocityPx(float2 uv, float rawDepth)
 {
-    float2 velUV = (rawDepth >= 0.99999f)
+    float2 velUV = (rawDepth <= 0.0f)
         ? SkyVelocity(uv)
         : g_velocity.SampleLevel(g_point, uv, 0).rg;
     return ScaleClampVelocityPx(velUV);

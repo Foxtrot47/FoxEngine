@@ -39,8 +39,8 @@ float CellFade(float spacing, float2 worldPerPixel)
 
 float4 PS_Main(VSOutput input) : SV_TARGET
 {
-    const float4 nearH = mul(float4(input.ndc, 0.0, 1.0), InvViewProj);
-    const float4 farH  = mul(float4(input.ndc, 1.0, 1.0), InvViewProj);
+    const float4 nearH = mul(float4(input.ndc, 1.0, 1.0), InvViewProj);
+    const float4 farH  = mul(float4(input.ndc, 0.0, 1.0), InvViewProj);
     const float3 rayNear = nearH.xyz / nearH.w;
     const float3 rayFar  = farH.xyz / farH.w;
     const float  denom = rayFar.y - rayNear.y;
