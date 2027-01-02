@@ -45,6 +45,7 @@ struct LaunchOptions
     std::string scene;                 // overrides project.json startupScene
     std::filesystem::path capture;     // absolute; empty = play normally (see CaptureSession)
     std::filesystem::path captureOut;  // absolute; empty = Cache/Captures/<spec name>
+    uint32_t gpuMemoryMb = 0;          // run as on a card with this much; 0 = all of it
     std::vector<std::string> warnings; // logged once the log file is open
 };
 
@@ -68,6 +69,13 @@ LaunchOptions ParseCommandLine(int argc, char** argv)
             else if (arg == "--capture") options.capture = std::filesystem::absolute(argv[++i]);
             else if (arg == "--capture-out") options.captureOut = std::filesystem::absolute(argv[++i]);
             else options.scene = argv[++i];
+        }
+        else if (arg == "--gpu-memory")
+        {
+            if (i + 1 < argc)
+                options.gpuMemoryMb = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+            if (options.gpuMemoryMb == 0)
+                options.error = "Expected a number of megabytes after --gpu-memory.";
         }
         else if (arg.rfind("--project=", 0) == 0)
         {
@@ -430,6 +438,7 @@ int main(int argc, char** argv)
     desc.height = capturing ? capture.Height() : project.window.height;
     desc.offscreen = capturing;
     desc.rayTracing = !capturing || capture.RayTracing();
+    desc.gpuMemoryMb = options.gpuMemoryMb;
 
     Player player;
     if (!player.Initialize(desc))

@@ -3,11 +3,13 @@
 
 namespace SE {
 
-bool Renderer::Initialize(SDL_Window* window, uint32_t width, uint32_t height, bool offscreen, bool rayTracing)
+bool Renderer::Initialize(SDL_Window* window, uint32_t width, uint32_t height, bool offscreen, bool rayTracing,
+                          uint32_t gpuMemoryMb)
 {
     Rhi::DeviceDesc desc;
     desc.offscreen = offscreen;
     desc.rayTracing = rayTracing;
+    desc.memoryLimit = uint64_t(gpuMemoryMb) << 20;
     desc.window = window;
     desc.width  = width;
     desc.height = height;

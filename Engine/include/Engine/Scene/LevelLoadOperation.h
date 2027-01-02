@@ -8,6 +8,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Assets/MeshCache.h"
@@ -90,6 +91,8 @@ public:
     // Joins the worker and frees everything prepared but not taken.
     void Cancel();
     void PumpUploads(Rhi::Device& device, AssetManager& assets);
+    // While Uploading: lets go of the cached assets that the level does not use.
+    void DropOtherAssets();
     LevelLoadStatus GetStatus() const;
     std::unique_ptr<PreparedLevel> TakePreparedLevel();
 
@@ -129,6 +132,7 @@ private:
     MeshCache m_meshCache;
     std::unordered_map<std::string, AssetHandle<Mesh>> m_readyMeshes;
     std::unordered_map<std::string, AssetHandle<Texture2D>> m_readyTextures;
+    std::unordered_set<std::string> m_needed; // paths of the level's meshes and textures
     size_t m_meshUploadIndex = 0;
     size_t m_textureUploadIndex = 0;
     double m_uploadMilliseconds = 0.0;

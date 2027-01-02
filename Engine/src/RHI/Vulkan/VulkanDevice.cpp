@@ -545,12 +545,14 @@ public:
 private:
     void Unbind();
     bool BindForDraw(); // false when out of memory (logged): the draw must not happen
+    void SetMissing(uint32_t bit, bool missing) { m_missing = missing ? m_missing | bit : m_missing & ~bit; }
     static void Resolve(const Bindings& bindings, BoundSlots& slots);
 
     VulkanDevice&                   m_device;
     std::shared_ptr<VulkanPipeline> m_pipeline;
     BoundSlots                      m_pass, m_bound;
     bool                            m_dirty = true;
+    uint32_t                        m_missing = 0; // vertex streams and index buffer that memory did not suffice for
 };
 
 // --- Device ----------------------------------------------------------------------
@@ -665,7 +667,7 @@ private:
 
     bool CreateInstance(const DeviceDesc& desc);
     bool PickAdapter();
-    bool CreateLogicalDevice(bool allowRayTracing);
+    bool CreateLogicalDevice(const DeviceDesc& desc);
     bool CreateFrames();
     void LoadPipelineCache(const std::filesystem::path& directory);
     void SavePipelineCache();
@@ -747,6 +749,8 @@ private:
     ContextPtr               m_context;
     std::vector<RayBuild>    m_rayBuilds; // recorded with the next submission
     std::vector<RayShrink>   m_rayShrinks;
+    std::shared_ptr<VulkanBuffer> m_zeros; // k_uploadPageSize, for uploads without memory
+    bool                          m_uploadsFailed = false; // this frame
     std::shared_ptr<VulkanBuffer> m_rayScratch; // for m_rayBuilds
     VkInstance               m_instance = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;
@@ -1004,6 +1008,8 @@ void VulkanCommandList::SetBindings(const Bindings& bindings)
 // Writes what the pipeline's shaders declare into a fresh descriptor set.
 bool VulkanCommandList::BindForDraw()
 {
+    if (m_missing && m_pipeline && !m_pipeline->compute)
+        return false;
     if (!m_dirty || !m_pipeline)
         return true;
     if (m_pipeline->bindings.empty() && !m_pipeline->bindless)
@@ -1073,14 +1079,22 @@ bool VulkanCommandList::BindForDraw()
     return true;
 }
 
+constexpr uint32_t k_indexBit = 1u << 31;
+
 void VulkanCommandList::SetVertexBuffer(uint32_t stream, const BufferSlice& slice)
 {
+    SetMissing(1u << stream, !slice.buffer);
+    if (!slice.buffer)
+        return;
     const VkBuffer buffer = Raw(*slice.buffer);
     vkCmdBindVertexBuffers(m_device.Main(), stream, 1, &buffer, &slice.offset);
 }
 
 void VulkanCommandList::SetIndexBuffer(const BufferSlice& slice, Format format)
 {
+    SetMissing(k_indexBit, !slice.buffer);
+    if (!slice.buffer)
+        return;
     vkCmdBindIndexBuffer(m_device.Main(), Raw(*slice.buffer), slice.offset,
                          format == Format::R16_UInt ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
 }
@@ -1101,7 +1115,7 @@ void VulkanCommandList::DrawIndexed(uint32_t indices, uint32_t instances, uint32
 void VulkanCommandList::DrawIndexedIndirect(const BufferSlice& arguments)
 {
     static_assert(sizeof(DrawArguments) == sizeof(VkDrawIndexedIndirectCommand));
-    if (!BindForDraw())
+    if (!arguments.buffer || !BindForDraw())
         return;
     uint32_t left = static_cast<uint32_t>(arguments.size / sizeof(DrawArguments));
     for (uint64_t offset = arguments.offset; left > 0;)
@@ -1203,6 +1217,8 @@ void VulkanCommandList::ClearStorageBuffer(Buffer& buffer, uint32_t value)
 
 void VulkanCommandList::CopyBuffer(Buffer& dst, uint64_t dstOffset, const BufferSlice& src)
 {
+    if (!src.buffer)
+        return;
     const VkBufferCopy region = { src.offset, dstOffset, src.size };
     vkCmdCopyBuffer(m_device.Main(), Raw(*src.buffer), Raw(dst), 1, &region);
 }
@@ -1330,6 +1346,7 @@ void VulkanCommandList::InvalidateState()
 {
     Unbind();
     m_pipeline.reset();
+    m_missing = 0;
 }
 
 void VulkanCommandList::Unbind()
@@ -1368,7 +1385,7 @@ bool VulkanDevice::Init(const DeviceDesc& desc)
         SE_LOG_ERROR("RHI Vulkan: no surface for the window: %s", SDL_GetError());
         return false;
     }
-    if (!PickAdapter() || !CreateLogicalDevice(desc.rayTracing) || !CreateFrames())
+    if (!PickAdapter() || !CreateLogicalDevice(desc) || !CreateFrames())
         return false;
     m_compiler = std::make_unique<SpirvCompiler>(desc.cacheDirectory);
     LoadPipelineCache(desc.cacheDirectory);
@@ -1498,8 +1515,9 @@ bool VulkanDevice::PickAdapter()
     return m_physical != VK_NULL_HANDLE;
 }
 
-bool VulkanDevice::CreateLogicalDevice(bool allowRayTracing)
+bool VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc)
 {
+    const bool allowRayTracing = desc.rayTracing;
     uint32_t count = 0;
     vkEnumerateDeviceExtensionProperties(m_physical, nullptr, &count, nullptr);
     std::vector<VkExtensionProperties> available(count);
@@ -1690,12 +1708,20 @@ bool VulkanDevice::CreateLogicalDevice(bool allowRayTracing)
     allocator.device = m_context->device;
     allocator.instance = m_instance;
     allocator.vulkanApiVersion = VK_API_VERSION_1_3;
+    std::array<VkDeviceSize, VK_MAX_MEMORY_HEAPS> limits;
+    limits.fill(desc.memoryLimit);
+    if (desc.memoryLimit)
+        allocator.pHeapSizeLimit = limits.data();
     return Check(vmaCreateAllocator(&allocator, &m_context->allocator), "creating the allocator");
 }
 
 bool VulkanDevice::CreateFrames()
 {
     const VkDevice device = m_context->device;
+    m_zeros = CreateHostBuffer(k_uploadPageSize, /*readback=*/false);
+    if (!m_zeros)
+        return false;
+    std::memset(m_zeros->mapped, 0, k_uploadPageSize);
     VkSemaphoreTypeCreateInfo timeline = { VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO };
     timeline.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
     VkSemaphoreCreateInfo semaphore = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &timeline };
@@ -1796,6 +1822,7 @@ VulkanDevice::~VulkanDevice()
         m_commands.InvalidateState();
         for (Frame& frame : m_frames)
             frame.pages.clear();
+        m_zeros.reset();
         m_images.clear();
         m_backBuffer.reset();
         m_geometries.reset();
@@ -1935,6 +1962,7 @@ void VulkanDevice::NextFrame()
     for (Page& page : frame.pages)
         page.used = 0;
     frame.page = 0;
+    m_uploadsFailed = false;
     m_context->Collect();
 }
 
@@ -2262,9 +2290,19 @@ BufferSlice VulkanDevice::Upload(const void* data, uint64_t size, Usage usage)
         if (frame.page == frame.pages.size())
         {
             Page page;
-            page.buffer = CreateHostBuffer((std::max)(size, k_uploadPageSize), /*readback=*/false);
+            if (!m_uploadsFailed)
+                page.buffer = CreateHostBuffer((std::max)(size, k_uploadPageSize), /*readback=*/false);
             if (!page.buffer)
-                return {};
+            {
+                m_uploadsFailed |= size <= k_uploadPageSize; // logged once a frame
+                if (frame.page > 0)
+                    --frame.page; // smaller ones may still fit
+                // A failed copy is for the caller to handle. Whatever else the frame needs reads as zeros, and
+                // what depends on it is missing from the picture.
+                if (usage == Usage::CopySource || size > k_uploadPageSize)
+                    return {};
+                return { m_zeros.get(), 0, size };
+            }
             frame.pages.push_back(std::move(page));
         }
         Page& page = frame.pages[frame.page];

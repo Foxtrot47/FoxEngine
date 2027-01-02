@@ -443,14 +443,33 @@ void LevelLoadOperation::Prepare(std::string path, const std::string& levelJson,
     PublishProgress(0.80f, textures.empty() ? path : textures.back().path);
     if (m_cancelled.load()) return;
 
+    std::unordered_set<std::string> needed = std::move(texturePaths);
+    for (const auto& dependency : meshDependencies)
+        needed.insert(dependency.path);
+
     {
         std::lock_guard lock(m_mutex);
+        m_needed = std::move(needed);
         m_cpuMeshes = std::move(cpuMeshes);
         m_cpuTextures = std::move(cpuTextures);
         m_prepared = std::move(prepared);
         m_status.state = LevelLoadState::Uploading;
         m_status.progress = (std::max)(m_status.progress, 0.80f);
     }
+}
+
+void LevelLoadOperation::DropOtherAssets()
+{
+    std::lock_guard lock(m_mutex);
+    const auto drop = [this](auto& assets) {
+        for (auto it = assets.begin(); it != assets.end();)
+            it = m_needed.count(it->first) ? std::next(it) : assets.erase(it);
+    };
+    drop(m_cache.meshes);
+    drop(m_cache.textures);
+    drop(m_cache.colliders);
+    drop(m_readyMeshes);
+    drop(m_readyTextures);
 }
 
 void LevelLoadOperation::PumpUploads(Rhi::Device& device, AssetManager& assets)
@@ -494,6 +513,7 @@ void LevelLoadOperation::PumpUploads(Rhi::Device& device, AssetManager& assets)
                     m_readyTextures[cpu.dependency.path] = texture;
                     m_prepared->textures.push_back(std::move(texture));
                 }
+                cpu.source = {};
             }
         }
         else break;

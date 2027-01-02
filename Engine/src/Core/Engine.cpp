@@ -18,7 +18,7 @@ bool Engine::Initialize(const WindowDesc& windowDesc)
     }
 
     if (!m_renderer.Initialize(m_window.GetSDL(), m_window.GetWidth(), m_window.GetHeight(), windowDesc.offscreen,
-                               windowDesc.rayTracing))
+                               windowDesc.rayTracing, windowDesc.gpuMemoryMb))
     {
         SE_LOG_FATAL("Failed to initialise renderer");
         return false;

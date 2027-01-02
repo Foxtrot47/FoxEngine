@@ -165,6 +165,9 @@ public:
     // levelJson, when non-empty, is FoxLevel JSON text loaded instead of
     // reading scenePath from disk; scenePath stays the scene's identity
     // (editor Play mode loads the unsaved editor state this way).
+    // A level that cannot be read leaves the active one alone. Once it has been, the
+    // active level's assets make room for its own: when those do not fit either,
+    // there is no scene any more.
     void RequestSceneLoad(const std::string& scenePath, std::string levelJson = {});
     // Advances the load state machine; call once per frame before Update().
     // pumpMessages keeps the window responsive while the scene is applied;
@@ -697,6 +700,11 @@ private:
     void SetupPlanarReflection(Rhi::Device& device);
     void ApplySceneSettings(const SceneDescriptor& desc);
     void BeginAsyncSceneLoad(const std::string& scenePath);
+    // Takes the meshes, textures and cars out of the active level, which then cannot be drawn any more. Its
+    // entities and scripts stay, for the loading screen, until the next level replaces them.
+    void ReleaseLevelAssets();
+    // Back to no scene at all, as before the first load.
+    void UnloadLevel();
 
     void UpdatePointLightFlicker(float time);
     void PumpVehicleSpawn();
@@ -892,6 +900,8 @@ private:
     std::string        m_loadingScenePath;
     std::string        m_lastLoadFailure;
     bool               m_completeSceneLoadNextFrame = false;
+    bool               m_levelAssetsReleased = false; // of the active level, for the one being loaded
+    AssetCacheSnapshot m_levelAssets; // what the active level prepared, also for actors that spawn later
 
     // Script-spawned decals, oldest first.
     struct RuntimeDecal

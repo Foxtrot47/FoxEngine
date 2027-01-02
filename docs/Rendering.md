@@ -55,6 +55,9 @@ A forward renderer in HDR, without a deferred pass. Settings live in `project.js
 - `ShaderSpirvTests` compiles every permutation and checks bindings and buffer packing.
 - `RenderGraph` derives barriers from the states passes declare. It is tested, but the frame does not use it yet.
 - `Device::Memory` splits graphics memory into textures, targets, geometry, ray tracing and uploads, plus `unused` (held by the allocator without a resource) and `foreign` (FSR, frame generation, the driver). `MemoryUses` lists it by resource name; a texture's name is its file. The editor's statistics show the split, captures both.
+- `FoxPlayer --gpu-memory <MB>` runs as on a card with that much memory. Without memory, a resource is missing from the picture or a level load fails; neither may crash.
+- Two levels are never in graphics memory at once: the active one gives up its assets when the next has been read, before its uploads start (`SceneRuntime::ReleaseLevelAssets`).
+- Camera depth is reversed, 1 at the near plane and 0 at the far one, in a float buffer: surfaces 2 cm apart stay apart to the far plane. Compare with `Greater`, clear to 0, treat 0 as sky. The sun's shadow maps use ordinary depth.
 - Texture files with the same content share one texture (`AssetManager::UploadTexture`), so a repeated map costs memory once.
 
 ## Ray tracing

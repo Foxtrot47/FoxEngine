@@ -300,10 +300,62 @@ void SceneRuntime::BeginAsyncSceneLoad(const std::string& scenePath)
     m_lastLoadFailure.clear();
     m_completeSceneLoadNextFrame = false;
     m_loadingScenePath = scenePath;
-    // What earlier scenes left behind. Not after the load: actors that spawn later need what it prepares for them.
-    m_assets->ReleaseUnused();
+    m_levelAssetsReleased = false;
+    m_assets->ReleaseUnused(); // what actors and cars left behind
     m_levelLoad.Start(scenePath, m_assets->CaptureSnapshot(), lastRequestedSceneJson,
                       ResolvePlacedActorClasses(scenePath, lastRequestedSceneJson, actorClassResolver), m_gameModule);
+}
+
+void SceneRuntime::ReleaseLevelAssets()
+{
+    m_levelAssetsReleased = true;
+    RemoveVehicles();
+    const auto empty = std::make_shared<Mesh>(); // not null: the editor reads the meshes' bounds
+    for (LoadedMesh& loaded : loadedMeshes)
+    {
+        loaded.mesh = empty;
+        loaded.materials.clear();
+        loaded.shadowSubMeshes.clear();
+    }
+    for (LoadedActor& actor : actors)
+        for (ActorPart& part : actor.parts)
+            if (part.mesh)
+            {
+                part.mesh = empty;
+                part.materials.clear();
+                part.shadowSubMeshes.clear();
+            }
+    for (LoadedObject& object : sceneObjects)
+        object.mat = {};
+    for (LoadedDecal& decal : decals)
+        decal.albedo = decal.normal = nullptr;
+    m_runtimeDecals.clear();
+    m_levelAssets = {};
+    m_assets->ReleaseUnused();
+    m_renderer->GetRhi().WaitIdle(); // so that the next frame can free it all
+}
+
+void SceneRuntime::UnloadLevel()
+{
+    if (onSceneUnloading)
+        onSceneUnloading();
+    RemoveVehicles();
+    balls.clear();
+    actors.clear();
+    sceneObjects.clear();
+    particleSystems.clear();
+    particleEmitterDescs.clear();
+    selectedParticlePreset.clear();
+    loadedMeshes.clear();
+    emptyEntities.clear();
+    decals.clear();
+    m_runtimeDecals.clear();
+    camera = nullptr;
+    physicsWorld = {};
+    world = {};
+    currentScenePath.clear();
+    m_levelAssets = {};
+    m_assets->ReleaseUnused();
 }
 
 bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
@@ -331,6 +383,12 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
 
     if (!startedLoadThisFrame && !m_loadingScenePath.empty())
     {
+        if (HasScene() && !m_levelAssetsReleased && m_levelLoad.GetStatus().state == LevelLoadState::Uploading)
+        {
+            m_levelLoad.DropOtherAssets();
+            ReleaseLevelAssets();
+            return becameReady;
+        }
         m_levelLoad.PumpUploads(m_renderer->GetRhi(), *m_assets);
         const LevelLoadStatus operationStatus = m_levelLoad.GetStatus();
         if (operationStatus.state == LevelLoadState::Failed ||
@@ -340,6 +398,8 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
                 ? "LEVEL LOAD FAILED" : operationStatus.failureReason;
             m_lastLoadFailure = sceneLoadError;
             m_loadingScenePath.clear();
+            if (m_levelAssetsReleased)
+                UnloadLevel();
         }
         else if (operationStatus.state == LevelLoadState::Complete)
         {
@@ -349,7 +409,11 @@ bool SceneRuntime::TickSceneLoad(const std::function<bool()>& pumpMessages)
                 const bool loaded = ApplyScene(m_loadingScenePath, std::move(*prepared),
                                                pumpMessages);
                 if (!loaded)
+                {
                     m_lastLoadFailure = sceneLoadError = "LEVEL LOAD FAILED";
+                    if (m_levelAssetsReleased)
+                        UnloadLevel();
+                }
                 else
                     m_completeSceneLoadNextFrame = true;
             }
@@ -843,6 +907,18 @@ bool SceneRuntime::ApplyScene(const std::string& scenePath, PreparedLevel&& prep
     shadowMap.Reset();
     if (m_extension)
         m_extension->OnLevelLoaded(std::move(prepared.game));
+
+    // The previous level's assets go now, not at the next load: two levels may not fit. Actors that spawn
+    // later still find what this one prepared for them.
+    AssetCacheSnapshot kept;
+    for (const LevelDependency& dependency : prepared.plan.dependencies)
+        if (dependency.kind == LevelDependencyKind::Mesh)
+            kept.meshes[dependency.path] = m_assets->FindMesh(dependency.path);
+        else if (dependency.kind != LevelDependencyKind::Surfaces)
+            kept.textures[dependency.path] = m_assets->FindTexture(dependency.path);
+    m_levelAssets = std::move(kept);
+    prepared = {};
+    m_assets->ReleaseUnused();
     return true;
 }
 
