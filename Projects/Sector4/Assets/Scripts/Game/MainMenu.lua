@@ -100,7 +100,7 @@ local function track_preview(self)
 end
 
 local function car_facts(car)
-    return car and string.format("%.0f kW, %.0f kg", car.power / 1000, car.mass) or ""
+    return car and string.format("%s, %.0f kW, %.0f kg", car.class.label, car.power / 1000, car.mass) or ""
 end
 
 -- "Loading" or "Not available" until the car stands in the showroom.
@@ -189,9 +189,13 @@ local function track_picker(self)
 end
 
 local function car_picker(self)
-    local list = {}
+    local list, class = {}, nil
     for i, car in ipairs(self.cars) do
-        list[i] = ui.row { id = "car_" .. i, class = "entry", height = 38, padding = { 0, 20 }, font_size = 18, gap = 10,
+        if car.class ~= class then
+            class = car.class
+            list[#list + 1] = heading(class.label)
+        end
+        list[#list + 1] = ui.row { id = "car_" .. i, class = "entry", height = 38, padding = { 0, 20 }, font_size = 18, gap = 10,
             checked = function() return self:car() == car end,
             on_click = function() values.session_vehicle = car.path end,
             ui.box { width = 4, height = 18, background = Theme.maker_color(car.name) },

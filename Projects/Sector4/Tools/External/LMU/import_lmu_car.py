@@ -364,12 +364,12 @@ def apply_cockpit(vehicle, cockpit):
         vehicle["visual"].pop(part, None)
     vehicle["visual"].update(cockpit["visual"])
     vehicle["mirrors"] = cockpit["mirrors"]
-    vehicle["game"] = cockpit["game"]
+    vehicle["game"].update(cockpit["game"])
 
 
 # --------------------------------------------------------------------------- vehicle.json
 
-def build_vehicle(car, out, layout, lamps, name, setup):
+def build_vehicle(car, out, layout, lamps, name, racing_class, setup):
     tires = json.loads((out / "tires.json").read_text(encoding="utf-8"))
     aero = json.loads((out / "aero.json").read_text(encoding="utf-8"))
     general, suspension, driveline = (car.hdv[k] for k in ("general", "suspension", "driveline"))
@@ -427,6 +427,7 @@ def build_vehicle(car, out, layout, lamps, name, setup):
             "body": "body.gltf",
             "wheels": {w: f"wheel_{w}.gltf" for w in wheels},
         },
+        "game": {"class": racing_class},
         "chassis": {"mass": mass, "centerOfMass": com, "inertia": [round(v, 1) for v in numbers(general.get("inertia"))]},
         "aero": "aero.json",
         "audio": {"sound": "Audio/sound.json"},
@@ -467,6 +468,8 @@ def main():
     ap.add_argument("--out", type=Path, required=True, help="vehicle directory to write")
     ap.add_argument("--veh", help="livery .veh file name (default: the newest WEC one)")
     ap.add_argument("--name", help="display name (default: the livery's description)")
+    ap.add_argument("--class", dest="racing_class",
+                    help="racing class, an id of Cars.CLASSES in Game/Cars.lua (default: the one in the existing vehicle.json)")
     ap.add_argument("--setup", type=Path, help="garage setup .svm (default: LMU's own Road Atlanta setup of the car)")
     ap.add_argument("--shared", type=Path, action="append", default=[],
                     help="decrypted samples of the game's shared sound archives (repeatable)")
@@ -496,21 +499,24 @@ def main():
         print(f"{car.veh_path.name}: {args.out}")
         return
     if not args.audio_only:
-        if args.physics_only:
-            previous = json.loads(definition.read_text(encoding="utf-8"))
-        else:
+        previous = json.loads(definition.read_text(encoding="utf-8")) if definition.is_file() else {}
+        racing_class = args.racing_class or previous.get("game", {}).get("class")
+        if not racing_class:
+            raise SystemExit("a new car needs --class")
+        if not args.physics_only:
             lamps, cockpit = visuals()
         layout = json.loads((args.out / "layout.json").read_text(encoding="utf-8"))
         run("export_lmu_physics.py", args.raw, "--hdv", car.hdv_path.name, "--out", args.out,
             *(("--setup", setup) if setup else ()))
         if args.physics_only:
-            vehicle = build_vehicle(car, args.out, layout, {}, args.name or previous["name"], setup)
+            vehicle = build_vehicle(car, args.out, layout, {}, args.name or previous["name"], racing_class, setup)
+            vehicle["game"] = {**previous.get("game", {}), **vehicle["game"]}
             for key in ("visual", "cameras", "headlights", "taillights", "lamps", "mirrors", "audio"):
                 vehicle.pop(key, None)
                 if key in previous:
                     vehicle[key] = previous[key]
         else:
-            vehicle = build_vehicle(car, args.out, layout, lamps, args.name, setup)
+            vehicle = build_vehicle(car, args.out, layout, lamps, args.name, racing_class, setup)
             apply_cockpit(vehicle, cockpit)
         write_vehicle(definition, vehicle)
     shared = [a for d in args.shared for a in ("--shared", d)]

@@ -7,6 +7,7 @@ The formats are described in [Vehicles.md](../../../docs/Vehicles.md) and [Asset
 The importers in `Projects/Sector4/Tools/External/` turn extracted source files into a car's directory. Run one with `--help` for its inputs. Build `FoxCook` first: it compresses the textures.
 
 - `LMU/import_lmu_all.py` imports every car the project uses; `import_lmu_car.py` one. They read a setup file for springs, wings and fuel, and write `vehicle.json` too.
+- A new car needs its racing class: `--class gt3`, one of `Cars.CLASSES` in `Game/Cars.lua`. Importing it again keeps the class.
 - Cars in its `HAND_TUNED` table keep their `vehicle.json`: only meshes and sounds are refreshed.
 - `AC/`: `import_ac_vehicle.py`, `export_ac_physics.py`, then `import_ac_audio.py`, which needs the FMOD Studio SDK.
 - To compare a car's sound with the original, record it with its telemetry (`capture_*_audio.py`), render the same drive with `FoxProject audio-render`, then run `compare_ac_audio.py` or `compare_vehicle_audio.py`.

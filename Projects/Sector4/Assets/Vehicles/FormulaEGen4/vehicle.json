@@ -37,6 +37,9 @@
       "maxAngleDeg": 250.0
     }
   },
+  "game": {
+    "class": "formula_e"
+  },
   "chassis": {
     "mass": 1064.0,
     "centerOfMass": [

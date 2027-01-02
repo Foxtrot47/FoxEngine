@@ -19,7 +19,7 @@ Vehicle space is +X right, +Y up, +Z forward, in metres.
 | `headlights`, `taillights` | Spot lights that follow the chassis |
 | `lamps` | Up to 4 emissive meshes: `role` is `head`, `tail` or `brake` |
 | `audio` | See Sound |
-| `game` | Object for the game's C++ module, such as Sector4's live dash |
+| `game` | Object for the game: its C++ module, and its scripts through `fox.vehicle.info(path).game`. Sector4 keeps the racing class and the live dash there |
 
 - **Mirrors**: `position`, `normal` (towards the driver), `size`, `resolution`, optional `outline` (the glass's shape), `aim` (the plane reflected on, when adjusted away from the glass) and `hideCar` (for a camera's screen). Each is a scene render, so they work only from the driver's eye and while in view.
 - **Lights**: irradiance has no inverse-square term, so headlight intensities are tiny (about 0.01) while `volumetricIntensity` is large (60). All spot lights in a scene share a limit of 8, and only the first lights the fog. `fox.Vehicle.headlights` switches the set.

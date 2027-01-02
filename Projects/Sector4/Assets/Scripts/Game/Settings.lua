@@ -27,7 +27,7 @@ Settings.DEFAULTS = {
     -- The session chosen in the menu
     session_track = "", session_vehicle = "", session_kind = "race", session_hour = 14.0,
     race_laps = 5, race_opponents = 9, race_level = 0.9, race_spread = 0.04, race_aggression = 0.55,
-    race_field = "mixed", race_start = "pole",
+    race_field = "class", race_start = "pole",
 }
 
 local cache

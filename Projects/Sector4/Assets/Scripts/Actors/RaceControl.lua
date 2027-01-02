@@ -20,6 +20,7 @@
 -- entries() for the field, driver_profile() for personalities, grid_slot() for
 -- another grid layout, or on_race_start() to react to the green light.
 
+local Cars = require("Game.Cars")
 local Format = require("UI.Format")
 local RaceDirector = require("Game.RaceDirector")
 local RaceScreens = require("UI.RaceScreens")
@@ -43,7 +44,7 @@ local RaceControl = fox.actor {
         { name = "laps", type = "integer", default = 0, min = 0, max = 200,
           tooltip = "Race distance (0 = the player's setting)." },
         { name = "vehicles", type = "string", default = "",
-          tooltip = "Comma-separated vehicle.json paths of the AI field in grid order; empty = the definitions in Assets/Vehicles, repeated to fill the field." },
+          tooltip = "Comma-separated vehicle.json paths of the AI field in grid order; empty = the cars of the player's class, repeated to fill the field." },
         { name = "max_cars", type = "integer", default = 0, min = 0, max = 40,
           tooltip = "AI cars (0 = the player's setting)." },
         { name = "slot_spacing", type = "number", default = 8, min = 5, max = 20,
@@ -102,8 +103,9 @@ end
 function RaceControl:entries()
     local paths = RaceControl.parse_list(self.vehicles)
     if #paths == 0 then
-        local player = self:placed_cars()[1]
-        paths = Settings.values.race_field == "same" and player and { player.vehicle } or fox.vehicle.definitions()
+        local player = self:player_car() or Cars.chosen()
+        local path = player and (player.vehicle or player.path)
+        paths = Settings.values.race_field == "same" and { path } or Cars.rivals(path)
     end
     local count = self.max_cars > 0 and self.max_cars or Settings.values.race_opponents
     local list = {}

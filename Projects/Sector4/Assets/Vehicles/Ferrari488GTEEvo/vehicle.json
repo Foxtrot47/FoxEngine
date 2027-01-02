@@ -46,6 +46,7 @@
     }
   },
   "game": {
+    "class": "gte",
     "dash": "dash.json"
   },
   "chassis": {

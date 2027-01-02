@@ -45,6 +45,7 @@
     }
   },
   "game": {
+    "class": "gt3",
     "dash": "dash.json"
   },
   "chassis": {

@@ -142,6 +142,7 @@
     }
   },
   "game": {
+    "class": "hypercar",
     "dash": "dash.json"
   },
   "cameras": {

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 #include <tuple>
@@ -10,6 +11,7 @@
 #include "Engine/Scripting/ScriptApi.h"
 #include "Engine/Scripting/ScriptContext.h"
 #include "Engine/Scripting/ScriptTypes.h"
+#include "Scripting/LuaJson.h"
 
 using namespace DirectX;
 
@@ -57,6 +59,7 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         { "limiter_rpm", "number", "Rev limiter." },
         { "gear_count", "integer", "Forward gears." },
         { "drive", "\"front\"|\"rear\"|\"all\"", "Driven axles." },
+        { "game", "table", "The definition's \"game\" object, {} without one." },
     };
     ApiDocs::Block& telemetry = api.DocClass("fox.VehicleTelemetry", "Physics state of a car (fox.Vehicle:telemetry).");
     telemetry.fields = {
@@ -476,18 +479,25 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
                 std::string error;
                 if (!LoadVehicleDesc(path, desc, &error))
                     Raise("fox.vehicle.info: %s", error.c_str());
+                std::ifstream file(path);
+                const nlohmann::json definition = nlohmann::json::parse(file, nullptr, false);
+                const nlohmann::json game = definition.is_object() ? definition.value("game", nlohmann::json::object())
+                                                                   : nlohmann::json::object();
+                if (!game.is_object())
+                    Raise("fox.vehicle.info: %s: \"game\" must be an object", path.c_str());
                 double power = 0.0;
                 for (const auto& [rpm, torque] : desc.engine.torqueCurve)
                     if (rpm <= desc.engine.limiterRpm)
                         power = (std::max)(power, static_cast<double>(rpm) * torque * 3.14159265358979323846 / 30.0);
                 sol::state_view lua(s);
-                sol::table info = lua.create_table(0, 6);
+                sol::table info = lua.create_table(0, 7);
                 info["name"] = desc.name;
                 info["mass"] = desc.chassis.mass;
                 info["power"] = power;
                 info["limiter_rpm"] = desc.engine.limiterRpm;
                 info["gear_count"] = static_cast<int>(desc.gearbox.ratios.size());
                 info["drive"] = desc.front.driven && desc.rear.driven ? "all" : desc.front.driven ? "front" : "rear";
+                info["game"] = JsonToLua(lua, game);
                 return info;
             })
         .Function("definitions", "(directory?: string) -> string[]",

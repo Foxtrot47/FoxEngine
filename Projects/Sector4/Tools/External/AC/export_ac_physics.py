@@ -600,7 +600,14 @@ def main():
     ap.add_argument("--compound", type=int, default=None, help="Tyre compound index (default: COMPOUND_DEFAULT)")
     ap.add_argument("--max-steer", type=float, default=16.0,
                     help="Cap on the road-wheel lock in degrees (default: 16, a realistic F1 lock)")
+    ap.add_argument("--class", dest="racing_class",
+                    help="Racing class, an id of Cars.CLASSES in Game/Cars.lua (default: the one in the existing vehicle.json)")
     args = ap.parse_args()
+    definition = args.out / "vehicle.json"
+    previous = json.loads(definition.read_text(encoding="utf-8")) if definition.is_file() else {}
+    racing_class = args.racing_class or previous.get("game", {}).get("class")
+    if not racing_class:
+        raise SystemExit("A new car needs --class")
 
     layout_path = args.out / "layout.json"
     if not layout_path.is_file():
@@ -614,11 +621,9 @@ def main():
 
     (args.out / "tires.json").write_text(json.dumps(tires_doc, indent=2), encoding="ascii")
     (args.out / "aero.json").write_text(json.dumps(aero_doc, indent=2), encoding="ascii")
-    definition = args.out / "vehicle.json"
-    if definition.is_file():  # import_ac_audio.py owns the sound
-        audio = json.loads(definition.read_text(encoding="utf-8")).get("audio")
-        if audio:
-            veh_doc["audio"] = audio
+    veh_doc["game"] = {**previous.get("game", {}), "class": racing_class}
+    if "audio" in previous:  # import_ac_audio.py owns the sound
+        veh_doc["audio"] = previous["audio"]
     definition.write_text(json.dumps(veh_doc, indent=2), encoding="ascii")
 
     # Sanity summary

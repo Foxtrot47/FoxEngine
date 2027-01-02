@@ -19,7 +19,7 @@ function RaceScreens.race_fields()
         ui.slider { label = "Laps", bind = { values, "race_laps" }, min = 1, max = 60, step = 1 },
         ui.slider { label = "Opponents", bind = { values, "race_opponents" }, min = 0, max = 29, step = 1 },
         ui.select { label = "Field", bind = { values, "race_field" },
-            options = { { value = "mixed", label = "All cars" }, { value = "same", label = "Same car" } } },
+            options = { { value = "class", label = "Own class" }, { value = "same", label = "Same car" } } },
         ui.select { label = "Grid position", bind = { values, "race_start" },
             options = { { value = "pole", label = "First" }, { value = "middle", label = "Middle" },
                         { value = "back", label = "Last" } } },

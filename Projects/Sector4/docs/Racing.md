@@ -54,7 +54,7 @@ Up to half the cores plan at once; further cars wait. This takes seconds and is 
 - After a slide or a spin they recover on their own. A car that cannot move is `stuck` and out; it is never teleported.
 - Results repeat for one `seed` and the same physics steps.
 
-`Actors/RaceControl.lua` runs a race: grid, start, order, flags and results. An AI car that does not load or gets no racing line is taken off the grid. `Actors/CarSpawn.lua` has `ai_driver` and the racecraft options as properties; the pause menu's Debug pages change them live.
+`Actors/RaceControl.lua` runs a race: grid, start, order, flags and results. The field is of the player's class, `"game": { "class": "gt3" }` in `vehicle.json`; `Game/Cars.lua` lists the classes. An AI car that does not load or gets no racing line is taken off the grid. `Actors/CarSpawn.lua` has `ai_driver` and the racecraft options as properties; the pause menu's Debug pages change them live.
 
 ## Dash
 

@@ -1,0 +1,22 @@
+{
+  // Graphics memory of a race with every model of a class: compare `memoryMb` in capture.json. Not a reference for
+  // images. Run it with a Release build. Delhi and Istanbul Park are the test tracks.
+  "format": "FoxCapture", "version": 1,
+  "width": 2560, "height": 1440,
+  "simulateFrames": 900, "settleFrames": 32,
+  "maxFlip": 1,
+  "scenes": [
+    { "scene": "delhi.json", "name": "delhi-gt3", "ambientOcclusion": "RTAO", "reflections": "rays", "globalIllumination": true,
+      "lua": "local r = fox.world.actors(\"Assets/Scripts/Actors/RaceControl.lua\")[1]; r.max_cars = 9; r:begin_race()",
+      "shots": [{ "name": "grid" }] },
+    { "scene": "delhi.json", "name": "delhi-hypercar", "ambientOcclusion": "RTAO", "reflections": "rays", "globalIllumination": true,
+      "lua": "local r = fox.world.actors(\"Assets/Scripts/Actors/RaceControl.lua\")[1]; local p = r:player_car(); p.vehicle = \"Assets/Vehicles/Ferrari499P/vehicle.json\"; p.car:remove(); p.car = fox.vehicle.spawn(p.vehicle, p.spawn_position, p.spawn_yaw); r.max_cars = 11; r:begin_race()",
+      "shots": [{ "name": "grid" }] },
+    { "scene": "istanbulpark.json", "name": "istanbulpark-gt3", "ambientOcclusion": "RTAO", "reflections": "rays", "globalIllumination": true,
+      "lua": "local r = fox.world.actors(\"Assets/Scripts/Actors/RaceControl.lua\")[1]; r.max_cars = 9; r:begin_race()",
+      "shots": [{ "name": "grid" }] },
+    { "scene": "istanbulpark.json", "name": "istanbulpark-hypercar", "ambientOcclusion": "RTAO", "reflections": "rays", "globalIllumination": true,
+      "lua": "local r = fox.world.actors(\"Assets/Scripts/Actors/RaceControl.lua\")[1]; local p = r:player_car(); p.vehicle = \"Assets/Vehicles/Ferrari499P/vehicle.json\"; p.car:remove(); p.car = fox.vehicle.spawn(p.vehicle, p.spawn_position, p.spawn_yaw); r.max_cars = 11; r:begin_race()",
+      "shots": [{ "name": "grid" }] }
+  ]
+}

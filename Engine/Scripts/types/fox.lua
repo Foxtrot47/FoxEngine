@@ -1014,6 +1014,7 @@ fox.lighting = {}
 ---@field limiter_rpm number Rev limiter.
 ---@field gear_count integer Forward gears.
 ---@field drive "front"|"rear"|"all" Driven axles.
+---@field game table The definition's "game" object, {} without one.
 
 ---Physics state of a car (fox.Vehicle:telemetry).
 ---@class fox.VehicleTelemetry
