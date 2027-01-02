@@ -63,6 +63,23 @@ void AssetManager::CacheTexture(const std::string& path, const AssetHandle<Textu
     if (texture) m_textures[path] = texture;
 }
 
+AssetHandle<Texture2D> AssetManager::UploadTexture(const std::string& path, const TextureSourceData& source)
+{
+    if (auto cached = FindTexture(path))
+        return cached;
+    std::weak_ptr<Texture2D>& shared = m_texturesByContent[source.contentHash];
+    AssetHandle<Texture2D> texture = shared.lock();
+    if (!texture)
+    {
+        texture = std::make_shared<Texture2D>();
+        if (!texture->Upload(*m_device, source))
+            return {};
+        shared = texture;
+    }
+    m_textures[path] = texture;
+    return texture;
+}
+
 std::shared_ptr<const StaticMeshCollider> AssetManager::FindCollider(const std::string& path)
 {
     if (!FindMesh(path)) // shares the mesh's staleness check
@@ -109,8 +126,13 @@ void AssetManager::ReleaseUnused()
         m_colliders.erase(it->first);
         it = m_meshes.erase(it);
     }
+    std::unordered_map<const Texture2D*, long> paths; // files with the same content share a texture
+    for (const auto& [path, texture] : m_textures)
+        ++paths[texture.get()];
     for (auto it = m_textures.begin(); it != m_textures.end();)
-        it = it->second.use_count() > 1 ? std::next(it) : m_textures.erase(it);
+        it = it->second.use_count() > paths[it->second.get()] ? std::next(it) : m_textures.erase(it);
+    for (auto it = m_texturesByContent.begin(); it != m_texturesByContent.end();)
+        it = it->second.expired() ? m_texturesByContent.erase(it) : std::next(it);
     if (const size_t released = before - m_meshes.size() - m_textures.size())
         SE_LOG_INFO("AssetManager: released %zu unused assets", released);
 }

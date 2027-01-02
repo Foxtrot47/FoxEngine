@@ -453,17 +453,21 @@ void BindVehicle(ScriptApi& api, ScriptContext& ctx)
         "(chassis, axles, engine, gearbox) and a \"visual\" block with the body and\n"
         "wheel meshes. Spawning imports meshes asynchronously; check `ready` before\n"
         "driving. Vehicles are not saved and are removed by the next scene load.")
-        .Function("spawn", "(path: string, position?: fox.Vec3, yaw?: number) -> fox.Vehicle",
+        .Function("spawn", "(path: string, position?: fox.Vec3, yaw?: number, reduced_textures?: boolean) -> fox.Vehicle",
             "Starts spawning a vehicle definition (\"Assets/Vehicles/Car/vehicle.json\")\n"
             "with its wheels on the position (default origin). Spawns load one after\n"
-            "another in call order; the returned handle is usable once `ready` is true.",
-            [&ctx](const std::string& path, sol::optional<ScriptVec3> position, sol::optional<double> yaw) {
+            "another in call order; the returned handle is usable once `ready` is true.\n"
+            "reduced_textures keeps the car's textures at 1024 pixels or less while another\n"
+            "car is the focused one (fox.Vehicle.listener_view): for opponents.",
+            [&ctx](const std::string& path, sol::optional<ScriptVec3> position, sol::optional<double> yaw,
+                   sol::optional<bool> reducedTextures) {
                 SceneRuntime& scene = RequireRuntime(ctx, "fox.vehicle.spawn");
                 if (!scene.HasScene())
                     Raise("fox.vehicle.spawn: no scene is loaded");
                 const XMFLOAT3 ground = position ? ToFloat3(*position) : XMFLOAT3 { 0.0f, 0.0f, 0.0f };
                 const uint32_t id = scene.RequestVehicleSpawn(path, ground,
-                                                              static_cast<float>(yaw.value_or(0.0)));
+                                                              static_cast<float>(yaw.value_or(0.0)),
+                                                              reducedTextures.value_or(false));
                 if (id == 0)
                     Raise("fox.vehicle.spawn: %s", scene.GetVehicleSpawnError().c_str());
                 return ScriptVehicle { id, ctx.sceneGeneration };

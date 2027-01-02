@@ -1,6 +1,6 @@
 # Vehicles
 
-Cars are run-time objects, not level entities: `fox.vehicle.spawn(path, position, yaw)` queues one and returns a handle to drive once `ready` is true. Spawns load in order, so a grid of one car imports its meshes once. The next scene load removes every car. In `Projects/Sector4`, `Assets/Scripts/Actors/CarSpawn.lua` is the reference for input, `Actors/CarCamera.lua` for cameras.
+Cars are run-time objects, not level entities: `fox.vehicle.spawn(path, position, yaw)` queues one and returns a handle to drive once `ready` is true. Spawns load in order, so a grid of one car imports its meshes once. Spawn opponents with `reduced_textures`: their textures stay at 1024 pixels or less until `listener_view` makes the car the focused one, which then reads the full files. The next scene load removes every car. In `Projects/Sector4`, `Assets/Scripts/Actors/CarSpawn.lua` is the reference for input, `Actors/CarCamera.lua` for cameras.
 
 `fox.vehicle.definitions()` lists the installed cars. Sector4's meshes and sounds are proprietary; [its importers](../Projects/Sector4/docs/Importing.md) make a car's directory from source files.
 

@@ -104,7 +104,7 @@ std::string MaterialTexturePath(const std::string& directory, const std::string&
     return fallback;
 }
 
-AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, Rhi::Device& device, const std::string& path)
+AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, const std::string& path)
 {
     const std::string normalized = LevelDependencyPlan::NormalizePath(path);
     if (normalized.empty())
@@ -117,11 +117,7 @@ AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, Rhi::Device& device,
         SE_LOG_WARN("texture '%s' could not be decoded", normalized.c_str());
         return {};
     }
-    auto texture = std::make_shared<Texture2D>();
-    if (!texture->Upload(device, source))
-        return {};
-    assets.CacheTexture(normalized, texture);
-    return texture;
+    return assets.UploadTexture(normalized, source);
 }
 
 std::vector<ForwardPipeline::SubMat> BuildSubMeshMaterials(AssetManager& assets,

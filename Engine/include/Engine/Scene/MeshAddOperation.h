@@ -34,7 +34,8 @@ public:
     MeshAddOperation(const MeshAddOperation&) = delete;
     MeshAddOperation& operator=(const MeshAddOperation&) = delete;
 
-    bool Start(const std::string& path, AssetCacheSnapshot cache);
+    // maxTextureSize: see Texture2D::Decode. Textures that are cached already stay as they are.
+    bool Start(const std::string& path, AssetCacheSnapshot cache, uint32_t maxTextureSize = 0);
     void PumpUploads(Rhi::Device& device, AssetManager& assets);
     MeshAddState GetState() const;
     std::string GetError() const;
@@ -59,6 +60,7 @@ private:
     std::string m_path;
     std::string m_error;
     AssetCacheSnapshot m_cache;
+    uint32_t m_maxTextureSize = 0;
     MeshCache m_meshCache;
     MeshSourceData m_meshSource;
     bool m_needsMeshUpload = false;

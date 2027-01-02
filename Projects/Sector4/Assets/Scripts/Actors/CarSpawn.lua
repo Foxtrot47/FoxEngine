@@ -132,7 +132,7 @@ function CarSpawn:on_start()
     self.camera = CarCamera.new()
     self.lights_manual = false
     if self.own_camera and Session.launch and Session.launch.vehicle then self.vehicle = Session.launch.vehicle end
-    local ok, car = pcall(fox.vehicle.spawn, self.vehicle, self.spawn_position, self.spawn_yaw)
+    local ok, car = pcall(fox.vehicle.spawn, self.vehicle, self.spawn_position, self.spawn_yaw, not self.own_camera)
     if ok then self.car = car else self.spawn_error = tostring(car) end -- the engine logs it
 end
 

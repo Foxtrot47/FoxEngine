@@ -13,6 +13,7 @@
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/LevelDependencyPlan.h"
+#include "Engine/Scene/MeshMaterialUtil.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneExtension.h"
 
@@ -123,6 +124,7 @@ bool ParseVehicleLights(const nlohmann::json& j, const char* key, const SceneRun
 constexpr float k_screenEmission = 0.3f;
 constexpr float k_insideDistance = 0.4f;  // m from the driver's eye: the camera is the driver's
 constexpr float k_armsDistance   = 25.0f; // m: farther drivers keep their last pose
+constexpr uint32_t k_reducedTextureSize = 1024;
 
 std::string FileName(const std::string& path)
 {
@@ -412,19 +414,33 @@ constexpr const char* k_tireSmokeTexture         = "Engine/Textures/Vehicle/tire
 constexpr const char* k_tireSkidTexture          = "Engine/Textures/Vehicle/tire_skid.dds";
 
 // path: relative to the engine.
-AssetHandle<Texture2D> LoadTextureByPath(AssetManager& assets, Rhi::Device& device, const char* path)
+AssetHandle<Texture2D> LoadEngineTexture(AssetManager& assets, const char* path)
 {
     const std::string normalized = LevelDependencyPlan::NormalizePath(EnginePath(path).generic_string());
-    if (auto cached = assets.FindTexture(normalized))
-        return cached;
-    TextureSourceData source;
-    if (!Texture2D::Decode(normalized, source))
-        return {};
-    auto texture = std::make_shared<Texture2D>();
-    if (!texture->Upload(device, source))
-        return {};
-    assets.CacheTexture(normalized, texture);
-    return texture;
+    return LoadTextureNow(assets, normalized);
+}
+
+// Every texture file of the car's materials, some more than once.
+template <typename Fn>
+void ForEachTexture(const SceneRuntime::VehicleInstance& vehicle, Fn&& fn)
+{
+    const auto visit = [&fn](const SceneRuntime::VehiclePart& part) {
+        for (const ForwardPipeline::SubMat& m : part.materials)
+            for (const AssetHandle<Texture2D>* texture : { &m.albedo, &m.normal, &m.roughness, &m.emissive, &m.occlusion,
+                                                           &m.detailAlbedo, &m.detailNormal, &m.clearcoatTex,
+                                                           &m.clearcoatRoughnessTex })
+                if (*texture)
+                    fn(*texture);
+    };
+    for (const SceneRuntime::VehiclePart* part : { &vehicle.body, &vehicle.steeringWheel, &vehicle.driverFigure,
+                                                   &vehicle.cockpit, &vehicle.cockpitOutside })
+        visit(*part);
+    for (const SceneRuntime::VehiclePart& part : vehicle.wheels)
+        visit(part);
+    for (const SceneRuntime::VehiclePart& part : vehicle.spindles)
+        visit(part);
+    for (const SceneRuntime::VehicleInstance::Lamp& lamp : vehicle.lamps)
+        visit(lamp.part);
 }
 
 void ConfigureTireSmokeEmitter(ParticleSystem& ps, const AssetHandle<Texture2D>& texture)
@@ -455,7 +471,7 @@ void ConfigureTireSmokeEmitter(ParticleSystem& ps, const AssetHandle<Texture2D>&
 } // namespace
 
 uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
-                                           const DirectX::XMFLOAT3& groundPosition, float yawDeg)
+                                           const DirectX::XMFLOAT3& groundPosition, float yawDeg, bool reducedTextures)
 {
     m_vehicleSpawnError.clear();
     if (!m_assets)
@@ -480,6 +496,7 @@ uint32_t SceneRuntime::RequestVehicleSpawn(const std::string& vehiclePath,
     pending->definitionPath = vehiclePath;
     pending->groundPosition = groundPosition;
     pending->yawDeg = yawDeg;
+    pending->reducedTextures = reducedTextures;
     pending->cameraMounts = std::move(visual.cameraMounts);
     pending->mirrors = std::move(visual.mirrors);
     pending->headlights = std::move(visual.headlights);
@@ -515,12 +532,13 @@ bool SceneRuntime::StartVehicleMeshes(PendingVehicle& pending)
 {
     pending.started = true;
     const AssetCacheSnapshot cache = m_assets->CaptureSnapshot();
+    const uint32_t textureSize = pending.reducedTextures ? k_reducedTextureSize : 0;
     bool started = true;
     for (size_t i = 0; i < pending.meshPaths.size(); ++i)
         if (!pending.meshPaths[i].empty())
-            started &= pending.meshes[i].Start(pending.meshPaths[i], cache);
+            started &= pending.meshes[i].Start(pending.meshPaths[i], cache, textureSize);
     for (size_t i = 0; i < pending.lampDescs.size(); ++i)
-        started &= pending.lampMeshes[i].Start(pending.lampDescs[i].mesh, cache);
+        started &= pending.lampMeshes[i].Start(pending.lampDescs[i].mesh, cache, textureSize);
     return started;
 }
 
@@ -578,6 +596,11 @@ void SceneRuntime::RemoveVehicles()
         world.GetScene().DestroyEntity(instance->entity);
     }
     vehicles.clear();
+    m_readingTextures = {};
+    m_readTextures.clear();
+    for (const AssetHandle<Texture2D>& texture : m_fullTextures)
+        texture->ReleaseFullSize();
+    m_fullTextures.clear();
     focusedVehicle = 0;
     m_cabinVehicle = 0;
     tireMarks.Clear();
@@ -738,6 +761,7 @@ void SceneRuntime::PumpVehicleSpawn()
     Entity* entity = world.GetScene().CreateEntity(pending.desc.name);
     instance->entity = entity->GetID();
     instance->definitionPath = pending.definitionPath;
+    instance->reducedTextures = pending.reducedTextures;
     instance->transform = entity->AddComponent<TransformComponent>();
     auto* body3d = entity->AddComponent<RigidBodyComponent>();
     instance->transform->position = pending.groundPosition;
@@ -755,7 +779,7 @@ void SceneRuntime::PumpVehicleSpawn()
         instance->sound = CreateVehicleSound(*m_audio, pending.sound, pending.desc);
     if (m_renderer && m_assets)
     {
-        const AssetHandle<Texture2D> smokeTex = LoadTextureByPath(*m_assets, m_renderer->GetRhi(), k_tireSmokeTexture);
+        const AssetHandle<Texture2D> smokeTex = LoadEngineTexture(*m_assets, k_tireSmokeTexture);
         for (int w = 0; w < VehicleDesc::WheelCount; ++w)
         {
             auto ps = std::make_unique<ParticleSystem>();
@@ -765,7 +789,7 @@ void SceneRuntime::PumpVehicleSpawn()
         }
         if (tireMarks.GetSegmentCount() == 0 && vehicles.empty())
             tireMarks.Init(m_renderer->GetRhi(),
-                           LoadTextureByPath(*m_assets, m_renderer->GetRhi(), k_tireSkidTexture));
+                           LoadEngineTexture(*m_assets, k_tireSkidTexture));
     }
     SE_LOG_INFO("Vehicle spawned: %s", pending.desc.name.c_str());
     vehicles.push_back(std::move(instance));
@@ -853,6 +877,64 @@ void SceneRuntime::UpdateVehicleCockpits()
         m_cabin.Load(device, inView->cabin);
     }
     m_cabin.SetVehicle(inView->transform->GetWorldMatrix());
+}
+
+void SceneRuntime::UpdateVehicleTextures()
+{
+    // The cars of one model share their textures, so a car that wants them whole may find them reduced.
+    std::vector<AssetHandle<Texture2D>> wanted;
+    for (const auto& instance : vehicles)
+        if (!instance->reducedTextures || instance->id == focusedVehicle)
+            ForEachTexture(*instance, [&](const AssetHandle<Texture2D>& texture) {
+                if (texture->IsReduced())
+                    wanted.push_back(texture);
+            });
+    std::sort(wanted.begin(), wanted.end());
+    wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
+    const auto isWanted = [&](const AssetHandle<Texture2D>& texture) {
+        return std::binary_search(wanted.begin(), wanted.end(), texture);
+    };
+
+    for (auto it = m_fullTextures.begin(); it != m_fullTextures.end();)
+    {
+        if (isWanted(*it))
+        {
+            ++it;
+            continue;
+        }
+        (*it)->ReleaseFullSize();
+        it = m_fullTextures.erase(it);
+    }
+
+    if (!m_readingTextures.valid() && m_readTextures.empty())
+    {
+        std::vector<FullTexture> missing;
+        for (const AssetHandle<Texture2D>& texture : wanted)
+            if (!texture->HasFullSize())
+                missing.push_back({ texture, {} });
+        if (!missing.empty())
+            m_readingTextures = std::async(std::launch::async, [textures = std::move(missing)]() mutable {
+                for (FullTexture& item : textures)
+                    if (!Texture2D::Decode(item.texture->GetPath(), item.source))
+                        SE_LOG_WARN("Vehicle texture could not be read: %s", item.texture->GetPath().c_str());
+                return std::move(textures);
+            });
+    }
+    if (m_readingTextures.valid() &&
+        (m_deterministic || m_readingTextures.wait_for(std::chrono::seconds(0)) == std::future_status::ready))
+        m_readTextures = m_readingTextures.get();
+
+    const auto start = std::chrono::steady_clock::now();
+    while (!m_readTextures.empty() &&
+           (m_deterministic || std::chrono::steady_clock::now() - start < std::chrono::milliseconds(4)))
+    {
+        const FullTexture item = std::move(m_readTextures.back());
+        m_readTextures.pop_back();
+        if (!isWanted(item.texture))
+            continue;
+        item.texture->UploadFullSize(m_renderer->GetRhi(), item.source);
+        m_fullTextures.push_back(item.texture);
+    }
 }
 
 void SceneRuntime::UpdateVehicleSmoke(float dt)

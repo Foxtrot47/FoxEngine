@@ -55,6 +55,7 @@ A forward renderer in HDR, without a deferred pass. Settings live in `project.js
 - `ShaderSpirvTests` compiles every permutation and checks bindings and buffer packing.
 - `RenderGraph` derives barriers from the states passes declare. It is tested, but the frame does not use it yet.
 - `Device::Memory` splits graphics memory into textures, targets, geometry, ray tracing and uploads, plus `unused` (held by the allocator without a resource) and `foreign` (FSR, frame generation, the driver). `MemoryUses` lists it by resource name; a texture's name is its file. The editor's statistics show the split, captures both.
+- Texture files with the same content share one texture (`AssetManager::UploadTexture`), so a repeated map costs memory once.
 
 ## Ray tracing
 

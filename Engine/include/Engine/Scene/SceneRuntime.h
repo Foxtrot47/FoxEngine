@@ -4,6 +4,7 @@
 #include <deque>
 #include <DirectXMath.h>
 #include <functional>
+#include <future>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -380,6 +381,7 @@ public:
         std::unordered_map<std::string, VehicleCameraMount> cameraMounts; // "driver", "bumper"
         VehicleListenerView      listenerView = VehicleListenerView::Chase; // the camera, while this car is focused
         std::string              definitionPath; // vehicle.json
+        bool                     reducedTextures = false;
         TransformComponent*      transform = nullptr; // vehicle origin, physics-driven
         std::vector<VehicleMirror> mirrors;
         std::vector<VehicleLightDesc> headlights;
@@ -435,8 +437,9 @@ public:
     // car appears in `vehicles` (upright, wheels on groundPosition) once its
     // meshes are uploaded. Spawns complete in request order. Returns the
     // vehicle id (0 when the definition is rejected, see GetVehicleSpawnError).
+    // reducedTextures: textures of at most 1024 pixels while the car is not the focused one.
     uint32_t RequestVehicleSpawn(const std::string& vehiclePath,
-                                 const DirectX::XMFLOAT3& groundPosition, float yawDeg);
+                                 const DirectX::XMFLOAT3& groundPosition, float yawDeg, bool reducedTextures = false);
     // Why the last RequestVehicleSpawn returned 0.
     const std::string& GetVehicleSpawnError() const { return m_vehicleSpawnError; }
     // Loading while queued, Failed once its loading failed, Idle when ready or unknown.
@@ -914,6 +917,17 @@ private:
     // Per frame, before anything is drawn: which car the camera sits in, its interior,
     // and the drivers' arms.
     void UpdateVehicleCockpits();
+    // Per frame, before anything is drawn: reads the full textures of the cars that want them, and drops
+    // those nobody wants any more.
+    void UpdateVehicleTextures();
+    struct FullTexture
+    {
+        AssetHandle<Texture2D> texture;
+        TextureSourceData      source;
+    };
+    std::future<std::vector<FullTexture>> m_readingTextures;
+    std::vector<FullTexture>              m_readTextures; // to upload
+    std::vector<AssetHandle<Texture2D>>   m_fullTextures; // uploaded
     CabinOcclusion m_cabin;             // of the vehicle m_cabinVehicle, the one in view
     uint32_t       m_cabinVehicle = 0;
     // Uploads what is ready. Deterministic runs finish the mesh here, so it appears in the same frame every time.
@@ -937,6 +951,7 @@ private:
         std::string       cockpitPath;
         CabinOcclusion::Desc cabin;
         bool              cockpitAlways = false;
+        bool              reducedTextures = false;
         std::vector<VehicleLightDesc> headlights;
         std::vector<VehicleLightDesc> taillights;
         std::vector<VehicleLampDesc>  lampDescs;

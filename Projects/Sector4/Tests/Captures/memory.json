@@ -1,6 +1,7 @@
 {
   // Graphics memory of a race with every model of a class: compare `memoryMb` in capture.json. Not a reference for
-  // images. Run it with a Release build. Delhi and Istanbul Park are the test tracks.
+  // images. Run it with a Release build. Delhi and Istanbul Park are the test tracks. The Hypercar grids also hold the
+  // Porsche that the level starts with, about 100 MB of textures.
   "format": "FoxCapture", "version": 1,
   "width": 2560, "height": 1440,
   "simulateFrames": 900, "settleFrames": 32,

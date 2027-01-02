@@ -1700,6 +1700,7 @@ void SceneRuntime::Render(uint32_t width, uint32_t height)
         m_probesDirty = true; // stored at a pre-exposure too far from this frame's
 
     UpdateVehicleCockpits();
+    UpdateVehicleTextures();
     if (m_extension)
         m_extension->OnBeforeRender();
     // Decals first: every lit pass of the frame (probes, planar, mirrors, main) shades them.

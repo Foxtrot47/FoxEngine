@@ -31,6 +31,9 @@ public:
     AssetHandle<Texture2D> FindTexture(const std::string& path);
     void CacheMesh(const std::string& path, const AssetHandle<Mesh>& mesh);
     void CacheTexture(const std::string& path, const AssetHandle<Texture2D>& texture);
+    // The cached texture of the path, else a new one. Files with the same content share one texture. Null when
+    // the upload fails.
+    AssetHandle<Texture2D> UploadTexture(const std::string& path, const TextureSourceData& source);
     // Level collision built from a cached mesh; invalidated with that mesh.
     std::shared_ptr<const StaticMeshCollider> FindCollider(const std::string& path);
     void CacheCollider(const std::string& path, std::shared_ptr<const StaticMeshCollider> collider);
@@ -51,6 +54,7 @@ private:
     std::unordered_map<std::string, AssetHandle<Mesh>> m_meshes;
     std::unordered_map<std::string, std::filesystem::file_time_type> m_meshWriteTimes;
     std::unordered_map<std::string, AssetHandle<Texture2D>> m_textures;
+    std::unordered_map<uint64_t, std::weak_ptr<Texture2D>> m_texturesByContent;
     std::unordered_map<std::string, std::shared_ptr<const StaticMeshCollider>> m_colliders;
     std::weak_ptr<Texture2D> m_defaultWhite;
     std::weak_ptr<Texture2D> m_defaultBlack;

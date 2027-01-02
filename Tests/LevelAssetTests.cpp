@@ -1904,6 +1904,20 @@ static void TestCpuTextureDecode()
             "DDS decode returned no image data");
 }
 
+static void TestReducedTextureDecode()
+{
+    SE::TextureSourceData full, same, reduced;
+    const std::string path = "Assets/Particles/soft_circle.dds";
+    Require(SE::Texture2D::Decode(path, full) && SE::Texture2D::Decode(path, same), "DDS CPU decode failed");
+    Require(!full.reduced && full.contentHash == same.contentHash, "the same file got two content hashes");
+    Require(full.width >= 16 && full.mipLevels >= 2, "the fixture needs mips");
+    Require(SE::Texture2D::Decode(path, reduced, SE::TextureDecodeMode::Color, nullptr, full.width / 2), "reduced decode failed");
+    Require(reduced.reduced && reduced.width == full.width / 2 && reduced.height == full.height / 2 &&
+            reduced.mipLevels == full.mipLevels - 1 && reduced.subresources.size() == reduced.mipLevels &&
+            reduced.subresources[0].bytes == full.subresources[1].bytes && reduced.contentHash != full.contentHash,
+            "a reduced texture must start at the file's second mip");
+}
+
 static SE::LevelLoadStatus WaitForCpuPreparation(SE::LevelLoadOperation& operation)
 {
     float progress = 0.0f;
@@ -2058,6 +2072,14 @@ static void TestAssetCacheRetainsReleasedHandles()
 static void TestAssetCacheReleasesUnusedAssets()
 {
     SE::AssetManager assets;
+    // Files with the same content share a texture: the cache's own references must not keep it.
+    const auto shared = std::make_shared<SE::Texture2D>();
+    assets.CacheTexture("Assets/TestFixtures/a.dds", shared);
+    assets.CacheTexture("Assets/TestFixtures/b.dds", shared);
+    assets.ReleaseUnused();
+    Require(assets.CachedTextureCount() == 2, "a shared texture in use was released");
+    assets.CacheTexture("Assets/TestFixtures/a.dds", std::make_shared<SE::Texture2D>());
+    assets.CacheTexture("Assets/TestFixtures/b.dds", assets.FindTexture("Assets/TestFixtures/a.dds"));
     const auto used = std::make_shared<SE::Mesh>();
     assets.CacheMesh("Assets/TestFixtures/tiny.obj", used);
     assets.CacheMesh("Assets/TestFixtures/unused.obj", std::make_shared<SE::Mesh>());
@@ -2601,6 +2623,7 @@ static void RunTests()
     TestMaterialTexturePath();
     TestMeshAddWithLatin1TextureName();
     TestCpuTextureDecode();
+    TestReducedTextureDecode();
     TestGltfImporterParity({ "Assets/TestAssets/SpecGlossVsMetalRough/SpecGlossVsMetalRough.gltf" });
     std::filesystem::current_path(FOX_TEST_FIXTURE_ROOT);
     TestOperationFailuresAndCancellation();

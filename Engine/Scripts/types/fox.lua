@@ -1160,11 +1160,14 @@ fox.vehicle = {}
 ---Starts spawning a vehicle definition ("Assets/Vehicles/Car/vehicle.json")
 ---with its wheels on the position (default origin). Spawns load one after
 ---another in call order; the returned handle is usable once `ready` is true.
+---reduced_textures keeps the car's textures at 1024 pixels or less while another
+---car is the focused one (fox.Vehicle.listener_view): for opponents.
 ---@param path string
 ---@param position? fox.Vec3
 ---@param yaw? number
+---@param reduced_textures? boolean
 ---@return fox.Vehicle
-function fox.vehicle.spawn(path, position, yaw) end
+function fox.vehicle.spawn(path, position, yaw, reduced_textures) end
 
 ---Removes every spawned vehicle.
 ---@return nil

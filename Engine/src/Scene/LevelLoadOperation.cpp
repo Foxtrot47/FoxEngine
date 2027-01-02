@@ -489,14 +489,7 @@ void LevelLoadOperation::PumpUploads(Rhi::Device& device, AssetManager& assets)
             m_status.currentAsset = cpu.dependency.path;
             if (cpu.decoded)
             {
-                auto texture = assets.FindTexture(cpu.dependency.path);
-                if (!texture)
-                {
-                    texture = std::make_shared<Texture2D>();
-                    if (!texture->Upload(device, cpu.source)) texture.reset();
-                    else assets.CacheTexture(cpu.dependency.path, texture);
-                }
-                if (texture)
+                if (auto texture = assets.UploadTexture(cpu.dependency.path, cpu.source))
                 {
                     m_readyTextures[cpu.dependency.path] = texture;
                     m_prepared->textures.push_back(std::move(texture));

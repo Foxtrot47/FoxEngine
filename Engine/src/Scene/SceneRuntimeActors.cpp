@@ -87,7 +87,7 @@ bool SceneRuntime::LoadActorMesh(ActorPart& part, bool loadMissing)
             for (const auto& subMesh : source.subMeshes)
                 ForEachTexturePath(subMesh.material, [&](const std::string& raw) {
                     if (seen.insert(raw).second)
-                        LoadTextureNow(*m_assets, device, MaterialTexturePath(source.directory, raw));
+                        LoadTextureNow(*m_assets, MaterialTexturePath(source.directory, raw));
                 });
             auto mesh = std::make_shared<Mesh>();
             if (!mesh->Upload(device, std::move(source)))
@@ -212,7 +212,7 @@ void SceneRuntime::BuildActorParts(LoadedActor& actor, Scene& scene, PhysicsWorl
             }
             const std::string texture = LevelDependencyPlan::NormalizePath(def.emitter.texture);
             if (!texture.empty())
-                particles->SetTexture(loadMissing ? LoadTextureNow(*m_assets, device, texture)
+                particles->SetTexture(loadMissing ? LoadTextureNow(*m_assets, texture)
                                                   : m_assets->FindTexture(texture));
             part.particles = std::move(particles);
             break;

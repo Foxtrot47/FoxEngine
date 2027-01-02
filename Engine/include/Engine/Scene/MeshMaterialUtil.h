@@ -22,6 +22,6 @@ std::vector<ForwardPipeline::SubMat> BuildSubMeshMaterials(AssetManager& assets,
 
 // Texture from the asset cache; decoded and uploaded now (and cached) when
 // missing. Null for an empty path or a file that cannot be decoded (logged).
-AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, Rhi::Device& device, const std::string& path);
+AssetHandle<Texture2D> LoadTextureNow(AssetManager& assets, const std::string& path);
 
 } // namespace SE

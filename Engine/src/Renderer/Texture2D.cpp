@@ -42,22 +42,64 @@ Rhi::Format FromDxgi(DXGI_FORMAT format)
     }
 }
 
-bool CopyScratch(const DirectX::ScratchImage& image, const std::string& path, TextureSourceData& output)
+// FNV-1a over words: byte by byte would take longer than reading the file.
+uint64_t Mix(uint64_t hash, uint64_t value)
+{
+    hash = (hash ^ value) * 1099511628211ull;
+    return hash ^ hash >> 32;
+}
+
+uint64_t HashContent(const TextureSourceData& source)
+{
+    uint64_t hash = 14695981039346656037ull;
+    for (const uint64_t value : { uint64_t(source.width), uint64_t(source.height), uint64_t(source.mipLevels),
+                                  uint64_t(source.arraySize), uint64_t(source.format), uint64_t(source.cubeMap),
+                                  uint64_t(source.hasAlpha), uint64_t(source.reduced) })
+        hash = Mix(hash, value);
+    for (const TextureSubresourceData& subresource : source.subresources)
+    {
+        const std::vector<uint8_t>& bytes = subresource.bytes;
+        for (size_t i = 0; i < bytes.size(); i += sizeof(uint64_t))
+        {
+            uint64_t word = 0;
+            std::memcpy(&word, bytes.data() + i, (std::min)(sizeof(word), bytes.size() - i));
+            hash = Mix(hash, word);
+        }
+    }
+    return hash;
+}
+
+// Mips to leave out so that the largest one fits maxSize. Compressed textures start with whole blocks.
+size_t SkippedMips(const DirectX::TexMetadata& meta, uint32_t maxSize)
+{
+    if (maxSize == 0 || meta.arraySize > 1)
+        return 0;
+    const size_t block = DirectX::IsCompressed(meta.format) ? 4 : 1;
+    size_t skip = 0;
+    while ((std::max)(meta.width, meta.height) >> skip > maxSize && skip + 1 < meta.mipLevels &&
+           (meta.width >> (skip + 1)) % block == 0 && (meta.height >> (skip + 1)) % block == 0)
+        ++skip;
+    return skip;
+}
+
+bool CopyScratch(const DirectX::ScratchImage& image, const std::string& path, uint32_t maxSize, TextureSourceData& output)
 {
     const auto& meta = image.GetMetadata();
+    const size_t skip = SkippedMips(meta, maxSize);
     output = {};
     output.name = path;
-    output.width = static_cast<uint32_t>(meta.width);
-    output.height = static_cast<uint32_t>(meta.height);
-    output.mipLevels = static_cast<uint32_t>(meta.mipLevels);
+    output.reduced = skip > 0;
+    output.width = (std::max)(1u, static_cast<uint32_t>(meta.width >> skip));
+    output.height = (std::max)(1u, static_cast<uint32_t>(meta.height >> skip));
+    output.mipLevels = static_cast<uint32_t>(meta.mipLevels - skip);
     output.arraySize = static_cast<uint32_t>(meta.arraySize);
     output.format = FromDxgi(meta.format);
     output.cubeMap = meta.IsCubemap();
     output.hasAlpha = DirectX::HasAlpha(meta.format) ||
                       meta.format == DXGI_FORMAT_R8G8B8A8_UNORM ||
                       meta.format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-    output.subresources.reserve(image.GetImageCount());
-    for (size_t i = 0; i < image.GetImageCount(); ++i)
+    output.subresources.reserve(image.GetImageCount() - skip);
+    for (size_t i = skip; i < image.GetImageCount(); ++i)
     {
         const DirectX::Image& src = image.GetImages()[i];
         TextureSubresourceData dst;
@@ -69,10 +111,8 @@ bool CopyScratch(const DirectX::ScratchImage& image, const std::string& path, Te
     return !output.subresources.empty() && output.format != Rhi::Format::Unknown;
 }
 
-} // namespace
-
-bool Texture2D::Decode(const std::string& path, TextureSourceData& output,
-                       TextureDecodeMode mode, std::string* error)
+bool DecodeImage(const std::string& path, TextureSourceData& output, TextureDecodeMode mode, std::string* error,
+                 uint32_t maxSize)
 {
     using namespace DirectX;
     ScratchImage image;
@@ -165,16 +205,16 @@ bool Texture2D::Decode(const std::string& path, TextureSourceData& output,
             return false;
         }
         image = std::move(converted);
-        if (!CopyScratch(image, path, output)) return false;
+        if (!CopyScratch(image, path, maxSize, output)) return false;
         output.hasAlpha = hadAlpha;
         return true;
     }
-    return CopyScratch(image, path, output);
+    return CopyScratch(image, path, maxSize, output);
 }
 
-bool Texture2D::Upload(Rhi::Device& device, const TextureSourceData& source)
+Rhi::TexturePtr Create(Rhi::Device& device, const TextureSourceData& source)
 {
-    if (source.subresources.empty()) return false;
+    if (source.subresources.empty()) return nullptr;
     Rhi::TextureDesc desc;
     desc.width     = source.width;
     desc.height    = source.height;
@@ -187,11 +227,37 @@ bool Texture2D::Upload(Rhi::Device& device, const TextureSourceData& source)
     data.reserve(source.subresources.size());
     for (const TextureSubresourceData& subresource : source.subresources)
         data.push_back({ subresource.bytes.data(), subresource.rowPitch, subresource.slicePitch });
-    m_texture = device.CreateTexture(desc, data);
+    return device.CreateTexture(desc, data);
+}
+
+} // namespace
+
+bool Texture2D::Decode(const std::string& path, TextureSourceData& output, TextureDecodeMode mode,
+                       std::string* error, uint32_t maxSize)
+{
+    if (!DecodeImage(path, output, mode, error, maxSize))
+        return false;
+    output.contentHash = HashContent(output);
+    return true;
+}
+
+bool Texture2D::Upload(Rhi::Device& device, const TextureSourceData& source)
+{
+    m_texture = Create(device, source);
+    m_fullSize = nullptr;
+    m_path = source.name;
     m_width = source.width;
     m_height = source.height;
     m_hasAlpha = source.hasAlpha;
+    m_reduced = source.reduced;
     return IsValid();
+}
+
+void Texture2D::UploadFullSize(Rhi::Device& device, const TextureSourceData& source)
+{
+    m_fullSize = Create(device, source);
+    if (!m_fullSize)
+        m_fullSize = m_texture; // not asked for again
 }
 
 bool Texture2D::CreateFromMemory(Rhi::Device& device, const uint8_t* rgba, uint32_t width, uint32_t height)
@@ -228,11 +294,12 @@ bool Texture2D::CreateRgba8(Rhi::Device& device, uint32_t width, uint32_t height
 
 Rhi::TextureView Texture2D::View() const
 {
-    Rhi::TextureView view(m_texture);
-    view.format = Rhi::ToLinear(m_texture->Desc().format);
-    if (m_texture->Desc().cube)
+    const Rhi::TexturePtr& texture = GetTexture();
+    Rhi::TextureView view(texture);
+    view.format = Rhi::ToLinear(texture->Desc().format);
+    if (texture->Desc().cube)
         view.type = Rhi::ViewType::Cube;
-    else if (m_texture->Desc().layers > 1)
+    else if (texture->Desc().layers > 1)
         view.type = Rhi::ViewType::Texture2DArray;
     view.layerCount = Rhi::k_all;
     return view;

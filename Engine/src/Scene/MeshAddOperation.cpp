@@ -23,7 +23,7 @@ void MeshAddOperation::Join()
         m_worker.join();
 }
 
-bool MeshAddOperation::Start(const std::string& path, AssetCacheSnapshot cache)
+bool MeshAddOperation::Start(const std::string& path, AssetCacheSnapshot cache, uint32_t maxTextureSize)
 {
     {
         std::lock_guard lock(m_mutex);
@@ -35,6 +35,7 @@ bool MeshAddOperation::Start(const std::string& path, AssetCacheSnapshot cache)
     m_path = LevelDependencyPlan::NormalizePath(path);
     m_error.clear();
     m_cache = std::move(cache);
+    m_maxTextureSize = maxTextureSize;
     m_meshSource = {};
     m_needsMeshUpload = false;
     m_meshUploaded = false;
@@ -71,7 +72,7 @@ void MeshAddOperation::Prepare()
             if (m_cache.textures.find(path) != m_cache.textures.end()) return;
             CpuTexture texture;
             texture.path = path;
-            texture.decoded = Texture2D::Decode(path, texture.source);
+            texture.decoded = Texture2D::Decode(path, texture.source, TextureDecodeMode::Color, nullptr, m_maxTextureSize);
             if (!texture.decoded)
                 SE_LOG_WARN("MeshAdd: texture decode failed: %s", path.c_str());
             m_cpuTextures.push_back(std::move(texture));
@@ -127,13 +128,8 @@ void MeshAddOperation::PumpUploads(Rhi::Device& device, AssetManager& assets)
         {
             auto& cpu = m_cpuTextures[m_textureUploadIndex++];
             if (!cpu.decoded) continue;
-            if (assets.FindTexture(cpu.path)) continue;
-            auto texture = std::make_shared<Texture2D>();
-            if (texture->Upload(device, cpu.source))
-            {
-                assets.CacheTexture(cpu.path, texture);
-                m_cache.textures[cpu.path] = texture;
-            }
+            if (auto texture = assets.UploadTexture(cpu.path, cpu.source))
+                m_cache.textures[cpu.path] = std::move(texture);
             cpu.source = {};
         }
         else
